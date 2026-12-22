@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from calendar import monthrange
 from copy import deepcopy
 from pathlib import Path
 
@@ -67,8 +68,14 @@ SCHEMES = (
     ("wallonia_family_benefits", "BE3", "french", 6),
     ("german_speaking_community_family_benefits", "BE3", "german", 25),
 )
+FAMILY_BENEFIT_BINDING_COUNT = 12
+FAMILY_BENEFIT_ENTRY_COUNT = 277
 NATIONAL_SELECTOR = "belgium_family_benefits_child_candidate"
 LGAF_SELECTOR = "belgium_lgaf_child_candidate"
+CLOSURE_DTYPES = {"bool": "bool", "int": "int64", "float": "float64"}
+# Only a comparison may read what a non-family binding computes. Refusing every
+# other reader also stops a derived copy from reaching calibration or export.
+OTHER_VARIABLE_READERS = {"takeup.compare@1"}
 
 
 def read(resource):
@@ -383,27 +390,63 @@ def family_benefit_geography_nodes():
     ]
 
 
-def closure_dtypes_and_inputs(closure, mapping):
+def is_family_benefit_binding(binding):
+    views = binding.get("views") or ()
+    if len(views) > 1:
+        raise ValueError(f"{binding['id']} must have at most one view.")
+    return len(views) == 1 and views[0].get("logical_entity") == "Child"
+
+
+def family_benefit_bindings(bindings):
+    return [row for row in bindings["bindings"] if is_family_benefit_binding(row)]
+
+
+def other_bindings(bindings):
+    others = [row for row in bindings["bindings"] if not is_family_benefit_binding(row)]
+    for row in others:
+        if (
+            row.get("entity") != "person"
+            or row.get("engine_entity") != "Person"
+            or "views" in row
+        ):
+            raise ValueError(f"{row['id']} must bind person to Person without views.")
+    return others
+
+
+def family_benefit_scope(bindings, closure):
+    family = family_benefit_bindings(bindings)
+    paths = [row["rulespec_path"] for row in family]
+    entries = [entry for entry in closure["entries"] if entry["rulespec_path"] in paths]
+    return family, paths, entries
+
+
+def closure_dtypes_and_inputs(entries, mapping):
+    """Each input's dtype and the raw concepts it reads.
+
+    The graph holds one column per input name. Entries that share a name must
+    therefore agree on class, encoding, dtype and default value.
+    """
     mapping_bindings = {
         (row["module"], row["engine_entity"], row["engine_input"]): row
         for row in mapping["bindings"]
     }
-    types = {}
+    supplies = {}
     raw_inputs = {}
-    for entry in closure["entries"]:
+    for entry in entries:
         name = entry["input"]
-        if entry["class"] == "defaulted":
-            dtype = {bool: "bool", int: "int64", float: "float64"}[type(entry["value"])]
-        elif entry.get("encoded_by") == "concept_binding":
+        kind = (entry["class"], entry.get("encoded_by"))
+        if kind == ("defaulted", None):
+            encoding = entry["value"]
+            dtype = CLOSURE_DTYPES[type(encoding).__name__]
+        elif kind == ("encoded", "concept_binding"):
             binding = mapping_bindings[entry["rulespec_path"], entry["entity"], name]
+            encoding = (binding["concepts"], binding["transform"])
             inputs = [concept(concept_id) for concept_id in binding["concepts"]]
             for item in inputs:
                 raw_inputs.setdefault(item.entity, set()).add(item.name)
             transform = binding["transform"]["kind"]
             if transform == "identity":
-                dtype = {"bool": "bool", "int": "int64", "float": "float64"}[
-                    inputs[0].dtype
-                ]
+                dtype = CLOSURE_DTYPES[inputs[0].dtype]
             elif transform == "predicate":
                 dtype = "bool"
             else:
@@ -412,13 +455,18 @@ def closure_dtypes_and_inputs(closure, mapping):
                 )
         else:
             raise ValueError(f"Unsupported Belgian closure entry {entry}.")
-        if types.setdefault(name, dtype) != dtype:
-            raise ValueError(f"Conflicting Belgian closure dtypes for {name}.")
-    return types, raw_inputs
+        supply = (kind, encoding, dtype)
+        if supplies.setdefault(name, supply) != supply:
+            raise ValueError(
+                f"Conflicting Belgian closure entries for {name}: "
+                f"{supplies[name]} and {supply}."
+            )
+    return {name: dtype for name, (_, _, dtype) in supplies.items()}, raw_inputs
 
 
 def family_benefit_rule_nodes(bindings, closure, mapping):
-    types, raw_inputs = closure_dtypes_and_inputs(closure, mapping)
+    family, paths, entries = family_benefit_scope(bindings, closure)
+    types, raw_inputs = closure_dtypes_and_inputs(entries, mapping)
     # The closure describes a fallback 99. Exclude that column from the
     # encoder's projection so the graph's 0–3 code is the sole producer.
     # compose's graph_node check compares to the physical entity's name,
@@ -439,13 +487,13 @@ def family_benefit_rule_nodes(bindings, closure, mapping):
         params={
             **document("mapping", "concept_mapping"),
             **document("closure", CLOSURE),
-            "rulespec_paths": [row["rulespec_path"] for row in bindings["bindings"]],
+            "rulespec_paths": paths,
         },
     )
     roots = {}
-    for entry in closure["entries"]:
+    for entry in entries:
         roots.setdefault(entry["rulespec_path"], []).append(entry["input"])
-    for row in bindings["bindings"]:
+    for row in family:
         variables = row["variables"]
         (view,) = row["views"]
         yield node(
@@ -755,17 +803,19 @@ def validate_family_benefits(graph, bindings, closure, receipts):
             "All family-benefit rules must run after calibration and before the battery."
         )
     period = {"kind": "calendar_month", "start": "2026-01-01", "end": "2026-01-31"}
-    if bindings["periods"] != {"2026-01": period}:
+    if bindings.get("periods", {}).get("2026-01") != period:
         raise ValueError("Family benefits must use the January 2026 calendar month.")
-    ids = {row["id"] for row in bindings["bindings"]}
+    family, paths, entries = family_benefit_scope(bindings, closure)
+    ids = {row["id"] for row in family}
     rules = [
-        row for row in graph["nodes"] if row["kernel"] == "simulate.rules_by_ref@1"
+        row
+        for row in graph["nodes"]
+        if row["kernel"] == "simulate.rules_by_ref@1"
+        and row.get("rules_binding") in ids
     ]
-    if (
-        len(rules) != 12
-        or len(ids) != 12
-        or {row["rules_binding"] for row in rules} != ids
-    ):
+    run = sorted((row["id"], row["rules_binding"]) for row in rules)
+    expected = sorted((f"be.rules.{row['id']}", row["id"]) for row in family)
+    if len(family) != FAMILY_BENEFIT_BINDING_COUNT or run != expected:
         raise ValueError("The graph must run all twelve family-benefit bindings once.")
     encoded = by_id["be.family_benefits.closure"]
     evidence = by_id["be.evidence.input_closure"]
@@ -773,21 +823,21 @@ def validate_family_benefits(graph, bindings, closure, receipts):
     closure_names = {entry["input"] for entry in closure["entries"]}
     selectors = set(bindings["selectors"])
     if (
-        len(closure["entries"]) != 277
+        len(entries) != FAMILY_BENEFIT_ENTRY_COUNT
         or encoded["kernel"] != "concepts.encode@1"
         or encoded["population"] != FAMILY_BENEFITS
         or encoded["params"]
         != {
             **document("mapping", "concept_mapping"),
             **document("closure", CLOSURE),
-            "rulespec_paths": [row["rulespec_path"] for row in bindings["bindings"]],
+            "rulespec_paths": paths,
         }
         or encoded["inputs"]
         != [
             slice_("person", ("age", "education_enrollment")),
             slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
         ]
-        or encoder_names != closure_names - {REGION}
+        or encoder_names != {entry["input"] for entry in entries} - {REGION}
         or evidence["kernel"] != "transport.input_closure@1"
         or evidence["population"] != TERMINAL
         or evidence["params"]
@@ -800,7 +850,8 @@ def validate_family_benefits(graph, bindings, closure, receipts):
         or evidence["inputs"] != [slice_("person", sorted(closure_names | selectors))]
     ):
         raise ValueError(
-            "The family-benefit encoder and evidence must cover all 277 roots."
+            "The family-benefit encoder and evidence must cover all "
+            f"{FAMILY_BENEFIT_ENTRY_COUNT} roots."
         )
     producers = {}
     for row in graph["nodes"]:
@@ -814,9 +865,9 @@ def validate_family_benefits(graph, bindings, closure, receipts):
             "The graph must own each family-benefit selector and region code once."
         )
     by_path = {}
-    for entry in closure["entries"]:
+    for entry in entries:
         by_path.setdefault(entry["rulespec_path"], set()).add(entry["input"])
-    for binding in bindings["bindings"]:
+    for binding in family:
         row = by_id[f"be.rules.{binding['id']}"]
         (view,) = binding["views"]
         expected = by_path[binding["rulespec_path"]] | {view["selector"]["column"]}
@@ -850,7 +901,7 @@ def validate_family_benefits(graph, bindings, closure, receipts):
     outputs = {item["output"] for item in receipts["programs"]}
     counts = {
         name
-        for binding in bindings["bindings"]
+        for binding in family
         if binding["role"] == "entitlement_and_payable_amount"
         for name, outside in binding["views"][0]["outside"].items()
         if type(outside) is int
@@ -904,7 +955,7 @@ def validate_family_benefits(graph, bindings, closure, receipts):
             raise ValueError(f"{row['id']} must read every receipt flag.")
     amounts = {
         name
-        for binding in bindings["bindings"]
+        for binding in family
         for name, outside in binding["views"][0]["outside"].items()
         if type(outside) is float
     }
@@ -914,6 +965,147 @@ def validate_family_benefits(graph, bindings, closure, receipts):
                 raise ValueError(
                     f"{row['id']} must not slice a simulated money amount."
                 )
+
+
+def validate_closure(graph, bindings, closure, mapping):
+    """Check the closure across all paths, whichever binding reads each one."""
+    bound = {}
+    for row in bindings["bindings"]:
+        entity = "Child" if is_family_benefit_binding(row) else "Person"
+        bound.setdefault(row["rulespec_path"], set()).add(entity)
+    closed = {}
+    for entry in closure["entries"]:
+        closed.setdefault(entry["rulespec_path"], set()).add(entry["entity"])
+    wrong = sorted(
+        path
+        for path in bound.keys() | closed.keys()
+        if len(bound.get(path, ())) != 1 or bound[path] != closed.get(path)
+    )
+    if wrong:
+        raise ValueError(
+            "Each closure path must belong to family-benefit bindings and close "
+            f"Child inputs, or to other bindings and close Person inputs: {wrong}."
+        )
+    types, _ = closure_dtypes_and_inputs(closure["entries"], mapping)
+    for row in graph["nodes"]:
+        for output in row.get("outputs", ()):
+            name = output.get("column")
+            if (
+                output.get("entity") == "person"
+                and name in types
+                and output.get("dtype") != types[name]
+            ):
+                raise ValueError(
+                    f"{row['id']} must write closure input {name} as {types[name]}."
+                )
+
+
+def calendar_period(label):
+    year, _, month = label.partition("-")
+    first, last = (int(month), int(month)) if month else (1, 12)
+    return {
+        "kind": "calendar_month" if month else "calendar_year",
+        "start": f"{year}-{first:02}-01",
+        "end": f"{year}-{last:02}-{monthrange(int(year), last)[1]}",
+    }
+
+
+def validate_other_bindings(graph, bindings, closure):
+    others = other_bindings(bindings)
+    ids = {binding["id"] for binding in bindings["bindings"]}
+    if len(ids) != len(bindings["bindings"]):
+        raise ValueError("Belgian rules bindings must have unique ids.")
+    paths = {}
+    for entry in closure["entries"]:
+        paths.setdefault(entry["input"], set()).add(entry["rulespec_path"])
+    rules = {}
+    suppliers = {}
+    for row in graph["nodes"]:
+        if row["kernel"] == "simulate.rules_by_ref@1":
+            binding_id = row.get("rules_binding")
+            if binding_id not in ids:
+                raise ValueError(f"{row['id']} names unknown binding {binding_id!r}.")
+            rules.setdefault(binding_id, []).append(row)
+        # An encoder can skip an absent concept. Only declared graph outputs
+        # tell us which inputs an encoder or another operation supplies.
+        for output in row.get("outputs", ()):
+            if output.get("entity") == "person":
+                suppliers.setdefault(output.get("column"), []).append((row, output))
+
+    for binding in others:
+        binding_id = binding["id"]
+        label = binding.get("period")
+        periods = bindings.get("periods", {})
+        if label not in periods or periods[label] != calendar_period(label):
+            raise ValueError(
+                f"{binding_id} must use a declared calendar period whose kind and "
+                "bounds match its label."
+            )
+        matches = rules.get(binding_id, [])
+        expected_id = f"be.rules.{binding_id}"
+        if len(matches) != 1 or matches[0]["id"] != expected_id:
+            raise ValueError(f"{binding_id} must run exactly once as {expected_id}.")
+        row = matches[0]
+        variables = binding["variables"]
+        if (
+            row.get("population") != FAMILY_BENEFITS
+            or row.get("sources") != [RULESPEC]
+            or row.get("params") != {"variables": variables}
+        ):
+            raise ValueError(
+                f"{row['id']} must use {FAMILY_BENEFITS}, {RULESPEC} and its bound variables."
+            )
+        inputs = sorted(
+            entry["input"]
+            for entry in closure["entries"]
+            if entry["rulespec_path"] == binding["rulespec_path"]
+        )
+        if row.get("inputs") != [slice_("person", inputs)]:
+            raise ValueError(f"{row['id']} must read its sorted person closure inputs.")
+        if row.get("outputs") != [
+            owned("person", name, "float64") for name in variables
+        ]:
+            raise ValueError(
+                f"{row['id']} must output exactly its bound variables as person float64 columns."
+            )
+        for name in variables:
+            producers = [producer["id"] for producer, _ in suppliers[name]]
+            if producers != [row["id"]]:
+                raise ValueError(
+                    f"{row['id']} must be the only producer of {name}. Found {producers}."
+                )
+        for name in inputs:
+            found = suppliers.get(name, [])
+            if len(found) != 1 or any(
+                supplier is row
+                or supplier.get("population") != FAMILY_BENEFITS
+                or output.get("rewrite", False)
+                or output.get("ownership", "produced") != "produced"
+                for supplier, output in found
+            ):
+                node_ids = [supplier["id"] for supplier, _ in found]
+                raise ValueError(
+                    f"{binding_id} input {name} needs exactly one supplier on "
+                    f"{FAMILY_BENEFITS} without a rewrite. Found {node_ids}."
+                )
+            # validate_closure makes every entry for this name agree, so the
+            # encoder may supply it from any path that closes it.
+            ((supplier, _),) = found
+            if supplier["kernel"] == "concepts.encode@1" and paths[name].isdisjoint(
+                supplier["params"].get("rulespec_paths", ())
+            ):
+                raise ValueError(
+                    f"{binding_id} input {name} needs {supplier['id']} to encode one "
+                    f"of {sorted(paths[name])}."
+                )
+
+    variables = {name for binding in others for name in binding["variables"]}
+    for row in graph["nodes"]:
+        if row["kernel"] in OTHER_VARIABLE_READERS:
+            continue
+        for item in row.get("inputs", ()):
+            if forbidden := variables.intersection(item["columns"]):
+                raise ValueError(f"{row['id']} must not read {sorted(forbidden)}.")
 
 
 def check_family_benefit_geography(graph):
@@ -1058,7 +1250,9 @@ def documents():
     index = graph["nodes"].index(battery)
     graph["nodes"][index:index] = evidence_nodes(graph, money, bindings, closure)
     validate_rules(graph, assignment, money)
+    validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts)
+    validate_other_bindings(graph, bindings, closure)
     return {
         "transport_graph.json": graph,
         "concept_mapping.json": mapping,

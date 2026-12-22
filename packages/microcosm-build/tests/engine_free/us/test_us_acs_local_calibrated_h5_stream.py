@@ -1282,6 +1282,120 @@ def test_a_fill_that_fails_on_a_copied_column_fails_before_the_manifest(
     assert not Path(args.out_h5).exists()
 
 
+#: Inputs on which the base commit's export refused or wrote unlike the
+#: whole-frame fill: the copied column's values (null on the first person
+#: only), its variable's default and type, the later registered column's
+#: variable (``None`` for none) and register entry, and what both refuse with.
+_EXPORT_REFUSALS_AS_THE_WHOLE_FILL = {
+    "infinity-in-a-range-without-nulls": (
+        np.inf,
+        False,
+        int,
+        None,
+        None,
+        OverflowError,
+    ),
+    "beyond-the-integer-range-in-a-range-without-nulls": (
+        1e19,
+        False,
+        int,
+        None,
+        None,
+        OverflowError,
+    ),
+    "a-failing-fill-before-a-column-without-a-variable": (
+        np.inf,
+        0,
+        int,
+        "no variable",
+        {"missing_rows": 1},
+        pd.errors.IntCastingNaNError,
+    ),
+    "a-failing-fill-before-a-register-entry-without-a-count": (
+        np.inf,
+        0,
+        int,
+        (0.0, float),
+        {},
+        pd.errors.IntCastingNaNError,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_EXPORT_REFUSALS_AS_THE_WHOLE_FILL))
+def test_the_export_refuses_as_the_whole_frame_fill_does(
+    case, tmp_path, monkeypatch
+) -> None:
+    """The base commit's export converted a copied float row range without
+    nulls directly, and raised a later column's register or variable error
+    before an earlier column's failing fill. The export now decides with the
+    whole-frame fill's functions, so it refuses with the same error, before
+    the manifest and the H5."""
+
+    module = _load_tool_module()
+    stored, default, value_type, later_variable, later_entry, refusal = (
+        _EXPORT_REFUSALS_AS_THE_WHOLE_FILL[case]
+    )
+    frame = _staging_frame()
+    persons = len(frame.table("person"))
+    values = np.full(persons, 2.0)
+    values[0] = np.nan
+    values[-1] = stored
+    person = frame.table("person").assign(child_count_input=values)
+    inputs = {**_INPUTS, "child_count_input": (default, value_type)}
+    registered = (*_REGISTERED, ("person", "child_count_input"))
+    if later_entry is not None:
+        later = np.full(persons, 1.0)
+        later[1] = np.nan
+        person = person.assign(zz_count_input=later)
+        inputs["zz_count_input"] = (
+            (0.0, float) if later_variable == "no variable" else later_variable
+        )
+        registered = (*registered, ("person", "zz_count_input"))
+    frame = _with_person_table(frame, person)
+    _install_stand_ins(module, monkeypatch, inputs=inputs)
+    if later_variable == "no variable":
+        # The engine lists the input; its tax-benefit system has no variable.
+        variables = {
+            name: SimpleNamespace(default_value=default, value_type=value_type)
+            for name, (default, value_type) in inputs.items()
+            if name != "zz_count_input"
+        }
+        monkeypatch.setattr(
+            module,
+            "_default_reviewed_null_system",
+            lambda: SimpleNamespace(variables=variables),
+        )
+    args, weights = _run_inputs(module, tmp_path, frame, registered=registered)
+    if later_entry is not None:
+        summary_path = module._staging_summary_path(args)
+        summary = json.loads(summary_path.read_text())
+        for entry in summary["reviewed_engine_input_nulls"]:
+            if entry["column"] == "zz_count_input":
+                del entry["missing_rows"]
+                entry.update(later_entry)
+        summary_path.write_text(json.dumps(summary))
+    # One person per row range, so the last person's range holds no null.
+    monkeypatch.setattr(module, "_CALIBRATED_EXPORT_RANGE_BYTES", 1)
+
+    with pytest.raises(refusal) as whole:
+        _whole_frame_reference(
+            module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+        )
+    with pytest.raises(refusal) as streamed:
+        module._write_calibrated_artifact(
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
+
+    assert str(streamed.value) == str(whole.value)
+    assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
+    assert not Path(args.out_h5).exists()
+
+
 def _list_in_person_codec(staging: Path, columns: list[str]) -> None:
     """Name number or Boolean array columns in the person table's nullable
     Boolean codec, as a foreign writer could; ``read_frame_table`` restores

@@ -33,6 +33,11 @@
       "schema_id": "vintages.schema.json"
     },
     {
+      "path": "additional_tax_rates.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "axiom_input_closure.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
