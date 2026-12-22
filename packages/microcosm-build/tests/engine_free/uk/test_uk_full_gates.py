@@ -361,25 +361,31 @@ def test_gate_context_rejects_selection_binding_drift(evidence):
 
 
 def _phase_failure(gate_id, *, absent=False):
-    from microcosm.build.gate_battery import GateOutcome, GatePhaseReport, GateStatus
+    """The outcomes of one stage in which ``gate_id`` failed, or had no
+    evidence, as a stage run returns them."""
+    from microcosm.build.gate_battery import GateOutcome, GateStatus
     from microcosm.build.gates import GateResult
 
     entry = next(g for g in load_country_spec("uk").gates.gates if g.id == gate_id)
-    return GatePhaseReport(
-        entry.phase,
-        (
-            GateOutcome(
-                entry=entry,
-                status=GateStatus.EVIDENCE_ABSENT if absent else GateStatus.FAILED,
-                result=None
-                if absent
-                else GateResult(
-                    name=entry.gate, passed=False, failures=("test failure",)
-                ),
-                reason="missing evidence" if absent else None,
-            ),
+    return (
+        GateOutcome(
+            entry=entry,
+            status=GateStatus.EVIDENCE_ABSENT if absent else GateStatus.FAILED,
+            result=None
+            if absent
+            else GateResult(name=entry.gate, passed=False, failures=("test failure",)),
+            reason="missing evidence" if absent else None,
         ),
     )
+
+
+def test_classification_takes_outcomes_never_unbound_json():
+    """A stage's outcomes as they arrive, never a JSON row naming one."""
+    row = {"entry": "uk_local_target_fit", "status": "failed"}
+    with pytest.raises(TypeError, match="GateOutcome"):
+        runtime.classify_full_gate_outcomes(
+            [row], sample_fraction=1.0, release_candidate=True
+        )
 
 
 def test_existing_local_statistical_failure_can_export_but_blocks_full_release():
