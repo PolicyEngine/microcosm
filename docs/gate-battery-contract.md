@@ -487,7 +487,8 @@ checks evidence, listed in the order the build reaches them
 `local.finalize`.
 A one-entry stage is usually named for its entry without the
 `us_<part>_` prefix, such as `base.relationship_inputs`; `pool.immigration`
-is the exception, named for its check. `base.location` holds the block-location
+is the exception, a shorter name than its entry's
+(`us_pool_immigration_composition`). `base.location` holds the block-location
 check and the geography ladder, which the block draw evaluates together and
 the older location rule's places evaluate alone, and `local.package_frame`
 holds the two checks package runs together on the packaged frame.
