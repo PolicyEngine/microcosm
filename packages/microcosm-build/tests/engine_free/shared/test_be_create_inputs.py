@@ -361,23 +361,24 @@ def test_create_refuses_a_fact_whose_unit_is_not_a_count(tmp_path, unit):
         _run_create(tmp_path, facts=facts)
 
 
-def test_mass_row_reads_another_year_than_the_fpb_ageing_pair():
+def test_fpb_ageing_pair_ends_at_the_mass_fact():
+    """The pair rolls 2023 counts to the 2025 fact that CREATE's mass row reads."""
     pair = next(
         entry
         for entry in _document("reference_inventory.json")["ageing_pairs"]
         if entry["id"] == "fpb_t07_total_population"
     )
     selector = MASS_DOCUMENT["target_references"][0]["ledger_selector"]
-    sides = (pair["numerator_selector"], pair["denominator_selector"])
+    numerator, denominator = pair["numerator_selector"], pair["denominator_selector"]
     same_series = ("source_name", "source_measure_id", "source_concept", "geography_id")
-    for side in sides:
+    for side in (numerator, denominator):
         assert {key: side[key] for key in same_series} == {
             key: selector[key] for key in same_series
         }
-    assert selector["period_value"] not in {side["period_value"] for side in sides}
-    assert selector["aggregate_fact_key"] not in {
-        side["aggregate_fact_key"] for side in sides
-    }
+    assert numerator["period_value"] == selector["period_value"] == 2025
+    assert numerator["aggregate_fact_key"] == selector["aggregate_fact_key"]
+    assert denominator["period_value"] == 2023
+    assert denominator["aggregate_fact_key"] != selector["aggregate_fact_key"]
 
 
 def test_transport_inputs_donor_is_the_source_stage_pin():

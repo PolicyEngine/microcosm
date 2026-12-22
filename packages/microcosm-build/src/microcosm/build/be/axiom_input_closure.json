@@ -473,7 +473,7 @@
       "input": "german_speaking_community_family_benefits_has_july_base_entitlement",
       "class": "defaulted",
       "value": false,
-      "reason": "The rule pays the annual supplement of 52 EUR when this flag holds, and no rule ties the flag to the eligibility module. The default pays the supplement to no child, a lower bound; true would pay it to every Child row whatever its age.",
+      "reason": "The rule pays the 2025 annual supplement of 62.55 EUR when this flag holds, and no rule ties the flag to the eligibility module. The default pays the supplement to no child, a lower bound; true would pay it to every Child row whatever its age.",
       "citation": "German-speaking Community decree of 23 April 2018 on family benefits, articles 15, 16 and 38, and 22 December 2025 program decree article 18 (german_speaking_community_family_benefits_annual_supplement_amount); module corpus_citation_path be-dg/statute/moniteur/decret-2018-04-23/2018202523/family-benefits/block-1",
       "new_default": true
     },
@@ -737,7 +737,7 @@
       "input": "german_speaking_community_family_benefits_has_july_base_entitlement",
       "class": "defaulted",
       "value": false,
-      "reason": "The rule pays the annual supplement of 52 EUR when this flag holds, and no rule ties the flag to the eligibility module. The default pays the supplement to no child, a lower bound; true would pay it to every Child row whatever its age.",
+      "reason": "The rule pays the 2025 annual supplement of 62.55 EUR when this flag holds, and no rule ties the flag to the eligibility module. The default pays the supplement to no child, a lower bound; true would pay it to every Child row whatever its age.",
       "citation": "German-speaking Community decree of 23 April 2018 on family benefits, articles 15, 16 and 38, and 22 December 2025 program decree article 18 (german_speaking_community_family_benefits_annual_supplement_amount); module corpus_citation_path be-dg/statute/moniteur/decret-2018-04-23/2018202523/family-benefits/block-1",
       "new_default": true
     },

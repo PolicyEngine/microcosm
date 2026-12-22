@@ -210,7 +210,7 @@ AGEING_PAIRS = {
 # only operands resolve_reference_factor authenticates here are still RSZ's
 # annual wage totals: diagnostic cross-checks of the observed segment of the
 # wage-driven pairs, never profile or money-normalization inputs.
-# FPB T24 prints unemployment twice. The pair takes line a.; these reviewed 2025
+# FPB T24 prints unemployment twice. The row takes line a.; these reviewed 2025
 # levels keep the inventory's comparison with line 4 tied to the feed.
 T24_UNEMPLOYMENT_2025 = {
     "chosen": ("social_security_cash_unemployment", "5602000000"),
@@ -1248,10 +1248,9 @@ def calibration_references(inventory, pairs, members):
             method_card_status=METHOD_CARD_STATUS,
             reason=(
                 "No declared ageing pair: FPB publishes jobseeker levels, not "
-                "benefit recipients. The policy year has its own ONEM/RVA count, "
-                "which Chronicle doesn't hold yet, so this 2024 count is never "
-                "fitted. Kept unaged at its 2024 source period. Also needs W3's receipt "
-                "contract for unemployment."
+                "benefit recipients. Chronicle holds no 2025 ONEM/RVA count, so "
+                "this 2024 count is never fitted. Kept unaged at its 2024 source "
+                "period. Also needs W3's receipt contract for unemployment."
             ),
             tolerance="0.05",
         )

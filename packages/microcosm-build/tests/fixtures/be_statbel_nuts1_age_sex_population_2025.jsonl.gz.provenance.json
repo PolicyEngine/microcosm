@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "be_statbel_nuts1_age_sex_population_fixture",
-  "use": "test_be_family_benefits_run.py compiles the 18 demographic calibration cells from these facts.",
+  "use": "test_be_create_inputs.py checks these 18 facts against the pinned artifact. be_statbel_commune_population_2025.jsonl.gz holds the same 18 lines, and test_be_family_benefits_run.py compiles the demographic calibration cells from that copy.",
   "source": {
     "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), b4b-rebuild-20261116/artifact/consumer-artifact",
     "path": "consumer_facts.jsonl",

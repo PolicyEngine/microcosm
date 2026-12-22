@@ -196,7 +196,7 @@
         {
           "name": "onem_complete_unemployment_recipients",
           "activation_status": "requires_ageing_ruling_and_receipt_binding",
-          "reason": "No declared ageing pair: FPB publishes jobseeker levels, not benefit recipients. The policy year has its own ONEM/RVA count, which Chronicle doesn't hold yet, so this 2024 count is never fitted. Kept unaged at its 2024 source period. Also needs W3's receipt contract for unemployment."
+          "reason": "No declared ageing pair: FPB publishes jobseeker levels, not benefit recipients. Chronicle holds no 2025 ONEM/RVA count, so this 2024 count is never fitted. Kept unaged at its 2024 source period. Also needs W3's receipt contract for unemployment."
         },
         {
           "name": "fpb_unemployment_benefit_expenditure",

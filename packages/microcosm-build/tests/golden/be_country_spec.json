@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "f204f078b1f677aa8c8310094fa992cf3f11493be99a6370bba5a7066cbe3d28",
+  "fingerprint": "79a0e5d9b1913edb416bcefa9362da8b4923cca761fdc7a503a28eb3bc51b207",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -35,8 +35,8 @@
     "staging_repo": "policyengine/populace-be-staging"
   },
   "resource_hashes": {
-    "axiom_input_closure.json": "014d3b75d24a82cd54ff7cec30d428f28e05adcab8b772d250bf0e52e543cf9c",
-    "axiom_rules_bindings.json": "115366644d3453dd7e8a1e37cebb6824a6043e1cf05f9ef78b58ecb9b8ddd48a",
+    "axiom_input_closure.json": "96dda3bc36bb9baa501f7f7fc2856cfbd400f3efad921e70732d433087961bc0",
+    "axiom_rules_bindings.json": "3ba27f9a44581fdd71b1656f3846ca1b9e4f60da4b463844c3b40708f420b35b",
     "calibration_bindings.json": "cad9a3f28af3b849606213fb0d7d56d8bdacb2c736326ef7029a113fa6c991e2",
     "calibration_settings.json": "4560fad18d452d746127c4dca07145dc1d1598666d887c8f2580a8490a52ccda",
     "checks.json": "2a189cfdacbc0b531bbd54fdf51604af5f3ab5d09abc08c2a11fde6b4fed018b",
@@ -51,12 +51,12 @@
     "money_normalization.json": "d75b2f8940feab12dad42b6f85f852e70b1f15e353d31c8d3b490ce89e050c5b",
     "precal_references.json": "88fdde9d4431c6f602f8b81b9a0d67d74cec79577598d600c64a08be01c1255a",
     "quantile_surfaces.json": "e07461911e6a4a8d9faf07a528e9fc2e7569e776a2acbc2fac7f31c514bce517",
-    "receipt_contract.json": "81093ad7a820f802af946f99f97c34a1a7bbdb1829e6ff8f5ba51a8ebb0b292a",
+    "receipt_contract.json": "32fbd0494d3cc08867ecbe283579972b16457c034a9a247a78815600e2359cc2",
     "reference_aging.json": "a37e69c883643eb6c9a611175fe9d124bdb3ba9b873b597bad2dd18ff7e8aae7",
     "reference_intervals.json": "81161ef2b478eed9f754b984ac5d44bf183dbefccb85b474e69f0a0a26035841",
     "reference_inventory.json": "da05f4b115193f5a4d28b0eeacccf3de2faa6e76d948b76dd10f6b1df63df23c",
     "reference_profiles.json": "29467fe33e5112eae11c7d97cddaacad62276c2872e778c4de9d3d8fe124e1fa",
-    "reference_selection.json": "f7e059b14cdce8a8f70c682454b17f7d473cd120cf59054d6aaf2f1671a4825e",
+    "reference_selection.json": "27fe81b4e3c38f292838f9d23900c680ef55c750a6d5ede82d1d63ab75a0ce42",
     "release_contract.json": "ccf3ed4a1e982feef1297a4daa79809e87742052c4b9a253398d7b396a7f18ef",
     "scenarios.json": "084fc6f93df161de06285e58f9c8806db9c32c27da56c90d9ac9a37bdfe47abb",
     "source_stages.json": "7c80c105b9db653feae078faeb15ff10300043db93b791bad35193b604db42b2",
@@ -66,7 +66,7 @@
     "spec/sources.yaml": "e7f6a19a678d76f88c6661d46cd90c6b42691cdf65827982b56763ce423fe8a9",
     "spec/spine.yaml": "981be4881954d7696fbabf1bc989f619577b6e5600262f1a9c20915461808d41",
     "spec/vintages.yaml": "71c00b8c0d4de0eff429007330fc3edda613c9869b80af701fbbf9963a9d456a",
-    "target_references.json": "d13c0939b0ddf244fe2427af557ccb3884431e7ebd40870d3d6ff1fce8b53c70",
+    "target_references.json": "125aaa471f0fbe12d32a7fe39295220770631cea9a473406a77d7c5360f58b3a",
     "transport_atomic_geography_support.json": "32d46539a4be2c9a774a75396bf670e0b900e77df1bdb8ec193ff126936d0fa2",
     "transport_graph.json": "22066d9426d5e300ed1606005c898802d782d187f3b7f97db1a25e191131343b",
     "transport_inputs.json": "3973fd6beda7f929f3b9687c174fd3b31a23202ec409fb7b7126a67a804680c3",

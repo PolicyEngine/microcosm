@@ -96,13 +96,10 @@ def _replace_resource(spec, name, document):
 
 def _fact_extracts(root, spec):
     facts = (_FIXTURES / "be_fpb_t07_total_population_2025_2026.jsonl").read_bytes()
+    # The commune extract also holds the 18 region, sex and age counts for 2025.
+    # A second copy of them would make each target match two facts.
     facts += gzip.decompress(
         (_FIXTURES / "be_statbel_commune_population_2025.jsonl.gz").read_bytes()
-    )
-    # Exact rows of statbel.population_structure.cy2025.people.by_nuts1_age_sex
-    # from the pinned Chronicle artifact.
-    facts += gzip.decompress(
-        (_FIXTURES / "be_statbel_nuts1_age_sex_population_2025.jsonl.gz").read_bytes()
     )
     artifact = root / "chronicle"
     artifact.mkdir()
