@@ -582,11 +582,17 @@ class TestBelgianPackage:
         }
 
     def test_source_stage_pins_the_us_donor_support_contract(self, spec) -> None:
+        from microcosm.frame.transport import _PROFILE_COLUMNS
+
         assert tuple(spec.sources.stage_map()) == ("load_populace_us_support_pool",)
         stage = spec.sources.stage_map()["load_populace_us_support_pool"]
         assert stage.grain == "person"
         assert [operation.kind for operation in stage.operations] == ["read_tables"]
         assert stage.operations[0].parameters["weight"] == "household_weight"
+        # The stage declares every donor table the profile reader opens.
+        tables = stage.operations[0].parameters["tables"]
+        assert tables == ["person", "household", "spm_unit"]
+        assert set(_PROFILE_COLUMNS) <= set(tables)
         assert len(stage.artifacts) == 3
         artifact = stage.artifacts[0]
         assert artifact["kind"] == "public_microdata"
@@ -711,7 +717,7 @@ class TestBelgianPackage:
                 "statbel_population_structure",
                 "people",
                 "calendar_year",
-                2026,
+                2025,
                 "nuts1",
                 "identity",
             ),
@@ -770,7 +776,7 @@ class TestBelgianPackage:
                     "calendar_year",
                     2025,
                     "country",
-                    rolled,
+                    "identity",
                 )
                 for contract in (
                     "fpb_unemployment_benefit_expenditure",
@@ -796,12 +802,13 @@ class TestBelgianPackage:
             assert selector["geography_level"] == geography_level
             assert reference.value_operation == operation
             if operation == rolled:
-                assert reference.period == 2026
+                assert reference.period == 2025
                 assert reference.period_match_policy == "latest_not_after"
-                assert reference.assertion_policy == "allow_source_projection"
+                assert reference.assertion_policy == "observed_only"
             else:
-                # Identity rows never relabel a period: the 2026 cells are
-                # 2026 observations, and parked rows keep source periods.
+                # Identity rows never relabel a period: the 2025 cells and FPB
+                # levels are 2025 observations, and other parked rows keep
+                # their source periods.
                 assert reference.period == source_period
                 assert reference.period_match_policy == "exact"
                 assert reference.assertion_policy == "observed_only"

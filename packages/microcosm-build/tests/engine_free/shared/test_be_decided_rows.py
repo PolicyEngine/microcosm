@@ -661,6 +661,11 @@ def test_packaged_records_hold_up(decided):
     ]
     for group in decided["decisions"]:
         assert group["decision"]["scope"] == group["card_row"]
+    # Only the population cells moved with the policy year.
+    assert [
+        (group.get("policy_year_decision") or {}).get("id")
+        for group in decided["decisions"]
+    ] == ["d4540", None, None]
 
 
 def test_listed_digests_match_the_facts_the_feed_resolved(spec, decided):
@@ -1147,7 +1152,7 @@ def test_unselected_profile_cannot_set_a_status(spec, decided):
     [
         pytest.param(None, [], id="rewrite"),
         pytest.param(
-            {"policy_year_decision": "d4540"},
+            {"policy_year_decision": "d9999"},
             [
                 ("policy_year", f"target_references.{POPULATION}"),
                 ("profile_metadata", "probe.on.policy_year_decision"),
@@ -1193,10 +1198,13 @@ def test_policy_year_decision_must_match_the_list(
     group = _group(decided, "target_references")
     names = [row["name"] for row in group["rows"]]
     assert len(names) == 18
-    if on_rows is not None:
-        for name in names:
-            metadata = _row(spec, "target_references", name)["metadata"]
+    # The package and the list both name d4540, so each case sets both sides.
+    for name in names:
+        metadata = _row(spec, "target_references", name)["metadata"]
+        assert metadata.pop("policy_year_decision") == "d4540"
+        if on_rows is not None:
             metadata["policy_year_decision"] = on_rows
+    assert group.pop("policy_year_decision")["id"] == "d4540"
     if on_list is not None:
         group["policy_year_decision"] = {**_YEAR_RECORD, "id": on_list}
     assert undecided(spec, decided) == (

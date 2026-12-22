@@ -164,6 +164,16 @@ def _rows(reference_set="calibration"):
     return _document(SETS[reference_set])["target_references"]
 
 
+def _rolled_holdout(documents):
+    """The first holdout row that reads operands; two of the seven read none."""
+
+    return next(
+        row
+        for row in documents["holdout"]["target_references"]
+        if row.get("value_operands")
+    )
+
+
 def _parsed(rows, hierarchy):
     return parse_reference_document(
         {
@@ -570,7 +580,7 @@ def _pair_violations(row):
             problems.append("pair_periods")
     if (
         numerator["period_value"] != row["period"]
-        or numerator["assertion"] != "source_projection"
+        or numerator["assertion"] != "observation"
     ):
         problems.append("numerator_period")
     if (
@@ -784,7 +794,8 @@ def test_separation_mutants_are_caught(mutant, kind):
             for row in calibration
             if row["metadata"].get("ageing_pair") == "fpb_t11_total_resources"
         )
-        holdout[0]["value_operands"][1] = copy.deepcopy(donor["value_operands"][1])
+        row = _rolled_holdout(documents)
+        row["value_operands"][1] = copy.deepcopy(donor["value_operands"][1])
     elif mutant == "holdout_measures_calibration_column":
         holdout[0]["entity"], holdout[0]["measure"] = "tax_unit", "tax_units"
     elif mutant == "calibration_reuses_holdout_column_on_another_entity":
@@ -840,7 +851,7 @@ def test_read_mutants_are_caught(mutant, kind):
     entries = {entry["name"]: entry for entry in reads}
     holdout = next(entry for entry in reads if entry["reference_set"] == "holdout")
     band = entries["statbel_a1_standin_taxable_income__10k_20k"]
-    row = documents["holdout"]["target_references"][0]
+    row = _rolled_holdout(documents)
     if mutant.startswith(("respelled", "recomputed")):
         # A band row's selector with the class named only by its aggregate key:
         # the cell check sees a new cell, yet the selector still reads the class.
@@ -938,7 +949,7 @@ def test_spellings_the_checks_cannot_read_refuse(spelling, target):
     """A selector can name a fact in ways neither the key nor cell check sees."""
 
     documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
-    row = documents["holdout"]["target_references"][0]
+    row = _rolled_holdout(documents)
     selector = row["ledger_selector"]
     if target == "operand":
         selector = row["value_operands"][1]
@@ -955,19 +966,19 @@ def test_spellings_the_checks_cannot_read_refuse(spelling, target):
 def test_an_operand_needs_a_key_even_with_a_roster():
     """Only a base selector may read a roster; an operand reads one fact."""
 
-    row = copy.deepcopy(_rows("holdout")[0])
+    row = copy.deepcopy(_rolled_holdout(_documents()))
     operand = row["value_operands"][1]
     del operand["aggregate_fact_key"]
     operand["dimensions"] = [generator.A1_CLASS]
     operand["dimension_values"] = {generator.A1_CLASS: ["class_12_13"]}
     assert _unpinned(row)
-    assert not _unpinned(_rows("holdout")[0])
+    assert not _unpinned(_rolled_holdout(_documents()))
 
 
 def test_only_a_base_selector_may_hold_several_rosters():
     """A declared member count admits several rosters on the base, never an operand."""
 
-    row = copy.deepcopy(_rows("holdout")[0])
+    row = copy.deepcopy(_rolled_holdout(_documents()))
     row["value_operands"][0]["expected_member_count"] = 2
     operand = row["value_operands"][1]
     operand["dimensions"] = ["a", "b"]
@@ -979,9 +990,9 @@ def test_only_a_base_selector_may_hold_several_rosters():
 
 WAGE = f"{generator.WAGE_CONTRACT}__lt100"
 # One real T17 cell of the <100 class, for mutants: men under 20. Record set
-# 9ae5b76f27368269 holds the class's Man-Homme cells. A pin, not a value.
+# 47e2a1a785011535 holds the class's Man-Homme cells. A pin, not a value.
 WAGE_MEMBER = {
-    "record_set_id": "rsz.t17.2026Q1.9ae5b76f27368269.employed_workers",
+    "record_set_id": "rsz.t17.2025Q1.47e2a1a785011535.employed_workers",
     "dimension_values": {
         "rsz.age_class": "-20",
         generator.WAGE_CLASS: "<100",
@@ -1029,7 +1040,7 @@ def test_summed_row_spellings_and_mutants_are_caught(mutant, kind):
     row = _named(documents, WAGE)
     selector = row["ledger_selector"]
     pins = selector["dimension_values"]
-    holdout = documents["holdout"]["target_references"][0]
+    holdout = _rolled_holdout(documents)
     entry = _entry(reads, row["name"])
     subject = row["name"]
     if mutant == "partial_roster":
@@ -1205,7 +1216,7 @@ def _surface_violations(documents, surfaces):
 
     _surface_bands checks only that each reference is an unfiltered person
     count, which T17's jobs measure and SFPD's Totaal row also are. So each
-    wage row sums T17's 2026-Q1 employed_workers cells and stays parked, each
+    wage row sums T17's 2025-Q1 employed_workers cells and stays parked, each
     pension row pins one SFPD group 1 recipient band and stays parked, and
     each band document maps its surface's rows in order, with the label each
     row pins and the edges its provenance records.
@@ -1297,7 +1308,7 @@ def test_quantile_surfaces_read_their_declared_rows():
     assert [len(rows["wages"]), len(rows["legal_pensions"])] == [5, 26]
     wages, pensions = surfaces["wages"], surfaces["legal_pensions"]
     assert (wages["unit"], pensions["unit"]) == ("eur_per_day", "eur_per_month")
-    assert (wages["source_period"], pensions["source_period"]) == ("2026-Q1", "2025-01")
+    assert (wages["source_period"], pensions["source_period"]) == ("2025-Q1", "2025-01")
     assert (wages["donor_column"], pensions["donor_column"]) == (
         "employment_income",
         None,
@@ -1386,7 +1397,7 @@ def test_surface_mutants_are_caught(mutant, kind):
     elif mutant == "wage_row_reads_another_quarter":
         wage["period_value"] = "2025-Q4"
         wage["record_set_id"] = [
-            name.replace("2026Q1", "2025Q4") for name in wage["record_set_id"]
+            name.replace("2025Q1", "2025Q4") for name in wage["record_set_id"]
         ]
     elif mutant == "wage_row_activated":
         rows["wages"][0]["metadata"]["activation_status"] = "active"
@@ -1809,18 +1820,44 @@ def test_every_rolled_row_uses_one_declared_fpb_row_at_its_periods():
         for row in _rows(reference_set)
         if row.get("value_operation") == "rolled_forward_by_ratio"
     ]
-    assert len(rolled) == 22 + 7
+    assert len(rolled) == 19 + 5
     for row in rolled:
         assert _pair_violations(row) == [], row["name"]
-        assert row["period"] == 2026
+        assert row["period"] == 2025
         assert row["period_match_policy"] == "latest_not_after"
-        assert row["assertion_policy"] == "allow_source_projection"
+        assert row["assertion_policy"] == "observed_only"
     for row in _rows():
         if row.get("value_operation", "identity") == "identity":
             assert row["period"] == row["ledger_selector"]["period_value"]
             assert row["period_match_policy"] == "exact"
     pairs = {row["metadata"]["ageing_pair"] for row in rolled}
     assert pairs == set(generator.AGEING_PAIRS)
+
+
+def test_no_operand_reads_a_projection():
+    """Every operand is a published observation, in every reference set."""
+
+    operands = [
+        operand
+        for reference_set in SETS
+        for row in _rows(reference_set)
+        for operand in row.get("value_operands", ())
+    ]
+    # A base operand names no fact: the row's own selector does.
+    pinned = [operand for operand in operands if operand["role"] != "base"]
+    assert len(pinned) == 2 * (19 + 5)
+    assert {operand["assertion"] for operand in pinned} == {"observation"}
+    assert not [
+        operand
+        for operand in operands
+        if operand.get("assertion") == "source_projection"
+    ]
+    assert not [
+        row["name"]
+        for reference_set in SETS
+        for row in _rows(reference_set)
+        if row["assertion_policy"] != "observed_only"
+    ]
 
 
 _FPB_ROWS = sorted({pair["row"] for pair in generator.AGEING_PAIRS.values()})
@@ -1975,7 +2012,7 @@ def test_a_missing_roster_member_refuses_compilation(name):
         compile_ledger_target_references(facts[1:], [reference], country="be")
 
 
-def test_rows_equal_to_the_fpb_projection_declare_it():
+def test_rows_equal_to_the_fpb_level_declare_it():
     flagged = set()
     for reference_set in SETS:
         for row in _rows(reference_set):
@@ -1987,7 +2024,187 @@ def test_rows_equal_to_the_fpb_projection_declare_it():
             declared = "ageing_target_equals" in row["metadata"]
             assert declared == (own or row["name"] in BASES_EQUAL_TO_DENOMINATOR)
             flagged |= {row["name"]} if declared else set()
-    assert len(flagged) == 7
+    assert len(flagged) == 3
+
+
+# FPB's 2025 levels, copied by hand from the pinned Chronicle feed. The generator
+# holds its own copy, so a slip in either one fails here.
+FPB_LEVELS_2025 = {
+    "social_benefits_detail.social_security_cash_unemployment": 5_602_000_000,
+    "social_benefits_detail.federal_government_cash_income_guarantee_for_older_people": 1_025_000_000,
+    "household_account.net_mixed_income": 39_834_000_000,
+    "household_account.gross_wages_and_salaries": 240_536_000_000,
+}
+
+
+def _direct_fpb(rows):
+    """The rows that read an FPB level with no ratio, by name."""
+
+    return {
+        row["name"]: row
+        for row in rows
+        if row["ledger_selector"]["source_name"] == "fpb_economic_outlook"
+        and not row.get("value_operands")
+    }
+
+
+def _spec_id(record_set_id):
+    """The record-set spec id the generator looks a committed record set up by."""
+
+    for fragment, spec_id in (
+        (".declaration_type_age.by_decile", generator.B4),
+        (".by_decile.decile_values", generator.B1_VALUES),
+        (".top_decile_percentile_values", generator.B1_PERCENTILES),
+        (
+            ".household_non_financial_transactions.",
+            "eurostat.nasa_10_nf_tr.household_non_financial_transactions"
+            ".direction.country.v1",
+        ),
+    ):
+        if fragment in record_set_id:
+            return spec_id
+    return re.sub(r"\.cy\d{4}", "", record_set_id) + ".v1"
+
+
+def _synthetic_feed():
+    """One fact per cell the target and holdout rows read, by record set and cell.
+
+    FPB facts carry their reviewed levels. Every other value is a placeholder.
+    """
+
+    reviewed = {
+        f"{generator.FPB}cy{year}.{pair['row']}": int(token)
+        for pair in generator.AGEING_PAIRS.values()
+        for year, token in pair["operands"].items()
+    } | {
+        f"{generator.FPB}cy2025.{row}": level for row, level in FPB_LEVELS_2025.items()
+    }
+    facts = {}
+    for row in (*_rows("calibration"), *_rows("holdout")):
+        for selector in _selectors(row):
+            record_set = selector["record_set_id"]
+            members = [
+                (name, member)
+                for name, value in selector.get("dimension_values", {}).items()
+                if isinstance(value, list)
+                for member in value
+            ]
+            for member in members or [None]:
+                fact = _synthetic_fact(selector, reviewed.get(record_set, 1000), member)
+                fact["layout"] |= {
+                    "record_set_spec_id": _spec_id(record_set),
+                    "source_row_id": record_set.rsplit(".", 1)[-1],
+                }
+                cell = (
+                    record_set,
+                    selector["source_measure_id"],
+                    json.dumps([selector["geography_id"], fact["dimensions"]]),
+                )
+                facts[cell] = fact
+    return facts
+
+
+def _rebuilt(facts):
+    """The target and holdout rows the generator builds from these facts."""
+
+    inventory = generator.Inventory(facts)
+    pairs = {
+        pair_id: generator._pair(inventory, pair_id, min(pair["operands"]))
+        for pair_id, pair in generator.AGEING_PAIRS.items()
+    }
+    members = generator._band_members(A1_CLASSES)
+    targets, _ = generator.calibration_references(inventory, pairs, members)
+    holdouts, _ = generator.holdout_references(inventory, pairs)
+    return [*targets, *holdouts]
+
+
+def _feed_with(record_set, **changes):
+    """The synthetic feed with one record set's only fact changed."""
+
+    feed = _synthetic_feed()
+    (cell,) = [cell for cell in feed if cell[0] == record_set]
+    changed = {**feed[cell], **changes}
+    # A None change removes the field.
+    feed[cell] = {key: value for key, value in changed.items() if value is not None}
+    return feed.values()
+
+
+def test_direct_fpb_rows_rebuild_from_their_reviewed_levels():
+    committed = _direct_fpb(row for name in SETS for row in _rows(name))
+    assert _direct_fpb(_rebuilt(_synthetic_feed().values())) == committed
+    assert {row["ledger_selector"]["record_set_id"] for row in committed.values()} == {
+        f"{generator.FPB}cy2025.{row}" for row in FPB_LEVELS_2025
+    }
+    assert generator.FPB_DIRECT_LEVELS == {
+        row: {2025: str(level)} for row, level in FPB_LEVELS_2025.items()
+    }
+
+
+@pytest.mark.parametrize("row", sorted(generator.FPB_DIRECT_LEVELS))
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"value": 1}, "Reviewed FPB level .* 2025 changed"),
+        ({"assertion": "source_projection"}, "is not a 2025 observation"),
+        ({"assertion": None}, "is not a 2025 observation"),
+    ],
+    ids=["value", "projection", "unlabelled"],
+)
+def test_a_changed_direct_fpb_fact_refuses_generation(row, changes, message):
+    facts = _feed_with(f"{generator.FPB}cy2025.{row}", **changes)
+    with pytest.raises(ValueError, match=message):
+        _rebuilt(facts)
+
+
+@pytest.mark.parametrize("row", sorted(generator.FPB_DIRECT_LEVELS))
+def test_a_direct_fpb_row_without_a_reviewed_level_refuses(row):
+    facts = _synthetic_feed().values()
+    levels = {**generator.FPB_DIRECT_LEVELS, row: {2024: "1"}}
+    with (
+        mock.patch.object(generator, "FPB_DIRECT_LEVELS", levels),
+        pytest.raises(ValueError, match="has no reviewed 2025 FPB level"),
+    ):
+        _rebuilt(facts)
+
+
+@pytest.mark.parametrize("assertion", ["source_projection", None])
+def test_an_income_tax_fact_that_is_no_observation_refuses_generation(assertion):
+    """Eurostat's row is the one direct 2025 observation outside FPB and Statbel."""
+
+    row = next(
+        row
+        for row in _rows("holdout")
+        if row["name"] == "eurostat_d51a_c1_individual_income_tax"
+    )
+    facts = _feed_with(row["ledger_selector"]["record_set_id"], assertion=assertion)
+    with pytest.raises(ValueError, match="is not a 2025 observation"):
+        _rebuilt(facts)
+
+
+def test_the_destination_mass_reads_a_reviewed_fpb_operand():
+    """The mass row is written by hand, so its level is reviewed as a pair operand."""
+
+    ((name, row),) = _direct_fpb(
+        _document("mass_references.json")["target_references"]
+    ).items()
+    assert name == "fpb_national_population_annual_average_2025"
+    receipt = next(
+        receipt
+        for receipt in _document("reference_inventory.json")["ageing_pairs"]
+        if receipt["id"] == "fpb_t07_total_population"
+    )
+    assert row["ledger_selector"] == receipt["numerator_selector"]
+    assert receipt["numerator_assertion"] == "observation"
+    reviewed = generator.AGEING_PAIRS["fpb_t07_total_population"]["operands"][2025]
+    assert receipt["numerator"] == float(reviewed)
+
+
+def test_the_money_status_says_who_settles_each_choice():
+    status = _document("money_normalization.json")["status"]
+    assert status == generator.MONEY_TEXT["status"]
+    assert "awaiting Max" not in status
+    assert "are the Belgium session's to settle" in status
+    assert "open with Max in d4552" in status
 
 
 def test_band_edges_strictly_increase_and_partition_the_positive_range():
@@ -2310,6 +2527,19 @@ def test_belgium_has_no_shared_activation_gaps_with_receipts():
     spec = load_transport_spec(_SPEC)
     assert "receipt_contract" in spec["resources"]
     assert validate_transport_activation(spec) is None
+
+
+def test_the_receipt_contract_bounds_the_brussels_age_gap():
+    """Brussels already tests the status of a child who is 18 on 1 January."""
+
+    (text,) = [
+        text
+        for text in _document("receipt_contract.json")["disclosures"]
+        if text.startswith("Ages are read on 1 January 2025")
+    ]
+    assert "everyone who turns 18" not in text
+    assert "still aged 17 on 1 January 2025" in text
+    assert "no qualifying status in September" in text
 
 
 def test_reference_selection_exempts_all_parked_rows():
@@ -2662,7 +2892,8 @@ def test_a_holdout_on_b1s_income_total_collides_with_a1s_bands(artifact):
     documents = copy.deepcopy(_documents())
     row = documents["holdout"]["target_references"][0]
     row["ledger_selector"] = generator._selector(total)
-    del row["value_operands"]
+    row.pop("value_operands", None)
+    row.pop("value_operation", None)
     named = {name: documents[key] for key, name in SETS.items()}
     context = _document("reference_aging.json")
     reads = generator.resolved_reads(
@@ -2843,7 +3074,7 @@ def test_changed_feed_identity_refuses_authoring(artifact, field, altered, tmp_p
 @pytest.mark.parametrize(
     ("table", "key", "period"),
     [
-        ("AGEING_PAIRS", "fpb_t11_total_resources", 2026),
+        ("AGEING_PAIRS", "fpb_t11_total_resources", 2025),
         ("AGEING_PAIRS", "fpb_t07_total_population", 2023),
         ("RSZ_OPERANDS", None, 2025),
     ],
@@ -2864,7 +3095,7 @@ def test_a_changed_reviewed_operand_refuses_generation(artifact, table, key, per
         generator.build_reference_documents(artifact)
 
 
-WAGE_WORKERS = [100_457, 1_218_251, 1_182_699, 1_066_243, 369_203]
+WAGE_WORKERS = [129_423, 1_283_577, 1_164_596, 1_013_336, 335_930]
 PENSION_TOTAL_KEY = "ledger.aggregate_fact.v2:f9dc8ab69a3b6cbcc0db3f68"
 # A test fixture for the open top band, never a Belgian method value: the
 # tail shape is d1902 choice 24 (wages), and no choice yet names the pension tail.
@@ -2918,10 +3149,10 @@ def test_wage_classes_resolve_to_24_disjoint_members(by_record_set):
                 fact["period"]["value"],
             )
             for fact in facts
-        } == {(generator.WAGE_SPEC, "employed_workers", "person", "count", "2026-Q1")}
+        } == {(generator.WAGE_SPEC, "employed_workers", "person", "count", "2025-Q1")}
         workers.append(sum(fact["value"] for fact in facts))
     assert workers == WAGE_WORKERS
-    assert sum(workers) == 3_936_853
+    assert sum(workers) == 3_926_862
     table = _quarter_cells(by_record_set, generator.WAGE_SPEC)
     unknown = [
         fact
@@ -2929,16 +3160,16 @@ def test_wage_classes_resolve_to_24_disjoint_members(by_record_set):
         if fact["dimensions"][generator.WAGE_CLASS] == generator.WAGE_UNKNOWN_CLASS
     ]
     assert len(unknown) == 24 and not {f["aggregate_fact_key"] for f in unknown} & seen
-    assert sum(fact["value"] for fact in unknown) == 191_700
-    assert sum(fact["value"] for fact in table) == 4_128_553 == sum(workers) + 191_700
+    assert sum(fact["value"] for fact in unknown) == 206_264
+    assert sum(fact["value"] for fact in table) == 4_133_126 == sum(workers) + 206_264
     evidence = _document("reference_inventory.json")["quantile_surfaces"]["wages"]
     assert [row["workers"] for row in evidence["classes"]] == WAGE_WORKERS
     assert _keys(evidence["unknown_pay"]["facts"]) == sorted(
         fact["aggregate_fact_key"] for fact in unknown
     )
     assert (evidence["known_pay_workers"], evidence["table_workers"]) == (
-        3_936_853,
-        4_128_553,
+        3_926_862,
+        4_133_126,
     )
     # Diagnostic: T7 crosses activity and status, and agrees class by class.
     t7 = _by_class(_quarter_cells(by_record_set, generator.WAGE_CROSS_CHECK_SPEC))
@@ -3132,7 +3363,7 @@ def test_a_changed_surface_fact_refuses_generation(artifact, change, message):
     elif change == "move_a_wage_cell_to_the_other_sex_set":
         facts[wage] = copy.deepcopy(facts[wage])
         facts[wage]["layout"]["record_set_id"] = (
-            "rsz.t17.2026Q1.1188cc8134270812.employed_workers"
+            "rsz.t17.2025Q1.a4831b68743bc674.employed_workers"
         )
     elif change == "drop_a_pension_band":
         del facts[band]
