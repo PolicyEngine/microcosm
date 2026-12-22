@@ -594,7 +594,11 @@ def household_head_carrier_mask(person: pd.DataFrame) -> np.ndarray:
 
     if person.empty:
         return np.zeros(0, dtype=bool)
-    household = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
+    # Sort by group codes so distinct labels stay distinct, including string IDs.
+    household, labels = pd.factorize(person[_HOUSEHOLD_ID_COLUMN])
+    # A missing ID forms a group of its own.
+    missing = household == -1
+    household[missing] = len(labels) + np.arange(missing.sum())
     if "A_LINENO" in person.columns:
         line = (
             pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(9_999).to_numpy()
@@ -619,11 +623,8 @@ def household_head_carrier_mask(person: pd.DataFrame) -> np.ndarray:
         )
         != 0
     )
-    # Use the fallback's groups so each missing household id stays separate.
-    group = np.empty(len(person), dtype=np.intp)
-    group[order] = np.cumsum(first) - 1
-    counts = np.bincount(group, weights=flag)
-    return np.where(counts[group] == 1, flag, lowest_line)
+    counts = np.bincount(household, weights=flag)
+    return np.where(counts[household] == 1, flag, lowest_line)
 
 
 def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:

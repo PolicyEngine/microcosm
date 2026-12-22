@@ -433,10 +433,12 @@ from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
     load_simulation_ready_us_multispine_pool,
+    reference_person_rule_attributes,
     refuse_denied_frame,
     refuse_denied_pool_h5,
     refuse_denied_pool_h5_digest,
     require_authenticated_us_multispine_pool_h5,
+    restore_reference_person_rules,
     us_multispine_pool_release_receipt,
 )
 from microcosm.build.us_runtime.household_batch_files import (
@@ -4615,6 +4617,8 @@ def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
         "family": dataset.family,
         "marital_unit": dataset.marital_unit,
     }
+    with pd.HDFStore(path, mode="r") as store:
+        restore_reference_person_rules(store, tables)
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
     frame = Frame.adopt(
@@ -23476,6 +23480,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         time_period=PERIOD,
         sipp_donor=build_sipp_2023_vehicle_donor(sipp_december_person_rows),
     )
+    # Capture the two rules before later stages and subsetting rebuild tables.
+    reference_person_rules = reference_person_rule_attributes(base_frame)
     _national_frame_gate(
         "us_national_sipp_vehicles",
         base_frame,
@@ -25356,6 +25362,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # base's household-location rule onto it (root attributes only; no
     # column moves, so the stored-input verdict above still holds).
     _write_release_location_attributes(dataset_path, base_location_attributes)
+    if reference_person_rules:
+        with pd.HDFStore(dataset_path, mode="a") as store:
+            attributes = store.get_node("/")._v_attrs
+            for key, rule in reference_person_rules.items():
+                attributes[key] = rule
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
     # this process holds, so they run first. Every later stage scores the

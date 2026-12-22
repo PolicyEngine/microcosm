@@ -235,15 +235,14 @@ def test_the_premium_split_refuses_bad_inputs(
 _GROUP_ENTITIES = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
 
 
-def _other_premiums(
+def _premium_frame(
     reported_by_unit: list[list[float]],
     modeled_by_unit: list[tuple[float, float, float]],
     *,
     row_order: list[int] | None = None,
-) -> pd.DataFrame:
-    """Run the stage on tax units given as their members' reported premiums and
-    their modeled CHIP, Marketplace and Medicaid premiums. The rows come back in
-    member order, whatever ``row_order`` the stage saw."""
+    self_employment: float = 0.0,
+) -> Frame:
+    """Run the stage with each unit's reports and three modeled premiums."""
 
     units = np.repeat(
         np.arange(1, len(reported_by_unit) + 1),
@@ -257,7 +256,7 @@ def _other_premiums(
             _REPORTED: np.concatenate(reported_by_unit).astype(np.float64),
             "age": 40,
             "has_esi": False,
-            "self_employment_income_before_lsr": 0.0,
+            "self_employment_income_before_lsr": self_employment,
             "sstb_self_employment_income_before_lsr": 0.0,
             "social_security_disability": 0.0,
         }
@@ -290,8 +289,37 @@ def _other_premiums(
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(module, "PolicyEngineUSEngine", UnitPremiumEngine)
-        result = with_us_other_health_insurance_inputs(frame, seed=0, time_period=2024)
+        return with_us_other_health_insurance_inputs(frame, seed=0, time_period=2024)
+
+
+def _other_premiums(
+    reported_by_unit, modeled_by_unit, *, row_order=None
+) -> pd.DataFrame:
+    """Return the people in member order, whatever order the stage saw."""
+
+    result = _premium_frame(reported_by_unit, modeled_by_unit, row_order=row_order)
     return result.table("person").sort_values("person_id", ignore_index=True)
+
+
+def test_exhausted_premiums_give_no_signal() -> None:
+    # Self-employment supplies the separate attribution signal the gate checks.
+    result = _premium_frame(
+        [[29, 71], [0], [0], [0]], [(100, 0, 0)] + [(0, 0, 0)] * 3, self_employment=1.0
+    )
+    gate = us_other_health_insurance_signal_gate(result)
+    assert not gate.passed
+    assert len(gate.failures) == 1
+    assert gate.failures[0].startswith(f"{_OTHER}: positive share 0.0000")
+    assert result.person[_OTHER].tolist() == [0.0] * 5
+
+
+def test_exhaustion_uses_the_unit_total_and_relative_rounding() -> None:
+    person = _other_premiums(
+        [[29, 71], [29, 71], [29, 71], [0.001]],
+        [(20, 30, 50), (20, 30, 50 - 5e-8), (20, 30, 50 - 2e-7), (0.001 - 2e-12, 0, 0)],
+    )
+    assert person[_OTHER].iloc[:4].tolist() == [0.0] * 4
+    assert (person[_OTHER].iloc[4:] > 0.0).all()
 
 
 def test_the_member_who_reports_a_premium_takes_the_subtraction() -> None:
@@ -639,6 +667,49 @@ def test_placement_refuses_unknown_or_repeated_tax_units(
             maximum_microsim_batch_size=3,
             run_batches=runner_returning_bad_ids,
         )
+
+
+def test_shared_units_supply_the_correct_residuals_to_puf_training(monkeypatch) -> None:
+    frame = _frame()
+    person = frame.person
+    # Put a nonreporter before one reporter and exhaust another unit's reports.
+    additional = person.iloc[[1, 3]].copy()
+    additional["person_id"] = [11, 12]
+    additional["tax_unit_role_input"] = "DEPENDENT"
+    additional[_REPORTED] = [0.0, 29.0]
+    person.loc[3, _REPORTED] = 71.0
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = pd.concat([additional, person], ignore_index=True)
+    expanded = clone_us_frame_for_puf_support(
+        Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")})
+    )
+
+    class PremiumEngine(_ZeroPremiumEngine):
+        def premiums(self, batch):
+            values = super().premiums(batch)
+            values["chip_premium"][:] = 100.0
+            return values
+
+    class RecordingQRF:
+        def __init__(self, **kwargs):
+            pass
+
+        def fit(self, training, predictors, targets, *, weights):
+            residual = training.set_index(_REPORTED)[_OTHER]
+            assert residual.loc[1_000.0] == 900.0
+            assert residual.loc[[29.0, 71.0]].tolist() == [0.0, 0.0]
+            return self
+
+        def predict(self, test):
+            return pd.DataFrame({_REPORTED: 80.0, _OTHER: 30.0}, index=test.index)
+
+    monkeypatch.setattr(module, "PolicyEngineUSEngine", PremiumEngine)
+    monkeypatch.setattr(module, "QRF", RecordingQRF)
+    result = with_us_other_health_insurance_inputs(
+        expanded, seed=0, time_period=2024, maximum_microsim_batch_size=5
+    )
+    copies = result.person["person_support_channel"] == "puf_tax_detail"
+    assert result.person.loc[copies, _OTHER].tolist() == [30.0] * 12
 
 
 def test_joint_qrf_replaces_only_puf_and_does_not_invent_clipping(

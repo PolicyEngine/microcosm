@@ -20,6 +20,11 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.scf_education_debt as education_debt
+from microcosm.build.us_runtime.h5_io import (
+    load_legacy_calibrated_us_h5,
+    write_nullable_us_h5,
+)
+from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.scf_education_debt import (
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
@@ -698,6 +703,7 @@ def test_stage_declares_the_person_outputs_and_pinned_2025_files() -> None:
         )
     )
     assert "is_household_head" in allocation["inputs"]
+    assert US_UNMARRIED_PARTNER_FLAG in allocation["inputs"]
 
 
 def test_production_predictors_drop_only_the_reviewed_exclusions() -> None:
@@ -1430,6 +1436,23 @@ def test_the_declared_head_is_the_reference_person_beside_a_roommate() -> None:
     assert features["employment_income"] == 40_000.0
 
 
+def test_string_household_ids_keep_the_same_debt_recipients() -> None:
+    frame = _us_frame(
+        pd.DataFrame.from_records([*_roommate_household(1), *_roommate_household(2)])
+    )
+    expected = education_debt._recipients(frame)
+    labels = {1: "h01", 2: "h02"}
+    person = frame.table("person")
+    household = frame.table("household")
+    person["person_household_id"] = person["person_household_id"].map(labels)
+    household["household_id"] = household["household_id"].map(labels)
+    actual = education_debt._recipients(
+        frame.replace_tables(person=person, household=household)
+    )
+    assert actual.head_position.tolist() == expected.head_position.tolist() == [1, 4]
+    pd.testing.assert_frame_equal(actual.features, expected.features, check_exact=True)
+
+
 def test_the_receipt_script_picks_the_same_recipients_as_the_build(tmp_path) -> None:
     """A file read by the #1073 receipt's loader gives the build's recipients."""
 
@@ -1451,9 +1474,17 @@ def test_the_receipt_script_picks_the_same_recipients_as_the_build(tmp_path) -> 
                      {"PECOHAB": 1, "age": 45.0, "is_household_head": False}],
                     household_id=2,
                 ),
+                *_household(
+                    [{"is_household_head": False},
+                     {"is_household_head": True, "is_female": True}],
+                    household_id=3,
+                ),
             ]
         )
     )  # fmt: skip
+    frame = frame.with_columns(
+        "person", **{US_UNMARRIED_PARTNER_FLAG: frame.person["person_id"].eq(301)}
+    )
     path = tmp_path / "host.h5"
     with pd.HDFStore(path, mode="w") as store:
         for entity in frame.entities:
@@ -1464,7 +1495,7 @@ def test_the_receipt_script_picks_the_same_recipients_as_the_build(tmp_path) -> 
 
     expected = education_debt._recipients(frame)
     read = education_debt._recipients(receipt.load_host_frame(path))
-    assert read.head_position.tolist() == expected.head_position.tolist() == [1, 4]
+    assert read.head_position.tolist() == expected.head_position.tolist() == [1, 4, 5]
     assert read.spouse_position.tolist() == expected.spouse_position.tolist()
     pd.testing.assert_frame_equal(read.features, expected.features)
 
@@ -1494,6 +1525,50 @@ def test_the_declared_head_holds_the_debt_beside_a_roommate() -> None:
     head = frame.table("person")["is_household_head"].to_numpy()
     assert (debt[head] > 0).all()
     assert (debt[~head] == 0).all()
+
+
+def test_debt_redraws_legacy_balances_and_reuses_the_rule_after_h5(tmp_path) -> None:
+    person = pd.DataFrame.from_records(
+        [row for number in range(1, 9) for row in _roommate_household(number)]
+    )
+    roommate = person["A_LINENO"] == 1
+    person["federal_student_loan_balance"] = roommate.astype(float) * 100
+    person["federal_parent_plus_loan_balance"] = roommate.astype(float) * 50
+    person["is_income_based_repayment_new_borrower"] = False
+    person["federal_student_loan_graduate_share"] = 0.0
+    donor = _all_borrowing_donor().assign(
+        head_own_share=0.5,
+        spouse_own_share=0.0,
+        child_own_share=0.0,
+        parent_plus_share=0.5,
+    )
+
+    def draw(frame):
+        return with_us_scf_education_debt_inputs(
+            frame,
+            seed=6,
+            time_period=TIME_PERIOD,
+            scf_education_debt_donor=donor,
+            n_estimators=10,
+        )
+
+    legacy = _us_frame(person)
+    current = draw(legacy)
+    assert current is not legacy
+    for column in education_debt.US_SCF_EDUCATION_DEBT_BALANCE_COLUMNS:
+        assert current.person[column].gt(0).equals(person["is_household_head"])
+    path = tmp_path / "debt.h5"
+    write_nullable_us_h5(current, path, period=TIME_PERIOD, artifact_kind="test")
+    loaded = load_legacy_calibrated_us_h5(path)
+    assert draw(loaded) is loaded
+    stale = loaded.person
+    key = education_debt.SCF_EDUCATION_DEBT_RULE_ATTR
+    assert stale.attrs[key] == current.person.attrs[key]
+    stale.attrs[key] = "old"
+    previous = loaded.replace_tables(person=stale)
+    assert draw(previous) is not previous
+    constant = loaded.with_columns("person", federal_student_loan_balance=0.0)
+    assert draw(constant) is not constant
 
 
 @pytest.mark.parametrize("head_line", [None, 1, 2])
@@ -1538,10 +1613,68 @@ def test_a_couples_reference_person_is_the_same_whichever_partner_is_head(
     assert recipients.spouse_position.tolist() == [2 - reference_line]
 
 
+@pytest.mark.parametrize("pointer", ["A_SPOUSE", "PECOHAB"])
+def test_one_way_pointer_keeps_both_partners_for_either_head(pointer) -> None:
+    rows = []
+    for number, (head, source) in enumerate(((1, 1), (1, 2), (2, 1), (2, 2)), start=1):
+        couple = _household(
+            [
+                {"is_female": True, "employment_income_before_lsr": 60.0},
+                {"employment_income_before_lsr": 40.0},
+            ],
+            household_id=number,
+        )
+        couple[source - 1][pointer] = 3 - source
+        for member in couple:
+            member["is_household_head"] = member["A_LINENO"] == head
+        rows.extend(couple)
+    recipients = education_debt._recipients(_us_frame(pd.DataFrame.from_records(rows)))
+    assert recipients.head_position.tolist() == [1, 3, 5, 7]
+    assert recipients.spouse_position.tolist() == [0, 2, 4, 6]
+    assert recipients.features["employment_income"].tolist() == [100.0] * 4
+
+
+def test_partner_flag_requires_a_unique_couple_and_yields_to_pointers() -> None:
+    rows = []
+    for number, (heads, partners, spouse, cohab) in enumerate(
+        [
+            ([2], [1], 0, 0),
+            ([2], [1], 9, 2),  # Neither pointer resolves to another member.
+            ([2], [1], 3, 0),
+            ([2], [1], 0, 3),
+            ([], [2], 0, 0),
+            ([1, 3], [2], 0, 0),
+            ([2], [1, 3], 0, 0),
+            ([2], [2], 0, 0),
+        ],
+        start=1,
+    ):
+        members = _household(
+            [
+                {"employment_income_before_lsr": 40.0},
+                {
+                    "is_female": True,
+                    "employment_income_before_lsr": 60.0,
+                    "A_SPOUSE": spouse,
+                    "PECOHAB": cohab,
+                },
+                {"employment_income_before_lsr": 10.0},
+            ],
+            household_id=number,
+        )
+        for member in members:
+            member["is_household_head"] = member["A_LINENO"] in heads
+            member[US_UNMARRIED_PARTNER_FLAG] = member["A_LINENO"] in partners
+        rows.extend(members)
+    recipients = education_debt._recipients(_us_frame(pd.DataFrame.from_records(rows)))
+    assert recipients.features["is_married"].tolist() == [1, 1, 1, 1, 0, 0, 0, 0]
+    income = recipients.features["employment_income"]
+    assert income.tolist() == [100, 100, 70, 70, 40, 40, 60, 60]
+
+
 @pytest.mark.parametrize("head_line", [1, 2])
 def test_an_unlinked_unmarried_couple_follows_the_declared_head(head_line) -> None:
-    # ACS rows and income-year 2022 and 2023 ASEC rows carry no PECOHAB, so
-    # nothing in the record names the partner.
+    # These rows lack both a usable pointer and the Census partner flag.
     person = pd.DataFrame.from_records(
         _household(
             [
@@ -1625,7 +1758,7 @@ def test_a_person_without_a_household_id_leads_no_other_household() -> None:
     person["person_household_id"] = [1.0, np.nan, 2.0]
     person["is_household_head"] = [False, True, True]
 
-    positions = education_debt._householder_couple_positions(
+    positions, _ = education_debt._householder_couple_positions(
         person, np.array([1.0, 2.0])
     )
     assert positions.tolist() == [0, 2]
@@ -1677,7 +1810,7 @@ def test_the_reference_person_is_the_head_or_the_partner_the_scf_lists_first(
     if shuffler is not None:
         shuffler.shuffle(rows)
     person = pd.DataFrame.from_records(rows)
-    positions = education_debt._householder_couple_positions(
+    positions, _ = education_debt._householder_couple_positions(
         person, np.arange(1, len(households) + 1)
     )
     assert person["person_id"].to_numpy()[positions].tolist() == expected

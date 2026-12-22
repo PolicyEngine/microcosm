@@ -183,10 +183,12 @@ present). Incomes sum
 over the reference person, spouse or partner and their children: the SCF
 primary economic unit, which leaves out a financially independent co-resident
 relative or roommate.
-The spouse is the member whose line number is the reference person's
-``A_SPOUSE``, or else its ``PECOHAB`` partner when that column is present. A
-household drawn with a spouse's balance but no spouse or partner present
-gives that balance to the reference person, whose graduate share becomes the
+The householder's ``A_SPOUSE`` or ``PECOHAB`` identifies the couple. A unique
+reverse pointer also links them. Without a usable pointer, a unique declared
+head can pair with the one member flagged as that head's unmarried partner.
+The SCF ordering keeps both members. A household drawn with a spouse's
+balance but no spouse or partner present gives that balance to the
+reference person, whose graduate share becomes the
 balance-weighted mean of the two and whose new-borrower flag requires both.
 The child's draw goes to the youngest child of the reference person or
 partner aged 18 or over (``PEPAR1``/``PEPAR2``). A household without one
@@ -222,6 +224,7 @@ import pandas as pd
 from microcosm.build.gates import GateResult
 from microcosm.build.source_manifest import SourceStageSpec, load_source_manifest
 from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_household
+from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.scf_auto_loans import _scf_reference_person_mask
 from microcosm.build.us_runtime.scf_wealth import (
     SCF_WEALTH_PREDICTORS,
@@ -249,6 +252,7 @@ __all__ = [
     "SCF_EDUCATION_DEBT_HOLDER_SHARE_TARGETS",
     "SCF_EDUCATION_DEBT_PREDICTORS",
     "SCF_EDUCATION_DEBT_RECIPIENT_DEFINITION",
+    "SCF_EDUCATION_DEBT_RULE_ATTR",
     "SCF_EDUCATION_DEBT_TOTAL_TARGET",
     "SCF_EDUCATION_DEBT_VINTAGE",
     "SCF_EDUCATION_LOAN_AMOUNT_BORROWED_COLUMNS",
@@ -1289,6 +1293,8 @@ def load_scf_2025_education_debt_donor(
 # --------------------------------------------------------------------------- #
 # Recipients                                                                    #
 # --------------------------------------------------------------------------- #
+SCF_EDUCATION_DEBT_RULE_ATTR = "scf_education_debt_reference_person_rule"
+_SCF_EDUCATION_DEBT_RULE = "declared_head_and_linked_partner_v1"
 _REFERENCE_PERSON_RULES = frozenset({"householder_couple", "oldest_adult"})
 _PARTNERED_RULES = frozenset({"spouse_or_partner", "married_spouse"})
 _CHILDREN_RULES = frozenset({"of_reference_or_partner", "of_reference"})
@@ -1309,8 +1315,8 @@ class RecipientDefinition:
       couple. ``oldest_adult`` is the auto-loan rule (the only adult, the man
       of a two-adult married couple, else the oldest adult).
     - ``partnered``: ``spouse_or_partner`` is SCF ``married`` (married or living
-      with a partner, X8023 in 1-2): a spouse (``A_SPOUSE``) or cohabiting
-      partner (``PECOHAB``) is present. ``married_spouse`` is ``A_MARITL`` 1-2.
+      with a partner, X8023 in 1-2). It includes partners identified by the
+      Census relationship flag. ``married_spouse`` is ``A_MARITL`` 1-2.
     - ``children``: ``of_reference_or_partner`` is SCF ``kids`` (children,
       step-children and children-in-law of the reference person or partner,
       any age, anywhere in the household); ``of_reference`` counts only the
@@ -1371,37 +1377,62 @@ def _line_lookup(person: pd.DataFrame) -> dict[tuple[object, int], int]:
     }
 
 
-def _resolve_partner_positions(
-    person: pd.DataFrame, head_positions: np.ndarray
+def _unique_positions(
+    rows: np.ndarray, keys: np.ndarray, order: np.ndarray
 ) -> np.ndarray:
-    """Positional row of each head's spouse (A_SPOUSE) or partner (PECOHAB)."""
+    """Align rows by key, leaving missing or ambiguous matches at -1."""
+
+    positions = pd.Series(rows, index=keys[rows])
+    unique = positions[~positions.index.duplicated(keep=False)]
+    return unique.reindex(order, fill_value=-1).to_numpy(dtype=np.int64)
+
+
+def _resolve_partner_positions(
+    person: pd.DataFrame, head_positions: np.ndarray, *, householder: bool
+) -> np.ndarray:
+    """Resolve the couple before applying the SCF ordering."""
 
     household = person[_HOUSEHOLD_ID_COLUMN].to_numpy()
     lookup = _line_lookup(person)
-    pointers = [pd.to_numeric(person["A_SPOUSE"], errors="coerce").fillna(0).to_numpy()]
-    if _OPTIONAL_PARTNER_COLUMN in person.columns:
-        pointers.append(
-            pd.to_numeric(person[_OPTIONAL_PARTNER_COLUMN], errors="coerce")
-            .fillna(0)
-            .to_numpy()
+    partner = np.full(len(person), -1, dtype=np.int64)
+    for column in ("A_SPOUSE", _OPTIONAL_PARTNER_COLUMN):
+        if column not in person:
+            continue
+        pointer = pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
+        for row in np.flatnonzero((partner < 0) & (pointer > 0)):
+            target = lookup.get((household[row], pointer[row]))
+            if target is not None and target != row:
+                partner[row] = target
+
+    result = partner[head_positions]
+    if not householder:
+        # The historical oldest-adult comparison uses outgoing pointers only.
+        return result
+    reverse = _unique_positions(np.flatnonzero(partner >= 0), partner, head_positions)
+    result = np.where(result >= 0, result, reverse)
+    if "is_household_head" not in person or US_UNMARRIED_PARTNER_FLAG not in person:
+        return result
+
+    def flagged(column: str) -> np.ndarray:
+        flag = pd.to_numeric(person[column], errors="coerce").to_numpy(
+            dtype=np.float64, na_value=0.0
         )
-    result = np.full(len(head_positions), -1, dtype=np.int64)
-    for index, head in enumerate(head_positions):
-        for pointer in pointers:
-            target = int(pointer[head])
-            if target <= 0:
-                continue
-            partner = lookup.get((household[head], target))
-            if partner is not None and partner != head:
-                result[index] = partner
-                break
-    return result
+        return _unique_positions(
+            np.flatnonzero(flag), household, household[head_positions]
+        )
+
+    declared = flagged("is_household_head")
+    candidate = flagged(US_UNMARRIED_PARTNER_FLAG)
+    use_flag = (
+        (result < 0) & (declared == head_positions) & (candidate != head_positions)
+    )
+    return np.where(use_flag, candidate, result)
 
 
 def _householder_couple_positions(
     person: pd.DataFrame, order: np.ndarray
-) -> np.ndarray:
-    """The SCF-ordered reference person of each household, aligned to ``order``.
+) -> tuple[np.ndarray, np.ndarray]:
+    """The SCF-ordered reference person and partner, aligned to ``order``.
 
     The householder is the wealth stage's carrier: the person flagged
     ``is_household_head``, or the lowest line number when a household does not
@@ -1419,7 +1450,7 @@ def _householder_couple_positions(
             f"no householder for household id(s) {missing_ids}."
         )
     householder = by_household.to_numpy(dtype=np.int64)
-    partner = _resolve_partner_positions(person, householder)
+    partner = _resolve_partner_positions(person, householder, householder=True)
     female = person["is_female"].astype(bool).to_numpy()
     age = pd.to_numeric(person["age"], errors="coerce").fillna(0.0).to_numpy()
     has_partner = partner >= 0
@@ -1430,7 +1461,8 @@ def _householder_couple_positions(
         female[householder],  # the man of a mixed-sex couple
         age[safe_partner] > age[householder],  # else the older partner
     )
-    return np.where(has_partner & partner_first, safe_partner, householder)
+    swap = has_partner & partner_first
+    return np.where(swap, partner, householder), np.where(swap, householder, partner)
 
 
 def _children_counts(
@@ -1575,7 +1607,7 @@ def _recipients(
     order = household["household_id"].to_numpy()
     household_ids = person[_HOUSEHOLD_ID_COLUMN].to_numpy()
     if definition.reference_person == "householder_couple":
-        head_position = _householder_couple_positions(person, order)
+        head_position, spouse_position = _householder_couple_positions(person, order)
     else:
         mask = _scf_reference_person_mask(person)
         head_rows = np.flatnonzero(mask)
@@ -1592,7 +1624,9 @@ def _recipients(
                 f"no reference person for household id(s) {missing_ids}."
             )
         head_position = aligned.to_numpy(dtype=np.int64)
-    spouse_position = _resolve_partner_positions(person, head_position)
+        spouse_position = _resolve_partner_positions(
+            person, head_position, householder=False
+        )
 
     features = pd.DataFrame(index=np.arange(len(head_position)))
     features["age"] = (
@@ -2012,14 +2046,16 @@ def with_us_scf_education_debt_inputs(
     n_estimators: int = _DEFAULT_N_ESTIMATORS,
     definition: RecipientDefinition = SCF_EDUCATION_DEBT_RECIPIENT_DEFINITION,
 ) -> Frame:
-    """Write the four education-debt person inputs; idempotent on a signal."""
+    """Reuse varying education-debt inputs only under the same recipient rule."""
 
     del time_period  # The draw depends on the seed only; kept for the stage API.
     if frame.schema != US_SCHEMA:
         raise ValueError("US SCF education-debt inputs require the US schema.")
     us_scf_education_debt_stage_spec()
     person = frame.table("person")
-    if _surface_has_signal(person):
+    rule = f"{_SCF_EDUCATION_DEBT_RULE}:{definition.reference_person}"
+    recorded = person.attrs.get(SCF_EDUCATION_DEBT_RULE_ATTR)
+    if recorded == rule and _surface_has_signal(person):
         return frame
     imputed = impute_us_scf_education_debt(
         frame,
@@ -2028,13 +2064,10 @@ def with_us_scf_education_debt_inputs(
         n_estimators=int(n_estimators),
         definition=definition,
     )
-    return frame.with_columns(
-        "person",
-        **{
-            column: imputed[column].to_numpy()
-            for column in US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS
-        },
-    )
+    for column in US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS:
+        person[column] = imputed[column].to_numpy()
+    person.attrs[SCF_EDUCATION_DEBT_RULE_ATTR] = rule
+    return frame.replace_tables(person=person)
 
 
 # --------------------------------------------------------------------------- #

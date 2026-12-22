@@ -14,6 +14,11 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from sklearn.ensemble import RandomForestClassifier
 
+import microcosm.build.us_runtime.sipp_vehicles as vehicles
+from microcosm.build.us_runtime.h5_io import (
+    load_legacy_calibrated_us_h5,
+    write_nullable_us_h5,
+)
 from microcosm.build.us_runtime.sipp_december_person_rows import (
     read_sipp_december_person_rows,
 )
@@ -668,6 +673,30 @@ def test_receiver_uses_the_lowest_line_without_one_declared_head(flags) -> None:
     assert receiver["reference_age"].tolist() == [25.0]
 
 
+def test_string_household_ids_keep_the_same_vehicle_predictors() -> None:
+    def receiver(first, second):
+        people = [
+            {"person_household_id": first, "A_LINENO": 1, "age": 60.0},
+            {"person_household_id": second, "A_LINENO": 2, "age": 45.0},
+            {
+                "person_household_id": first,
+                "A_LINENO": 2,
+                "age": 35.0,
+                "is_household_head": True,
+            },
+            {"person_household_id": second, "A_LINENO": 1, "age": 25.0},
+        ]
+        return _recipient_household_predictor_table(_frame_from_people(people))
+
+    numeric = receiver(1, 2)
+    assert numeric["reference_age"].tolist() == [35.0, 25.0]
+    labeled = receiver("h01", "h02")
+    assert labeled.index.tolist() == ["h01", "h02"]
+    pd.testing.assert_frame_equal(
+        labeled.reset_index(drop=True), numeric.reset_index(drop=True), check_exact=True
+    )
+
+
 def test_a_person_without_a_household_id_cannot_reach_the_receiver() -> None:
     people = [
         {"person_household_id": household_id, "A_LINENO": 1, "age": 40.0}
@@ -792,6 +821,39 @@ def test_frame_application_is_household_grain_idempotent_and_preserves_net_worth
         n_estimators=4,
     )
     assert passed_through is restored
+
+
+def test_vehicles_redraw_legacy_values_and_reuse_the_rule_after_h5(tmp_path) -> None:
+    donor = _ready_donor()
+
+    def draw(frame):
+        return with_us_sipp_vehicle_inputs(
+            frame, seed=42, time_period=TIME_PERIOD, sipp_donor=donor, n_estimators=16
+        )
+
+    frame = _recipient_frame()
+    legacy = frame.with_columns(
+        "household",
+        household_vehicles_owned=np.arange(frame.n("household")) % 3,
+        household_vehicles_value=np.arange(frame.n("household")) * 100.0,
+    )
+    current = draw(legacy)
+    assert current is not legacy
+    pd.testing.assert_frame_equal(
+        current.table("household"), draw(frame).table("household"), check_exact=True
+    )
+    path = tmp_path / "vehicles.h5"
+    write_nullable_us_h5(current, path, period=TIME_PERIOD, artifact_kind="test")
+    loaded = load_legacy_calibrated_us_h5(path)
+    assert draw(loaded) is loaded
+    stale = loaded.table("household")
+    key = vehicles.SIPP_VEHICLE_RULE_ATTR
+    assert stale.attrs[key] == current.table("household").attrs[key]
+    stale.attrs[key] = "old"
+    previous = loaded.replace_tables(household=stale)
+    assert draw(previous) is not previous
+    constant = loaded.with_columns("household", household_vehicles_value=0.0)
+    assert draw(constant) is not constant
 
 
 def test_summary_and_gate_require_broad_real_signal() -> None:

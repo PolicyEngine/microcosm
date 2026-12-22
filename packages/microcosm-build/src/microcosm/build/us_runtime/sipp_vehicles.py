@@ -57,6 +57,7 @@ __all__ = [
     "SIPP_2023_VEHICLE_DONOR_SIZE_BYTES",
     "SIPP_2023_VEHICLE_DONOR_URL",
     "SIPP_VEHICLE_MODEL_PREDICTORS",
+    "SIPP_VEHICLE_RULE_ATTR",
     "SIPP_VEHICLE_SOURCE_COLUMNS",
     "US_SIPP_VEHICLE_NONCONSTANT_HOUSEHOLD_COLUMNS",
     "US_SIPP_VEHICLE_OUTPUT_COLUMNS",
@@ -68,6 +69,9 @@ __all__ = [
     "us_sipp_vehicles_summary",
     "with_us_sipp_vehicle_inputs",
 ]
+
+SIPP_VEHICLE_RULE_ATTR = "sipp_vehicle_reference_person_rule"
+_SIPP_VEHICLE_RULE = "declared_head_or_lowest_line_v1"
 
 _RETIRED_DATA_REPOSITORY = "policyengine-" + "us-data"
 _ARCHIVED_REPOSITORY = "https://github.com/PolicyEngine/" + _RETIRED_DATA_REPOSITORY
@@ -878,7 +882,8 @@ def with_us_sipp_vehicle_inputs(
     del time_period  # Source transformation is fixed by the pinned donor vintage.
     us_sipp_vehicles_stage_spec()
     household = frame.table("household")
-    if _surface_has_signal(household):
+    recorded = household.attrs.get(SIPP_VEHICLE_RULE_ATTR)
+    if recorded == _SIPP_VEHICLE_RULE and _surface_has_signal(household):
         return frame
 
     imputed = impute_us_sipp_vehicles(
@@ -887,13 +892,10 @@ def with_us_sipp_vehicle_inputs(
         seed=int(seed),
         n_estimators=int(n_estimators),
     )
-    return frame.with_columns(
-        "household",
-        **{
-            column: imputed[column].to_numpy()
-            for column in US_SIPP_VEHICLE_OUTPUT_COLUMNS
-        },
-    )
+    for column in US_SIPP_VEHICLE_OUTPUT_COLUMNS:
+        household[column] = imputed[column].to_numpy()
+    household.attrs[SIPP_VEHICLE_RULE_ATTR] = _SIPP_VEHICLE_RULE
+    return frame.replace_tables(household=household)
 
 
 def us_sipp_vehicles_summary(

@@ -265,8 +265,19 @@ def derive_us_other_health_insurance_from_asec(
     ):
         modeled += _strict_nonnegative_values(person, column)
 
+    residual = np.clip(reported - modeled, 0.0, None)
+    if "person_tax_unit_id" in person:
+        # The signal gate counts any positive residual. Zero exhausted units
+        # before the QRF learns rounding errors from the proportional split.
+        totals = (
+            pd.DataFrame({"reported": reported, "modeled": modeled})
+            .groupby(person["person_tax_unit_id"].to_numpy(), sort=False)
+            .transform("sum")
+        )
+        exhausted = totals["modeled"] >= totals["reported"] * (1.0 - 1e-9)
+        residual[exhausted.to_numpy()] = 0.0
     result = copy_for_pandas_writes(person)
-    result[output_column] = np.clip(reported - modeled, 0.0, None)
+    result[output_column] = residual
     return result
 
 
