@@ -88,8 +88,8 @@ ROLES = {
     "diagnostic": "diagnostic",
 }
 COMPARED = ("holdout", "diagnostic")
-# Held out with no planned measure. They stay among the holdouts because shared
-# code protects only that file.
+# Held out with no planned measure. They stay among the holdouts because compose
+# protects only that file.
 PARKED_ACCOUNTS = (
     "nbb_household_gross_disposable_income",
     "eurostat_household_gross_disposable_income",
@@ -148,6 +148,21 @@ BASES_EQUAL_TO_DENOMINATOR = {
     "eurostat_household_current_taxes_paid",
     "eurostat_household_social_benefits_received",
     "eurostat_household_social_contributions_paid",
+}
+INCOME_TAX_HOLDOUT = "eurostat_d51a_c1_individual_income_tax"
+# Eurostat prints many series under one concept. These codes tell them apart, for
+# each compared Eurostat row, written by hand: na_item, direct, sector and unit.
+EUROSTAT_SERIES = {
+    INCOME_TAX_HOLDOUT: ("D51A_C1", None, "S13", "MIO_EUR"),
+    **{
+        name: (item, direction, "S14_S15", "CP_MEUR")
+        for name, item, direction in (
+            ("eurostat_household_gross_disposable_income", "B6G", "RECV"),
+            ("eurostat_household_social_benefits_received", "D62", "RECV"),
+            ("eurostat_household_social_contributions_paid", "D61", "PAID"),
+            ("eurostat_household_current_taxes_paid", "D5", "PAID"),
+        )
+    },
 }
 A1_CLASSES = [
     (0, 1000, "class_under_1"),
@@ -304,6 +319,16 @@ def _keys(facts):
     return [key for fact in facts for key in fact.values()]
 
 
+def _repeated_reads(reads):
+    """Names that several resolved-read entries carry.
+
+    The checks index the entries by name, so a repeated name would hide one.
+    """
+
+    counts = collections.Counter(entry["name"] for entry in reads)
+    return [("repeated_read", name) for name, count in counts.items() if count > 1]
+
+
 def _distinct_texts(values):
     return (
         bool(values)
@@ -441,6 +466,8 @@ def _read_violations(documents, factors, reads):
     shares its information.
     """
 
+    if repeated := _repeated_reads(reads):
+        return repeated
     listed = {entry["name"]: entry for entry in reads}
     violations = _pin_violations(documents, factors, listed)
     expected = {
@@ -493,12 +520,42 @@ def _role_violations(documents, graph_resources):
                 violations.append(("role", row["name"]))
             if (metadata["criticality"] == "diagnostic") != compared:
                 violations.append(("criticality", row["name"]))
-            if compared and "fit_tolerance" in metadata:
+            if compared and (
+                "fit_tolerance" in metadata or row.get("tolerance") is not None
+            ):
                 violations.append(("tolerance", row["name"]))
     for reference_set in COMPARED:
         resource = SETS[reference_set].removesuffix(".json")
         if resource in graph_resources:
             violations.append(("graph_read", resource))
+    return violations
+
+
+def _compared_violations(documents):
+    """Compared rows on another Eurostat series, or matched to another period.
+
+    An observed row's target period is its source period, matched exactly. A rolled
+    row's is 2025, matched to the latest fact not after it.
+    """
+
+    violations = []
+    for reference_set in COMPARED:
+        for row in documents[reference_set]["target_references"]:
+            selector = row["ledger_selector"]
+            if selector["source_name"] == "eurostat":
+                pins = selector["dimension_values"]
+                series = tuple(
+                    pins.get(key) for key in ("na_item", "direct", "sector", "unit")
+                )
+                if series != EUROSTAT_SERIES.get(row["name"]):
+                    violations.append(("series", row["name"]))
+            expected = (selector["period_value"], "exact")
+            if row.get("value_operation") == "rolled_forward_by_ratio":
+                expected = (2025, "latest_not_after")
+            if (row["period"], row["period_match_policy"]) != expected:
+                violations.append(("period", row["name"]))
+            if row["assertion_policy"] != "observed_only":
+                violations.append(("assertion", row["name"]))
     return violations
 
 
@@ -524,6 +581,8 @@ def _reuse_violations(documents, reads):
             )
         )
 
+    if repeated := _repeated_reads(reads):
+        return repeated
     listed = {entry["name"]: entry for entry in reads}
     inputs = {
         name: keys(entry)
@@ -999,6 +1058,7 @@ def test_compared_rows_read_their_reviewed_facts():
         ("holdout_with_a_calibration_role", "role"),
         ("diagnostic_that_blocks_a_release", "criticality"),
         ("holdout_with_a_tolerance", "tolerance"),
+        ("diagnostic_with_a_top_level_tolerance", "tolerance"),
         ("graph_reads_the_diagnostics", "graph_read"),
         ("graph_reads_the_holdouts", "graph_read"),
     ],
@@ -1018,6 +1078,8 @@ def test_role_mutants_are_caught(mutant, kind):
         first["diagnostic"]["criticality"] = "release_blocking"
     elif mutant == "holdout_with_a_tolerance":
         first["holdout"]["fit_tolerance"] = "0.05"
+    elif mutant == "diagnostic_with_a_top_level_tolerance":
+        documents["diagnostic"]["target_references"][0]["tolerance"] = 0.05
     else:
         reference_set = "diagnostic" if "diagnostics" in mutant else "holdout"
         node = next(
@@ -1028,6 +1090,66 @@ def test_role_mutants_are_caught(mutant, kind):
         node["params"]["probe"] = {"resource": SETS[reference_set]}
     violations = _role_violations(documents, _graph_reference_resources(spec))
     assert [violation[0] for violation in violations] == [kind]
+
+
+def test_compared_rows_keep_their_series_and_periods():
+    documents = _documents()
+    assert _compared_violations(documents) == []
+    assert EUROSTAT_SERIES.keys() == {
+        row["name"]
+        for reference_set in COMPARED
+        for row in documents[reference_set]["target_references"]
+        if row["ledger_selector"]["source_name"] == "eurostat"
+    }
+
+
+def test_another_series_under_the_same_concept_is_caught():
+    """D51B_C2 shares the row's table, concept and period."""
+
+    documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
+    row = _named(documents, INCOME_TAX_HOLDOUT)
+    row["ledger_selector"]["dimension_values"]["na_item"] = "D51B_C2"
+    row["ledger_selector"]["aggregate_fact_key"] = "ledger.aggregate_fact.v2:d51b-c2"
+    _entry(reads, row["name"]).update(
+        selector_sha256=generator.selector_digest(row),
+        base_facts=[{"aggregate_fact_key": "ledger.aggregate_fact.v2:d51b-c2"}],
+        semantic_facts=[{"semantic_fact_key": "ledger.semantic_fact.v2:d51b-c2"}],
+    )
+    assert _separation_violations(documents) == []
+    assert _read_violations(documents, _document("reference_aging.json"), reads) == []
+    assert _compared_violations(documents) == [("series", INCOME_TAX_HOLDOUT)]
+
+
+@pytest.mark.parametrize(
+    ("name", "period", "policy"),
+    [
+        ("fpb_net_mixed_income", 2026, "latest_not_after"),
+        ("fpb_net_mixed_income", 2025, "latest_not_after"),
+        (WAGE_DIAGNOSTIC, 2026, "exact"),
+        ("onss_worker_personal_contributions", 2024, "latest_not_after"),
+        ("onss_worker_personal_contributions", 2025, "exact"),
+    ],
+)
+def test_a_compared_row_on_another_period_is_caught(name, period, policy):
+    documents = copy.deepcopy(_documents())
+    row = _named(documents, name)
+    row["period"], row["period_match_policy"] = period, policy
+    assert _compared_violations(documents) == [("period", name)]
+
+
+def test_a_compared_row_that_admits_projections_is_caught():
+    documents = copy.deepcopy(_documents())
+    _named(documents, WAGE_DIAGNOSTIC)["assertion_policy"] = "allow_source_projection"
+    assert _compared_violations(documents) == [("assertion", WAGE_DIAGNOSTIC)]
+
+
+def test_held_out_income_waits_for_no_factor_on_its_own_series():
+    """An index on the row's own fact would give the model what it is compared with."""
+
+    row = _named(_documents(), "fpb_net_mixed_income")
+    for reason in (row["metadata"]["parking_reason"], row["notes"]):
+        assert "FPB gross wages" in reason
+        assert "net mixed income factor" not in reason
 
 
 @pytest.mark.parametrize("name", PARKED_ACCOUNTS)
@@ -1045,6 +1167,26 @@ def test_a_target_cannot_read_or_measure_a_parked_account(name):
     assert _separation_violations(documents) == [
         ("holdout_measure", holdout["measure"])
     ]
+
+
+def test_a_repeated_entry_name_is_refused():
+    """The last entry of a name would hide what an earlier one reads."""
+
+    documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
+    factor = next(
+        entry for entry in reads if entry["reference_set"] == "factor_context"
+    )
+    repeated = copy.deepcopy(factor)
+    repeated["semantic_facts"].append(
+        _entry(reads, WAGE_DIAGNOSTIC)["semantic_facts"][0]
+    )
+    reads.insert(reads.index(factor), repeated)
+    expected = [("repeated_read", factor["name"])]
+    assert _reuse_violations(documents, reads) == expected
+    assert (
+        _read_violations(documents, _document("reference_aging.json"), reads)
+        == expected
+    )
 
 
 def test_diagnostics_declare_the_inputs_they_reuse():
@@ -1164,6 +1306,29 @@ def test_separation_mutants_are_caught(mutant, kind):
         )
         holdout[0]["ledger_selector"] = copy.deepcopy(donor["ledger_selector"])
     assert kind in {violation[0] for violation in _separation_violations(documents)}
+
+
+def test_holdouts_that_share_a_fact_are_disclosed():
+    """The read check compares holdouts with inputs, never with each other."""
+
+    holdouts = [entry for entry in _reads() if entry["reference_set"] == "holdout"]
+    facts = {
+        entry["name"]: set(_keys([*entry["base_facts"], *entry["operand_facts"]]))
+        for entry in holdouts
+    }
+    shared = [
+        {first, second}
+        for first, second in itertools.combinations(facts, 2)
+        if facts[first] & facts[second]
+    ]
+    pair = {
+        "nbb_household_gross_disposable_income",
+        "eurostat_household_gross_disposable_income",
+    }
+    assert shared == [pair]
+    overlaps = _document("reference_inventory.json")["holdout_information_overlaps"]
+    assert any(all(name in text for name in pair) for text in overlaps)
+    assert "don't compare holdouts with each other" in overlaps[0]
 
 
 def test_resolved_reads_bind_every_selector_and_stay_disjoint():

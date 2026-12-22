@@ -18,8 +18,8 @@ command wrote under ``--out``:
 - ``manifest.json``: the run manifest, whose gate nodes must all have passed.
 
 From the country's spec it reads the release contract (the dataset file name,
-the release repository and the required files), the target and holdout
-references and the Chronicle pin. It then writes the release directory
+the release repository and the required files), the target, holdout and
+diagnostic references and the Chronicle pin. It then writes the release directory
 ``<out-dir>/<release>/``, holding each file the contract requires
 (:mod:`microcosm.build.spec_release_files` writes the source coverage, the
 demographics and the reform validation), puts the H5 and a weights file
@@ -676,6 +676,7 @@ def assemble_spec_release(
         resources.get("target_references"), "The spec's target references"
     )
     holdout_references = resources.get("holdout_references")
+    diagnostic_references = resources.get("diagnostic_references")
     payloads: dict[str, object] = {}
     if SPEC_RELEASE_FILES["source_coverage"] in required:
         coverage = source_coverage_payload(
@@ -684,13 +685,22 @@ def assemble_spec_release(
             holdout_references=(
                 holdout_references if isinstance(holdout_references, Mapping) else None
             ),
+            diagnostic_references=(
+                diagnostic_references
+                if isinstance(diagnostic_references, Mapping)
+                else None
+            ),
             diagnostics=diagnostics,
             source_contract={
                 "chronicle_repository": feed.get("source_repo"),
                 "chronicle_commit": chronicle_commit,
                 "resources": {
                     name: resource_hashes[name]
-                    for name in ("target_references", "holdout_references")
+                    for name in (
+                        "target_references",
+                        "holdout_references",
+                        "diagnostic_references",
+                    )
                     if name in resource_hashes
                 },
             },

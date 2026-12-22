@@ -325,6 +325,67 @@ def test_assembly_refuses_a_build_that_left_out_an_active_reference(
         assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
 
 
+def test_assembly_refuses_a_build_that_calibrated_a_diagnostic(
+    tmp_path: Path,
+) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    diagnostics_path = build.path / "calibration-diagnostics.json"
+    diagnostics = _read(diagnostics_path)
+    name = "fpb_gross_wages_and_salaries"
+    diagnostics["targets"].append(
+        {**diagnostics["targets"][0], "name": f"{name}@2026", "target_name": name}
+    )
+    diagnostics_path.write_text(json.dumps(diagnostics))
+    status_path = build.path / "build-status.json"
+    status = _read(status_path)
+    status["produced"]["calibration_diagnostics"]["sha256"] = _sha256(diagnostics_path)
+    status_path.write_text(json.dumps(status))
+
+    with pytest.raises(SpecReleaseAssemblyError, match="fpb.household_account"):
+        assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+
+
+@pytest.mark.parametrize("has_diagnostics", [True, False])
+def test_the_source_coverage_names_the_reference_files_the_spec_has(
+    tmp_path: Path, be_spec: dict, monkeypatch, has_diagnostics: bool
+) -> None:
+    names = {"target_references", "holdout_references"}
+    spec = be_spec
+    if has_diagnostics:
+        names.add("diagnostic_references")
+    else:
+        spec = {
+            **be_spec,
+            **{
+                part: {
+                    name: value
+                    for name, value in be_spec[part].items()
+                    if name != "diagnostic_references"
+                }
+                for part in ("resources", "resource_hashes")
+            },
+        }
+    monkeypatch.setattr(
+        spec_release_assembly, "load_transport_spec", lambda _country: spec
+    )
+    build = write_transport_build_folder(tmp_path / "out")
+    status_path = build.path / "build-status.json"
+    status = _read(status_path)
+    status["spec"]["resource_hashes"] = spec["resource_hashes"]
+    status_path.write_text(json.dumps(status))
+
+    assembled = assemble_spec_release(
+        build.path, country="be", out_dir=tmp_path / "releases", created_at=CREATED_AT
+    )
+
+    coverage = _read(assembled.release_dir / "source_coverage.json")
+    assert coverage["source_contract"]["resources"] == {
+        name: be_spec["resource_hashes"][name] for name in names
+    }
+    families = coverage["validation_only_families"]
+    assert ("fpb.household_account" in families) is has_diagnostics
+
+
 def test_assembly_refuses_a_build_of_another_spec(tmp_path: Path) -> None:
     # The release files, the build's name and the source coverage check read
     # the spec the assembler loads, so it must be the spec the build ran on.

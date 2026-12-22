@@ -226,13 +226,13 @@
         "reference_set": "holdout",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_session_decision",
-        "parking_reason": "Held out of calibration; compared, never fitted. FPB's net mixed income also covers farm income, so the measure is the donor's non-farm plus farm profit, both signed. No node adds the two columns yet. BE-MC3 gives self-employment income FX and uprating only: money_normalization.json converts both columns once at the donor-year rate and holds them at 2024 levels under an interim identity (proposed pending d1902). The row waits for a Belgian transport graph that runs that normalization and adds the columns, and for d1902 item 20's net mixed income factor, without which held 2024 amounts would be compared with a 2025 total.",
+        "parking_reason": "Held out of calibration; compared, never fitted. No node writes this column yet. Its two parts are the donor's non-farm and farm profit, both signed, because FPB's net mixed income also covers farm income. money_normalization.json converts both once at the donor-year rate and holds them at 2024 levels, and no graph node reads it yet. The interim index planned for them is FPB gross wages (choice 20), not net mixed income: that is the fact this row holds out. The row waits for the node that converts and ages the parts, the node that adds them and the node that compares the total.",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025",
         "holdout_use": "validation_comparator"
       },
-      "notes": "Held out of calibration; compared, never fitted. FPB's net mixed income also covers farm income, so the measure is the donor's non-farm plus farm profit, both signed. No node adds the two columns yet. BE-MC3 gives self-employment income FX and uprating only: money_normalization.json converts both columns once at the donor-year rate and holds them at 2024 levels under an interim identity (proposed pending d1902). The row waits for a Belgian transport graph that runs that normalization and adds the columns, and for d1902 item 20's net mixed income factor, without which held 2024 amounts would be compared with a 2025 total.",
+      "notes": "Held out of calibration; compared, never fitted. No node writes this column yet. Its two parts are the donor's non-farm and farm profit, both signed, because FPB's net mixed income also covers farm income. money_normalization.json converts both once at the donor-year rate and holds them at 2024 levels, and no graph node reads it yet. The interim index planned for them is FPB gross wages (choice 20), not net mixed income: that is the fact this row holds out. The row waits for the node that converts and ages the parts, the node that adds them and the node that compares the total.",
       "period_match_policy": "exact"
     },
     {

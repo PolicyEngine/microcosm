@@ -16,9 +16,9 @@ release directory.
   the spec's target categories, or each reference's ``family`` where the spec
   declares no category for it (as NZ's does): a family with an executable
   calibration reference is a hard target, one whose references are all parked
-  is a source gap, and each held-out family is validation-only. The gate fails when the
-  build did not calibrate an executable reference, or calibrated a held-out
-  one.
+  is a source gap, and each held-out or diagnostic family is validation-only.
+  The gate fails when the build did not calibrate an executable reference, or
+  calibrated a held-out or diagnostic one.
 - ``demographics.json`` has the US file's fields
   (:mod:`microcosm.build.us_runtime.demographics`), except each age band's
   ``min_age`` and ``max_age``, which the spec's age-band values do not give,
@@ -175,23 +175,32 @@ def _families(document: Mapping | None) -> dict[str, tuple[str, list[Mapping]]]:
 #: Appended to a held-out family's ID when a target family has the same one,
 #: so the two stay apart in the source coverage check.
 _HELD_OUT_SUFFIX = ".held_out"
+#: Appended to a diagnostic family's ID when a target or held-out family has it.
+_DIAGNOSTIC_SUFFIX = ".diagnostic"
 
 
 def _source_families(
-    target_references: Mapping, holdout_references: Mapping | None
+    target_references: Mapping,
+    holdout_references: Mapping | None,
+    diagnostic_references: Mapping | None,
 ) -> tuple[dict[str, tuple[str, list[Mapping]]], dict[str, tuple[str, list[Mapping]]]]:
-    """The target and held-out families, with no ID in both.
+    """The target families, and the held-out and diagnostic ones, with no ID in both.
 
     A held-out family whose ID a target family also has (possible where the
     spec declares no categories and both documents name one ``family``) takes
     :data:`_HELD_OUT_SUFFIX`, so a calibrated target never counts as a
-    calibrated held-out reference.
+    calibrated held-out reference. A diagnostic family takes
+    :data:`_DIAGNOSTIC_SUFFIX` until its ID is its own.
     """
     targets = _families(target_references)
     holdouts = {
         (family + _HELD_OUT_SUFFIX if family in targets else family): entry
         for family, entry in _families(holdout_references).items()
     }
+    for family, entry in _families(diagnostic_references).items():
+        while family in targets or family in holdouts:
+            family += _DIAGNOSTIC_SUFFIX
+        holdouts[family] = entry
     return targets, holdouts
 
 
@@ -242,6 +251,7 @@ def source_coverage_payload(
     holdout_references: Mapping | None,
     diagnostics: Mapping,
     source_contract: Mapping[str, object],
+    diagnostic_references: Mapping | None = None,
 ) -> dict[str, object]:
     """``source_coverage.json``: the spec's source families against the build.
 
@@ -254,8 +264,12 @@ def source_coverage_payload(
         source_contract: What the families were read from, such as the
             Chronicle pin and the resources' digests; the payload adds the
             contract's name and country.
+        diagnostic_references: The spec's ``diagnostic_references.json``, if
+            any: references compared with the build and never calibrated.
     """
-    targets, holdouts = _source_families(target_references, holdout_references)
+    targets, holdouts = _source_families(
+        target_references, holdout_references, diagnostic_references
+    )
     category_of = {
         str(ref["name"]): family
         for families in (targets, holdouts)

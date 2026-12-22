@@ -69,6 +69,7 @@ def _source_coverage(be_spec: dict, diagnostics: dict) -> dict:
         country="be",
         target_references=resources["target_references"],
         holdout_references=resources["holdout_references"],
+        diagnostic_references=resources["diagnostic_references"],
         diagnostics=diagnostics,
         source_contract={"chronicle_commit": "a" * 40},
     )
@@ -175,8 +176,8 @@ def test_source_coverage_lists_the_spec_families_by_role(be_spec: dict) -> None:
         "failures": [],
     }
     # Active calibration families are hard targets; families whose
-    # references are all parked are source gaps; held-out families are
-    # validation-only.
+    # references are all parked are source gaps; held-out and diagnostic
+    # families are validation-only.
     assert set(payload["hard_target_families"]) == {"statbel.demography"}
     assert set(payload["source_gap_families"]) == {
         "fpb.benefit_expenditure",
@@ -184,11 +185,10 @@ def test_source_coverage_lists_the_spec_families_by_role(be_spec: dict) -> None:
         "statbel.fiscal_income",
         "statbel.income_tax",
     }
-    # The check reads the holdout file alone, so it lists no family for the
-    # gross-wage diagnostic (fpb.household_account).
     assert set(payload["validation_only_families"]) == {
         "eurostat.household_accounts",
         "eurostat.income_tax",
+        "fpb.household_account",
         "fpb.self_employment",
         "nbb.national_accounts",
         "onss.social_security",
@@ -239,6 +239,140 @@ def test_source_coverage_fails_when_the_build_calibrated_a_held_out_reference(
     assert SOURCE_COVERAGE_FIELDS <= set(payload)
     assert payload["gate"]["passed"] is False
     assert holdout["category_id"] in payload["validation_only_activated"]
+
+
+def _with_wages_calibrated(diagnostics: dict) -> dict:
+    """The diagnostics of a build that also calibrated the gross-wage diagnostic."""
+    name = "fpb_gross_wages_and_salaries"
+    row = {
+        **diagnostics["targets"][0],
+        "name": f"{name}@2025",
+        "target_name": name,
+    }
+    return {**diagnostics, "targets": [*diagnostics["targets"], row]}
+
+
+def test_source_coverage_fails_when_the_build_calibrated_a_diagnostic(
+    be_spec: dict,
+) -> None:
+    diagnostics = calibration_diagnostics("be", period=2025)
+    assert len(diagnostics["targets"]) == 18
+    assert _source_coverage(be_spec, diagnostics)["gate"]["passed"] is True
+
+    payload = _source_coverage(be_spec, _with_wages_calibrated(diagnostics))
+
+    assert payload["gate"]["passed"] is False
+    assert payload["missing_hard_targets"] == []
+    assert payload["validation_only_activated"] == ["fpb.household_account"]
+
+
+@pytest.mark.parametrize("family", ["statbel.demography", "onss.social_security"])
+def test_a_diagnostic_family_sharing_another_familys_id_is_its_own(
+    be_spec: dict, family: str
+) -> None:
+    # The first ID is a target family's, the second a held-out one's.
+    resources = be_spec["resources"]
+    document = resources["diagnostic_references"]
+    (row,) = (
+        row
+        for row in document["target_references"]
+        if row["name"] == "fpb_gross_wages_and_salaries"
+    )
+    shared = {
+        **document,
+        "hierarchy": {**document["hierarchy"], "categories": {family: {}}},
+        "target_references": [{**row, "category_id": family}],
+    }
+    spec, without = (
+        {**be_spec, "resources": {**resources, "diagnostic_references": references}}
+        for references in (shared, None)
+    )
+    diagnostics = calibration_diagnostics("be")
+    expected = _source_coverage(without, diagnostics)
+
+    payload = _source_coverage(spec, diagnostics)
+
+    own = payload["validation_only_families"].pop(f"{family}.diagnostic")
+    assert own["package_aliases"] == ["fpb_gross_wages_and_salaries"]
+    for role in ("hard_target_families", "validation_only_families"):
+        assert payload[role] == expected[role]
+    assert payload["gate"]["passed"] is True
+
+    fitted = _source_coverage(spec, _with_wages_calibrated(diagnostics))
+    assert fitted["gate"]["passed"] is False
+    assert fitted["validation_only_activated"] == [f"{family}.diagnostic"]
+
+
+def test_source_coverage_without_diagnostic_references_is_unchanged() -> None:
+    # Every field and value of the file for a spec with no diagnostics document.
+    payload = source_coverage_payload(
+        country="xx",
+        target_references={
+            "target_references": [
+                {"name": "people", "family": "demography"},
+                {
+                    "name": "tax",
+                    "family": "income_tax",
+                    "metadata": {"activation_status": "waits"},
+                },
+            ]
+        },
+        holdout_references={
+            "target_references": [{"name": "older_people", "family": "demography"}]
+        },
+        diagnostics={"targets": [{"name": "people@2025"}]},
+        source_contract={"resources": {"target_references": "a" * 64}},
+    )
+
+    assert payload == {
+        "schema_version": 1,
+        "classification": "release_gate",
+        "country": "xx",
+        "source_contract": {
+            "name": "xx_source_coverage",
+            "country": "xx",
+            "resources": {"target_references": "a" * 64},
+        },
+        "gate": {"name": "xx_source_coverage", "passed": True, "failures": []},
+        "coverage_summary": {
+            "hard_target": {
+                "families": 1,
+                "package_aliases": 1,
+                "covered_package_aliases": 1,
+                "missing_package_aliases": 0,
+                "reviewed_excluded_package_aliases": 0,
+            },
+            "validation_only": {"families": 1, "activated_families": 0},
+            "source_gap": {"families": 1, "missing_source_packages": 1},
+        },
+        "hard_target_families": {
+            "demography": {
+                "label": "demography",
+                "package_aliases": ["people"],
+                "covered_package_aliases": ["people"],
+                "missing_package_aliases": [],
+                "reviewed_exclusions": {},
+            }
+        },
+        "validation_only_families": {
+            "demography.held_out": {
+                "label": "demography",
+                "package_aliases": ["older_people"],
+                "activated_as_hard_target": False,
+            }
+        },
+        "source_gap_families": {
+            "income_tax": {
+                "label": "income_tax",
+                "missing_source_packages": ["tax: waits"],
+            }
+        },
+        "active_target_aliases": ["people"],
+        "active_target_families": ["demography"],
+        "missing_hard_targets": [],
+        "reviewed_exclusions": {},
+        "validation_only_activated": [],
+    }
 
 
 def _without_categories(resources: dict) -> dict[str, dict]:

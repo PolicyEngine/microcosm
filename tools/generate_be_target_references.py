@@ -1949,9 +1949,9 @@ def holdout_references(inventory, pairs):
     """Eight parked rows, compared and never fitted: none carries a tolerance.
 
     The first three have a planned Belgian measure. The five household-account
-    rows after them have none yet. They stay in this file because shared code
-    protects only holdout_references.json: compose refuses a target that measures
-    a holdout's column, and the release check fails a build that fits a holdout.
+    rows after them have none yet. They stay in this file because compose protects
+    only holdout_references.json: it refuses a target that measures a holdout's
+    column.
     """
 
     rows, labels = [], {}
@@ -2026,15 +2026,14 @@ def holdout_references(inventory, pairs):
             "requires_money_node_and_mixed_income_factor",
             "BE-MC3",
             "FPB household net mixed income, 2025",
-            "FPB's net mixed income also covers farm income, so the measure is the "
-            "donor's non-farm plus farm profit, both signed. No node adds the two "
-            "columns yet. BE-MC3 gives self-employment income FX and uprating only: "
-            "money_normalization.json converts both columns once at the donor-year "
-            "rate and holds them at 2024 levels under an interim identity (proposed "
-            "pending d1902). The row waits for a Belgian transport graph that runs "
-            "that normalization and adds the columns, and for d1902 item 20's net "
-            "mixed income factor, without which held 2024 amounts would be compared "
-            "with a 2025 total.",
+            "No node writes this column yet. Its two parts are the donor's non-farm "
+            "and farm profit, both signed, because FPB's net mixed income also covers "
+            "farm income. money_normalization.json converts both once at the "
+            "donor-year rate and holds them at 2024 levels, and no graph node reads "
+            "it yet. The interim index planned for them is FPB gross wages (choice "
+            "20), not net mixed income: that is the fact this row holds out. The row "
+            "waits for the node that converts and ages the parts, the node that adds "
+            "them and the node that compares the total.",
         ),
         (
             nbb,
@@ -3212,7 +3211,8 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             },
         ],
         "holdout_information_overlaps": [
-            "The tests check separation at the fact and measure level; holdouts still share information with calibration, and with each other, through economics, not facts:",
+            "The tests check that no holdout shares a fact or a measure with an input: a target, a pre-calibration row or a factor. They don't compare holdouts with each other. These rows still share information:",
+            "nbb_household_gross_disposable_income and eurostat_household_gross_disposable_income have the same measure, and the same FPB ratio (net national disposable income, 2025 over 2024) rolls both to 2025. They share both of its facts, so the two are not independent comparisons.",
             "Eurostat D62 social benefits received contain the unemployment and GRAPA aggregates that calibration would fit once active.",
             "Eurostat D61 social contributions paid contain the ONSS worker contributions, another holdout: the two are not independent comparisons.",
             "FPB gross wages is a diagnostic, not a holdout. ONSS worker contributions scale with wages.",
