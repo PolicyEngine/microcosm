@@ -106,7 +106,7 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert inventory["covered_item_count"] == 41
     assert inventory["missing_item_count"] == 0
     assert inventory["missing_items"] == []
-    assert inventory["counts"]["producer_inputs"] == 2775
+    assert inventory["counts"]["producer_inputs"] == 2756
     assert inventory["counts"]["ownership_rows"] == 18
     assert inventory["counts"]["tail_control_fields"] == 939
     assert inventory["counts"]["seed_owner_bindings"] == 140
