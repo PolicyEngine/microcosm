@@ -17169,6 +17169,18 @@ def _build_manifests(
             ),
             **(
                 {
+                    "us_medicaid_take_up": _artifact_entry(
+                        "us_medicaid_take_up.json",
+                        _sha256(release_dir / "us_medicaid_take_up.json"),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / "us_medicaid_take_up.json").exists()
+                else {}
+            ),
+            **(
+                {
                     "us_ssi_social_security_holdout": _artifact_entry(
                         "us_ssi_social_security_holdout.json",
                         _sha256(release_dir / "us_ssi_social_security_holdout.json"),
@@ -20019,9 +20031,9 @@ US_CERTIFICATION_OUTPUT_FILES = (
 #: to name each one the release manifest lists, so the set is the shared
 #: record module's. Of the files above, the manifests, the record and reform
 #: validation (the record's own ``reform_validation`` field) are not check
-#: reports; and the take-up participation, Medicaid take-up and SNAP state
-#: take-up diagnostics are left out because the release manifest does not
-#: list them, so they have no artifact key and do not ship.
+#: reports; and the take-up participation and SNAP state take-up diagnostics
+#: are left out because the release manifest does not list them, so they have
+#: no artifact key and do not ship.
 US_CERTIFICATION_CHECK_FILES: Mapping[str, str] = RELEASE_CERTIFICATION_US_CHECK_FILES
 
 

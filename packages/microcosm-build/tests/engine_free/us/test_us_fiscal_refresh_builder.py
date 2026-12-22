@@ -17008,8 +17008,15 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
     assert failures == []
 
 
-def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize(
+    ("key", "variable"),
+    [
+        ("us_aca_take_up", "takes_up_aca_if_eligible"),
+        ("us_medicaid_take_up", "takes_up_medicaid_if_eligible"),
+    ],
+)
+def test_build_manifests_and_staging_wire_take_up_artifact(
+    monkeypatch, tmp_path, key, variable
 ) -> None:
     from microcosm.data.contract import (
         _check_local_artifact_hashes,
@@ -17017,41 +17024,41 @@ def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
     )
 
     builder = _load_builder_module()
-    assert "us_aca_take_up" in builder.US_STAGING_RESULT_FILES
-    assert "us_aca_take_up.json" in builder.US_CERTIFICATION_OUTPUT_FILES
+    filename = f"{key}.json"
+    assert key in builder.US_STAGING_RESULT_FILES
+    assert filename in builder.US_CERTIFICATION_OUTPUT_FILES
+    assert builder.US_CERTIFICATION_CHECK_FILES[key] == filename
 
-    # When us_aca_take_up.json is absent (e.g. legacy build record without
-    # take_up.aca), _build_manifests succeeds and omits the artifact cleanly.
+    # When certification wrote no such report (e.g. a legacy build record
+    # without take_up.aca), _build_manifests succeeds and omits the artifact.
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
-        builder, monkeypatch, tmp_path / "without_aca", coverage={}
+        builder, monkeypatch, tmp_path / "without_report", coverage={}
     )
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
     )
     manifest_without = json.loads((release_dir / "release_manifest.json").read_text())
-    assert "us_aca_take_up" not in manifest_without["artifacts"]
+    assert key not in manifest_without["artifacts"]
 
-    # When us_aca_take_up.json is written during certification, _build_manifests
-    # pins its SHA-256 and contract/publication helpers recognize it.
+    # When certification wrote the report, _build_manifests pins its SHA-256
+    # and the contract and publication helpers recognize it.
     release_id2, release_dir2, artifact_root2 = _gate_evidence_release_dir(
-        builder, monkeypatch, tmp_path / "with_aca", coverage={}
+        builder, monkeypatch, tmp_path / "with_report", coverage={}
     )
-    aca_path = release_dir2 / "us_aca_take_up.json"
-    aca_path.write_text(
-        '{"schema_version": 1, "variable": "takes_up_aca_if_eligible"}\n'
-    )
+    report_path = release_dir2 / filename
+    report_path.write_text(f'{{"schema_version": 1, "variable": "{variable}"}}\n')
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id2, release_dir2, artifact_root2)
     )
     manifest_with = json.loads((release_dir2 / "release_manifest.json").read_text())
-    assert manifest_with["artifacts"]["us_aca_take_up"] == {
+    assert manifest_with["artifacts"][key] == {
         "kind": "diagnostics",
-        "path": "us_aca_take_up.json",
+        "path": filename,
         "repo_id": builder.REPO_ID,
         "revision": release_id2,
-        "sha256": hashlib.sha256(aca_path.read_bytes()).hexdigest(),
+        "sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
     }
-    assert "us_aca_take_up.json" in _declared_artifacts_in_build_directory(release_dir2)
+    assert filename in _declared_artifacts_in_build_directory(release_dir2)
     failures: list[str] = []
     _check_release_manifest(manifest_with, release_id2, failures)
     _check_local_artifact_hashes(release_dir2, manifest_with, failures)
