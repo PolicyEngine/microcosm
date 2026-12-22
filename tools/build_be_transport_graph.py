@@ -1159,8 +1159,10 @@ def check_family_benefit_geography(graph, year=None):
             (region, community, age_limit - 1, code, program),
             (region, community, age_limit, code, None),
         ]
-    # BE3 has no Dutch-language scheme, so it admits this child in no year.
-    examples.append(("BE3", "dutch", 6, 0, None))
+    # BE3 has no Dutch-language scheme. This child is under the Flemish cut-off,
+    # so only the region condition keeps the Flemish selector from admitting them.
+    flemish_age_limit = scheme_rows[0][3]
+    examples.append(("BE3", "dutch", flemish_age_limit - 1, 0, None))
     table = pd.DataFrame(
         [row[:3] for row in examples],
         columns=["region_nuts1", "community_code", "age"],

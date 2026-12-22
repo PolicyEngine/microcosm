@@ -1258,6 +1258,27 @@ def test_each_cutoff_is_checked_on_both_sides(program, step):
         builder.check_family_benefit_geography(graph)
 
 
+@pytest.mark.parametrize("year", [2025, 2026, 2027])
+def test_flemish_selector_needs_its_region_in_every_year(year):
+    graph = {"nodes": builder.family_benefit_geography_nodes(year)}
+    params = _node(graph, "be.family_benefits.selectors")["params"]
+    bindings = json.loads(params["bindings"])
+    (selector,) = (
+        column
+        for column in bindings["columns"]
+        if column["name"] == "flanders_family_benefits_child_candidate"
+    )
+    kept = [row for row in selector["predicates"] if row["column"] != "region_nuts1"]
+    assert len(kept) == len(selector["predicates"]) - 1
+    selector["predicates"] = kept
+    params["bindings"] = json.dumps(bindings)
+    with pytest.raises(
+        ValueError,
+        match="Incorrect geography or cohort cut-off for flanders_family_benefits",
+    ):
+        builder.check_family_benefit_geography(graph, year)
+
+
 def test_builder_refuses_missing_family_benefit_region_component():
     graph = _read("transport_graph")
     node = next(
