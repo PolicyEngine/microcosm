@@ -31,6 +31,7 @@ from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.acs_transfer as acs_transfer_module
 from microcosm.build.us_runtime import stacked_spine
+from microcosm.build.us_runtime.acs_income_universe import acs_people_under_income_age
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
 )
@@ -259,6 +260,34 @@ def test_the_rule_refuses_drawn_income_on_a_person_without_an_age() -> None:
     receipts = clear_under_15_income(person, imputed_masks={("person", _S): ~mask})
     assert receipts == {}
     assert person[_S].tolist() == [1.0, 2.0]
+
+
+def test_only_acs_people_in_scope_and_under_15_are_named() -> None:
+    """The PUF pass and the capital gains tail take their children from here."""
+
+    person = pd.DataFrame(
+        {
+            "person_support_channel": ["acs", "acs", "acs", "acs", "asec", "asec"],
+            "age": [14.0, 15.0, 3.0, np.nan, 14.0, np.nan],
+        },
+        index=[5, 3, 8, 1, 9, 2],
+    )
+    scope = np.asarray([True, True, False, False, True, True])
+    under = acs_people_under_income_age(person, person_scope=scope, boundary="test")
+    pd.testing.assert_series_equal(
+        under,
+        pd.Series([True, False, False, False, False, False], index=person.index),
+        check_names=False,
+    )
+    # An ACS person in scope needs an age.
+    for broken in (person, person.drop(columns="age")):
+        with pytest.raises(ValueError, match="under-15 income rule"):
+            acs_people_under_income_age(broken, boundary="test")
+    # Without ACS people in scope, or without origins, nobody does.
+    for table in (person.iloc[4:], person.drop(columns="person_support_channel")):
+        nobody = acs_people_under_income_age(table.drop(columns="age"), boundary="test")
+        assert nobody.index.equals(table.index)
+        assert not nobody.any()
 
 
 # ---------------------------------------------------------------------------

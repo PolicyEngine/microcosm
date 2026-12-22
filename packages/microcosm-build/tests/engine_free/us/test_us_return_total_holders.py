@@ -3,7 +3,8 @@
 The PUF pass draws one total per tax unit and output. A return reports its
 head's and spouse's amounts, so the two of them hold the total. A dependent
 keeps what the survey recorded for them where the survey asks each person, and
-holds nothing else, except that tuition goes to the unit's students.
+holds nothing else, except that tuition goes to the unit's students. On a copied
+ACS record nobody under 15 holds any drawn income, the unit's head included.
 
 Every test runs the finalizer on made-up survey units. Up to "The steps around
 the placement" the donor has a positive amount on every record and the
@@ -20,6 +21,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.puf_support as puf_support
+from microcosm.build.us_runtime.acs_income_universe import ACS_INCOME_UNIVERSE_INPUTS
 from microcosm.build.us_runtime.cps_carried import CPS_CARRIED_PERSON_INPUTS
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
@@ -32,8 +34,13 @@ from microcosm.build.us_runtime.puf_support import (
     finalize_us_puf_tax_detail_predictions,
     impute_us_puf_tax_detail_support,
     prepare_us_puf_tax_detail_chain_inputs,
+    support_channel_column,
     support_clone_index_column,
     support_source_id_column,
+)
+from microcosm.build.us_runtime.support_provenance import (
+    spine_assembly_manifest,
+    spine_source_id_column,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -77,11 +84,14 @@ def _cloned_frame(
     absent_cells: str,
     tenure: str = "OWNED_WITH_MORTGAGE",
     household_weights: list[float] | None = None,
+    origins: list[str] | None = None,
 ) -> Frame:
     """Clone one-household survey tax units into the PUF-detail half.
 
     A column one person has and another lacks is missing on the other. Every
     household has the same weight unless ``household_weights`` says otherwise.
+    ``origins`` gives each unit's survey, ``"asec"`` or ``"acs"``, as the stacked
+    pool records it. Without it the frame is the CPS one that records none.
     """
 
     ids = np.arange(1, len(units) + 1, dtype=np.int64)
@@ -114,8 +124,24 @@ def _cloned_frame(
     if household_weights is None:
         household_weights = [_HOUSEHOLD_WEIGHT] * len(ids)
     weights = Weights(np.asarray(household_weights), WeightKind.DESIGN)
+    metadata = None
+    if origins is not None:
+        of_unit = np.asarray(origins, dtype=object)
+        of_person = of_unit[unit_of_person - 1]
+        for entity, table in tables.items():
+            by_person = entity in {"person", "marital_unit"}
+            native_ids = table[US_SCHEMA.entity_id_column(entity)]
+            tables[entity] = table.assign(
+                **{
+                    support_channel_column(entity): of_person if by_person else of_unit,
+                    support_source_id_column(entity): native_ids,
+                    spine_source_id_column(entity): native_ids,
+                    support_clone_index_column(entity): 0,
+                }
+            )
+        metadata = spine_assembly_manifest(tables, channels=("asec", "acs"))
     return clone_us_frame_for_puf_support(
-        Frame(tables, US_SCHEMA, {"household": weights})
+        Frame(tables, US_SCHEMA, {"household": weights}, metadata=metadata)
     )
 
 
@@ -189,8 +215,11 @@ def _placed(
     *,
     absent_cells: str,
     tenure: str = "OWNED_WITH_MORTGAGE",
+    origins: list[str] | None = None,
 ) -> tuple[pd.DataFrame, list[dict[str, object]]]:
-    frame = _cloned_frame(units, absent_cells=absent_cells, tenure=tenure)
+    frame = _cloned_frame(
+        units, absent_cells=absent_cells, tenure=tenure, origins=origins
+    )
     finalized, unplaced = _place(frame, drawn, absent_cells=absent_cells)
     return _half(finalized, 1), unplaced
 
@@ -467,6 +496,94 @@ def test_a_flag_for_a_second_person_is_dropped_when_there_is_one_filer(
     (record,) = unplaced
     assert (record["measure"], record["tax_unit_count"]) == ("people", 12)
     assert record["weighted_total"] == 12 * _HOUSEHOLD_WEIGHT / 2
+
+
+# People under 15 on a copied ACS record --------------------------------------
+
+
+@_BOTH_PATHS
+@pytest.mark.parametrize("total", [900.0, -900.0])
+def test_an_acs_child_who_heads_a_unit_holds_no_drawn_gain_or_loss(
+    absent_cells: str, total: float
+) -> None:
+    placed, unplaced = _placed(
+        [[_person(_HEAD, 14)]] * 12,
+        {_GAINS: [total] * 12},
+        absent_cells=absent_cells,
+        origins=["acs"] * 12,
+    )
+    assert placed[_GAINS].eq(0.0).all()
+    # The two halves share the household's weight.
+    weight = 12 * _HOUSEHOLD_WEIGHT / 2
+    assert unplaced == [
+        {
+            "output": _GAINS,
+            "rule": PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE,
+            "measure": "dollars",
+            "tax_unit_count": 12,
+            "weighted_total": total * weight,
+            "weighted_absolute_total": abs(total) * weight,
+            "withheld": False,
+        }
+    ]
+
+
+@_BOTH_PATHS
+def test_an_acs_child_who_heads_a_unit_holds_no_income_output(
+    absent_cells: str,
+) -> None:
+    drawn = {
+        name: [1.0 if name in _FLAGS else 100.0] * 2
+        for name in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    }
+    placed, unplaced = _placed(
+        [[_person(_HEAD, 14)], [_person(_HEAD, 45)]],
+        drawn,
+        absent_cells=absent_cells,
+        origins=["acs", "acs"],
+    )
+    income = set(drawn) & set(ACS_INCOME_UNIVERSE_INPUTS)
+    child, adult = (placed.loc[row, list(drawn)].astype("float64") for row in (0, 1))
+    assert (adult > 0.0).all()
+    # Social Security, deductions and tuition are not income the rule covers.
+    assert set(child.index[child.eq(0.0)]) == income
+    assert {record["output"] for record in unplaced} == income
+
+
+@_BOTH_PATHS
+@pytest.mark.parametrize(
+    ("origin", "unit", "expected"),
+    [
+        # The spouse is old enough, so the spouse holds the whole total.
+        ("acs", [_person(_HEAD, 14), _person(_SPOUSE, 15)], [0.0, 900.0]),
+        ("acs", [_person(_HEAD, 15)], [900.0]),
+        # An ACS dependent keeps a survey amount from age 15 only.
+        (
+            "acs",
+            [
+                _person(_HEAD),
+                _person(_DEPENDENT, 14, **{_GAINS: 70.0}),
+                _person(_DEPENDENT, 15, **{_GAINS: 70.0}),
+            ],
+            [900.0, 0.0, 70.0],
+        ),
+        # The rule covers copied ACS records, not copied CPS ones.
+        ("asec", [_person(_HEAD, 14)], [900.0]),
+        (
+            "asec",
+            [_person(_HEAD), _person(_DEPENDENT, 14, **{_GAINS: 70.0})],
+            [900.0, 70.0],
+        ),
+    ],
+)
+def test_who_holds_a_gain_when_somebody_is_under_15(
+    absent_cells: str, origin: str, unit: list[_Person], expected: list[float]
+) -> None:
+    placed, unplaced = _placed(
+        [unit], {_GAINS: [900.0]}, absent_cells=absent_cells, origins=[origin]
+    )
+    assert placed[_GAINS].tolist() == expected
+    assert unplaced == []
 
 
 # Roles ----------------------------------------------------------------------

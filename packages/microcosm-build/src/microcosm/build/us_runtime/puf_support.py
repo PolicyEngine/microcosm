@@ -23,8 +23,10 @@ from microcosm.build.donor_aging import (
 )
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime.acs_income_universe import (
+    ACS_INCOME_UNIVERSE_INPUTS,
     ACS_PUMS_EARNINGS_MINIMUM_AGE,
     ACS_PUMS_EARNINGS_SOURCE_COLUMNS,
+    acs_people_under_income_age,
     resolve_acs_pums_earnings_universe,
 )
 from microcosm.build.us_runtime.eligibility_inputs import (
@@ -391,7 +393,9 @@ PUF_TAX_DETAIL_PERSON_LEAVES = (
 # is its head's and spouse's, so it is split between those two. What a
 # dependent holds depends on the output, and each person output is named in
 # exactly one of the three sets below. A test fails on an output that is in
-# none of them, so whoever adds one has to say what a dependent holds.
+# none of them, so whoever adds one has to say what a dependent holds. On a
+# copied ACS record a person under 15 holds nothing in any income output
+# (``ACS_INCOME_UNIVERSE_INPUTS``), whichever set names it and whatever the role.
 #
 # The survey asks each person about these amounts. A dependent keeps the amount
 # copied from their own survey record, a missing one read as zero. Their
@@ -2332,12 +2336,14 @@ def finalize_us_puf_tax_detail_predictions(
     unit's head and spouse, among the people the output's age or tenure rule
     allows (microcosm#2105). A dependent keeps the copied survey amount in
     ``_PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS`` and holds zero elsewhere.
-    ``_PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS`` may sit on anybody. A total
-    nobody may hold is written nowhere. Where an output had any, one
-    diagnostics record under :data:`PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE` gives
-    the units and the weighted total; an output without a record dropped
-    nothing. Every copied person needs a tax-unit role, and a missing or
-    unknown one raises.
+    ``_PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS`` may sit on anybody. The ACS
+    asks nobody under 15 about income, so on a copied ACS record a person under
+    15 holds zero in every ``ACS_INCOME_UNIVERSE_INPUTS`` output, the unit's
+    head included. A total nobody may hold is written nowhere. Where an output
+    had any, one diagnostics record under
+    :data:`PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE` gives the units and the weighted
+    total; an output without a record dropped nothing. Every copied person needs
+    a tax-unit role, and a missing or unknown one raises.
 
     The steps around the placement read the same people. The Social Security,
     pension and federal pension shares, the mortgage mask, the donor-rate
@@ -2687,6 +2693,14 @@ def finalize_us_puf_tax_detail_predictions(
             tables["person"],
             person_puf_mask=person_puf_mask,
         )
+    income_outputs = set(person_outputs) & set(ACS_INCOME_UNIVERSE_INPUTS)
+    acs_under_income_age: pd.Series | None = None
+    if income_outputs:
+        acs_under_income_age = acs_people_under_income_age(
+            tables["person"],
+            person_scope=person_puf_mask,
+            boundary="PUF person-output placement",
+        )
     unit_weights = pd.Series(recipient_weights, index=tax_unit_ids)
     # Who a drawn total can sit on: the filers, or everybody for tuition. The
     # sparsification and the pin compare these people's amounts with a return.
@@ -2716,6 +2730,10 @@ def finalize_us_puf_tax_detail_predictions(
             if earnings_eligible_mask is None:  # pragma: no cover - loop invariant
                 raise AssertionError("PUF earnings allocation mask was not resolved.")
             allocation_mask = allocation_mask & earnings_eligible_mask
+        if column in income_outputs:
+            if acs_under_income_age is None:  # pragma: no cover - loop invariant
+                raise AssertionError("The ACS income-age mask was not resolved.")
+            allocation_mask = allocation_mask & ~acs_under_income_age
         if (
             column in _PUF_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS
             and homeowner_eligible_mask is not None

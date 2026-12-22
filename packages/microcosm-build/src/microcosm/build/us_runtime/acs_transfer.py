@@ -31,6 +31,12 @@ import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.acs_income_universe import (
+    ACS_INCOME_UNIVERSE_AMOUNT_INPUTS,
+    ACS_INCOME_UNIVERSE_FLAG_INPUTS,
+    ACS_INCOME_UNIVERSE_INPUTS,
+    ACS_INCOME_UNIVERSE_MIN_AGE,
+)
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_VINTAGE
 from microcosm.build.us_runtime.capital_gain_distributions import (
     capital_gain_distribution_shares_asset_identity,
@@ -1084,105 +1090,8 @@ def _require_semp_covered_columns(columns: Sequence[str]) -> None:
         )
 
 
-#: ACS asks the income questions of people aged 15 and over (2024 ACS Subject
-#: Definitions, p. 93); SEMP is blank below that age (2024 ACS PUMS data
-#: dictionary).
-ACS_INCOME_UNIVERSE_MIN_AGE = 15
+#: The person column the under-15 income rule reads an age from.
 _INCOME_UNIVERSE_AGE = "age"
-
-#: Person columns a transfer never leaves a drawn value in below
-#: ``ACS_INCOME_UNIVERSE_MIN_AGE`` (microcosm#2105). The ACS asks nobody under
-#: 15 about income, and neither does the CPS ASEC (2025 ASEC documentation,
-#: data dictionary pp. 6C-21 to 6C-31, where the universe is "All Persons aged
-#: 15+"). A draw there comes from other people's records and measures nothing.
-#:
-#: The columns are every income amount a declared plan draws for a person, in
-#: the order of the eight ACS income types (Subject Definitions pp. 94-96),
-#: then the income only a tax return counts, then the business columns that
-#: describe that income. The two native earnings leaves and the Schedule D memo
-#: are named for a plan that draws them; no declared plan does. The federal
-#: pension, passive and collectibles columns are parts of other columns here.
-#:
-#: Left out: the four Social Security columns and ``ssi``, because children do
-#: receive them, and everything that is not income (deductions, contributions,
-#: expenses, assets, hours and weeks, health coverage, take-up, schooling and
-#: immigration). Tax-unit and SPM-unit columns belong to the unit, not to a
-#: child in it.
-ACS_INCOME_UNIVERSE_AMOUNT_INPUTS: tuple[str, ...] = (
-    # Wages and self-employment, the owner's business and farm included.
-    "employment_income_before_lsr",
-    "self_employment_income_before_lsr",
-    "self_employment_income_last_year",
-    "sstb_self_employment_income_before_lsr",
-    "farm_income",
-    "farm_operations_income",
-    "partnership_income",
-    "partnership_self_employment_net_earnings",
-    # Interest, dividends, net rent, royalties, estates and trusts.
-    "taxable_interest_income",
-    "tax_exempt_interest_income",
-    "qualified_dividend_income",
-    "non_qualified_dividend_income",
-    "rental_income",
-    "farm_rent_income",
-    "estate_income",
-    # Retirement, survivor and disability pensions, account withdrawals too.
-    "taxable_private_pension_income",
-    "tax_exempt_private_pension_income",
-    "taxable_public_pension_income",
-    "tax_exempt_public_pension_income",
-    "taxable_federal_pension_income",
-    "taxable_ira_distributions",
-    "tax_exempt_ira_distributions",
-    "taxable_401k_distributions",
-    "taxable_403b_distributions",
-    "taxable_sep_distributions",
-    "keogh_distributions",
-    "disability_benefits",
-    # All other income. Educational assistance is a CPS income item (ED_VAL).
-    "unemployment_compensation",
-    "workers_compensation",
-    "strike_benefits",
-    "veterans_benefits",
-    "alimony_income",
-    "child_support_received",
-    "educational_assistance",
-    "miscellaneous_income",
-    # Income a tax return counts and the ACS leaves out.
-    "short_term_capital_gains",
-    "long_term_capital_gains_before_response",
-    "long_term_capital_gains_on_collectibles",
-    "non_sch_d_capital_gains",
-    "schedule_d_capital_gain_distributions",
-    "investment_income_elected_form_4952",
-    "salt_refund_income",
-    "s_corp_income",
-    "passive_partnership_s_corp_income",
-    "qualified_bdc_income",
-    "qualified_reit_and_ptp_income",
-    # A business's wages and property, which cap the deduction on its income.
-    "w2_wages_from_qualified_business",
-    "sstb_w2_wages_from_qualified_business",
-    "unadjusted_basis_qualified_property",
-    "sstb_unadjusted_basis_qualified_property",
-)
-#: Flags that describe business income. Without the income there is nothing for
-#: them to describe, so they are False below the age, as they are on a copied
-#: record's dependent.
-ACS_INCOME_UNIVERSE_FLAG_INPUTS: tuple[str, ...] = (
-    "estate_income_would_be_qualified",
-    "farm_operations_income_would_be_qualified",
-    "farm_rent_income_would_be_qualified",
-    "partnership_s_corp_income_would_be_qualified",
-    "rental_income_would_be_qualified",
-    "self_employment_income_would_be_qualified",
-    "sstb_self_employment_income_would_be_qualified",
-    "business_is_sstb",
-)
-ACS_INCOME_UNIVERSE_INPUTS: tuple[str, ...] = (
-    *ACS_INCOME_UNIVERSE_AMOUNT_INPUTS,
-    *ACS_INCOME_UNIVERSE_FLAG_INPUTS,
-)
 
 
 def acs_semp_values(semp: pd.Series) -> tuple[np.ndarray, np.ndarray]:

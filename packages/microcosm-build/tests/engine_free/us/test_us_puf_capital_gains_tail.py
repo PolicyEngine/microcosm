@@ -370,6 +370,75 @@ def test_tail_recipient_agi_proxy_adds_up_the_filers() -> None:
     assert couple["recipient_agi_proxy"].eq(2.0 * head["recipient_agi_proxy"]).all()
 
 
+def _recipients_by_origin(ages: list[float], origins: list[str]) -> Frame:
+    """The four one-person tax units with these ages, from these surveys."""
+
+    native = _assembled_native_recipient_frame()
+    tables = {
+        entity: native.table(entity).assign(**{support_channel_column(entity): origins})
+        for entity in native.entities
+    }
+    tables["person"]["age"] = ages
+    return clone_us_frame_for_puf_support(
+        Frame(
+            tables,
+            native.schema,
+            {"household": native.weights_for("household")},
+            native.strata,
+            metadata=spine_assembly_manifest(tables, channels=("asec", "acs")),
+        )
+    )
+
+
+def test_a_unit_an_acs_child_heads_is_no_tail_recipient() -> None:
+    def candidates(ages: list[float]) -> pd.DataFrame:
+        return tail_module._recipient_candidates(
+            _recipients_by_origin(ages, ["asec", "acs", "acs", "asec"]),
+            maximum_transfer_weight=1.0,
+            seed=567,
+        )
+
+    adults = candidates([40.0, 40.0, 40.0, 40.0])
+    assert sorted(adults["recipient_tax_unit_source_id"]) == [10, 20, 30, 40]
+    # Unit 20 is an ACS 14-year-old's, unit 30 an ACS 15-year-old's and unit 40 a
+    # CPS 14-year-old's. Only the first one leaves, and nobody else's draw moves.
+    pd.testing.assert_frame_equal(
+        candidates([40.0, 14.0, 15.0, 14.0]),
+        adults.loc[adults["recipient_tax_unit_source_id"].ne(20)].reset_index(
+            drop=True
+        ),
+    )
+
+
+def test_the_tail_never_lands_on_an_acs_child() -> None:
+    donor = _donor()
+    origins = ["acs"] * 4
+
+    def single_recipient(ages: list[float]) -> tuple[int, pd.DataFrame]:
+        transferred, manifest = transfer_puf_capital_gains_tail(
+            _recipients_by_origin(ages, origins), donor, seed=567
+        )
+        (record,) = (
+            record
+            for record in manifest["records"]
+            if record["donor_source_id"] == 1_000_001
+        )
+        person = transferred.table("person")
+        holder = person.loc[person["person_id"].eq(record["tail_person_id"])].iloc[0]
+        return int(holder[support_source_id_column("person")]), person
+
+    # Units 20 and 40 are the single filers. Make a child of the one the single
+    # donor lands on, and it lands on the other.
+    first, _person = single_recipient([40.0] * 4)
+    assert first in {2, 4}
+    ages = [40.0] * 4
+    ages[first - 1] = 14.0
+    second, person = single_recipient(ages)
+    assert second == ({2, 4} - {first}).pop()
+    tail_people = person[support_clone_index_column("person")].eq(2)
+    assert person.loc[tail_people, "age"].tolist() == [40.0, 40.0]
+
+
 def test_tail_recipient_agi_proxy_needs_every_role() -> None:
     frame = _expanded_recipient_frame()
     person = frame.table("person")

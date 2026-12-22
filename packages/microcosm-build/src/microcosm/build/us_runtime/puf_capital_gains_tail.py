@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import GateResult, tail_concentration_gate
+from microcosm.build.us_runtime.acs_income_universe import acs_people_under_income_age
 from microcosm.build.us_runtime.puf_aggregate_records import (
     PufAggregateDisaggregationSpec,
     load_default_puf_aggregate_disaggregation_spec,
@@ -39,6 +40,7 @@ from microcosm.build.us_runtime.support_provenance import (
 from microcosm.build.us_runtime.unit_placement import (
     TAX_UNIT_ROLE_COLUMN,
     tax_unit_filer_mask,
+    tax_unit_role_rank,
 )
 from microcosm.frame import (
     US_SCHEMA,
@@ -1434,6 +1436,21 @@ def _recipient_candidates(
     )
     rng = np.random.default_rng(seed)
     puf_tax_units["seeded_order"] = rng.random(len(puf_tax_units))
+    # The tail writes the donor's gains to the unit's head, and an ACS person
+    # under 15 holds no drawn income (microcosm#2105). A unit one heads takes no
+    # tail. Its place in the seeded order is drawn first, so nobody else's moves.
+    under_income_age = acs_people_under_income_age(
+        puf_people, boundary="PUF capital-gains tail recipients"
+    )
+    if under_income_age.any():
+        children = puf_people.loc[under_income_age]
+        child_headed = children.loc[
+            tax_unit_role_rank(children[TAX_UNIT_ROLE_COLUMN]) == 0,
+            "person_tax_unit_id",
+        ]
+        puf_tax_units = puf_tax_units.loc[
+            ~puf_tax_units["recipient_tax_unit_id"].isin(child_headed)
+        ]
     return puf_tax_units.reset_index(drop=True)
 
 
