@@ -275,8 +275,9 @@ uv run --no-sync python tools/draft_uk_dense_signoff.py --run-dir <build-1> \
 ```
 
 **What the tool checks.** It reads the full gate report, the `local` part's
-file (`*.local.check_results.json`, whose SHA-256 the candidate manifest
-lists when the build exported one), the `*.local_gates.json` (for the Logbook
+file (the one the candidate manifest lists in `outputs.local_check_results`,
+whose SHA-256 must match, or `*.local.check_results.json` for a build that
+stopped before export), the `*.local_gates.json` (for the Logbook
 attempt it is bound to), `*.targets.csv`, `*.area_support.csv`, the Logbook
 row and the measure exclusions build 1's solve ran under. The local entries'
 outcomes and the development-build test come from the part file. Those come from
@@ -509,7 +510,7 @@ The pre-flight decides the `local_release` part of `uk/checks.json` on the
 manifest and writes `<candidate-dir>/local_release.check_results.json`; each
 failure names its entry. It reads the build's part files for `calibration`,
 `national`, `local` and `local_diagnostic`, which the manifest lists with
-their SHA-256 (`outputs.<part>_check_results`), and requires each to have
+their SHA-256 and size (`outputs.<part>_check_results`), and requires each to have
 finished as a release candidate with every stage passed. Between them, the
 pre-flight checks the manifest and the gate report for everything
 the contract will demand: release posture attested, shippable, every
