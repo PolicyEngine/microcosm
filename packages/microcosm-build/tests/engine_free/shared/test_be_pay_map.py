@@ -214,7 +214,7 @@ def test_an_active_row_that_is_exempt_never_releases_the_step():
         builder.pay_step_released(*_switch(exempt=True))
 
 
-def test_the_switch_adds_exactly_two_nodes(monkeypatch):
+def test_the_switch_adds_only_the_pay_and_income_nodes(monkeypatch):
     references, selection = _switch()
     changed = {"precal_references": references, "reference_selection": selection}
     read = builder.read
@@ -225,11 +225,31 @@ def test_the_switch_adds_exactly_two_nodes(monkeypatch):
     )
     graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
     packaged = _read("transport_graph")
-    added = ["be.earnings.map", "be.earnings.cents"]
-    assert [row["id"] for row in graph["nodes"] if row not in packaged["nodes"]] == (
-        added
+    kept = {row["id"]: row for row in packaged["nodes"]}
+    assert [row["id"] for row in graph["nodes"] if row["id"] not in kept] == [
+        "be.earnings.map",
+        "be.earnings.cents",
+        "be.work.flags",
+        "be.work.rate_bands",
+        "be.work.rates",
+        "be.encode.work",
+        "be.rules.worker_contributions",
+        "be.rules.self_employed_contributions",
+        "be.rules.individual_income_tax",
+    ]
+    graph["nodes"] = [row for row in graph["nodes"] if row["id"] in kept]
+    # The closure evidence changes, since it reads the income inputs too.
+    (evidence,) = (
+        row for row in graph["nodes"] if row["id"] == "be.evidence.input_closure"
     )
-    graph["nodes"] = [row for row in graph["nodes"] if row["id"] not in added]
+    assert [len(item["columns"]) for item in evidence["inputs"]] == [180, 11]
+    evidence["inputs"] = kept[evidence["id"]]["inputs"]
+    # So does the line that said pay waits for d4552.
+    pending = zip(graph["pending_outputs"], packaged["pending_outputs"], strict=True)
+    ((made, waits),) = (pair for pair in pending if pair[0] != pair[1])
+    assert "Pay is mapped to RSZ's 2025 pay classes" in made
+    assert waits.startswith("Pay waits for Max's answer to d4552.")
+    graph["pending_outputs"] = packaged["pending_outputs"]
     assert graph == packaged
 
 

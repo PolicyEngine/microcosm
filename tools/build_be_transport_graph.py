@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Generate Belgium's family-benefit transport graph."""
+"""Generate Belgium's family-benefit transport graph.
+
+Run it from the repository root: python -m tools.build_be_transport_graph.
+"""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import re
 from calendar import month_name, monthrange
 from copy import deepcopy
 from datetime import date
@@ -38,6 +42,7 @@ from microcosm.frame.concepts import (
     concept_schema_sha256,
 )
 from microcosm.graph.canonical import canonical_json
+from tools.build_be_additional_tax_rates import communal_rates, regional_rate
 
 ROOT = Path(__file__).resolve().parents[1]
 BE = ROOT / "packages/microcosm-build/src/microcosm/build/be"
@@ -80,6 +85,32 @@ RULES_WITHOUT_LAST_DAY = {
     "belgium_lgaf_amounts",
 }
 CLOSURE_DTYPES = {"bool": "bool", "int": "int64", "float": "float64"}
+WORK_INCOME = ROOT / "tools/be_work_income.json"
+RATES = "additional_tax_rates"
+REGIONS = ("BE1", "BE2", "BE3")
+NONFARM = ("person", "nonfarm_self_employment_income")
+FARM = ("person", "farm_self_employment_income")
+PENSION_AGE = "belgium_self_employed_has_reached_pension_age"
+RECEIPT = "belgium_self_employed_receives_retirement_or_survivor_pension"
+SECONDARY = "belgium_self_employed_is_secondary_activity"
+REGIONAL_RATE = "belgium_pit_self_employment_regional_additional_tax_rate"
+COMMUNAL_RATE = "belgium_pit_self_employment_communal_additional_tax_rate"
+REFERENCE_PAY = "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+# A labelled assumption. No legal basis found.
+REFERENCE_DAYS = 260
+# The closure records a graph_node input's node, not its type.
+GRAPH_NODE_DTYPES = {
+    PENSION_AGE: "bool",
+    RECEIPT: "bool",
+    SECONDARY: "bool",
+    REGIONAL_RATE: "float64",
+    COMMUNAL_RATE: "float64",
+}
+# This module also has rules for couples, on Household. The engine lists their
+# inputs, so the closure must hold them. No bound output reads them.
+HOUSEHOLD_DEFAULT_PATHS = {
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
+}
 # Only a comparison may read what a non-family binding computes. Refusing every
 # other reader also stops a derived copy from reaching calibration or export.
 OTHER_VARIABLE_READERS = {"takeup.compare@1"}
@@ -438,6 +469,9 @@ def closure_dtypes_and_inputs(entries, mapping):
         if kind == ("defaulted", None):
             encoding = entry["value"]
             dtype = CLOSURE_DTYPES[type(encoding).__name__]
+        elif kind == ("encoded", "graph_node") and name in GRAPH_NODE_DTYPES:
+            encoding = entry["node"]
+            dtype = GRAPH_NODE_DTYPES[name]
         elif kind == ("encoded", "concept_binding"):
             binding = mapping_bindings[entry["rulespec_path"], entry["entity"], name]
             encoding = (binding["concepts"], binding["transform"])
@@ -449,6 +483,15 @@ def closure_dtypes_and_inputs(entries, mapping):
                 dtype = CLOSURE_DTYPES[inputs[0].dtype]
             elif transform == "predicate":
                 dtype = "bool"
+            elif transform in ("sum", "scale"):
+                dtype = "float64"
+            elif transform == "coresident_child_count":
+                dtype = "int64"
+            elif transform == "recode":
+                (dtype,) = {
+                    CLOSURE_DTYPES[type(value).__name__]
+                    for _, value in binding["transform"]["pairs"]
+                }
             else:
                 raise ValueError(
                     f"Unsupported Belgian closure transform {transform!r}."
@@ -643,6 +686,18 @@ def donor_pin_params():
     }
 
 
+def closure_evidence_inputs(bindings, closure):
+    """Every closure input, on the table that holds it, and the selectors."""
+    household = {
+        entry["input"] for entry in closure["entries"] if entry["entity"] == "Household"
+    }
+    person = {entry["input"] for entry in closure["entries"]} - household
+    slices = [slice_("person", sorted(person | set(bindings["selectors"])))]
+    if household:
+        slices.append(slice_("household", sorted(household)))
+    return slices
+
+
 def evidence_nodes(graph, money, bindings, closure):
     # The composer derives this same roster from terminal and problem reads.
     spec = {
@@ -655,7 +710,6 @@ def evidence_nodes(graph, money, bindings, closure):
     }
     ranged = support_roster_slices(spec, {"copied"})
     roster = {"support_roster": {"prepared": "support_roster"}}
-    roots = {entry["input"] for entry in closure["entries"]}
     return [
         node(
             "evidence.donor_receipt",
@@ -684,7 +738,7 @@ def evidence_nodes(graph, money, bindings, closure):
             "evidence.input_closure",
             "transport.input_closure@1",
             population=TERMINAL,
-            inputs=[slice_("person", sorted(roots | set(bindings["selectors"])))],
+            inputs=closure_evidence_inputs(bindings, closure),
             params={
                 **document("closure", CLOSURE),
                 **document("mapping", "concept_mapping"),
@@ -726,10 +780,15 @@ MONEY = "money_normalization"
 AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
 # The only other nodes that may read money, each with the columns it may read.
-# Every one must run on be.family_benefits, after calibration. Both are pay
-# nodes, which the graph holds only once pay_step_released says so.
+# Every one must run on be.family_benefits, after calibration. The graph holds
+# none of them until pay_step_released says so.
 PAY = ("person", "employment_income")
-MONEY_READERS = {"be.earnings.map": {PAY}, "be.earnings.cents": {PAY}}
+MONEY_READERS = {
+    "be.earnings.map": {PAY},
+    "be.earnings.cents": {PAY},
+    "be.work.flags": {PAY, NONFARM, FARM},
+    "be.encode.work": {PAY, NONFARM, FARM},
+}
 # Only the normalizer may read these. US rental income in this donor is about
 # three times its official total.
 BARRED_MONEY = {("person", "rental_income")}
@@ -961,6 +1020,251 @@ def apply_pay_run(name, references, selection, scenarios):
     return references, bands
 
 
+def pension_age_threshold(year):
+    """The lowest age on 1 January that has reached the legal pension age.
+
+    Federal Pensions Service: 65 if born before 1960, 66 from 1960 to 1963, 67
+    from 1964. Someone aged `age` on 1 January of `year` was born in
+    `year - age - 1`, unless that day is their birthday.
+    """
+
+    def pension_age(birth_year):
+        return 65 if birth_year < 1960 else 66 if birth_year < 1964 else 67
+
+    return next(age for age in range(65, 68) if age >= pension_age(year - age - 1))
+
+
+def person_columns_node(id_, columns, outputs):
+    """Person columns from others. The kernel also needs a group table to check."""
+    declaration = {
+        "columns": [
+            {"entity": "person", "column": name, "expression": expression}
+            for name, _, expression in outputs
+        ]
+    }
+    return node(
+        id_,
+        "transport.group_columns@1",
+        population=FAMILY_BENEFITS,
+        inputs=[
+            slice_("person", sorted(columns)),
+            slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
+        ],
+        outputs=[owned("person", name, dtype) for name, dtype, _ in outputs],
+        params={
+            "group": "household",
+            "declaration": canonical_json(declaration).decode(),
+        },
+    )
+
+
+def work_flags_node(year, receipt="all_past_pension_age"):
+    """Pension age, the pension scenario, a second activity, and who has pay."""
+    reached = ["column", PENSION_AGE]
+    pay = ["column", PAY[1]]
+    # The kernel subtracts but doesn't add.
+    income = ["subtract", ["column", NONFARM[1]], ["subtract", 0, ["column", FARM[1]]]]
+    return person_columns_node(
+        "work.flags",
+        ("age", PAY[1], NONFARM[1], FARM[1]),
+        [
+            (
+                PENSION_AGE,
+                "bool",
+                ["ge", ["column", "age"], pension_age_threshold(year)],
+            ),
+            (
+                RECEIPT,
+                "bool",
+                {"all_past_pension_age": reached, "none": False}[receipt],
+            ),
+            (
+                SECONDARY,
+                "bool",
+                [
+                    "where",
+                    ["and", reached, ["column", RECEIPT]],
+                    False,
+                    ["or", ["le", income, 0], ["gt", pay, 0]],
+                ],
+            ),
+            ("people_with_pay", "int64", ["where", ["gt", pay, 0], 1, 0]),
+        ],
+    )
+
+
+def rate_nodes(rates, year):
+    """One band per distinct communal rate and per region, then the two rates."""
+    communal = communal_rates(rates, year)
+    by_rate = {}
+    for nis, rate in communal.items():
+        by_rate.setdefault(rate, []).append(nis)
+    bands = {
+        "commune_nis": [
+            (f"communal_rate_band_{index:02}", rate, sorted(codes))
+            for index, (rate, codes) in enumerate(sorted(by_rate.items()))
+        ],
+        "region_nuts1": [
+            (
+                f"regional_rate_band_{region.lower()}",
+                regional_rate(rates, region, year),
+                [region],
+            )
+            for region in REGIONS
+        ],
+    }
+
+    def rate_expression(source):
+        # The bands partition the codes, and the bands node refuses any other
+        # code, so nobody reaches the last branch.
+        expression = 0.0
+        for name, rate, _ in reversed(bands[source]):
+            expression = ["where", ["column", name], float(rate), expression]
+        return expression
+
+    return [
+        predicate_node(
+            "work.rate_bands",
+            {
+                "commune_nis": {"values": sorted(communal)},
+                "region_nuts1": {"values": sorted(REGIONS)},
+            },
+            [
+                (name, "bool", [predicate(source, "in", codes)])
+                for source, rows in bands.items()
+                for name, _, codes in rows
+            ],
+        ),
+        person_columns_node(
+            "work.rates",
+            [name for rows in bands.values() for name, _, _ in rows],
+            [
+                (COMMUNAL_RATE, "float64", rate_expression("commune_nis")),
+                (REGIONAL_RATE, "float64", rate_expression("region_nuts1")),
+            ],
+        ),
+    ]
+
+
+def work_rule_nodes(bindings, closure, mapping):
+    """Encode every input no graph node supplies, then run each income module."""
+    others = other_bindings(bindings)
+    paths = [row["rulespec_path"] for row in others]
+    entries = [row for row in closure["entries"] if row["rulespec_path"] in paths]
+    types, raw_inputs = closure_dtypes_and_inputs(entries, mapping)
+    encoded = {
+        (entry["entity"].lower(), entry["input"])
+        for entry in entries
+        if entry.get("encoded_by") != "graph_node"
+    }
+    return [
+        node(
+            "encode.work",
+            "concepts.encode@1",
+            population=FAMILY_BENEFITS,
+            inputs=[
+                slice_("person", sorted(raw_inputs["person"])),
+                slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
+            ],
+            outputs=[
+                owned(entity, name, types[name])
+                for entity, name in sorted(encoded, key=lambda item: item[::-1])
+            ],
+            params={
+                **document("mapping", "concept_mapping"),
+                **document("closure", CLOSURE),
+                "rulespec_paths": paths,
+            },
+        ),
+        *(
+            node(
+                f"rules.{row['id']}",
+                "simulate.rules_by_ref@1",
+                population=FAMILY_BENEFITS,
+                sources=[RULESPEC],
+                rules_binding=row["id"],
+                inputs=[
+                    slice_(
+                        "person",
+                        sorted(
+                            entry["input"]
+                            for entry in entries
+                            if entry["rulespec_path"] == row["rulespec_path"]
+                            and entry["entity"] == "Person"
+                        ),
+                    )
+                ],
+                outputs=[owned("person", name, "float64") for name in row["variables"]],
+                params={"variables": row["variables"]},
+            )
+            for row in others
+        ),
+    ]
+
+
+def merge_work_income(work_income, bindings, closure, mapping, checks):
+    """The four packaged documents with the income rules added, as copies."""
+    bindings, closure, mapping, checks = deepcopy((bindings, closure, mapping, checks))
+
+    def bound(rows):
+        return {
+            (row["module"], row["engine_entity"], row["engine_input"]) for row in rows
+        }
+
+    for packaged, added in (
+        (
+            {row["id"] for row in bindings["bindings"]},
+            {row["id"] for row in work_income["bindings"]},
+        ),
+        (set(closure["rulespec_paths"]), set(work_income["rulespec_paths"])),
+        (bound(mapping["bindings"]), bound(work_income["mapping_bindings"])),
+    ):
+        if repeated := sorted(packaged & added):
+            raise ValueError(
+                f"{WORK_INCOME.name} repeats packaged entries: {repeated}."
+            )
+    for label, period in work_income["periods"].items():
+        if bindings["periods"].setdefault(label, period) != period:
+            raise ValueError(f"{WORK_INCOME.name} changes packaged period {label!r}.")
+    bindings["bindings"] += work_income["bindings"]
+    closure["rulespec_paths"].update(work_income["rulespec_paths"])
+    closure["entries"] += work_income["entries"]
+    mapping["bindings"] += work_income["mapping_bindings"]
+    # The packaged texts describe the family-benefit modules alone. Each opening
+    # says what was added and who decided it.
+    for name, document in (("bindings", bindings), ("closure", closure)):
+        for key, opening in work_income["texts"][name].items():
+            document[key] = f"{opening} {document[key]}"
+    (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
+    check["parameters"]["formula_owned_columns"] = sorted(
+        {name for row in bindings["bindings"] for name in row["variables"]}
+    )
+    return bindings, closure, mapping, checks
+
+
+def reference_pay_mapping(mapping, annual_factor, days=REFERENCE_DAYS):
+    """A copy whose reference pay is pay x days / annual_factor, for one run."""
+    mapping = deepcopy(mapping)
+    for row in mapping["bindings"]:
+        if row["engine_input"] == REFERENCE_PAY:
+            row["transform"] = {"kind": "scale", "factor": days / float(annual_factor)}
+    return mapping
+
+
+def validate_work_income(bindings, mapping, annual_factor, year):
+    """Refuse a missing file, another year, or a factor the pay map doesn't use."""
+    others = other_bindings(bindings)
+    if not others:
+        raise ValueError("The pay switch is on, but no income binding is declared.")
+    if late := [row["id"] for row in others if row["period"] != str(year)]:
+        raise ValueError(f"Income bindings must run for {year}: {late}.")
+    if mapping != reference_pay_mapping(mapping, annual_factor):
+        raise ValueError(
+            f"Reference pay must be pay x {REFERENCE_DAYS} / {annual_factor}, "
+            "the pay map's own factor."
+        )
+
+
 def validate_rules(graph, assignment, money):
     create = next(row for row in graph["nodes"] if row["id"] == "be.create")
     if create["params"].get("weight_initialization") != "uniform_source_household":
@@ -1067,7 +1371,6 @@ def validate_family_benefits(graph, bindings, closure, receipts, year=None):
     encoded = by_id["be.family_benefits.closure"]
     evidence = by_id["be.evidence.input_closure"]
     encoder_names = {output["column"] for output in encoded["outputs"]}
-    closure_names = {entry["input"] for entry in closure["entries"]}
     selectors = set(bindings["selectors"])
     if (
         len(entries) != FAMILY_BENEFIT_ENTRY_COUNT
@@ -1094,7 +1397,7 @@ def validate_family_benefits(graph, bindings, closure, receipts, year=None):
             **document("bindings", RULES_BINDINGS),
             "engine_refs": {"prepared": "engine_refs"},
         }
-        or evidence["inputs"] != [slice_("person", sorted(closure_names | selectors))]
+        or evidence["inputs"] != closure_evidence_inputs(bindings, closure)
     ):
         raise ValueError(
             "The family-benefit encoder and evidence must cover all "
@@ -1225,7 +1528,9 @@ def validate_closure(graph, bindings, closure, mapping):
     wrong = sorted(
         path
         for path in bound.keys() | closed.keys()
-        if len(bound.get(path, ())) != 1 or bound[path] != closed.get(path)
+        if len(bound.get(path, ())) != 1
+        or bound[path] | ({"Household"} if path in HOUSEHOLD_DEFAULT_PATHS else set())
+        != closed.get(path)
     )
     if wrong:
         raise ValueError(
@@ -1233,11 +1538,14 @@ def validate_closure(graph, bindings, closure, mapping):
             f"Child inputs, or to other bindings and close Person inputs: {wrong}."
         )
     types, _ = closure_dtypes_and_inputs(closure["entries"], mapping)
+    household = {
+        entry["input"] for entry in closure["entries"] if entry["entity"] == "Household"
+    }
     for row in graph["nodes"]:
         for output in row.get("outputs", ()):
             name = output.get("column")
             if (
-                output.get("entity") == "person"
+                output.get("entity") == ("household" if name in household else "person")
                 and name in types
                 and output.get("dtype") != types[name]
             ):
@@ -1247,6 +1555,11 @@ def validate_closure(graph, bindings, closure, mapping):
 
 
 def calendar_period(label):
+    """The month or year a YYYY-MM or YYYY label names, or None for any other."""
+    if not isinstance(label, str) or not re.fullmatch(
+        r"[1-9][0-9]{3}(-(0[1-9]|1[0-2]))?", label
+    ):
+        return None
     year, _, month = label.partition("-")
     first, last = (int(month), int(month)) if month else (1, 12)
     return {
@@ -1262,8 +1575,11 @@ def validate_other_bindings(graph, bindings, closure):
     if len(ids) != len(bindings["bindings"]):
         raise ValueError("Belgian rules bindings must have unique ids.")
     paths = {}
+    namers = {}
     for entry in closure["entries"]:
         paths.setdefault(entry["input"], set()).add(entry["rulespec_path"])
+        named = entry.get("node") if entry.get("encoded_by") == "graph_node" else None
+        namers.setdefault(entry["input"], set()).add(named)
     rules = {}
     suppliers = {}
     for row in graph["nodes"]:
@@ -1282,7 +1598,8 @@ def validate_other_bindings(graph, bindings, closure):
         binding_id = binding["id"]
         label = binding.get("period")
         periods = bindings.get("periods", {})
-        if label not in periods or periods[label] != calendar_period(label):
+        expected = calendar_period(label)
+        if expected is None or periods.get(label) != expected:
             raise ValueError(
                 f"{binding_id} must use a declared calendar period whose kind and "
                 "bounds match its label."
@@ -1305,6 +1622,7 @@ def validate_other_bindings(graph, bindings, closure):
             entry["input"]
             for entry in closure["entries"]
             if entry["rulespec_path"] == binding["rulespec_path"]
+            and entry["entity"] == "Person"
         )
         if row.get("inputs") != [slice_("person", inputs)]:
             raise ValueError(f"{row['id']} must read its sorted person closure inputs.")
@@ -1337,7 +1655,16 @@ def validate_other_bindings(graph, bindings, closure):
             # validate_closure makes every entry for this name agree, so the
             # encoder may supply it from any path that closes it.
             ((supplier, _),) = found
-            if supplier["kernel"] == "concepts.encode@1" and paths[name].isdisjoint(
+            encodes = supplier["kernel"] == "concepts.encode@1"
+            # A default or a binding is the encoder's to write. Another node
+            # may write an input only when the closure says that it does.
+            if namers[name] != {None if encodes else supplier["id"]}:
+                raise ValueError(
+                    f"{binding_id} input {name} comes from {supplier['id']}. Its "
+                    "closure entry must be encoded_by graph_node and name that node, "
+                    "or an encoder must write it."
+                )
+            if encodes and paths[name].isdisjoint(
                 supplier["params"].get("rulespec_paths", ())
             ):
                 raise ValueError(
@@ -1482,6 +1809,32 @@ def documents():
     # Check the year before anything uses it, so the error names every file.
     check_policy_year(year, money, read("target_references"), bindings, closure)
     released = pay_step_released(read("precal_references"), read("reference_selection"))
+    merged = {}
+    work = []
+    if released:
+        # The release pull request writes these documents into the package and
+        # deletes the file.
+        if WORK_INCOME.is_file():
+            bindings, closure, mapping, checks = merge_work_income(
+                json.loads(WORK_INCOME.read_text()),
+                bindings,
+                closure,
+                mapping,
+                read("checks"),
+            )
+            merged = {
+                f"{RULES_BINDINGS}.json": bindings,
+                f"{CLOSURE}.json": closure,
+                "checks.json": checks,
+            }
+        validate_work_income(
+            bindings, mapping, read("earnings_bands")["annual_factor"], year
+        )
+        work = [
+            work_flags_node(year),
+            *rate_nodes(read(RATES), year),
+            *work_rule_nodes(bindings, closure, mapping),
+        ]
     assigned = list(assignment["outputs"].values())
     derived = {
         f"household_{layer['output']}": layer["output"]
@@ -1553,6 +1906,7 @@ def documents():
             *takeup_nodes(receipts),
             money_node(money),
             *pay_nodes(released),
+            *work,
             # A boundary waits for all nodes on its base population, including
             # amount-only rules whose outputs the battery and export omit.
             boundary("terminal", "family_benefits"),
@@ -1566,7 +1920,9 @@ def documents():
         "pending_outputs": [
             "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
             "The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to 2025 euros inside the build only.",
-            "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
+            "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
+            if released
+            else "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
             "Legal pensions wait for d4553.",
         ],
     }
@@ -1583,6 +1939,7 @@ def documents():
     return {
         "transport_graph.json": graph,
         "concept_mapping.json": mapping,
+        **merged,
     }
 
 
