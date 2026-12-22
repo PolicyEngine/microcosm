@@ -2859,7 +2859,7 @@
           "sha256": "0b319b496f19a6913066f9c5ea572edfda3d78a187be6f375846617d0b441bd4",
           "official_person_source": "https://www2.census.gov/programs-surveys/acs/data/pums/2022/1-Year/csv_pus.zip",
           "official_household_source": "https://www2.census.gov/programs-surveys/acs/data/pums/2022/1-Year/csv_hus.zip",
-          "integrity_note": "The runtime validates the immutable artifact hash, entity alignment, archived head-only annual-rent construction, tenure collapse, both target-allocation flags, nonnegative weights, and positive total household support. Zero-WGTP group-quarters heads remain in the deterministic archived sample and receive zero mass in Microcosm's weighted fit; the runtime does not import or trust a local generating checkout."
+          "integrity_note": "The runtime validates the immutable artifact hash, entity alignment, archived head-only annual-rent construction, tenure collapse, both target-allocation flags, nonnegative weights, and positive total household support. Only unallocated heads of the relevant tenure enter each deterministic sample. Zero-weight heads have no modeling mass."
         },
         {
           "kind": "archived_derivation_evidence",
@@ -2906,6 +2906,8 @@
           "table": "acs_2022_arrays",
           "target": "rent",
           "allocation_flag": "rent_is_allocated",
+          "property_tax_target": "real_estate_taxes",
+          "property_tax_allocation_flag": "real_estate_taxes_is_allocated",
           "source_unit": "annual_usd",
           "source_already_annualized": true,
           "household_head_only": true
@@ -2930,8 +2932,34 @@
           "max_train_samples": 10000,
           "n_estimators": 100,
           "training_seed_name": "legacy_acs_rent_training_sample",
+          "training_seed_salt": "rent",
           "seed_from_build_config": true,
           "head_carry_output": "pre_subsidy_rent"
+        },
+        {
+          "kind": "fit_weighted_acs_property_tax_qrf",
+          "predictors": [
+            "is_household_head",
+            "age",
+            "is_male",
+            "employment_income",
+            "self_employment_income",
+            "social_security",
+            "pension_income",
+            "state_code_str",
+            "household_size"
+          ],
+          "tenure_filter": "OWNED_WITH_MORTGAGE",
+          "target": "real_estate_taxes",
+          "allocation_flag": "real_estate_taxes_is_allocated",
+          "weight": "household_weight",
+          "max_train_samples": 10000,
+          "n_estimators": 100,
+          "training_seed_name": "legacy_acs_rent_training_sample",
+          "training_seed_salt": "real_estate_taxes",
+          "seed_from_build_config": true,
+          "model_seed": "SeedSequence([build_seed, 2242]).generate_state(1)[0]",
+          "head_carry_output": "real_estate_taxes"
         },
         {
           "kind": "impute_housing_assistance_to_puf_support",
@@ -2958,15 +2986,17 @@
       ],
       "outputs": [
         "pre_subsidy_rent",
+        "real_estate_taxes",
         "receives_housing_assistance",
         "takes_up_housing_assistance_if_eligible",
         "spm_unit_tenure_type",
         "tenure_type"
       ],
       "nonnegative_outputs": [
-        "pre_subsidy_rent"
+        "pre_subsidy_rent",
+        "real_estate_taxes"
       ],
-      "notes": "Exact CPS H_TENURE and SPM carries plus the renter-conditioned 9-predictor ACS rent QRF (non-renters structurally zero). receives_housing_assistance receives the renter-conditioned second-stage CPS-to-PUF QRF (trained and predicted strictly on spm_unit_tenure_type == RENTER, with non-renter PUF SPM units set to False), and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums are cloned unchanged."
+      "notes": "CPS H_TENURE and SPM carries are exact. Separate weighted nine-predictor ACS forests draw annual rent for renter heads and real_estate_taxes for owner heads before cloning. Both owner tenures map to OWNED_WITH_MORTGAGE. Each fit excludes allocations of its own target and retains reported zeros. All other people receive zero for that target. Both amounts stay in 2022 dollars. Neither is aged to the build year. The survey gate requires 90% to 100% of owner households by weight to have positive tax, and an owner mean of $2,000 to $8,000 with zeros counted. The loader checks the share on unallocated owners in the pinned donor. Tax-file clones subsequently receive their own tax-unit amounts, which puf_donor_aging.json ages to the build year, so real_estate_taxes holds two price years. receives_housing_assistance receives the renter-conditioned second-stage CPS-to-PUF QRF (trained and predicted strictly on spm_unit_tenure_type == RENTER, with non-renter PUF SPM units set to False), and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums are cloned unchanged."
     },
     {
       "stage": "vehicle_assets",

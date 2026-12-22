@@ -613,7 +613,8 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
 # 3 predates the CPS Social Security fix (v4); 4 predates housing-tenure
 # conditioning (v5); 5 predates the humanitarian immigration statuses (v6,
 # microcosm#767); 6 predates giving a tax unit's drawn totals to its head and
-# spouse (v7, microcosm#2105).
+# spouse, and property tax for CPS owner households (v7, microcosm#2105 and
+# microcosm#2242).
 @pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
@@ -1140,9 +1141,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # Legacy materializer version 6 (microcosm#767) moves it again, so
         # checkpoints written before the humanitarian immigration statuses
         # rebuild on resume; pool_h5 and agreement remain unchanged.
-        # Legacy materializer version 7 (microcosm#2105) moves it again, so
-        # checkpoints written before a tax unit's drawn totals went to its head
-        # and spouse rebuild on resume; pool_h5 and agreement remain unchanged.
+        # Legacy materializer version 7 (microcosm#2105, microcosm#2242) moves
+        # it again, so checkpoints written before a tax unit's drawn totals went
+        # to its head and spouse, or before property tax for CPS owner
+        # households, rebuild on resume; pool_h5 and agreement remain unchanged.
         "manifest": "40e1cb99114d4e9f85ea6e1425776a31a88fd3f7ca4725585085edf9424d5386",
     }
 

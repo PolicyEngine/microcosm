@@ -3454,6 +3454,69 @@
        "type": "string"
       },
       "kind": {
+       "const": "fit_weighted_acs_property_tax_qrf"
+      },
+      "max_train_samples": {
+       "type": "number"
+      },
+      "model_seed": {
+       "type": "string"
+      },
+      "n_estimators": {
+       "type": "number"
+      },
+      "predictors": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "seed_from_build_config": {
+       "type": "boolean"
+      },
+      "target": {
+       "type": "string"
+      },
+      "tenure_filter": {
+       "type": "string"
+      },
+      "training_seed_name": {
+       "type": "string"
+      },
+      "training_seed_salt": {
+       "type": "string"
+      },
+      "weight": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "allocation_flag",
+      "head_carry_output",
+      "kind",
+      "max_train_samples",
+      "model_seed",
+      "n_estimators",
+      "predictors",
+      "seed_from_build_config",
+      "target",
+      "tenure_filter",
+      "training_seed_name",
+      "training_seed_salt",
+      "weight"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "allocation_flag": {
+       "type": "string"
+      },
+      "head_carry_output": {
+       "type": "string"
+      },
+      "kind": {
        "const": "fit_weighted_acs_rent_qrf"
       },
       "max_train_samples": {
@@ -3480,6 +3543,9 @@
       "training_seed_name": {
        "type": "string"
       },
+      "training_seed_salt": {
+       "type": "string"
+      },
       "weight": {
        "type": "string"
       }
@@ -3495,6 +3561,7 @@
       "target",
       "tenure_filter",
       "training_seed_name",
+      "training_seed_salt",
       "weight"
      ]
     },
@@ -5541,6 +5608,12 @@
       "kind": {
        "const": "read_acs_rent_donor"
       },
+      "property_tax_allocation_flag": {
+       "type": "string"
+      },
+      "property_tax_target": {
+       "type": "string"
+      },
       "source_already_annualized": {
        "type": "boolean"
       },
@@ -5558,6 +5631,8 @@
       "allocation_flag",
       "household_head_only",
       "kind",
+      "property_tax_allocation_flag",
+      "property_tax_target",
       "source_already_annualized",
       "source_unit",
       "table",

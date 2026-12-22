@@ -88,6 +88,8 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the housing gate's two owner property tax bands
+        # (microcosm#2242).
         "gates_manifest_sha256": (
             "82a93d3db3502f89bc728432119b8ded9b72479d0388ae133c68a69dc5191393"
         ),
@@ -136,6 +138,8 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the housing gate's two owner property tax bands
+        # (microcosm#2242).
         "gates_manifest_sha256": (
             "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
         ),
@@ -294,6 +298,19 @@ def test_every_pinned_threshold_equals_todays_constant(part) -> None:
         today = registry[entry.gate].pinned_values()
         declared = {key: entry.parameters[key] for key in today}
         assert _same(declared, today), (entry.id, declared, today)
+
+
+@pytest.mark.parametrize("part", ("base", "national"))
+def test_the_housing_binding_pins_every_band_its_gate_reads(part) -> None:
+    # The test above compares only the bands the binding names, so a new band
+    # that nobody pinned would block a build without any entry declaring it.
+    module = importlib.import_module("microcosm.build.us_runtime.housing_inputs")
+    bands = {
+        name.lstrip("_").lower() for name in vars(module) if name.endswith("_BAND")
+    }
+    assert "owner_tax_mean_band" in bands
+    binding = _registry(part)["us_housing_inputs_signal"]
+    assert set(binding.pinned_values()) == bands
 
 
 @pytest.mark.parametrize("part", WIRED_PARTS)

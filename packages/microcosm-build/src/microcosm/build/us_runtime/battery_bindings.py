@@ -596,7 +596,12 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "housing_inputs_signal",
                 "us_housing_inputs_signal_gate",
                 "housing_inputs",
-                ("_RENT_SHARE_BAND", "_HOUSING_ASSISTANCE_SHARE_BAND"),
+                (
+                    "_RENT_SHARE_BAND",
+                    "_OWNER_TAX_SHARE_BAND",
+                    "_OWNER_TAX_MEAN_BAND",
+                    "_HOUSING_ASSISTANCE_SHARE_BAND",
+                ),
             ),
             "eligibility_inputs_signal": (
                 "eligibility_inputs_signal",

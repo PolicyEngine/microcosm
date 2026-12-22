@@ -158,8 +158,9 @@ us_immigration_composition_gate
    Historical kernels run on the raw-`PERIDNUM` CPS/ASEC availability
    projection and merge only their declared outputs back into the stack. In
    particular, the pinned ACS rent artifact trains `with_us_housing_inputs`,
-   which materializes `pre_subsidy_rent` on ASEC; native ACS `RNTP`/`GRNTP`
-   remain predictors and are not relabeled as that model input.
+   which materializes `pre_subsidy_rent` and `real_estate_taxes` on ASEC;
+   native ACS `RNTP`/`GRNTP` remain predictors and are not relabeled as that
+   model input, and ACS rows keep their own property tax from `TAXAMT`.
    Targets produced only by the later PUF pass or late source producers are
    excluded from this early authority surface. No population operator selects
    behavior from the source-channel labels.
