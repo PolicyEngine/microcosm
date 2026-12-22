@@ -265,7 +265,9 @@ def test_a_band_moves_by_what_its_fact_measures_not_by_its_rows_id() -> None:
     index = "hmrc.itl_2026.total_income_growth_by_total_income_band"
     reference = _reference(index, uprating_from_period="2023", uprating_to_period=2025)
 
-    def moved(row_id: str) -> tuple[str, float]:
+    def moved(row_id: str) -> tuple[str, str, float]:
+        measured = "£100,000 to £150,000"
+        row_label = measured if row_id == "band_100000_150000" else "A row"
         fact = {
             "aggregate_fact_key": f"ledger.aggregate_fact.v2:{row_id}",
             "aggregation": {"method": "sum"},
@@ -281,12 +283,12 @@ def test_a_band_moves_by_what_its_fact_measures_not_by_its_rows_id() -> None:
                 "total_income_lower_bound": 100_000,
             },
             "dimension_value_labels": {
-                "hmrc.total_income_band": {"band_100000_150000": "£100,000 to £150,000"}
+                "hmrc.total_income_band": {"band_100000_150000": measured}
             },
             "layout": {
                 "groupby_dimension": "hmrc.total_income_band",
                 "groupby_value_id": row_id,
-                "groupby_value_label": "A row",
+                "groupby_value_label": row_label,
                 "source_row_id": row_id,
             },
         }
@@ -294,12 +296,17 @@ def test_a_band_moves_by_what_its_fact_measures_not_by_its_rows_id() -> None:
         (aligned,) = align_hmrc_row_by_itl_growth(
             reference, TargetRegistry((spec,), country="uk"), index_concept=index
         ).specs
-        return aligned.metadata["uprating_index_itl_bands"], aligned.value
+        return (
+            aligned.metadata["ledger_layout_groupby_value_label"],
+            aligned.metadata["uprating_index_itl_bands"],
+            aligned.value,
+        )
 
     # The second row's id spells a wider band, and the third's spells none.
     named, wider, plain = map(moved, ("band_100000_150000", "band_100000_200000", "r7"))
-    assert named[0] == "100000-150000"
-    assert named[1] == pytest.approx(123.5714, abs=1e-4)
+    # The label is the measured band's too, not its id and not the row's label.
+    assert named[:2] == ("£100,000 to £150,000", "100000-150000")
+    assert named[2] == pytest.approx(123.5714, abs=1e-4)
     assert wider == named
     assert plain == named
 

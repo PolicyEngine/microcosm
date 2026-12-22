@@ -4797,6 +4797,22 @@ def test_a_row_name_that_is_not_only_an_id_is_still_refused(conflicting: dict) -
         )
 
 
+@pytest.mark.parametrize("blank", ["", " "])
+def test_a_blank_row_id_names_nothing_and_changes_no_metadata(blank: str) -> None:
+    """Such a fact compiled before microcosm#2281, with its layout's own metadata."""
+
+    fact = _row_id_fact("blank-ids", own="a", row=blank, source_row_id=blank)
+    (spec,) = compile_ledger_target_references(
+        [fact], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.metadata.get("ledger_layout_groupby_value_id", "") == blank
+    label = fact["layout"]["groupby_value_label"]
+    assert label != "Type a"
+    assert spec.metadata["ledger_layout_groupby_value_label"] == label
+
+
 @pytest.mark.parametrize("shape", sorted(_ROW_NAMED_FACTS))
 def test_a_row_name_that_fits_wins_even_when_it_is_the_rows_id(shape: str) -> None:
     """In all 346 such facts of the pinned US feed, it is."""

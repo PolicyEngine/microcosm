@@ -2214,14 +2214,15 @@ def _row_name_is_only_a_row_id(fact: object, dimension_id: str) -> bool:
     Chronicle writes a package row's own name ("p58.panel1.row2.category1") to
     ``layout.groupby_value_id``, whatever the row measures ("0,01 - 124,99"),
     and to ``layout.source_row_id`` unless the package gives the row another
-    id. The two must be the same text, character for character. A name that the
-    fact's own ``dimension_value_labels`` list, with or without the spaces
-    around it, is another value of the dimension instead.
+    id. The two must be the same text, character for character, and not blank. A
+    name that the fact's own ``dimension_value_labels`` list, with or without
+    the spaces around it, is another value of the dimension instead.
     """
 
     row_name = _at(fact, "layout", "groupby_value_id")
     return (
         isinstance(row_name, str)
+        and bool(row_name.strip())
         and row_name == _at(fact, "layout", "source_row_id")
         and not _lists_dimension_value(fact, dimension_id, row_name)
         and not _lists_dimension_value(fact, dimension_id, row_name.strip())
