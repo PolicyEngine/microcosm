@@ -68,6 +68,9 @@ from microcosm.calibrate import (
 from microcosm.calibrate import solve as solve_module
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from test_support.microcosm_calibrate.sparse_products import (
+    assert_matches_the_one_column_product,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-calibrate")
@@ -834,13 +837,17 @@ _DEFAULT_CASES = {
 @pytest.mark.parametrize("matrix_format", ["dense", "sparse_csr"])
 @pytest.mark.parametrize("case_id", sorted(_DEFAULT_CASES))
 def test_defaults_reproduce_the_pre_change_optimizer_bytes(
-    case_id: str, matrix_format: str, monkeypatch
+    case_id: str, matrix_format: str, monkeypatch, record_property
 ) -> None:
     """Regression pin: the default path is the bda72cb02 optimizer exactly.
 
     The oracle is the verbatim pre-change ``_optimize``; both sides get the
     same compiled inputs and seed, and every returned array must match byte
-    for byte, with the defaults implicit and with them spelled out.
+    for byte, with the defaults implicit and with them spelled out. The one
+    exception is the sparse cases where torch multiplies through MKL (Linux
+    x86_64): the solver's cached operator multiplies by a vector where the
+    oracle's plain CSR tensor multiplies by a one-column matrix, so there the
+    arrays must be within 1e-5 of the oracle's (#2264).
     """
     oracle = _pre_l2_basis_oracle()
     options = dict(_DEFAULT_CASES[case_id])
@@ -902,9 +909,20 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(
     ):
         result = calibrate(frame, targets, **common, **spelled)
         assert result.options["matrix_format"] == matrix_format
-        assert result.weights.tobytes() == old_weights.tobytes()
-        assert result.loss_trajectory.tobytes() == old_trajectory.tobytes()
         if old_gates is None:
             assert result.gate_open_probabilities is None
-        else:
-            assert result.gate_open_probabilities.tobytes() == old_gates.tobytes()
+        compared = [
+            ("weights", result.weights, old_weights),
+            ("loss_trajectory", result.loss_trajectory, old_trajectory),
+        ]
+        if old_gates is not None:
+            compared.append(
+                ("gate_open_probabilities", result.gate_open_probabilities, old_gates)
+            )
+        for name, actual, expected in compared:
+            if matrix_format == "dense":
+                assert actual.tobytes() == expected.tobytes(), name
+            else:
+                assert_matches_the_one_column_product(
+                    actual, expected, name=name, record_property=record_property
+                )
