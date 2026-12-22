@@ -4647,9 +4647,10 @@ def test_one_facts_row_name_cannot_relabel_what_another_measures() -> None:
         )
 
 
-#: Two facts exactly as Chronicle publishes them, from Belgium's pinned feed:
-#: Eurostat's household income tax and one SFPD pension amount band. Their rows'
-#: names say nothing about what they measure.
+#: Facts exactly as Chronicle builds them. Two are from Belgium's pinned feed:
+#: Eurostat's household income tax and one SFPD pension amount band. The third is
+#: the ONS count of five-year-olds in the North East, from the UK's pinned
+#: packages. Their rows' names say nothing about what they measure.
 _ROW_ID_FACTS = {
     fact["layout"]["source_row_id"]: fact
     for fact in json.loads(
@@ -4663,26 +4664,33 @@ _ROW_ID_FACTS = {
 
 
 @pytest.mark.parametrize(
-    ("row_id", "groupby_id", "value_id", "label"),
+    ("country", "row_id", "groupby_id", "value_id", "label"),
     [
         (
+            "be",
             "d51a_c1_be",
             "na_item",
             "D51A_C1",
             "National accounts indicator (ESA 2010)",
         ),
         (
+            "be",
             "p58.panel1.row2.category1",
             "sfpd.monthly_amount_band",
             "0,01 - 124,99",
             "Schijf van maandbedrag (EUR)",
         ),
+        ("uk", "e12000001", "age", "5", "Age"),
     ],
 )
 def test_a_real_fact_whose_row_name_is_only_an_id_takes_its_measured_value(
-    row_id: str, groupby_id: str, value_id: str, label: str
+    country: str, row_id: str, groupby_id: str, value_id: str, label: str
 ) -> None:
-    """microcosm#2280: 31,446 of the 87,112 facts in that feed are like these."""
+    """microcosm#2280: 31,446 of the 87,112 facts in Belgium's feed are like these.
+
+    So are the ONS facts by area for 2023 and 2024. Without this rule, 171 UK
+    population targets can't compile for those years.
+    """
     fact = _ROW_ID_FACTS[row_id]
     assert fact["layout"]["groupby_value_id"] == row_id
     assert fact["layout"]["groupby_ordinal"] is not None
@@ -4699,7 +4707,7 @@ def test_a_real_fact_whose_row_name_is_only_an_id_takes_its_measured_value(
                 period=fact["period"]["value"],
             )
         ],
-        country="be",
+        country=country,
     ).specs
 
     assert spec.value == fact["value"]

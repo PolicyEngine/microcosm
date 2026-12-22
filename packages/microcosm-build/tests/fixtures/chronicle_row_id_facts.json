@@ -352,5 +352,106 @@
   },
   "value": 281092,
   "value_type": "integer"
+ },
+ {
+  "aggregate_fact_key": "ledger.aggregate_fact.v2:cac576099988db138bac1177",
+  "aggregation": {
+   "method": "sum"
+  },
+  "assertion": "observation",
+  "dimension_labels": {
+   "age": "Age"
+  },
+  "dimension_set_key": "ledger.dimension_set.v2:8d0c5e279c9f8aca07271baf",
+  "dimension_value_labels": {
+   "age": {
+    "5": "5"
+   }
+  },
+  "dimensions": {
+   "age": 5
+  },
+  "entity": {
+   "name": "person",
+   "role": "resident_population"
+  },
+  "geography": {
+   "id": "E12000001",
+   "level": "region",
+   "name": "North East",
+   "vintage": "gss_2023"
+  },
+  "label": "North East 2023 calendar year count ons mid year population estimate for person (age=5) [ons Mid-2023 population estimates, England and Wales, by single year of age and sex (MYE2), 2023 local authority boundaries mye23tablesew.xlsx mid_2023]",
+  "layout": {
+   "groupby_dimension": "age",
+   "groupby_dimension_label": "Age",
+   "groupby_ordinal": 0,
+   "groupby_value_id": "e12000001",
+   "groupby_value_label": "North East",
+   "measure_id": "population",
+   "measure_label": "Resident population",
+   "measure_ordinal": 0,
+   "record_set_id": "ons.mid2023.mye2_persons.england_regions.age_5",
+   "record_set_spec_hash": "e285ebfce0d6400e2e92ab12",
+   "record_set_spec_id": "ons.mye2_persons.england_regions.age_5.v1",
+   "source_column_id": "population",
+   "source_row_id": "e12000001",
+   "table_record_kind": "detail"
+  },
+  "legacy_fact_key": "ledger.fact.v1:b47616b7c4e8400c3bb98f1a",
+  "lineage": {
+   "source_cell_keys": [
+    "ledger.source_cell.v1:d40d3d847c8f8a0b08b6fb20",
+    "ledger.source_cell.v1:62d58486b0856d9d9876547a"
+   ],
+   "source_record_id": "ons.mid2023.mye2_persons.england_regions.age_5.e12000001.population",
+   "source_row_keys": []
+  },
+  "observed_measure": {
+   "source_concept": "ons.mid_year_population_estimate",
+   "source_measure_id": "population",
+   "source_name": "ons",
+   "source_table": "Mid-2023 population estimates, England and Wales, by single year of age and sex (MYE2), 2023 local authority boundaries",
+   "unit": "count"
+  },
+  "observed_measure_key": "ledger.observed_measure.v2:0db976424fa07c633c689dfb",
+  "period": {
+   "type": "calendar_year",
+   "value": 2023
+  },
+  "provenance_class": "census",
+  "schema_version": "chronicle.consumer_fact.v5",
+  "semantic_fact_key": "ledger.semantic_fact.v2:dff642281c548b5dc8171709",
+  "source": {
+   "extracted_at": "2026-08-05",
+   "extraction_method": "CellSelectorSpec and SourceRecordSpec resolved from cells",
+   "method_notes": "Each fact carries source_record_id, source_cell_keys, and source_row_keys when available.",
+   "raw_r2_bucket": "ledger-raw",
+   "raw_r2_key": "raw/ons/ons-mye-2023-england-regions/2023/96dcbb73d01c2965a0e8173bdf736f04a16d91dc189c4a52220919792e5e2c94/mye23tablesew.xlsx",
+   "raw_r2_uri": "r2://ledger-raw/raw/ons/ons-mye-2023-england-regions/2023/96dcbb73d01c2965a0e8173bdf736f04a16d91dc189c4a52220919792e5e2c94/mye23tablesew.xlsx",
+   "source_file": "mye23tablesew.xlsx",
+   "source_name": "ons",
+   "source_sha256": "96dcbb73d01c2965a0e8173bdf736f04a16d91dc189c4a52220919792e5e2c94",
+   "source_size_bytes": 832569,
+   "source_table": "Mid-2023 population estimates, England and Wales, by single year of age and sex (MYE2), 2023 local authority boundaries",
+   "url": "https://www.ons.gov.uk/file?uri=/peoplepopulationandcommunity/populationandmigration/populationestimates/datasets/estimatesofthepopulationforenglandandwales/mid20232023localauthorityboundarieseditionofthisdataset/mye23tablesew.xlsx",
+   "vintage": "mid_2023"
+  },
+  "source_release_key": "ledger.source_release.v2:5c5d2294ef12544c6b24db3b",
+  "source_series_key": "ledger.source_series.v2:27950b8bba0799717151a6c0",
+  "universe_constraint_set_key": "ledger.universe_constraint_set.v2:632d433deb5639dfb5e0e8ed",
+  "universe_constraints": {
+   "constraints": [
+    {
+     "operator": "==",
+     "role": "filter",
+     "value": 5,
+     "variable": "age"
+    }
+   ],
+   "domain": "resident_population"
+  },
+  "value": 28768,
+  "value_type": "integer"
  }
 ]
