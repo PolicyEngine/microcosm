@@ -379,7 +379,7 @@
         {
           "name": "fpb_net_mixed_income",
           "activation_status": "requires_work_income_comparison",
-          "reason": "Held out of calibration; compared, never fitted. No node writes this column yet. be.money.normalize converts and ages its two parts, non-farm and farm profit (choices 10, 20 and M4). FPB gross wages grew less than FPB's mixed income, so their total falls 4.98% short of FPB's growth. The row waits for the node that adds the parts and the node that compares the total."
+          "reason": "Held out of calibration; compared, never fitted. No node writes this column yet. be.money.normalize converts and ages its two parts, non-farm and farm profit (choices 10, 20 and M4). FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap. The row waits for the node that adds the parts and the node that compares the total."
         },
         {
           "name": "nbb_household_gross_disposable_income",

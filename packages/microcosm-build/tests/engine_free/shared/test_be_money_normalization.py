@@ -615,7 +615,35 @@ def test_families_age_by_fpb_wages_except_assets_and_rent():
             assert "stay at 2024 levels in 2025" in entry["reason"], family
         else:
             assert entry["factor_id"] == _FPB_WAGES, family
-    assert "4.98% short" in families["mixed_income"]["disclosure"]
+
+
+def test_the_self_employment_texts_state_growth_and_level_gaps_apart():
+    # FPB net mixed income, 2025 over 2024.
+    mixed = Fraction("1.086046")
+    ratio = _factor_entry(_FPB_WAGES)["operational_factor"]
+    wages = Fraction(ratio["numerator"], ratio["denominator"])
+    growth = [f"{float(100 * (value - 1)):.4f}%" for value in (wages, mixed)]
+    points = f"{float(100 * (mixed - wages)):.4f} percentage points apart"
+    below = f"{float(100 * (1 - wages / mixed)):.2f}% below"
+    closing = f"raising it to that level takes {float(100 * (mixed / wages - 1)):.2f}%"
+    assert growth == ["3.1993%", "8.6046%"]
+    assert points.startswith("5.4053 ")
+    assert (below, closing[-5:]) == ("4.98% below", "5.24%")
+    disclosure = _declaration()["index_family_factors"]["mixed_income"]["disclosure"]
+    (row,) = [
+        row
+        for row in _load("holdout_references.json")["target_references"]
+        if row["name"] == "fpb_net_mixed_income"
+    ]
+    for text in (disclosure, row["metadata"]["parking_reason"], row["notes"]):
+        for part in (
+            *growth,
+            "From an equal 2024 base, the wage-indexed 2025 level",
+            below,
+            "No comparison of real donor totals has established the gap.",
+        ):
+            assert part in text
+    assert points in disclosure and closing in disclosure
 
 
 def test_every_disclosure_states_who_decided_and_which_choice():

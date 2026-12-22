@@ -268,6 +268,19 @@ FPB_WAGE_VALIDITY = {
     "valid_until": "2027-06-30",
     "as_of": "2026-12-22",
 }
+# The FPB rows a reference reads directly, with no ratio, by their reviewed level at
+# the policy year. Like the pair operands, each token asserts the feed and is never
+# an arithmetic input.
+FPB_DIRECT_LEVELS = {
+    f"social_benefits_detail.{T24_UNEMPLOYMENT_2025['chosen'][0]}": {
+        2025: T24_UNEMPLOYMENT_2025["chosen"][1]
+    },
+    "social_benefits_detail.federal_government_cash_income_guarantee_for_older_people": {
+        2025: "1025000000"
+    },
+    "household_account.net_mixed_income": {2025: "39834000000"},
+    FPB_WAGE_ROW: {2025: FPB_WAGE_OPERANDS[2025]},
+}
 RSZ_SOURCE_SHA256 = "7f97f510d332a0966b1afba110ce448f4a4a83d9d58fd5c3bb4d8d36d1aeca97"
 RSZ_OPERANDS = {2023: "160796591.5", 2024: "165739460", 2025: "171074878.6"}
 RSZ_FACTORS = {
@@ -467,11 +480,14 @@ def _held(choice, text):
 
 MONEY_FAMILIES = {
     "mixed_income": _aged(
-        "20 and M4",
-        "Both self-employment columns are signed. FPB's net mixed income grew "
-        "faster, by 1.086046 in total and 1.069430 per self-employed person, so "
-        "the total falls 4.98% short of published growth and closing that takes "
-        "5.24% more. This is for diagnostics; review it before any fit.",
+        "10, 20 and M4",
+        "Both self-employment columns are signed. FPB gross wages grew 3.1993% "
+        "and its net mixed income 8.6046%, 5.4053 percentage points apart. Per "
+        "self-employed person, mixed income grew 6.9430%. From an equal 2024 "
+        "base, the wage-indexed 2025 level is 4.98% below the "
+        "mixed-income-indexed one, and raising it to that level takes 5.24%. No "
+        "comparison of real donor totals has established the gap. This is for "
+        "diagnostics; review it before any fit.",
     ),
     "capital_income": _aged(
         "M6",
@@ -552,7 +568,7 @@ MONEY_TEXT = {
     "interest and property tax are aged by FPB gross wages. Liquid assets and "
     "rent paid are not aged. Pay is not converted: it waits for d4552.",
     "status": f"{MONEY_STATUS}: the Belgium session decided every choice here "
-    "except pay, after an independent review (choices 18 to 20, M4 and M6 to "
+    "except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to "
     "M15). Pay is open with Max (d4552). be.money.normalize reads this file "
     "after calibration. No target, rule or export reads its output.",
     "notes": f"{MONEY_STATUS}. " + _MONEY_NOTES,
@@ -822,14 +838,35 @@ def _roll(reference, pair_id, numerator, denominator, *, base_fact=None, members
     )
 
 
-def _observed(reference):
-    """Mark a row whose base is already the policy year's own observation."""
+def _check_direct_fpb_level(fact):
+    """Refuse an FPB fact read directly unless it holds its reviewed level."""
+
+    record_set = fact["layout"]["record_set_id"]
+    row = record_set.removeprefix(f"{FPB}cy{POLICY_YEAR}.")
+    reviewed = FPB_DIRECT_LEVELS.get(row, {}).get(POLICY_YEAR)
+    if reviewed is None:
+        raise ValueError(f"{record_set} has no reviewed {POLICY_YEAR} FPB level")
+    if _token(fact["value"]) != reviewed:
+        raise ValueError(f"Reviewed FPB level {row} {POLICY_YEAR} changed")
+
+
+def _observed(reference, fact):
+    """Mark a row whose base is already the policy year's own observation.
+
+    ``observed_only`` is this module's own label, so the fact must also say it is
+    an observation. An FPB fact must hold its reviewed level too.
+    """
 
     if (
         reference["period"] != POLICY_YEAR
         or reference["assertion_policy"] != "observed_only"
+        or reference["ledger_selector"] != _selector(fact)
+        or fact["period"]["value"] != POLICY_YEAR
+        or fact.get("assertion") != "observation"
     ):
         raise ValueError(f"{reference['name']} is not a {POLICY_YEAR} observation")
+    if fact["observed_measure"]["source_name"] == "fpb_economic_outlook":
+        _check_direct_fpb_level(fact)
     reference["period_match_policy"] = "exact"
     reference["metadata"].update(
         ageing="none: observation for the target year",
@@ -1290,8 +1327,9 @@ def calibration_references(inventory, pairs, members):
             "FPB income guarantee for older people (GRAPA), 2025 (parked)",
         ),
     ):
+        fact = _fpb(inventory, fpb_row, POLICY_YEAR)
         row = _reference(
-            _fpb(inventory, fpb_row, POLICY_YEAR),
+            fact,
             name=name,
             contract=name,
             category=category,
@@ -1306,7 +1344,7 @@ def calibration_references(inventory, pairs, members):
             reason=reason,
             tolerance="0.05",
         )
-        _observed(row)
+        _observed(row, fact)
         rows.append(row)
         labels[name] = label
     return rows, labels
@@ -1890,9 +1928,9 @@ def holdout_references(inventory, pairs):
     """Eight parked rows, compared and never fitted: none carries a tolerance.
 
     The first three have a planned Belgian measure. The five household-account
-    rows after them have none yet. They stay in this file because shared code
-    protects only holdout_references.json: compose refuses a target that measures
-    a holdout's column, and the release check fails a build that fits a holdout.
+    rows after them have none yet. They stay in this file because compose protects
+    only holdout_references.json: it refuses a target that measures a holdout's
+    column.
     """
 
     rows, labels = [], {}
@@ -1969,9 +2007,11 @@ def holdout_references(inventory, pairs):
             "FPB household net mixed income, 2025",
             "No node writes this column yet. be.money.normalize converts and ages "
             "its two parts, non-farm and farm profit (choices 10, 20 and M4). FPB "
-            "gross wages grew less than FPB's mixed income, so their total falls "
-            "4.98% short of FPB's growth. The row waits for the node that adds the "
-            "parts and the node that compares the total.",
+            "gross wages grew 3.1993% and its mixed income 8.6046%. From an equal "
+            "2024 base, the wage-indexed 2025 level is 4.98% below the "
+            "mixed-income-indexed one. No comparison of real donor totals has "
+            "established the gap. The row waits for the node that adds the parts "
+            "and the node that compares the total.",
         ),
         (
             nbb,
@@ -2067,7 +2107,7 @@ def holdout_references(inventory, pairs):
             reason="Held out of calibration; compared, never fitted. " + reason,
         )
         if pair_id is None:
-            _observed(row)
+            _observed(row, fact)
         else:
             _roll(row, pair_id, *pairs[pair_id], base_fact=fact)
         row["metadata"]["holdout_use"] = "validation_comparator"
@@ -2086,8 +2126,9 @@ def diagnostic_references(inventory):
     """
 
     name = "fpb_gross_wages_and_salaries"
+    fact = _fpb(inventory, FPB_WAGE_ROW, POLICY_YEAR)
     row = _reference(
-        _fpb(inventory, FPB_WAGE_ROW, POLICY_YEAR),
+        fact,
         name=name,
         contract=name,
         category="fpb.household_account",
@@ -2109,7 +2150,7 @@ def diagnostic_references(inventory):
             "(choice 18)."
         ),
     )
-    _observed(row)
+    _observed(row, fact)
     # The factor that ages donor money reads this row's own 2025 fact.
     row["metadata"]["reuses_inputs"] = [f"factor:{FPB_WAGE_FACTOR}"]
     return [row], {name: "FPB gross wages and salaries (salaires bruts), 2025"}
@@ -2291,8 +2332,8 @@ def fpb_wage_declaration(inventory, feed_identity):
             "private pensions and owner housing costs is a convention.",
         ],
         "decision_references": [
-            "Session decisions, 22 December 2026: choices-ruled.md items 13 and "
-            "20, and M4, M6, M7 and M10",
+            "Session decisions, 22 December 2026: choices-ruled.md items 10, 13 "
+            "and 20, and M4, M6, M7, M10 and M14",
             "G8-r2 factor resolver: projected_period_average_ratio@1",
         ],
     }
@@ -3240,7 +3281,8 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             },
         ],
         "holdout_information_overlaps": [
-            "The tests check separation at the fact and measure level; holdouts still share information with calibration, and with each other, through economics, not facts:",
+            "The tests check that no holdout shares a fact or a measure with an input: a target, a pre-calibration row or a factor. They don't compare holdouts with each other. These rows still share information:",
+            "nbb_household_gross_disposable_income and eurostat_household_gross_disposable_income have the same measure, and the same FPB ratio (net national disposable income, 2025 over 2024) rolls both to 2025. They share both of its facts, so the two are not independent comparisons.",
             "Eurostat D62 social benefits received contain the unemployment and GRAPA aggregates that calibration would fit once active.",
             "Eurostat D61 social contributions paid contain the ONSS worker contributions, another holdout: the two are not independent comparisons.",
             "FPB gross wages is a diagnostic, not a holdout. ONSS worker contributions scale with wages.",

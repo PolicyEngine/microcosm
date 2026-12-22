@@ -761,6 +761,25 @@ def money_node(money, resource=MONEY):
     )
 
 
+def cells_read(row):
+    """Every cell a node's kernel can see.
+
+    A rewrite hands the kernel the column's old values, listed as an input or not.
+    materialized_expand_outputs would do the same, so check_money_reads refuses it.
+    """
+    listed = [
+        (item["entity"], column)
+        for item in row.get("inputs", ())
+        for column in item["columns"]
+    ]
+    rewritten = [
+        (output["entity"], output["column"])
+        for output in row.get("outputs", ())
+        if output.get("rewrite")
+    ]
+    return list(dict.fromkeys([*listed, *rewritten]))
+
+
 def check_money_reads(graph, declaration, money_columns):
     """Refuse any reader of money that isn't named, wherever it sits."""
     suffix = declaration["cents_suffix"]
@@ -774,31 +793,37 @@ def check_money_reads(graph, declaration, money_columns):
         for end in ("", suffix)
     }
     for row in graph["nodes"]:
+        # It hands a kernel a column's values without an input or a rewrite.
+        if "materialized_expand_outputs" in row.get("params", {}):
+            raise ValueError(
+                f"{row['id']} declares a materialized_expand_outputs parameter."
+            )
         if row["kernel"] == "money.normalize@1" and row["id"] != MONEY_NORMALIZER:
             raise ValueError(
                 f"{row['id']} normalizes money. Only {MONEY_NORMALIZER} may."
             )
-        for item in row.get("inputs", ()):
-            for column in item["columns"]:
-                cell = (item["entity"], column)
-                if cell in barred and row["id"] != MONEY_NORMALIZER:
-                    raise ValueError(
-                        f"{row['id']} reads barred money column {cell[0]}.{column}."
-                    )
-                if cell in money_columns and cell not in readers.get(row["id"], ()):
-                    raise ValueError(
-                        f"{row['id']} reads money column {cell[0]}.{column}."
-                    )
+        for cell in cells_read(row):
+            if cell in barred and row["id"] != MONEY_NORMALIZER:
+                raise ValueError(
+                    f"{row['id']} reads barred money column {'.'.join(cell)}."
+                )
+            if cell in money_columns and cell not in readers.get(row["id"], ()):
+                raise ValueError(f"{row['id']} reads money column {'.'.join(cell)}.")
         if row["id"] in readers and row.get("population") != FAMILY_BENEFITS:
             raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
 
 
 def validate_money(graph, money, aging, year):
-    """Refuse a factor that ends outside the policy year, or a changed node.
+    """Refuse a factor profile, a factor for another year, or a changed node.
 
     check_policy_year has already compared the file's own year.
     """
     declaration = validate_money_normalization(money)
+    if declaration["factor_profile"] is not None:
+        raise ValueError(
+            "Belgium's money factors must be named directly, not chosen through "
+            "a factor profile."
+        )
     selected = sorted(
         {
             entry["factor_id"]
@@ -1425,7 +1450,7 @@ def documents():
         },
         "pending_outputs": [
             "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
-            "The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to 2025 euros inside the build only.",
+            f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
             "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
             "Legal pensions wait for d4553.",
         ],
