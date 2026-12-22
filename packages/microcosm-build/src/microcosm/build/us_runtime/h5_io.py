@@ -1639,12 +1639,12 @@ class LegacyCalibratedUSH5Households:
             for column in columns
         }
         del by_rows
-        dtype_order = {}
-        for column in columns:
-            dtype_order.setdefault(str(data[column].dtype), len(dtype_order))
-        grouped = sorted(
-            columns, key=lambda column: dtype_order[str(data[column].dtype)]
-        )
+        dtype_names = {column: str(values.dtype) for column, values in data.items()}
+        dtype_order = {
+            name: place
+            for place, name in enumerate(dict.fromkeys(dtype_names.values()))
+        }
+        grouped = sorted(columns, key=lambda column: dtype_order[dtype_names[column]])
         table = pd.DataFrame(data, index=index, columns=grouped)
         del data
         if grouped != list(columns):
