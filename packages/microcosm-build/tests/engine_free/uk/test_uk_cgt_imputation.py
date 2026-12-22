@@ -10,6 +10,17 @@ from microcosm.build.stochastic_assignment import (
 )
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.cgt_imputation import UK_CGT_IMPUTATION_SEED
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+)
 from test_support.microcosm_build.uk_cgt_imputation import *
 
 
@@ -2065,3 +2076,73 @@ def test_only_the_cgt_income_proxy_sums_its_components() -> None:
                 line = getattr(node, "lineno", None) or node.iter.lineno
                 sums.append(f"{path.name}:{line}")
     assert not sums, sums
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _gains_frame() -> Frame:
+    """One person in each age, region and income cell, most of them gainers."""
+
+    incomes = np.asarray([20_000.0, 55_000.0, 75_000.0, 120_000.0, 180_000.0])
+    ages = np.asarray([20, 30, 40, 50, 60, 70, 80])
+    regions = np.asarray(sorted(UK_CGT_REGION_GROUPS))
+    rows = incomes.size * ages.size * regions.size
+    position = np.arange(rows)
+    rng = np.random.default_rng(23)
+    gains = np.where(rng.random(rows) < 0.7, rng.lognormal(9.5, 1.4, rows), 0.0)
+    gains[:5] = -2_000.0
+    return with_receipts(
+        with_platform_independent_floats(
+            _frame(
+                rows,
+                gains=gains,
+                incomes=incomes[position % incomes.size],
+                ages=ages[(position // incomes.size) % ages.size],
+                regions=regions[(position // (incomes.size * ages.size))],
+                wealth=rng.lognormal(11.0, 1.5, rows),
+            )
+        )
+    )
+
+
+def _redraw_gains(frame: Frame) -> Frame:
+    return uk_cgt_spine_stage_transform(_spine_stage(), parameters=PARAMETERS)(frame)
+
+
+#: The stage, which also runs ``impute_uk_capital_gains_with_report``. It
+#: rewrites ``capital_gains`` and adds no column. The redrawn amounts go
+#: through ``np.exp``, ``np.log1p`` and ``np.power``, whose last bit can differ
+#: between machines, so the result's floats are rounded before they are
+#: digested.
+_SHARING_STEPS = {
+    "cgt_imputation.UKCGTSpineStageTransform.__call__": SharingStep(
+        run=_redraw_gains,
+        source=_gains_frame,
+        digest="901e0882639ce20d094e25ac77e85e83ca04458f64dce523657edc46996c80a9",
+        digest_rounded=True,
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])
