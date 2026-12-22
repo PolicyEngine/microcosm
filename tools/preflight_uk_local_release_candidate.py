@@ -170,6 +170,10 @@ def _part_file_failures(candidate_dir: Path, manifest: dict) -> list[str]:
                 f"{part} part file digest does not match outputs.{key}.sha256."
             )
             continue
+        if record.get("bytes") != part_path.stat().st_size:
+            failures.append(
+                f"{part} part file size does not match outputs.{key}.bytes."
+            )
         try:
             document = CheckResultsV1.model_validate(json.loads(part_path.read_text()))
         except (ValueError, ValidationError) as error:

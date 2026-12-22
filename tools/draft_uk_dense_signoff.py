@@ -607,8 +607,11 @@ def _local_part(run_dir: Path, stem: str) -> tuple[Any, Path]:
     """The build's ``local`` part, read from its part file.
 
     When the build exported a candidate manifest, the manifest lists the file
-    with its SHA-256, which must match; a build its gates stopped before the
-    export leaves the file without a manifest, as it leaves its other files.
+    with its SHA-256, which must match, and the file is read under the name
+    the manifest records (in the run directory, as the candidate pre-flight
+    reads it in the candidate directory); a build its gates stopped before
+    the export leaves the file, named after the run's stem, without a
+    manifest, as it leaves its other files.
 
     Returns:
         The part (a ``microcosm.diagnostics.check_results.PartResultV1``)
@@ -625,12 +628,17 @@ def _local_part(run_dir: Path, stem: str) -> tuple[Any, Path]:
         record = (
             outputs.get(LOCAL_PART_OUTPUT) if isinstance(outputs, Mapping) else None
         )
-        if not isinstance(record, Mapping) or not record.get("sha256"):
+        if (
+            not isinstance(record, Mapping)
+            or not record.get("sha256")
+            or not record.get("path")
+        ):
             raise InputError(
                 f"{CANDIDATE_MANIFEST_FILENAME} has no outputs.{LOCAL_PART_OUTPUT}: "
                 "the build did not list its local part file."
             )
         listed_sha256 = record["sha256"]
+        part_path = run_dir / Path(str(record["path"])).name
     if not part_path.is_file():
         raise InputError(f"the run directory has no {part_path.name}.")
     if listed_sha256 is not None and listed_sha256 != _sha256(part_path):
