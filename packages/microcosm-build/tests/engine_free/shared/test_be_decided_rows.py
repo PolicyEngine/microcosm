@@ -577,6 +577,8 @@ def test_invented_status_is_refused(spec, decided, status):
         ("holdout_references", "onss_worker_personal_contributions"),
         ("holdout_references", "nbb_household_gross_disposable_income"),
         ("diagnostic_references", "fpb_gross_wages_and_salaries"),
+        ("diagnostic_references", "rsz_people_with_pay"),
+        ("diagnostic_references", "rsz_pay"),
     ],
 )
 def test_undecided_row_switched_on_is_refused(spec, decided, resource, name):

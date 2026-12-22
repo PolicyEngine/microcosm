@@ -46,7 +46,10 @@ from microcosm.build.ledger_artifact import (
     load_ledger_consumer_artifact,
     validate_chronicle_feed_pin,
 )
-from microcosm.build.ledger_targets import fact_matches_selector
+from microcosm.build.ledger_targets import (
+    LINEAR_COMBINATION_OPERAND_KEYS,
+    fact_matches_selector,
+)
 from microcosm.build.spec_engine import load_yaml12_file
 
 SPEC = (
@@ -274,6 +277,9 @@ FPB_WAGE_VALIDITY = {
 }
 RSZ_SOURCE_SHA256 = "7f97f510d332a0966b1afba110ce448f4a4a83d9d58fd5c3bb4d8d36d1aeca97"
 RSZ_OPERANDS = {2023: "160796591.5", 2024: "165739460", 2025: "171074878.6"}
+# Premiums, in the same thousands of euros. Only the rsz_pay diagnostic reads them.
+RSZ_PREMIUMS = {2025: "12873048"}
+RSZ_PAY_UNIT, RSZ_PAY_WEIGHT = "EUR_thousands", 1000
 RSZ_FACTORS = {
     "rsz_ordinary_remuneration_cy2023_to_cy2025_observed": (2023, 1063921),
     "rsz_ordinary_remuneration_cy2024_to_cy2025_observed": (2024, 1032192),
@@ -389,6 +395,10 @@ WAGE_PERIOD = "2025-Q1"
 WAGE_STOCK_DAY = {"2025-Q1": "31 March 2025", "2025-Q4": "31 December 2025"}
 WAGE_MEASURE = "employed_workers"
 WAGE_CLASS = "rsz.daily_wage_class"
+# T7 crosses the same classes with industry, sex and worker status. At 2025-Q1 it
+# has 36 record sets, one per class, sex and status, and 1,072 cells.
+WAGE_CROSS_CHECK_INDUSTRY = "rsz.nace2025_activity"
+WAGE_CROSS_CHECK_SIZE = (36, 1072)
 WAGE_UNKNOWN_CLASS = "Onbekend-Inconnu"
 WAGE_CLASSES = (
     ("lt100", "<100", 0, 100),
@@ -2063,7 +2073,8 @@ def _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions):
                 == {label: workers(facts) for label, facts in by_class.items()},
                 "use": (
                     "Diagnostic only: T7 crosses NACE 2025 activity, worker status "
-                    "and sex; no reference reads it."
+                    "and sex. One parked diagnostic, rsz_people_with_pay, reads these "
+                    "cells. No target, pre-calibration row or holdout does."
                 ),
             },
             "measure_pin": (
@@ -2294,8 +2305,192 @@ def holdout_references(inventory, pairs):
     return rows, labels
 
 
+def _combine(row, shared, operands):
+    """Make a row the weighted sum of its operands, each laid over ``shared``."""
+
+    row["ledger_selector"] = shared
+    row["value_operation"] = "linear_combination"
+    row["value_operands"] = operands
+
+
+def _people_with_pay_operands(inventory):
+    """T7's cells at the wage surface's quarter: what they share, then operands.
+
+    Each record set fixes a pay class, a sex and a worker status, and lists its own
+    industries. One selector over all four rosters would name 1,368 cells, and
+    RSZ publishes no cell for 296 of them. So each record set is one operand with
+    its own industries and member count. The class counts must equal T17's,
+    because the row says they do.
+    """
+
+    cells = inventory.cells(
+        spec=WAGE_CROSS_CHECK_SPEC,
+        measure=WAGE_MEASURE,
+        geography="BE",
+        period=WAGE_PERIOD,
+    )
+    by_record_set, workers = {}, {}
+    for fact in cells:
+        if (
+            fact["entity"]["name"] != "person"
+            or fact["observed_measure"]["unit"] != "count"
+            or fact["period"]["type"] != "quarter"
+            or fact["assertion"] != "observation"
+        ):
+            raise ValueError("RSZ T7 cells must be observed quarterly counts of people")
+        by_record_set.setdefault(fact["layout"]["record_set_id"], []).append(fact)
+        label = fact["dimensions"][WAGE_CLASS]
+        workers[label] = workers.get(label, Fraction()) + _value(fact)
+    if (len(by_record_set), len(cells)) != WAGE_CROSS_CHECK_SIZE:
+        raise ValueError(f"RSZ T7's {WAGE_PERIOD} cells changed")
+    by_class, _, _ = _wage_classes(inventory)
+    if workers != {
+        label: sum((_value(fact) for fact in facts), Fraction())
+        for label, facts in by_class.items()
+    }:
+        raise ValueError(f"RSZ T7 and T17 disagree on the {WAGE_PERIOD} classes")
+    order = [*(label for _, label, _, _ in WAGE_CLASSES), WAGE_UNKNOWN_CLASS]
+    pinned = (WAGE_CLASS, "rsz.sex", "rsz.worker_status")
+    shared, operands = None, []
+    for facts in by_record_set.values():
+        selector = _member_selector(facts)
+        (record_set,) = selector.pop("record_set_id")
+        pins = selector.pop("dimension_values")
+        if set(pins) != {*pinned, WAGE_CROSS_CHECK_INDUSTRY} or any(
+            isinstance(pins[name], list) for name in pinned
+        ):
+            raise ValueError(f"RSZ T7 record set {record_set} mixes classes")
+        if shared not in (None, selector):
+            raise ValueError("RSZ T7 record sets disagree outside their dimensions")
+        shared = selector
+        operands.append(
+            {
+                "weight": 1,
+                "label": " / ".join(pins[name] for name in pinned),
+                "record_set_id": record_set,
+                "dimension_values": pins,
+                "expected_member_count": len(facts),
+            }
+        )
+    operands.sort(
+        key=lambda operand: (
+            order.index(operand["dimension_values"][WAGE_CLASS]),
+            operand["label"],
+        )
+    )
+    if len({operand["label"] for operand in operands}) != len(operands):
+        raise ValueError("Two RSZ T7 record sets hold one class, sex and status")
+    return cells[0], shared, operands
+
+
+def _people_with_pay_reference(inventory):
+    name, measure = "rsz_people_with_pay", "people_with_pay"
+    fact, shared, operands = _people_with_pay_operands(inventory)
+    row = _reference(
+        fact,
+        name=name,
+        contract=name,
+        category="onss.social_security",
+        entity="person",
+        measure=measure,
+        family="wages",
+        reference_set="diagnostic",
+        status="requires_holdout_measure",
+        method_card="BE-MC5",
+        measure_kind=_measure_kind(measure),
+        reason=(
+            "Dependent diagnostic: compared, never fitted. RSZ table 7 counts "
+            "employed people at the end of 2025-Q1, the unknown pay class included. "
+            "It isn't independent of our inputs. Its counts by daily-wage class "
+            "equal table 17's, which the pay surface reads. reuses_inputs is empty "
+            "only because the two tables share no fact. RSZ includes people who "
+            "work in Belgium and live abroad, and leaves out posted workers. "
+            "people_with_pay has no producer. It waits for Max's answer to d4552: a "
+            "yes would let a later node count the people whose mapped pay is above "
+            "zero."
+        ),
+    )
+    _combine(row, shared, operands)
+    row["period_match_policy"] = "exact"
+    row["metadata"].update(
+        ageing=f"none: quarter-end stock on {WAGE_STOCK_DAY[WAGE_PERIOD]}",
+        source_period=WAGE_PERIOD,
+        target_period=str(POLICY_YEAR),
+        reuses_inputs=[],
+    )
+    return row, {
+        name: (
+            f"RSZ/ONSS employees on {WAGE_STOCK_DAY[WAGE_PERIOD]}, unknown pay "
+            "class included"
+        )
+    }
+
+
+def _rsz_pay_reference(inventory):
+    name, measure = "rsz_pay", "employment_income"
+    facts = {
+        part: _rsz(inventory, POLICY_YEAR, part)
+        for part in ("ordinary_remuneration", "premiums")
+    }
+    if {fact["observed_measure"]["unit"] for fact in facts.values()} != {RSZ_PAY_UNIT}:
+        raise ValueError("RSZ's annual pay is no longer in thousands of euros")
+    row = _reference(
+        facts["ordinary_remuneration"],
+        name=name,
+        contract=name,
+        category="onss.social_security",
+        entity="person",
+        measure=measure,
+        family="wages",
+        reference_set="diagnostic",
+        status="requires_holdout_measure",
+        method_card="BE-MC5",
+        measure_kind=_measure_kind(measure),
+        reason=(
+            "Dependent diagnostic: compared, never fitted. RSZ's ordinary "
+            "remuneration plus premiums for 2025. RSZ publishes both in thousands of "
+            "euros, so each has weight 1,000. Severance and simple departure holiday "
+            "pay are left out. It isn't independent of our inputs: both RSZ factors "
+            "in reference_aging.json read the same ordinary total, as reuses_inputs "
+            "says. The euro wage column has no producer. It waits for Max's answer "
+            "to d4552: a yes would let a transport quantile map write it from "
+            "RSZ/ONSS's daily-wage classes."
+        ),
+    )
+    own = ("source_measure_id", "source_concept", "record_set_id", "aggregate_fact_key")
+    selectors = {part: _selector(fact) for part, fact in facts.items()}
+    shared = [
+        {key: value for key, value in selector.items() if key not in own}
+        for selector in selectors.values()
+    ]
+    if shared[0] != shared[1]:
+        raise ValueError("RSZ's ordinary remuneration and premiums differ in scope")
+    _combine(
+        row,
+        shared[0],
+        [
+            {
+                "weight": RSZ_PAY_WEIGHT,
+                "label": part,
+                **{key: selector[key] for key in own},
+            }
+            for part, selector in selectors.items()
+        ],
+    )
+    _observed(row)
+    # Both factors end on this row's own ordinary total.
+    row["metadata"]["reuses_inputs"] = [f"factor:{factor}" for factor in RSZ_FACTORS]
+    return row, {name: "RSZ/ONSS pay 2025: ordinary remuneration plus premiums"}
+
+
 def diagnostic_references(inventory):
     """Parked rows, compared and never fitted, that may share facts with inputs.
+
+    FPB's gross wages, RSZ's count of people with pay and RSZ's pay. The last two
+    are linear combinations: the row's selector holds what its operands share,
+    and each operand adds its own fields. The Belgium session decides which rows
+    are compared, so all three say pending_session_decision. Whether the two
+    measured columns ever exist is Max's to answer in d4552, so each reason says so.
 
     Each names in reuses_inputs the resolved_reads entries it shares a fact or a
     semantic key with: pre-calibration rows, targets and factors. A test compares
@@ -2303,6 +2498,8 @@ def diagnostic_references(inventory):
     fails it until the row names that factor.
     """
 
+    people, people_labels = _people_with_pay_reference(inventory)
+    pay, pay_labels = _rsz_pay_reference(inventory)
     name = "fpb_gross_wages_and_salaries"
     row = _reference(
         _fpb(inventory, FPB_WAGE_ROW, POLICY_YEAR),
@@ -2330,7 +2527,11 @@ def diagnostic_references(inventory):
     _observed(row)
     # The factor that ages donor money reads this row's own 2025 fact.
     row["metadata"]["reuses_inputs"] = [f"factor:{FPB_WAGE_FACTOR}"]
-    return [row], {name: "FPB gross wages and salaries (salaires bruts), 2025"}
+    return [row, people, pay], {
+        name: "FPB gross wages and salaries (salaires bruts), 2025",
+        **people_labels,
+        **pay_labels,
+    }
 
 
 def _interval_document(classes, members):
@@ -2442,18 +2643,19 @@ def _factor_validation(fact):
     }
 
 
-def _rsz(inventory, year):
+def _rsz(inventory, year, part="ordinary_remuneration"):
+    reviewed = {"ordinary_remuneration": RSZ_OPERANDS, "premiums": RSZ_PREMIUMS}[part]
     fact = inventory.one(
-        f"rsz.annual_wages.year{year}.ordinary_remuneration",
+        f"rsz.annual_wages.year{year}.{part}",
         geography="BE",
         dimensions={"rsz.annual_worker_type_sex": "total"},
     )
     if (
-        _token(fact["value"]) != RSZ_OPERANDS[year]
+        _token(fact["value"]) != reviewed[year]
         or fact["source"]["source_sha256"] != RSZ_SOURCE_SHA256
         or fact["assertion"] != "observation"
     ):
-        raise ValueError(f"Reviewed RSZ operand changed for {year}")
+        raise ValueError(f"Reviewed RSZ operand changed for {part} {year}")
     return fact
 
 
@@ -3003,15 +3205,44 @@ def _keyed(facts, field):
     return [{field: key} for key in sorted({fact[field] for fact in facts})]
 
 
+def _operand_selector(row, operand):
+    """The full selector an operand reads through.
+
+    A linear combination's operand holds only its own fields, which shared code
+    lays over the row's selector. Any other operand is a full selector already.
+    """
+
+    if row.get("value_operation") != "linear_combination":
+        return {key: value for key, value in operand.items() if key != "role"}
+    shared = row["ledger_selector"]
+    selector = {
+        **shared,
+        **{
+            key: value
+            for key, value in operand.items()
+            if key not in LINEAR_COMBINATION_OPERAND_KEYS
+        },
+    }
+    pins = {
+        **shared.get("dimension_values", {}),
+        **operand.get("dimension_values", {}),
+    }
+    return {**selector, "dimension_values": pins} if pins else selector
+
+
 def _resolved_row(inventory, row, reference_set):
-    base = _matching(inventory, row["ledger_selector"])
+    # A linear combination reads nothing through its own selector, which holds
+    # only what its operands share.
+    base = (
+        []
+        if row.get("value_operation") == "linear_combination"
+        else _matching(inventory, row["ledger_selector"])
+    )
     operands = [
         fact
         for operand in row.get("value_operands", [])
         if operand.get("role") != "base"
-        for fact in _matching(
-            inventory, {key: value for key, value in operand.items() if key != "role"}
-        )
+        for fact in _matching(inventory, _operand_selector(row, operand))
     ]
     entry = {
         "name": row["name"],
@@ -3179,7 +3410,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         ),
         "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Neither surface is decided: pay is open with Max in d4552 and legal pensions in d4553. Identity and sums only; no observation is carried.",
         "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. Income tax, worker contributions and net mixed income wait for their Belgian measures. The five household-account rows have no planned measure yet. Every row is parked until its measure has a producer; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
-        "diagnostic": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. No graph node reads this resource, and every row is parked until its measure has a producer.",
+        "diagnostic": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. A linear_combination row's selector holds what its operands share; each operand adds its own fields and weight. No graph node reads this resource, and every row is parked until its measure has a producer.",
     }
     for reference_set, rows, labels, operations in (
         (
@@ -3200,7 +3431,12 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             holdout_labels,
             ["identity", "rolled_forward_by_ratio"],
         ),
-        ("diagnostic", diagnostics, diagnostic_labels, ["identity"]),
+        (
+            "diagnostic",
+            diagnostics,
+            diagnostic_labels,
+            ["identity", "linear_combination"],
+        ),
     ):
         documents[REFERENCE_FILES[reference_set]] = {
             "country": "be",
@@ -3318,7 +3554,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "rsz_wage_classes",
-            "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as precal rows parked until a wage quantile map reads them. Other quarters, the jobs and FTE measures, the unknown-pay class and T7 (a diagnostic in quantile_surfaces) are not read.",
+            "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as precal rows parked until a wage quantile map reads them. Other quarters, the jobs and FTE measures and T17's unknown-pay class are not read. T7's 2025-Q1 cells are read by one parked diagnostic, rsz_people_with_pay, which counts every class, unknown pay included.",
         ),
         (
             "usd_eur_rate",
@@ -3465,7 +3701,8 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             "FPB gross wages is a diagnostic, not a holdout. ONSS worker contributions scale with wages.",
             "Eurostat D51A_C1 and D5 measure the same personal income tax that B.1 would calibrate once active.",
             "The A.1 stand-in is 98% net professional income, and its amount pair, FPB T11 total resources, contains gross wages, the wage diagnostic's own series, and net mixed income, a holdout's own series.",
-            "RSZ T7's daily-wage cells at 2025-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information.",
+            "RSZ T7's daily-wage cells at 2025-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information. So rsz_people_with_pay, which reads them, is a diagnostic, and its reuses_inputs can't show the overlap.",
+            "RSZ pay is a diagnostic, not a holdout: the RSZ factors read its ordinary total. ONSS and RSZ are the same office, so ONSS worker contributions, a holdout, are not independent of it.",
         ],
         "grammar_gaps": [
             "A national row composed from commune facts refuses for Belgium: the composed-geography path labels only UK areas (ledger_targets._geography_fallback_label), so CREATE's single national mass reference cannot be the commune sum.",
