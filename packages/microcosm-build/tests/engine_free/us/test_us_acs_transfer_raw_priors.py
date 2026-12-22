@@ -1325,6 +1325,9 @@ def _run_batch_layouts(
             line_32 = sum(
                 _raw_draws(patterns, column, exported.index) for column in _LINE_32
             )
+            # The under-15 rule clears a child's draw first (microcosm#2105), so
+            # it no longer offsets anybody else's in the unit's sum.
+            line_32 = line_32.where(exported["age"] >= 15, 0.0)
             passive = _raw_draws(patterns, _PASSIVE, exported.index)
             cleared = (line_32 == 0.0) & (passive != 0.0)
             assert cleared.any(), (

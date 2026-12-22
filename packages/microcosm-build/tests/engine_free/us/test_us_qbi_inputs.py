@@ -81,7 +81,8 @@ def _place_flags(
     )
     dropped = puf_support_module._write_person_tax_unit_boolean_counts(
         person,
-        mask=np.ones(len(person), dtype=bool),
+        # The finalizer lets only the head and spouse hold a flag.
+        mask=person["tax_unit_role_input"].ne("DEPENDENT").to_numpy(),
         column="business_is_sstb",
         totals=pd.Series(drawn, dtype="float64"),
         unit_weights=pd.Series(10.0, index=list(drawn)),

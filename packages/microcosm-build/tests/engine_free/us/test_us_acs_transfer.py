@@ -3625,13 +3625,13 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: only when the clock is a target). Since microcosm#2105 it also names the
 #: under_15_income rule, which is always enabled, so all three moved.
 _DEFAULT_CONTRACT_SHA256 = (
-    "9efdcfed4f5a1d0c2caa47100208aa75794a210b58d4f7749e708c17870e166d"
+    "898ca37fb874cdded10978d8f96ec4dfd86b2b58518ba5df562eb24b0e7953f2"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "fbb0abe0a94b216afac99045286b0225978180609e1ed62e8c8866a46ff2b8ca"
+    "e9d12f8348d54d239be9f4e31924104ce32f11900319a4f7bda2779682b936c9"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "8bf39d740db714932cc53648afd570f0f620fbf0639cdb85ae352c9aac9b07ee"
+    "af81e30b5963ea06040dface21540dfe13076aaed72f750cb1e11f4fed771992"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {

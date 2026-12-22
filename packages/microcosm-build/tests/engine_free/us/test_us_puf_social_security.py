@@ -152,9 +152,19 @@ def test_preserve_nulls_leaves_asec_absence_untouched_and_imputes_puf_nonreporte
 
 
 @pytest.mark.parametrize(
-    "invalid_source", ["negative", "underreported", "missing", "infinite", "nan"]
+    ("invalid_source", "message"),
+    [
+        ("negative", "CPS-reported Social Security preservation"),
+        ("underreported", "CPS-reported Social Security preservation"),
+        ("missing", "CPS-reported Social Security preservation"),
+        # The split of a unit's total refuses it before the preservation check.
+        ("infinite", "Every unit total must be a finite number"),
+        ("nan", "CPS-reported Social Security preservation"),
+    ],
 )
-def test_reporter_requires_valid_cps_components(invalid_source: str) -> None:
+def test_reporter_requires_valid_cps_components(
+    invalid_source: str, message: str
+) -> None:
     frame = _recipient_frame(
         np.asarray([[100.0, 200.0, 300.0, 400.0], [0.0] * 4, [0.0] * 4])
     )
@@ -179,7 +189,7 @@ def test_reporter_requires_valid_cps_components(invalid_source: str) -> None:
         person.loc[reporter, component] = np.nan
     frame = frame.replace_tables(person=person)
 
-    with pytest.raises(ValueError, match="CPS-reported Social Security preservation"):
+    with pytest.raises(ValueError, match=message):
         _finalize(frame, np.zeros((2, 4)))
 
 

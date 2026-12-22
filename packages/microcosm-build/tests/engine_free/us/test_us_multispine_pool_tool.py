@@ -1143,7 +1143,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # Legacy materializer version 7 (microcosm#2105) moves it again, so
         # checkpoints written before a tax unit's drawn totals went to its head
         # and spouse rebuild on resume; pool_h5 and agreement remain unchanged.
-        "manifest": "600c2d3f195a7d08cbb53c36c57f9260ce76f2f4ee4a725114ec487b3f851983",
+        "manifest": "40e1cb99114d4e9f85ea6e1425776a31a88fd3f7ca4725585085edf9424d5386",
     }
 
 
