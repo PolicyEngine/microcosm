@@ -2,6 +2,7 @@
 
 # ruff: noqa: F403, F405
 import math
+from dataclasses import replace
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -336,7 +337,10 @@ def _spi_amount_fact(lower: int, upper: int, area: str = "K02000001") -> dict:
 
 
 def _moved_by_band_growth(
-    *facts: dict, target_year: int = 2025, operation: str | None = None
+    *facts: dict,
+    target_year: int = 2025,
+    operation: str | None = None,
+    moved_as: str | None = None,
 ):
     from microcosm.build.ledger_targets import target_spec_from_ledger_reference
     from microcosm.build.uk_runtime.hmrc_uprating import align_hmrc_row_by_itl_growth
@@ -344,11 +348,14 @@ def _moved_by_band_growth(
     index = "hmrc.itl_2026.total_income_growth_by_total_income_band"
     reference = _reference(
         index,
+        period=target_year,
         uprating_from_period="2023",
         uprating_to_period=target_year,
         value_operation=operation or ("sum" if len(facts) > 1 else "identity"),
     )
     spec = target_spec_from_ledger_reference(facts, reference, country="uk")
+    if moved_as is not None:
+        reference = replace(reference, value_operation=moved_as)
     (aligned,) = align_hmrc_row_by_itl_growth(
         reference, TargetRegistry((spec,), country="uk"), index_concept=index
     ).specs
@@ -387,14 +394,18 @@ def test_band_growth_refuses_a_target_built_from_several_facts() -> None:
     for facts in ((low, high), (high, low), constrained, areas):
         # 2023 needs no growth, and is refused all the same.
         for target_year in (2023, 2025):
-            with pytest.raises(ValueError, match="'sum' of several facts"):
+            with pytest.raises(ValueError, match=r"'identity', not \['sum'\]"):
                 _moved_by_band_growth(*facts, target_year=target_year)
+        # The target's own operation counts, not only the reference's.
+        with pytest.raises(ValueError, match=r"'identity', not \['sum'\]"):
+            _moved_by_band_growth(*facts, moved_as="identity")
     # Nor can two facts pass as one: the compiler stops that.
     with pytest.raises(ValueError, match="require an aggregating value_operation"):
         _moved_by_band_growth(low, high, operation="identity")
     # Each fact alone moves, however it states its band.
     for fact in (low, high, *constrained, *areas):
         assert _moved_by_band_growth(fact).value != 100.0
+        assert _moved_by_band_growth(fact, target_year=2023).value == 100.0
 
 
 def test_state_pension_amount_moves_with_its_count_rows_recipients_and_the_rate() -> (

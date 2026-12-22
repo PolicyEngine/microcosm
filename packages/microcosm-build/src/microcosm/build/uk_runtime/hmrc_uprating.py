@@ -946,18 +946,23 @@ def align_hmrc_row_by_itl_growth(
     rows are the exception: they move by their own population's level, not by
     all taxpayers' band growth (``UK_HMRC_STATE_PENSION_AGE_GROWTH_INDEX_CONCEPT``).
 
-    A target built from several facts is refused. It carries the metadata of
-    one of them, which can't show whether the others share its band. The
-    compiler allows several facts only under an operation that combines them.
+    Only an ``identity`` target can move this way. Every other operation may
+    combine several facts, and the target carries the metadata of one of them,
+    which can't show whether the others share its band.
     """
 
     if reference.uprating_index != index_concept:
         return registry
-    if reference.value_operation != "identity":
+    # The compiler writes each target's operation last, so no metadata hides it.
+    operations = {reference.value_operation} | {
+        spec.metadata.get("ledger_value_operation", "identity")
+        for spec in registry.specs
+    }
+    if operations != {"identity"}:
         raise ValueError(
             f"UK target {reference.name!r}: uprating_index {index_concept!r} moves "
-            "a target by the growth of the one total-income band its fact names, "
-            f"so it can't move a {reference.value_operation!r} of several facts. "
+            "a target by the growth of one fact's total-income band, so it needs "
+            f"value_operation 'identity', not {sorted(operations - {'identity'})}. "
             "Declare one target per fact."
         )
     concept, measure_id = UK_HMRC_ITL_GROWTH_MEASURES[index_concept]
