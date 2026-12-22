@@ -231,6 +231,9 @@ def _uk_run(tmp_path, **overrides) -> GateBatteryRun:
         "report_path": tmp_path / "terminal_gates.json",
         "release_candidate": False,
         "registry": UK_BINDINGS,
+        # The check file's entries apply under this condition; the digests
+        # don't depend on its value (as release_certification._manifest_digests).
+        "conditions": {"uk_national_role": False},
         **overrides,
     }
     return GateBatteryRun(load_country_spec("uk").gates, **arguments)
@@ -261,9 +264,14 @@ class TestMirrorConstants:
         )
 
     def test_entry_membership_mirrors_the_committed_spec(self) -> None:
+        from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
+
         spec = load_country_spec("uk")
-        assert data_contract._UK_GATE_BATTERY_ENTRY_IDS == {
+        assert data_contract._UK_CHECK_FILE_ENTRY_IDS == {
             entry.id for entry in spec.gates.gates
+        }
+        assert data_contract._UK_GATE_BATTERY_ENTRY_IDS == {
+            entry.id for entry in uk_full_gate_manifest().gates
         }
         assert set(data_contract._UK_GATE_BATTERY_ENTRY_LEGACY_NAMES) <= {
             entry.id for entry in spec.gates.gates
@@ -273,9 +281,13 @@ class TestMirrorConstants:
         # The verifier pins each entry's gate, phase, and criticality, and
         # refuses not_applicable outright; all three restate the spec exactly.
         spec = load_country_spec("uk")
-        assert data_contract._UK_GATE_BATTERY_ENTRY_GATES == {
-            entry.id: (entry.gate, entry.phase) for entry in spec.gates.gates
-        }
+        assert not set(data_contract._UK_GATE_BATTERY_ENTRY_GATES) & set(
+            data_contract._UK_CHECK_FILE_ENTRY_GATES
+        )
+        assert {
+            **data_contract._UK_GATE_BATTERY_ENTRY_GATES,
+            **data_contract._UK_CHECK_FILE_ENTRY_GATES,
+        } == {entry.id: (entry.gate, entry.phase) for entry in spec.gates.gates}
         assert data_contract._UK_GATE_BATTERY_DIAGNOSTIC_IDS == {
             entry.id for entry in spec.gates.gates if entry.criticality == "diagnostic"
         }
@@ -617,11 +629,27 @@ class TestCertificationMirrors:
         assert not hasattr(data_contract, "_UK_CERTIFICATION_SHARED_GATE_IDS")
         # microcosm#1240: the two report-only high-value homes gates sit
         # outside certification beside the local battery: the local and
-        # local_diagnostic parts.
+        # local_diagnostic parts. The certifier's own checks are decided in
+        # their own part file (2.1 · 1): the national_release part.
         assert data_contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS == frozenset(
             entry.id
-            for part in ("local", "local_diagnostic")
+            for part in ("local", "local_diagnostic", "national_release")
             for entry in _uk_part(part).gates
+        )
+
+    def test_the_stage_lists_mirror_the_check_file(self) -> None:
+        """The record's stage list is the check file's; the one-report check
+        of a full ``terminal_gates.json`` keeps the full manifest's."""
+        from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
+
+        assert data_contract._UK_CHECK_FILE_STAGES == tuple(
+            load_country_spec("uk").gates.phases
+        )
+        assert data_contract._UK_GATE_BATTERY_PHASES == tuple(
+            uk_full_gate_manifest().phases
+        )
+        assert not {"calibration.household_base", "national_release.final"} & set(
+            data_contract._UK_GATE_BATTERY_PHASES
         )
 
     def test_part_digests_mirror_the_live_part_manifests(self) -> None:

@@ -19,6 +19,7 @@ record's composer.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import subprocess
 from dataclasses import dataclass, replace
@@ -30,9 +31,11 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
+from microcosm.build.check_run import StageBlockedError
+from microcosm.build.gate_battery import GateStatus
 from microcosm.build.logbook_adoption import role_pins_digest
+from microcosm.build.uk_runtime import release_certification, spine_build
 from microcosm.build.uk_runtime import release_cut_certifier as certifier
-from microcosm.build.uk_runtime import spine_build
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.release_cut_certifier import (
     UKReleaseCutCertificationInputs,
@@ -45,6 +48,19 @@ from test_support.microcosm_build.uk_full_build_cli import (
 from test_support.microcosm_build.uk_reform_validation import (
     complete_uk_reform_validation,
 )
+from test_support.paths import paths_for
+
+
+def _load_fixture_module():
+    path = paths_for("microcosm-build").tests / "uk_certification_fixtures.py"
+    spec = importlib.util.spec_from_file_location("uk_certification_fixtures", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+_FIXTURES = _load_fixture_module()
 
 #: The pipeline every certification attempt records its Logbook row under.
 _CERTIFICATION_PIPELINE = "uk-frs-release-certification"
@@ -147,6 +163,12 @@ def _stand_in_inputs(
         release_id="microcosm-uk-2024-25-national",
         release_cut_gate_json=build_files / "release_cut_gates.json",
         certification_json=build_files / "release_certification.json",
+        national_check_results=(
+            build_files / "microcosm_uk_2024_25.national.check_results.json"
+        ),
+        national_release_check_results=(
+            build_files / "microcosm_uk_2024_25.national_release.check_results.json"
+        ),
         spine_supports={},
         repository=checkout.path,
         **files,
@@ -384,6 +406,8 @@ def _certify_bound_inputs(
     dirty=False,
     overrides=None,
     reform_validation=None,
+    score_receipt=None,
+    candidate=None,
 ) -> dict[str, object]:
     """Run the certifier on stand-in inputs whose spine is the candidate's
     recorded parent, its build record recording ``recorded_sidecar`` as the
@@ -399,7 +423,10 @@ def _certify_bound_inputs(
     system. ``sidecar_fields`` replaces any of the sidecar's fields, and
     ``edit`` changes the sidecar in place before it is written. The reform
     validation scores every configured reform on the candidate, unless
-    ``reform_validation`` changes it in place before it is written.
+    ``reform_validation`` changes it in place before it is written. The score
+    receipt measured the candidate against the cut's reference, unless
+    ``score_receipt`` changes it in place before it is written. The candidate
+    loads as ``candidate``, by default a frame without a clone index.
 
     The certifier runs from a clean stand-in checkout of two commits
     (``dirty`` changes a tracked file); the diagnostics name its first as
@@ -447,6 +474,13 @@ def _certify_bound_inputs(
     if reform_validation is not None:
         reform_validation(validation)
     inputs.reform_validation.write_text(json.dumps(validation))
+    receipt = _FIXTURES.green_score_receipt(inputs.candidate_sha256)
+    if score_receipt is not None:
+        score_receipt(receipt)
+    inputs.score_receipt.write_text(json.dumps(receipt))
+    inputs.reference_record.write_text(json.dumps(_FIXTURES.GREEN_REFERENCE_RECORD))
+    loaded = _candidate_with() if candidate is None else candidate
+    monkeypatch.setattr(certifier, "load_uk_national_frame", lambda path: (loaded, {}))
     if dirty:
         (checkout.path / "README.md").write_text("edited after the commit\n")
     _record_rows(monkeypatch)
@@ -541,17 +575,20 @@ def test_certifier_refuses_an_incomplete_reform_validation_before_any_gate(
 ) -> None:
     """A reform validation that is missing a configured reform, was scored
     on another file or names another release is refused with the inputs,
-    before the Ledger read: no release check runs and no check report is
-    written."""
-    with pytest.raises(SystemExit) as refused:
+    before the Ledger read: its entry of the certifier's own checks fails
+    and no release check of the ``national`` part runs."""
+    with pytest.raises(StageBlockedError) as refused:
         _certify_bound_inputs(
             tmp_path,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             reform_validation=reform_validation,
         )
-    assert "reform validation" in str(refused.value)
-    assert named in str(refused.value)
+    (failure,) = _release_check_failures(
+        refused.value, "uk_national_reform_validation_complete"
+    )
+    assert "reform validation" in failure
+    assert named in failure
     assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
@@ -561,13 +598,17 @@ def test_certifier_refuses_an_empty_reform_validation_before_any_gate(
     def remove(payload: dict) -> None:
         payload.clear()
 
-    with pytest.raises(SystemExit, match="reform validation"):
+    with pytest.raises(StageBlockedError) as refused:
         _certify_bound_inputs(
             tmp_path,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             reform_validation=remove,
         )
+    (failure,) = _release_check_failures(
+        refused.value, "uk_national_reform_validation_complete"
+    )
+    assert "reform validation" in failure
     assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
@@ -671,15 +712,17 @@ def test_certifier_refuses_a_spine_binding_before_any_gate(
     release's before any gate runs (microcosm#931): a spine of three clones,
     or one that records no binding, is refused before the Ledger read, so no
     release-cut battery runs and no signed report is written for it; the
-    refusal is the composer's, naming fields and K only."""
-    with pytest.raises(SystemExit) as refused:
+    failure of its entry names fields and K only."""
+    with pytest.raises(StageBlockedError) as refused:
         _certify_bound_inputs(
             tmp_path,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             sidecar_fields=sidecar_fields,
         )
-    assert str(refused.value) == _GEOGRAPHY_LEAD + refusal
+    assert _release_check_failures(
+        refused.value, "uk_national_household_base_geography"
+    ) == (_GEOGRAPHY_LEAD.removeprefix("error: ") + refusal,)
     assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
@@ -771,15 +814,18 @@ def test_certifier_refuses_a_spine_built_from_another_package(
     resource or stage artifact pins are not the package's, is refused before
     the Ledger read, naming the field, the resource or the artifact and no
     digest, and no release-cut battery runs."""
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(StageBlockedError) as refused:
         _certify_bound_inputs(
             tmp_path,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             edit=edit,
         )
-    assert str(refused.value) == _PACKAGE_LEAD + "; ".join(failures) + "."
-    assert "0" * 16 not in str(refused.value)
+    (failure,) = _release_check_failures(
+        refused.value, "uk_national_household_base_package"
+    )
+    assert failure == _PACKAGE_LEAD.removeprefix("error: ") + "; ".join(failures) + "."
+    assert "0" * 16 not in failure
     assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
@@ -790,18 +836,20 @@ def test_certifier_requires_the_registered_conditioned_supports(
     conditioned supports (microcosm#931), so it refuses to go on without
     them, or with one sources.yaml's register does not hold, naming the
     flags, before the Ledger read."""
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(StageBlockedError) as refused:
         _certify_bound_inputs(
             tmp_path,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             supports={},
         )
-    assert str(refused.value) == (
-        "error: the certifier requires --spine-support-ew, "
+    assert _release_check_failures(
+        refused.value, "uk_national_household_base_package"
+    ) == (
+        "the certifier requires --spine-support-ew, "
         "--spine-support-scotland, --spine-support-ni: the conditioned "
         "atomic-area supports the spine's areas were drawn on, from which it "
-        "recomputes the spine's area definition (microcosm#931)."
+        "recomputes the spine's area definition (microcosm#931).",
     )
     # The harness writes the registered toys under its own directory's
     # supports; the Northern Ireland support is another file.
@@ -817,17 +865,19 @@ def test_certifier_requires_the_registered_conditioned_supports(
         )
         for system, flag in spine_build.SPINE_SUPPORT_FLAGS.items()
     }
-    with pytest.raises(SystemExit) as refused:
+    with pytest.raises(StageBlockedError) as refused:
         _certify_bound_inputs(
             run,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             supports=supports,
         )
-    assert str(refused.value) == (
-        "error: --spine-support-ni is not the conditioned support sources.yaml "
+    assert _release_check_failures(
+        refused.value, "uk_national_household_base_package"
+    ) == (
+        "--spine-support-ni is not the conditioned support sources.yaml "
         "registers for uk_ni_data_zone_2021: its SHA-256 or size is not the "
-        "register's (microcosm#931)."
+        "register's (microcosm#931).",
     )
 
 
@@ -849,28 +899,30 @@ def test_certifier_refuses_a_candidate_that_carries_a_clone_index(entity) -> Non
     index, constant at one clone, and the release cut's degenerate gate skips
     what the national line drops, so the certifier refuses a candidate that
     kept one itself, naming the column and no value (microcosm#931)."""
-    with pytest.raises(SystemExit) as refused:
-        certifier._refuse_clone_indexed_candidate(_candidate_with(entity))
-    assert str(refused.value) == (
-        "error: a national release carries no geographic clone index "
-        f"(microcosm#931); the candidate carries {ladder_clone_index_column(entity)}."
+    from microcosm.build.uk_runtime.household_base_checks import no_clone_index
+
+    assert no_clone_index(_candidate_with(entity)) == (
+        "a national release carries no geographic clone index "
+        f"(microcosm#931); the candidate carries {ladder_clone_index_column(entity)}.",
     )
 
 
 def test_certifier_takes_a_candidate_without_a_clone_index() -> None:
     """A national candidate as the national line writes it carries no clone
     index, and passes (microcosm#931)."""
-    assert certifier._refuse_clone_indexed_candidate(_candidate_with()) is None
+    from microcosm.build.uk_runtime.household_base_checks import no_clone_index
+
+    assert no_clone_index(_candidate_with()) == ()
 
 
 class _PastTheFrameLoadError(Exception):
     """Raised by the first step after the certifier loads the candidate."""
 
 
-def _past_the_ledger(monkeypatch, candidate) -> object:
-    """Stand in for every step from the Ledger read to the candidate's load,
-    the load returning ``candidate`` and the next step raising
-    :class:`_PastTheFrameLoadError`; return the Ledger read's stand-in."""
+def _past_the_ledger(monkeypatch) -> object:
+    """Stand in for every step from the Ledger read to the first that reads
+    the candidate's frame, which raises :class:`_PastTheFrameLoadError`;
+    return the Ledger read's stand-in."""
 
     registry = SimpleNamespace(registry="registry", unsupported=())
     for name, stand_in in (
@@ -887,7 +939,6 @@ def _past_the_ledger(monkeypatch, candidate) -> object:
         ("apply_uk_calibration_measure_exclusions", lambda reg, *a, **k: (reg, None)),
         ("load_uk_support_floor_declaration", lambda: None),
         ("narrow_uk_registry_by_support_floor", lambda reg, *a, **k: reg),
-        ("load_uk_national_frame", lambda path: (candidate, {})),
     ):
         monkeypatch.setattr(certifier, name, stand_in)
 
@@ -901,24 +952,24 @@ def _past_the_ledger(monkeypatch, candidate) -> object:
 
 
 @pytest.mark.parametrize("entity", ["person", "benunit", "household"])
-def test_certifier_refuses_a_clone_indexed_candidate_where_it_loads_it(
+def test_certifier_refuses_a_clone_indexed_candidate_before_the_ledger(
     monkeypatch, tmp_path: Path, entity
 ) -> None:
-    """The certifier's run reaches the candidate's load past every input
-    check and the Ledger read, and refuses there a candidate that carries a
-    geographic clone index, before anything reads the frame (microcosm#931):
-    without the refusal in the run this test fails, since the run goes on to
-    the next step. A candidate without the index goes on to it."""
-    with pytest.raises(SystemExit) as refused:
+    """The certifier loads the candidate with its own checks, past every
+    input check and before the Ledger read, and its clone-index entry fails
+    on a candidate that carries a geographic clone index (microcosm#931). A
+    candidate without the index goes on past the Ledger read to the next
+    step that reads the frame."""
+    with pytest.raises(StageBlockedError) as refused:
         _certify_bound_inputs(
             tmp_path,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
-            ledger_read=_past_the_ledger(monkeypatch, _candidate_with(entity)),
+            candidate=_candidate_with(entity),
         )
-    assert str(refused.value) == (
-        "error: a national release carries no geographic clone index "
-        f"(microcosm#931); the candidate carries {ladder_clone_index_column(entity)}."
+    assert _release_check_failures(refused.value, "uk_national_no_clone_index") == (
+        "a national release carries no geographic clone index "
+        f"(microcosm#931); the candidate carries {ladder_clone_index_column(entity)}.",
     )
     run = tmp_path / "without"
     run.mkdir()
@@ -927,7 +978,7 @@ def test_certifier_refuses_a_clone_indexed_candidate_where_it_loads_it(
             run,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
-            ledger_read=_past_the_ledger(monkeypatch, _candidate_with()),
+            ledger_read=_past_the_ledger(monkeypatch),
         )
 
 
@@ -937,7 +988,7 @@ def test_certifier_reads_only_the_facts_its_compiles_select(
     """The certifier compiles national and local-area registries, so the
     Ledger read keeps the facts either list of selectors selects, and checks
     the same hashes as before (3.2 · 3)."""
-    read = _past_the_ledger(monkeypatch, _candidate_with())
+    read = _past_the_ledger(monkeypatch)
     reads: list[dict[str, object]] = []
 
     def ledger_read(path, **kwargs):
@@ -976,7 +1027,7 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
     assert "overrides" in {
         field.name for field in dataclass_fields(UKReleaseCutCertificationInputs)
     }
-    ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
+    ledger_read = _past_the_ledger(monkeypatch)
     for name, stand_in in (
         ("uk_solve_year_frame", lambda frame, **k: frame),
         ("PolicyEngineUKCoverageEngine", lambda: object()),
@@ -985,7 +1036,7 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
         ("uk_release_parity_evidence", lambda *a, **k: object()),
         ("rehydrate_uk_fit_weight_records", lambda sidecar: None),
         (
-            "run_uk_release_cut_battery",
+            "run_uk_national_part",
             lambda *a, **k: {"gates": {"uk_target_fit": {"status": "passed"}}},
         ),
     ):
@@ -1034,3 +1085,159 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
         "certified": True,
         "parts": {"spine": {"passed": 3}},
     }
+
+
+def _release_check_failures(stopped: StageBlockedError, entry_id: str) -> tuple:
+    """The failures ``entry_id`` of the certifier's own checks recorded in
+    the stop ``stopped``, which it blocked."""
+
+    (result,) = stopped.results
+    assert result.stage == "national_release.final"
+    assert entry_id in result.blocking
+    return tuple(result.verdicts[entry_id].failures)
+
+
+#: The stage the certifier's own checks are entries of, and its part file.
+_RELEASE_STAGE = "national_release.final"
+_RELEASE_PART_FILE = "microcosm_uk_2024_25.national_release.check_results.json"
+
+
+def _recorded(written: bytes) -> str:
+    return hashlib.sha256(written).hexdigest()
+
+
+def _receipt_of_another_candidate(receipt: dict) -> None:
+    receipt["artifacts"]["candidate"]["sha256"] = "0" * 64
+
+
+def _today_score_receipt_refusal(tmp_path: Path) -> str:
+    """Today's refusal of the receipt the harness wrote, from the check the
+    composer called."""
+
+    from microcosm.build.uk_runtime.cut_reference import UKCutReference
+
+    candidate = tmp_path / "microcosm_uk_2024_25.h5"
+    with pytest.raises(release_certification.UKReleaseCertificationError) as refused:
+        release_certification._verify_score_receipt(
+            json.loads((tmp_path / "score_vs_reference.json").read_text()),
+            candidate_sha256=_sha(candidate),
+            reference=UKCutReference.from_record(_FIXTURES.GREEN_REFERENCE_RECORD),
+            evaluated_on=date.today(),
+        )
+    return str(refused.value)
+
+
+def _today_reform_validation_refusal(tmp_path: Path) -> str:
+    """Today's refusal of the reform validation the harness wrote."""
+
+    candidate = tmp_path / "microcosm_uk_2024_25.h5"
+    with pytest.raises(release_certification.UKReleaseCertificationError) as refused:
+        release_certification.uk_reform_validation_record(
+            tmp_path / "reform_validation.json",
+            candidate_sha256=_sha(candidate),
+            release_id="microcosm-uk-2024-25-national",
+        )
+    return str(refused.value)
+
+
+#: Today's refusals, as the check's failure: today's message, without the
+#: "error: " a command's refusal starts with.
+_RELEASE_CHECK_CASES = [
+    pytest.param(
+        "uk_national_household_base_geography",
+        {"sidecar_fields": {"geographic_clone_count": 3}},
+        _GEOGRAPHY_LEAD.removeprefix("error: ")
+        + "the spine sidecar's binding fails: geographic_clone_count is not K = 1.",
+        id="geography-three-clones",
+    ),
+    pytest.param(
+        "uk_national_household_base_geography",
+        {"sidecar_fields": {"geography": None}},
+        _GEOGRAPHY_LEAD.removeprefix("error: ")
+        + "the spine sidecar records no geography binding (a spine that runs "
+        "no area draw writes none).",
+        id="geography-no-binding",
+    ),
+    pytest.param(
+        "uk_national_household_base_package",
+        {"edit": _old_knots},
+        _PACKAGE_LEAD.removeprefix("error: ")
+        + "its resource_pins.high_value_home_value_knots.json is not the "
+        "package's pin.",
+        id="package",
+    ),
+    pytest.param(
+        "uk_national_household_base_package",
+        {"supports": {}},
+        "the certifier requires --spine-support-ew, --spine-support-scotland, "
+        "--spine-support-ni: the conditioned atomic-area supports the spine's "
+        "areas were drawn on, from which it recomputes the spine's area "
+        "definition (microcosm#931).",
+        id="package-supports",
+    ),
+    pytest.param(
+        "uk_national_reform_validation_complete",
+        {"reform_validation": _drop_the_vat_reform},
+        _today_reform_validation_refusal,
+        id="reform-validation",
+    ),
+    pytest.param(
+        "uk_national_no_clone_index",
+        {"candidate": _candidate_with("household")},
+        "a national release carries no geographic clone index (microcosm#931); "
+        f"the candidate carries {ladder_clone_index_column('household')}.",
+        id="clone-index",
+    ),
+    pytest.param(
+        "uk_national_score_receipt",
+        {"score_receipt": _receipt_of_another_candidate},
+        _today_score_receipt_refusal,
+        id="score-receipt",
+    ),
+]
+
+
+@pytest.mark.parametrize(("entry_id", "settings", "message"), _RELEASE_CHECK_CASES)
+def test_each_release_check_is_a_failed_entry(
+    monkeypatch, tmp_path: Path, entry_id, settings, message
+) -> None:
+    """Each of the certifier's own refusals is a failed entry of stage
+    ``national_release.final``: a candidate it refuses today gives a failed
+    outcome with today's message and a stop, before the commits are checked
+    and before the Ledger read, and the ``national_release`` part file is
+    written stopped at the stage; no ``release_cut_gates.json`` is written."""
+    with pytest.raises(StageBlockedError) as stopped:
+        _certify_bound_inputs(
+            tmp_path, monkeypatch, recorded_sidecar=_recorded, **settings
+        )
+    if callable(message):
+        message = message(tmp_path)
+    assert stopped.value.stopped_at == _RELEASE_STAGE
+    (result,) = stopped.value.results
+    assert entry_id in result.blocking
+    assert result.outcomes[entry_id].status is GateStatus.FAILED
+    assert result.verdicts[entry_id].failures == (message,)
+    assert f"[{entry_id}] {message}" in str(stopped.value)
+    written = json.loads((tmp_path / "build" / _RELEASE_PART_FILE).read_text())
+    (part,) = written["parts"]
+    assert (part["part"], part["finished"], part["stopped_at"]) == (
+        "national_release",
+        True,
+        _RELEASE_STAGE,
+    )
+    assert part["run"]["release_candidate"] is True
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
+
+
+def test_a_candidate_the_release_checks_pass_goes_on_to_the_ledger(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A candidate every release check passes has its ``national_release``
+    part file written finished, and the certifier goes on to read the
+    Ledger."""
+    with pytest.raises(_PastTheBoundInputsError):
+        _certify_bound_inputs(tmp_path, monkeypatch, recorded_sidecar=_recorded)
+    written = json.loads((tmp_path / "build" / _RELEASE_PART_FILE).read_text())
+    (part,) = written["parts"]
+    assert (part["finished"], part["stopped_at"]) == (True, None)
+    assert [stage["status"] for stage in part["stages"]] == ["passed"]

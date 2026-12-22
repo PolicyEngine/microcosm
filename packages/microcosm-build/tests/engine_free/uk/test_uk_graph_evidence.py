@@ -907,3 +907,83 @@ def test_the_spine_gate_kernel_builds_one_frame():
     assert "Frame" not in names
     (minimal,) = [call for call in calls if ast.unparse(call.func) == "_minimal_frame"]
     assert {keyword.arg for keyword in minimal.keywords} == {"mass_log", "metadata"}
+
+
+def test_a_blocked_spine_replay_records_its_block_as_today(tmp_path):
+    """A stored ``spine.assembled`` report that blocks, refused by the first
+    later stage, is recorded in ``spine_gates.json`` with
+    ``blocked_at_phase`` ``spine.assembled`` and the later stage unreached, as
+    today, and the replay returns without raising: it hands back the stage's
+    saved check results, which the refusal carries, and the build stops when
+    it finishes the household-base part."""
+    from microcosm.build.check_registry import check_bindings
+    from microcosm.build.gate_battery import GateBatteryRun, GateStatus
+    from microcosm.build.uk_runtime.graph_evidence import (
+        SpineGateBlockedError,
+        materialize_blocked_spine_gate_report,
+        require_uk_spine_gate_admission,
+        uk_spine_gate_manifest,
+    )
+    from microcosm.graph import NodeRejected
+
+    report, failed = _assembled_report(GateStatus.FAILED)
+    context = SimpleNamespace(
+        artifacts={
+            "spine_gate": SimpleNamespace(payload=json.dumps(report).encode()),
+            "spine_check_results": SimpleNamespace(payload=b"saved stage"),
+        },
+        node=SimpleNamespace(artifact_inputs=()),
+        params={
+            "spine_gate_phase": "assembled",
+            "spine_gate_release_candidate": False,
+            "spine_gate_synthetic_smoke": False,
+        },
+    )
+    with pytest.raises(SpineGateBlockedError) as refused:
+        require_uk_spine_gate_admission(context)
+    assert refused.value.check_results == (("spine.assembled", b"saved stage"),)
+    try:
+        raise NodeRejected("Node 'frs_age_tail' failed") from refused.value
+    except NodeRejected as wrapped:
+        error = wrapped
+    report_path = tmp_path / "spine.spine_gates.json"
+    battery = GateBatteryRun(
+        uk_spine_gate_manifest(load_country_spec("uk")),
+        release_id="uk-spine-replay-test",
+        report_path=report_path,
+        release_candidate=False,
+        registry=check_bindings("uk"),
+    )
+    carried = materialize_blocked_spine_gate_report(error, battery=battery)
+    assert carried == (("spine.assembled", b"saved stage"),)
+    written = json.loads(report_path.read_text())
+    assert written["blocked_at_phase"] == "spine.assembled"
+    assert written["gates"][failed]["status"] == "failed"
+    transferred = {
+        entry.id
+        for entry in uk_spine_gate_manifest(load_country_spec("uk")).gates
+        if entry.phase == "spine.transferred"
+    }
+    assert {written["gates"][entry_id]["status"] for entry_id in transferred} == {
+        "unreached"
+    }
+
+
+def test_the_spine_gate_nodes_return_their_saved_stage():
+    """Each spine gate node returns its stage's saved check results beside
+    its report, and the first stage after the assembled gate reads both."""
+    country = load_country_spec("uk")
+    gated = add_uk_spine_gate_nodes(
+        uk_spine_graph(country), spec=country, engine_identity="test-engine"
+    )
+    admitted = [
+        node
+        for node in gated.nodes
+        if any(edge.name == "spine_gate" for edge in node.artifact_inputs)
+    ]
+    (first,) = admitted
+    inputs = {
+        edge.name: (edge.producer, edge.artifact) for edge in first.artifact_inputs
+    }
+    assert inputs["spine_gate"] == ("spine.gates.assembled", "gate_report")
+    assert inputs["spine_check_results"] == ("spine.gates.assembled", "check_results")

@@ -8,6 +8,7 @@ import signal
 import weakref
 from datetime import date
 from importlib.resources import files
+from pathlib import Path
 from types import SimpleNamespace
 
 import test_support.microcosm_build.uk_full_build_cli as support  # noqa: E402
@@ -667,39 +668,60 @@ def _national_request(tmp_path, monkeypatch, *extra, frame=None, sidecar=None):
     return args, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test_national_preparation_refuses_an_unsigned_exclusion_before_reading_input(
-    tmp_path, monkeypatch
-):
+#: Where a national build writes its calibration part file, and where its
+#: preparation saves the household-base stage, under ``--out``.
+_CALIBRATION_PART_FILE = Path(
+    "out", "build", "microcosm_uk_2024_25.calibration.check_results.json"
+)
+_HOUSEHOLD_BASE_SAVE = Path(
+    "out", "build", ".check_runs", "calibration.household_base.json"
+)
+
+
+def _stopped_preparation(tmp_path, args) -> tuple[str, tuple[str, ...]]:
+    """Prepare ``args``, which stage ``calibration.household_base`` must
+    stop: the blocking entry and its failures, with the calibration part file
+    written stopped at the stage."""
+    from microcosm.build.check_run import StageBlockedError
+
+    with pytest.raises(StageBlockedError) as stopped:
+        cli.prepare_national_build(args)
+    assert stopped.value.stopped_at == "calibration.household_base"
+    (result,) = stopped.value.results
+    (entry_id,) = result.blocking
+    assert str(stopped.value).startswith(
+        "Checks stopped the build at stage 'calibration.household_base'"
+    )
+    (part,) = json.loads((tmp_path / _CALIBRATION_PART_FILE).read_text())["parts"]
+    assert (part["part"], part["stopped_at"]) == (
+        "calibration",
+        "calibration.household_base",
+    )
+    return entry_id, tuple(result.verdicts[entry_id].failures)
+
+
+def test_national_preparation_stops_on_an_unsigned_exclusion(tmp_path, monkeypatch):
     """The national line builds only once the degenerate-surface register's
     area-basis exclusion is signed for the national line (microcosm#931): an
-    entry on the local line alone is refused on ``--review-date`` before any
-    input is read, here before the H5 even exists, and the refusal names the
-    exclusion, the line and the window alone."""
-    from microcosm.build.uk_runtime import hmrc_uprating
-
+    entry on the local line alone fails its entry of the household-base
+    stage on ``--review-date``, naming the exclusion, the line and the window
+    alone. The stage runs once the household base is authenticated."""
     register = write_national_exclusion_register(
         tmp_path / "register.json", release_lines=("local",)
     )
     evaluated = use_national_exclusion_register(monkeypatch, register)
-    monkeypatch.setattr(
-        hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
-    )
-    monkeypatch.setattr(
-        cli,
-        "load_uk_national_frame",
-        lambda *args, **kwargs: pytest.fail("the refusal must precede the input"),
-    )
-    args = cli.parse_args(_national_argv(tmp_path, "--review-date", _NATIONAL_REVIEW))
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_national_build(args)
-    assert str(refused.value) == (
-        "The national line builds only once the degenerate-surface exclusion "
-        "household.atomic_area_basis is signed for the national line and in "
-        "force on the build's review date (microcosm#931); its entry, in force "
-        "from 2026-12-01 through 2027-06-01, does not list the national line."
+    args, digest = _national_request(tmp_path, monkeypatch)
+    args.input_sha256 = digest
+    assert _stopped_preparation(tmp_path, args) == (
+        "uk_national_area_basis_exclusion_signed",
+        (
+            "The national line builds only once the degenerate-surface exclusion "
+            "household.atomic_area_basis is signed for the national line and in "
+            "force on the build's review date (microcosm#931); its entry, in force "
+            "from 2026-12-01 through 2027-06-01, does not list the national line.",
+        ),
     )
     assert evaluated == [date(2027, 1, 15)]
-    assert not (tmp_path / "spine.h5").exists()
 
 
 @pytest.mark.parametrize(
@@ -709,53 +731,52 @@ def test_national_preparation_refuses_an_unsigned_exclusion_before_reading_input
         ("2027-06-02", "its entry has expired"),
     ],
 )
-def test_national_preparation_refuses_an_exclusion_out_of_its_window(
+def test_national_preparation_stops_on_an_exclusion_out_of_its_window(
     tmp_path, monkeypatch, review, needle
 ):
-    """An entry signed for the national line is refused on a review date
-    outside its window, the day before it takes force or the day after it
-    expires (microcosm#931)."""
-    from microcosm.build.uk_runtime import hmrc_uprating
-
+    """An entry signed for the national line fails on a review date outside
+    its window, the day before it takes force or the day after it expires
+    (microcosm#931)."""
     register = write_national_exclusion_register(tmp_path / "register.json")
     evaluated = use_national_exclusion_register(monkeypatch, register)
-    monkeypatch.setattr(
-        hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
-    )
-    args = cli.parse_args(_national_argv(tmp_path, "--review-date", review))
-    with pytest.raises(ValueError, match=needle):
-        cli.prepare_national_build(args)
+    args, digest = _national_request(tmp_path, monkeypatch)
+    args.input_sha256 = digest
+    args.review_date = date.fromisoformat(review)
+    entry_id, (failure,) = _stopped_preparation(tmp_path, args)
+    assert entry_id == "uk_national_area_basis_exclusion_signed"
+    assert needle in failure
     assert evaluated == [date.fromisoformat(review)]
 
 
-def test_national_preparation_refuses_a_spine_of_another_clone_count(
+def test_national_preparation_stops_on_a_household_base_of_another_clone_count(
     tmp_path, monkeypatch
 ):
-    """With the exclusion signed, a bound spine of three clones, whose sidecar
-    records its K as the checkpoint requires, is refused before its input is
-    pinned or any engine work, naming K (microcosm#931)."""
+    """With the exclusion signed, a household base of three clones, whose
+    sidecar records its K as the checkpoint requires, stops the build at the
+    household-base stage before any engine work, naming K (microcosm#931)."""
     from test_support.microcosm_build import uk_calibration_run as seam
     from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 
     use_national_exclusion_register(
         monkeypatch, write_national_exclusion_register(tmp_path / "register.json")
     )
-    args, _digest = _national_request(
+    args, digest = _national_request(
         tmp_path, monkeypatch, frame=clone_first_frame(seam._frame(), 3)
     )
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_national_build(args)
-    assert str(refused.value) == (
-        _NATIONAL_SPINE_LEAD + "the bound spine's geographic clone count is K = 3."
+    args.input_sha256 = digest
+    assert _stopped_preparation(tmp_path, args) == (
+        "uk_household_base_national_shape",
+        (_NATIONAL_SPINE_LEAD + "the bound spine's geographic clone count is K = 3.",),
     )
 
 
-def test_national_preparation_refuses_a_spine_from_before_its_area_stages(
+def test_a_bound_household_base_with_a_bad_roster_stops_at_the_household_base_stage(
     tmp_path, monkeypatch
 ):
-    """A one-clone spine whose roster is group (b)'s, with no area stage, no
-    main-residence localiser and no geography block, is refused before its
-    input is pinned, naming what its roster lacks (microcosm#931)."""
+    """A one-clone household base whose roster is group (b)'s, with no area
+    stage, no main-residence localiser and no geography block, stops the
+    build at the household-base stage, naming what its roster lacks
+    (microcosm#931), in today's sentence."""
     from microcosm.build.uk_runtime.geography_first_roster import (
         GEOGRAPHY_FIRST_STAGES,
     )
@@ -766,7 +787,7 @@ def test_national_preparation_refuses_a_spine_from_before_its_area_stages(
         monkeypatch, write_national_exclusion_register(tmp_path / "register.json")
     )
     pre_areas = ["frs_spine", "geographic_expand", "geographic_identity", "was_wealth"]
-    args, _digest = _national_request(
+    args, digest = _national_request(
         tmp_path,
         monkeypatch,
         frame=clone_first_frame(seam._frame(), 1),
@@ -776,8 +797,7 @@ def test_national_preparation_refuses_a_spine_from_before_its_area_stages(
             "geography": None,
         },
     )
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_national_build(args)
+    args.input_sha256 = digest
     lacking = "; ".join(
         (
             *(f"stage {stage}" for stage in GEOGRAPHY_FIRST_STAGES[2:]),
@@ -786,21 +806,27 @@ def test_national_preparation_refuses_a_spine_from_before_its_area_stages(
             "geography block",
         )
     )
-    assert str(refused.value) == (
-        _NATIONAL_SPINE_LEAD + f"the bound spine's build sidecar lacks: {lacking}."
+    assert _stopped_preparation(tmp_path, args) == (
+        "uk_household_base_roster",
+        (_NATIONAL_SPINE_LEAD + f"the bound spine's build sidecar lacks: {lacking}.",),
     )
 
 
-def test_national_preparation_checks_the_authenticated_sidecar_again(
+def test_the_national_build_runs_the_household_base_stage_after_authentication(
     tmp_path, monkeypatch
 ):
-    """The sidecar the checkpoint authentication returns is the one the build
-    binds, so it is checked again: one that no longer holds one clone is
-    refused there, before any engine work (microcosm#931)."""
+    """The household-base stage reads the sidecar the checkpoint
+    authentication returns, the one the build binds: one that no longer holds
+    one clone stops the build there, before any engine work (microcosm#931).
+    A pin that does not match the household base is refused by the
+    authentication first, and the stage writes nothing."""
     use_national_exclusion_register(
         monkeypatch, write_national_exclusion_register(tmp_path / "register.json")
     )
     args, digest = _national_request(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="Input digest differs from the requested pin"):
+        cli.prepare_national_build(args)
+    assert not (tmp_path / _CALIBRATION_PART_FILE).exists()
     args.input_sha256 = digest
     authenticated = cli.load_bound_spine_checkpoint
     monkeypatch.setattr(
@@ -808,10 +834,9 @@ def test_national_preparation_checks_the_authenticated_sidecar_again(
         "load_bound_spine_checkpoint",
         lambda *a, **k: {**authenticated(*a, **k), "geographic_clone_count": 2},
     )
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_national_build(args)
-    assert str(refused.value) == (
-        _NATIONAL_SPINE_LEAD + "the bound spine's geographic clone count is K = 2."
+    assert _stopped_preparation(tmp_path, args) == (
+        "uk_household_base_national_shape",
+        (_NATIONAL_SPINE_LEAD + "the bound spine's geographic clone count is K = 2.",),
     )
 
 
@@ -821,15 +846,14 @@ def test_national_preparation_binds_a_one_clone_geography_first_spine(
 ):
     """With the exclusion signed for the national line and in force on the
     review date, its window's first and last days among them, a geography-first
-    spine of one clone prepares: the check is evaluated on --review-date, the
-    build's own review date, which the national gate node takes too, and the
-    national problem reads the bound spine's build sidecar for its own refusal
-    (microcosm#931)."""
+    household base of one clone prepares: the household-base stage passes on
+    --review-date, the build's own review date, which the national gate node
+    takes too, and its results are saved for the run that finishes the
+    calibration part (microcosm#931)."""
     from microcosm.build.uk_runtime import spine_build
     from microcosm.build.uk_runtime.graph_national import (
         NATIONAL_GATES_NODE,
         NATIONAL_PROBLEM_NODE,
-        SPINE_SIDECAR_SOURCE,
     )
     from test_support.microcosm_build import uk_calibration_run as seam
     from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
@@ -849,10 +873,39 @@ def test_national_preparation_binds_a_one_clone_geography_first_spine(
     prepared = cli.prepare_national_build(args)
     assert evaluated == [date.fromisoformat(review)]
     assert prepared.bindings["review_date"] == review
+    assert prepared.household_base.stage == "calibration.household_base"
+    assert prepared.household_base.blocking == ()
     graph = prepared.national.graph
     assert graph.node(NATIONAL_GATES_NODE).params["review_date"] == review
-    assert graph.node(NATIONAL_PROBLEM_NODE).sources == (SPINE_SIDECAR_SOURCE,)
-    assert prepared.sources[SPINE_SIDECAR_SOURCE] == tmp_path / "spine.build.json"
+    assert graph.node(NATIONAL_PROBLEM_NODE).sources == ()
+    (part,) = json.loads((tmp_path / _HOUSEHOLD_BASE_SAVE).read_text())["parts"]
+    assert [row["stage"] for row in part["stages"]] == ["calibration.household_base"]
+    assert not (tmp_path / _CALIBRATION_PART_FILE).exists()
+
+
+def test_a_spine_request_keeps_its_roster_checks_before_the_graph(
+    tmp_path, monkeypatch
+):
+    """A local-area build on a spine request has no household-base file
+    before its graph composes one, so its roster check stays before the
+    graph in code (2.1 · 2 moves it). A household base read from a file is
+    checked by the household-base stage instead, so the early check no
+    longer reads its sidecar."""
+    pre_areas = ["frs_spine", "geographic_expand", "geographic_identity"]
+    monkeypatch.setattr(
+        cli,
+        "_spine_request_roster",
+        lambda: (pre_areas, {name: [] for name in pre_areas}),
+    )
+    with pytest.raises(ValueError, match="the spine request's stage roster lacks"):
+        cli._require_geography_first_spine(SimpleNamespace(input_h5=None))
+    unread = tmp_path / "no-such-household-base.h5"
+    assert (
+        cli._require_geography_first_spine(
+            SimpleNamespace(input_h5=unread, input_sidecar=None)
+        )
+        is None
+    )
 
 
 def test_candidate_clone_counts_are_dry_run_only(tmp_path):
