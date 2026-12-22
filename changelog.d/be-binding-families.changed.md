@@ -1,0 +1,1 @@
+Scope Belgium's family-benefit graph checks to bindings with a `Child` view. Check other person bindings separately and require exactly one supplier for each input. Closure evidence still covers every binding. The packaged graph and bindings are unchanged.
