@@ -114,7 +114,7 @@ def test_take_up_gate_seeded_fixture_passes() -> None:
 
 def test_take_up_gate_constant_column_fails() -> None:
     frame = _frame()
-    frame.table("benunit")["would_claim_tfc"] = True
+    frame = frame.with_columns("benunit", would_claim_tfc=True)
 
     result = uk_take_up_signal_gate(frame, contract=_Contract())
 
@@ -124,7 +124,7 @@ def test_take_up_gate_constant_column_fails() -> None:
 
 def test_take_up_gate_out_of_band_share_fails() -> None:
     frame = _frame()
-    frame.table("household")["property_purchased"] = [True] * 9 + [False]
+    frame = frame.with_columns("household", property_purchased=[True] * 9 + [False])
 
     result = uk_take_up_signal_gate(frame, contract=_Contract())
 
@@ -136,15 +136,16 @@ def _defects(flag: str):
     """One frame per defect the gate knows, each on ``flag`` alone."""
 
     entity, output = flag.split(".")
-    constant = _frame()
-    constant.table(entity)[output] = True
+    constant = _frame().with_columns(entity, **{output: True})
     if output in MAIN_RESIDENCE_FLAG_COLUMNS:
         # The flag's target is its rate column's mean; all True at a rate of
         # 0.5 is constant and out of band at once.
         return {"constant column": constant}
     out_of_band = _frame()
     column = out_of_band.table(entity)[output]
-    out_of_band.table(entity)[output] = [True] * (len(column) - 1) + [False]
+    out_of_band = out_of_band.with_columns(
+        entity, **{output: [True] * (len(column) - 1) + [False]}
+    )
     return {"constant column": constant, "differs from": out_of_band}
 
 
@@ -191,8 +192,7 @@ def test_a_diagnostic_flag_s_defects_are_recorded_and_never_fail(flag: str) -> N
     assert clean.passed is True
     assert clean.details[flag]["diagnostic_findings"] == []
     other = "benunit.would_claim_targeted_childcare"
-    broken = _frame()
-    broken.table("benunit")["would_claim_targeted_childcare"] = True
+    broken = _frame().with_columns("benunit", would_claim_targeted_childcare=True)
     assert (
         uk_take_up_signal_gate(
             broken, contract=_Contract(), diagnostic_outputs=[flag]
@@ -237,8 +237,7 @@ def test_a_flag_is_diagnostic_at_the_terminal_gate_where_its_stage_gate_is() -> 
     binding = UK_GATE_REGISTRY["take_up_signal"]
     assert set(terminal.parameters) <= binding.parameter_keys
 
-    frame = _frame()
-    frame.table("household")["property_purchased"] = False
+    frame = _frame().with_columns("household", property_purchased=False)
     result = uk_take_up_signal_gate(
         frame, contract=_Contract(), **dict(terminal.parameters)
     )
@@ -266,7 +265,7 @@ def test_brma_enum_domain_binding_fails_off_domain() -> None:
 
 def test_student_loan_enum_domain_binding_resolves_person_column() -> None:
     frame = _frame()
-    frame.table("person")["student_loan_plan"] = ["NONE"] * 13 + ["PLAN_4"]
+    frame = frame.with_columns("person", student_loan_plan=["NONE"] * 13 + ["PLAN_4"])
     binding = UK_GATE_REGISTRY["enum_domain"]
 
     result = binding.evaluate(
@@ -306,7 +305,7 @@ def test_take_up_gate_leaves_universal_credit_to_its_stage_gate() -> None:
     """
 
     frame = _frame()
-    frame.table("benunit")["would_claim_uc"] = True
+    frame = frame.with_columns("benunit", would_claim_uc=True)
 
     result = uk_take_up_signal_gate(frame, contract=_Contract())
 
@@ -325,8 +324,8 @@ def test_take_up_gate_measures_under_two_usage_over_claiming_children() -> None:
     assert details["target"] == 0.5
 
     frame = _frame()
-    frame.table("person").drop(
-        columns=["max_free_entitlement_hours_used"], inplace=True
+    frame = frame.replace_tables(
+        person=frame.table("person").drop(columns=["max_free_entitlement_hours_used"])
     )
     missing = uk_take_up_signal_gate(frame, contract=_Contract())
     assert missing.passed is False
@@ -348,9 +347,9 @@ class _OffRateContract(_Contract):
 def _off_rate_frame():
     """The fixture with the purchase probability 0.075 above the flag's share."""
 
-    frame = _frame()
-    frame.table("household")[MAIN_RESIDENCE_PROBABILITY_COLUMN] = 0.575
-    return frame
+    return _frame().with_columns(
+        "household", **{MAIN_RESIDENCE_PROBABILITY_COLUMN: 0.575}
+    )
 
 
 def test_take_up_gate_holds_under_two_usage_to_its_own_bound() -> None:
@@ -416,9 +415,9 @@ def _stage_gate_parameters(stage: str) -> dict[str, object]:
     # The copy stage and the property purchases run after the assembled
     # boundary (area_brma, in frs_brma's place since microcosm#931).
     assert entry.phase == (
-        "transferred"
+        "spine.transferred"
         if stage in ("childcare_copy_take_up", "property_purchases")
-        else "assembled"
+        else "spine.assembled"
     )
     # The two main-home purchase flags' check is a diagnostic (María's ruling
     # of 2026-12-21, microcosm#1521); every other stage's blocks.
@@ -492,6 +491,7 @@ def test_stage_receipt_counts_support_and_values_in_clone_zero() -> None:
     benunit.loc[clone > 0, UK_EXTENDED_CHILDCARE_OUTPUT] = True
     # Clone 0 claims Tax-Free Childcare in every unit; the others alternate.
     benunit.loc[clone == 0, "would_claim_tfc"] = True
+    frame = frame.replace_tables(benunit=benunit)
     rows = {row["output"]: row for row in _receipt(frame, "frs_take_up")["flags"]}
 
     usage = rows["person.max_free_entitlement_hours_used"]
@@ -536,7 +536,7 @@ def test_stage_receipt_counts_nesting_breaks_in_source_households() -> None:
         unit = benunit["benunit_id"].eq(201)
         benunit.loc[unit, UK_EXTENDED_CHILDCARE_OUTPUT] = True
         benunit.loc[unit, UK_UNIVERSAL_CHILDCARE_OUTPUT] = False
-        return frame
+        return frame.replace_tables(benunit=benunit)
 
     nested = {}
     for clones in (1, 3):
@@ -566,6 +566,7 @@ def test_stage_receipt_withholds_a_share_other_clones_carry_on_one_household() -
     # under-2 usage population is one child of one source household, none of
     # them in clone 0.
     benunit[UK_EXTENDED_CHILDCARE_OUTPUT] = benunit["benunit_id"].eq(201 + 10**9)
+    frame = frame.replace_tables(benunit=benunit)
     usage = {row["output"]: row for row in _receipt(frame, "frs_take_up")["flags"]}[
         "person.max_free_entitlement_hours_used"
     ]
@@ -626,7 +627,7 @@ def test_stage_take_up_signal_gate_passes_and_names_each_defect() -> None:
     assert passed.passed is True
     assert passed.details["household.property_purchased"]["absolute_deviation"] == 0
 
-    frame.table("household")["property_purchased"] = [True] * 9 + [False]
+    frame = frame.with_columns("household", property_purchased=[True] * 9 + [False])
     off = _stage_gate("property_purchases", _receipt(frame, "property_purchases"))
     assert off.passed is False
     assert any(
@@ -635,7 +636,7 @@ def test_stage_take_up_signal_gate_passes_and_names_each_defect() -> None:
     )
 
     frame = _frame()
-    frame.table("person")["would_claim_scp"] = True
+    frame = frame.with_columns("person", would_claim_scp=True)
     constant = _stage_gate("frs_person_draws", _receipt(frame, "frs_person_draws"))
     assert constant.passed is False
     assert any("would_claim_scp is constant" in f for f in constant.failures)
@@ -664,8 +665,14 @@ def test_a_flag_drawn_from_a_stored_rate_is_held_to_the_rate_s_weighted_mean() -
     from microcosm.build.uk_runtime.frs_take_up import uk_take_up_signal_receipt
 
     frame = _frame()
-    household = frame.table("household")
-    household[MAIN_RESIDENCE_PROBABILITY_COLUMN] = np.linspace(0.1, 0.5, len(household))
+    frame = frame.with_columns(
+        "household",
+        **{
+            MAIN_RESIDENCE_PROBABILITY_COLUMN: np.linspace(
+                0.1, 0.5, frame.n("household")
+            )
+        },
+    )
     receipt = uk_take_up_signal_receipt(
         frame, outputs=_stage_signal_outputs()["property_purchases"], contract=None
     )
@@ -700,7 +707,7 @@ def test_the_copy_stage_checks_the_childcare_flags_it_redraws() -> None:
 def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
     """Each stage-time take-up gate is in the spine battery's scope and runs
     through the battery's stage_health binding on its stage's receipt."""
-    from microcosm.build.uk_runtime.calibration_run import UK_SPINE_GATE_SCOPE
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     frame = _frame()
     drawing = ("frs_take_up", "frs_person_draws", "property_purchases")
@@ -710,7 +717,7 @@ def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
     }
     binding = UK_GATE_REGISTRY["stage_health"]
     for stage, gate_id in _SIGNAL_STAGE_GATES.items():
-        assert gate_id in UK_SPINE_GATE_SCOPE
+        assert gate_id in uk_part_ids("spine")
         parameters = _stage_gate_parameters(stage)
         assert set(parameters) <= binding.parameter_keys
         if stage not in evidence:

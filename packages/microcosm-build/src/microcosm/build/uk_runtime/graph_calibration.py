@@ -531,11 +531,13 @@ class UKDenseSolveKernel(_ObservedSolveKernel):
             raise ValueError(
                 "Dense calibration requires its source preflight artifact."
             )
-        report, classification = decode_full_gate_report(
+        stage_reports, classification = decode_full_gate_report(
             context.artifacts["preflight"].payload
         )
-        if report.phase != "preflight":
-            raise ValueError("Dense calibration requires a preflight phase report.")
+        if [report.phase for report in stage_reports] != ["national.preflight"]:
+            raise ValueError(
+                "Dense calibration requires the one national.preflight stage report."
+            )
         if not classification["artifact_permitted"]:
             raise ValueError("Dense calibration refused by the source preflight.")
 

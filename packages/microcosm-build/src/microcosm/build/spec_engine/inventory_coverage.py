@@ -525,7 +525,7 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
-    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # Taking the national gates' thresholds from us/checks.json alone, once the
     # battery decided (microcosm#1585 item 11), moves both again: eight
     # attested modules' bytes change; no draw does.
     # microcosm#1248's PUF donor aging moves all three again: its spec step
@@ -543,8 +543,16 @@ EXPECTED_HASHES = {
     # microcosm#767 moves the seed map, the protocol and the source manifest
     # again: the attested immigration kernel gains the humanitarian status
     # draws and the immigration stage gains cited humanitarian stock targets.
-    "seed_map": 'ce644977aeb0e619e9e3b4b19190cc5843601304171083da2124bc6002e63421',
-    "seed_protocol": '431aa48a290cf73bfc058542a92edb1e80c3e82d4abfc0bf3030f4690a921da8',
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves both again through its attested bytes; no draw changes.
+    # The capital-gains tail reads its input tables without copying them, which
+    # moves both seed digests again: its attested bytes change; no draw does.
+    # One check file per country (microcosm#2174) moves both again: attested
+    # modules name us/checks.json.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves both
+    # again through its attested bytes; no draw or solve changes.
+    "seed_map": 'e7b7eb7507e09f88396d83cc2151ca45c3f2d452594604df7e5350990014320c',
+    "seed_protocol": '577a528a9ed1809580a57928866a56f6bbfac6a585edf026201339d1508b8071',
     "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

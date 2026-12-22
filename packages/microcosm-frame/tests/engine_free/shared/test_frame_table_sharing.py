@@ -30,10 +30,12 @@ from microcosm.frame import (
     Frame,
     LinkSpec,
     MassChange,
+    MassChangeRecord,
     WeightKind,
     Weights,
 )
 from microcosm.frame import bundle as bundle_module
+from test_support.microcosm_frame.table_layouts import column_arrays, shares_memory
 
 pandas_config = importlib.import_module("pandas._config")
 
@@ -144,9 +146,7 @@ def copy_on_write_off(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def _tables_of(frame: Frame) -> dict[str, pd.DataFrame]:
     """Every entity table and link table the frame stores, by name."""
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables.update({name: frame.link(name) for name in frame.links})
-    return tables
+    return {**frame._tables, **frame._link_tables}
 
 
 def _numeric_columns_sharing_memory(
@@ -166,6 +166,21 @@ def _numeric_columns_sharing_memory(
                 left_table[column].to_numpy(), right_table[column].to_numpy()
             )
     return sharing
+
+
+def _columns_in_other_memory(result: Frame, source: Frame) -> list[str]:
+    """Every ``table.column`` of ``source`` that ``result`` holds in memory of
+    its own. A pyarrow-backed column, whose immutable buffers even a deep copy
+    shares, holds no NumPy memory to compare and is left out."""
+
+    result_tables = _tables_of(result)
+    return [
+        f"{name}.{column}"
+        for name, table in _tables_of(source).items()
+        for column in table.columns
+        if column_arrays(table[column])
+        and not shares_memory(result_tables[name][[column]], table[[column]])
+    ]
 
 
 def _takes_keyword_only(method: Callable[..., Any], name: str) -> bool:
@@ -248,7 +263,7 @@ class TestAdopt:
         for name, table in _tables_of(frame).items():
             assert table is tables[name]
         assert frame.links == ("jobs",)
-        assert frame.strata is not strata
+        assert frame._strata is not strata
         assert np.shares_memory(frame.strata.to_numpy(), strata.to_numpy())
 
     @pytest.mark.parametrize("copy_on_write", [True, False], ids=["cow_on", "cow_off"])
@@ -444,7 +459,7 @@ class TestReplaceTables:
         source_tables = _tables_of(source_frame)
         for name, table in _tables_of(replaced).items():
             assert table is not source_tables[name]
-        assert replaced.table("household") is not household
+        assert replaced._tables["household"] is not household
         assert np.shares_memory(
             replaced.table("household")["rent"].to_numpy(),
             household["rent"].to_numpy(),
@@ -549,6 +564,77 @@ class TestReplaceTables:
         with pytest.raises(TypeError, match="'household'.*DataFrame.*dict"):
             source_frame.replace_tables(household={"household_id": [1, 2]})
 
+    def test_weights_replace_the_named_entitys_and_share_every_column(
+        self, source_frame
+    ) -> None:
+        assert _takes_keyword_only(Frame.replace_tables, "weights")
+        # The frame holds calibrated household weights; ``with_weights``
+        # refuses to go back to design weights, and checks the change of mass.
+        initial = Weights(values=np.array([1.0, 2.0]), kind=WeightKind.DESIGN)
+        firm_weights = Weights(values=np.array([3.0, 4.0]), kind=WeightKind.DESIGN)
+        weighted = source_frame.replace_tables(weights={"firm": firm_weights})
+
+        replaced = weighted.replace_tables(weights={"household": initial})
+
+        assert source_frame.weights_for("household").kind is WeightKind.CALIBRATED
+        assert replaced.weights_for("household") is initial
+        assert replaced.weights_for("firm") is firm_weights
+        assert replaced.weighted_entities == ("household", "firm")
+        assert _columns_in_other_memory(replaced, source_frame) == []
+        assert replaced.strata.equals(source_frame.strata)
+        assert replaced.mass_log == source_frame.mass_log
+        assert replaced.metadata == source_frame.metadata
+
+    def test_mass_log_replaces_the_log_and_shares_every_column(
+        self, source_frame
+    ) -> None:
+        assert _takes_keyword_only(Frame.replace_tables, "mass_log")
+        record = MassChangeRecord(
+            entity="household",
+            old_total=450.0,
+            new_total=900.0,
+            declared_factor=2.0,
+            reason="restored record",
+        )
+
+        extended = source_frame.replace_tables(
+            mass_log=[*source_frame.mass_log, record]
+        )
+        emptied = source_frame.replace_tables(mass_log=())
+
+        assert extended.mass_log == (*source_frame.mass_log, record)
+        assert emptied.mass_log == ()
+        for replaced in (extended, emptied):
+            assert _columns_in_other_memory(replaced, source_frame) == []
+            assert replaced.weights_for("household") is source_frame.weights_for(
+                "household"
+            )
+            assert replaced.metadata == source_frame.metadata
+
+    def test_none_keeps_the_frames_weights_and_mass_log(self, source_frame) -> None:
+        assert _takes_keyword_only(Frame.replace_tables, "weights")
+        assert _takes_keyword_only(Frame.replace_tables, "mass_log")
+
+        replaced = source_frame.replace_tables(weights=None, mass_log=None)
+
+        assert replaced.weights_for("household") is source_frame.weights_for(
+            "household"
+        )
+        assert replaced.mass_log == source_frame.mass_log
+
+    def test_replaced_weights_are_checked_against_the_new_tables(
+        self, source_frame
+    ) -> None:
+        assert _takes_keyword_only(Frame.replace_tables, "weights")
+        three_weights = Weights(values=np.ones(3), kind=WeightKind.DESIGN)
+
+        with pytest.raises(ValueError, match="'household' have length 3"):
+            source_frame.replace_tables(weights={"household": three_weights})
+        with pytest.raises(ValueError, match="unknown entity 'spaceship'"):
+            source_frame.replace_tables(weights={"spaceship": three_weights})
+        with pytest.raises(TypeError, match=r"weights\['household'\].*ndarray"):
+            source_frame.replace_tables(weights={"household": np.ones(2)})
+
 
 class TestWithColumns:
     def test_columns_are_replaced_and_added(self, source_frame) -> None:
@@ -574,7 +660,7 @@ class TestWithColumns:
         }
         assert unchanged and all(unchanged.values()), unchanged
         assert not sharing[("person", "income")]
-        assert updated.person is not source_frame.person
+        assert updated._tables["person"] is not source_frame._tables["person"]
 
     def test_weights_strata_mass_log_and_metadata_are_carried(
         self, source_frame
@@ -667,11 +753,12 @@ def test_a_pandas_write_to_the_new_frame_leaves_the_source_unchanged(
         derived.person["income"].to_numpy(), source_frame.person["income"].to_numpy()
     )
 
-    derived.person.loc[0, "income"] = -1.0
-    derived.table("household").loc[1, "rent"] = -1.0
-    derived.link("jobs").loc[0, "firm_id"] = 20
+    stored_tables = _tables_of(derived)
+    stored_tables["person"].loc[0, "income"] = -1.0
+    stored_tables["household"].loc[1, "rent"] = -1.0
+    stored_tables["jobs"].loc[0, "firm_id"] = 20
 
-    assert derived.person["income"].tolist()[0] == -1.0
+    assert stored_tables["person"]["income"].tolist()[0] == -1.0
     assert source_frame.person["income"].tolist() == _SOURCE_INCOME
     assert source_frame.table("household")["rent"].tolist() == _SOURCE_RENT
     assert source_frame.link("jobs")["firm_id"].tolist() == [10, 20, 20]
@@ -684,8 +771,9 @@ def test_a_pandas_write_to_the_source_leaves_the_new_frame_unchanged(
 ) -> None:
     derived = _frames_built_from(source_frame)[method]
 
-    source_frame.person.loc[0, "income"] = -1.0
-    source_frame.table("household").loc[1, "rent"] = -1.0
+    stored_tables = _tables_of(source_frame)
+    stored_tables["person"].loc[0, "income"] = -1.0
+    stored_tables["household"].loc[1, "rent"] = -1.0
 
     assert derived.person["income"].tolist() == _SOURCE_INCOME
     assert derived.table("household")["rent"].tolist() == _SOURCE_RENT

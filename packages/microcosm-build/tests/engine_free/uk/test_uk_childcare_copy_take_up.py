@@ -407,7 +407,7 @@ def test_the_copy_stage_gate_passes_end_to_end_through_the_spine_battery() -> No
         for entry in load_country_spec("uk").gates.gates
         if entry.id == "uk_stage_childcare_copy_take_up_signal"
     )
-    assert gate.phase == "transferred"
+    assert gate.phase == "spine.transferred"
     evidence = {"childcare_copy_take_up": stage.checkpoint_metadata()["evidence"]}
     result = UK_GATE_REGISTRY["stage_health"].evaluator(
         EvidenceContext(artifacts={"stage_evidence": evidence}), dict(gate.parameters)

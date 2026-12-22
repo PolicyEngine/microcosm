@@ -33,10 +33,6 @@ from microcosm.build.uk_runtime import (
     national_role,
     spine_build,
 )
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS,
-)
 from microcosm.build.uk_runtime.chronicle_feed import (
     load_uk_chronicle_feed,
     require_committed_uk_chronicle_feed_pin,
@@ -69,10 +65,15 @@ from microcosm.calibrate import TargetRegistry, calibrate
 from microcosm.frame import WeightKind
 from test_support.microcosm_build import uk_calibration_run as seam
 from test_support.microcosm_build import uk_rowwise_candidate as candidate
-from test_support.microcosm_build.telemetry import share_fake_hub
+from test_support.microcosm_build.telemetry import (
+    share_fake_hub,
+    started_step_ends,
+    steps_without_figures,
+)
 from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
 )
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_full_build_cli import (
     committed_registers_review_date,
@@ -106,7 +107,7 @@ def _bound_spine(tmp_path: Path, frame) -> Path:
         "gates": {
             entry.id: {"status": "passed", "criticality": entry.criticality}
             for entry in load_country_spec("uk").gates.gates
-            if entry.id in calibration_run.UK_SPINE_GATE_SCOPE
+            if entry.id in uk_part_ids("spine")
         },
     }
     report_path = input_h5.with_suffix(".spine_gates.json")
@@ -435,7 +436,7 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert calibration["weights"]["household_weight_kind"] == "calibrated"
     assert calibration["parameters"]["doctrine"]["epochs"] == 5
     assert record["gate_summary"] == {
-        gate_id: "passed" for gate_id in UK_CALIBRATION_GATE_SCOPE
+        gate_id: "passed" for gate_id in uk_part_ids("calibration")
     }
     assert record["staging_delivery"]["mode"] == "local_only"
     assert set(record["graph"]["artifacts"]) >= {
@@ -464,8 +465,9 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     # The calibration-seam gate report.
     report = json.loads(gates.read_text())
     assert report["posture"] == "calibration_seam"
-    assert set(report["scope_exclusions"]) == set(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS)
-    assert set(report["gates"]) == set(UK_CALIBRATION_GATE_SCOPE)
+    assert "scope_exclusions" not in report
+    assert set(report["gates"]) == set(uk_part_ids("calibration"))
+    assert report["phases"] == ["calibration.end"]
     assert report["blocked_at_phase"] is None
     assert report["release_candidate"] is False
     assert report["release_evidence"] == {
@@ -539,9 +541,9 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
         manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_sized"
     )
     assert manifest["fit"]["national_by_family"][0]["family"] == "dwp_universal_credit"
-    assert manifest["gate"]["scope"] == list(UK_CALIBRATION_GATE_SCOPE)
+    assert manifest["gate"]["scope"] == list(uk_part_ids("calibration"))
     assert manifest["gate"]["posture"] == "calibration_seam"
-    assert set(manifest["gate"]["statuses"]) == set(UK_CALIBRATION_GATE_SCOPE)
+    assert set(manifest["gate"]["statuses"]) == set(uk_part_ids("calibration"))
     assert manifest["failing_gate_ids"] == []
     assert manifest["releasable"] is False
     assert manifest["release_posture"]["calibration_seam_gates_passed"] is True
@@ -594,6 +596,90 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
         "published",
     ):
         assert phase in phases, phase
+
+
+def test_uk_national_role_records_each_step_s_memory_and_cpu_figures(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+):
+    """Tracker task 3.2 · 2: the calibration plans its run with the survey
+    years and copies its spine's record names, read before the run starts,
+    and records each step's memory and CPU figures: on each step's end event,
+    in the figures file in its build folder's ``build/`` as each step ends,
+    and in its build record, which holds every step that ended before the
+    record's last write."""
+    pytest.importorskip("tables")
+    builder = candidate._load_builder_module()
+    input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
+    out = tmp_path / "national"
+
+    assert (
+        builder.main(_argv(input_h5, out, "--staging-local-only", "--epochs", "5")) == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    assert emitter.start_options["record_stage_resources"] is True
+    plan = emitter.start_options["resource_plan"]
+    assert plan["household_recipe"] == {"survey_years": 1, "household_copies": 1}
+    assert "sample" not in plan
+    assert steps_without_figures(emitter.events) == []
+    ended = emitter.completed_stage_resource_use()
+    assert [entry["stage_id"] for entry in ended] == [
+        stage_id for stage_id, _details in started_step_ends(emitter.events)
+    ]
+    assert {"preflight", "calibrating", "build_record_creation"} <= {
+        entry["stage_id"] for entry in ended
+    }
+
+    record = json.loads((out / "build_record.json").read_text())
+    assert record["resource_plan"] == plan
+    block = record["stage_resource_use"]
+    assert block["memory_measure"] == "footprint"
+    recorded = block["stages"]
+    # Rewritten after the dataset's staging step, the last step the national
+    # role starts, has ended: the record holds every step, the first write's
+    # and the ones after it.
+    assert recorded == ended
+    assert recorded[-1]["stage_id"] == "dataset_staging"
+    assert "build_record_creation" in [entry["stage_id"] for entry in recorded]
+    assert block["run_tree_peak_footprint_bytes"] >= max(
+        entry["tree_peak_footprint_bytes"] for entry in recorded
+    )
+    figures = out / "build" / "stage-resource-use" / f"{record['build_id']}.json"
+    assert json.loads(figures.read_text()) == ended
+    # The figures file is no file of the published bundle.
+    _sums_verify(out)
+    sums = (out / "build" / "sha256sums.txt").read_text()
+    assert "stage-resource-use" not in sums and record["build_id"] + ".json" not in sums
+
+
+def test_uk_national_role_keeps_a_failed_step_s_figures_without_an_emitter(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+):
+    """A refused register fails the calibration with no emitter to send to:
+    the failed step's figures still reach the figures file."""
+    pytest.importorskip("tables")
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    builder = candidate._load_builder_module()
+    input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        full_targets,
+        "compile_uk_target_registry",
+        lambda facts, target_period: SimpleNamespace(
+            registry=None, unsupported=("dwp.uc.households",)
+        ),
+    )
+    out = tmp_path / "national"
+
+    assert builder.main(_argv(input_h5, out, "--no-staging")) == 1
+
+    [emitter] = fake_telemetry_emitters
+    assert not emitter.available
+    [figures] = (out / "build" / "stage-resource-use").iterdir()
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert entries[-1]["status"] == "failed"
 
 
 def test_uk_national_role_solve_is_the_seam_solve(monkeypatch, tmp_path):
@@ -1421,8 +1507,8 @@ def test_uk_national_role_blocks_on_a_failed_seam_gate(monkeypatch, tmp_path):
     gates = json.loads(
         (out / "build" / "microcosm_uk_2024_25.terminal_gates.json").read_text()
     )
-    assert gates["blocked_at_phase"] == "terminal"
-    assert gates["gates"]["uk_aggregate_admin"]["status"] == "failed"
+    assert gates["blocked_at_phase"] == "calibration.end"
+    assert gates["gates"]["uk_calibration_aggregate_admin"]["status"] == "failed"
     assert not (out / "artifacts" / "microcosm_uk_2024_25.h5").exists()
     assert not (out / "build_record.json").exists()
     assert (out / "build" / "calibration_diagnostics.json").is_file()
@@ -1432,7 +1518,9 @@ def test_uk_national_role_blocks_on_a_failed_seam_gate(monkeypatch, tmp_path):
     rows = load_spool_rows(out / "build" / "logbook-spool")
     assert rows[0].disposition == "failed"
     assert "candidate_blocked" in rows[0].phases_reached
-    assert rows[0].gate_verdicts["uk_aggregate_admin"]["verdict"] == "failed"
+    assert (
+        rows[0].gate_verdicts["uk_calibration_aggregate_admin"]["verdict"] == "failed"
+    )
 
 
 def test_uk_national_role_closes_a_seam_block_as_a_blocked_run(monkeypatch, tmp_path):
@@ -1458,12 +1546,16 @@ def test_uk_national_role_closes_a_seam_block_as_a_blocked_run(monkeypatch, tmp_
     runs = sorted(path.name for path in (out / "build" / "staging" / "runs").iterdir())
     bundle = validate_v2_bundle(out / "build" / "staging", runs[0])
     assert bundle["progress"]["status"] == "blocked"
-    assert bundle["progress"]["block"]["phase"] == "terminal"
-    assert "uk_aggregate_admin" in bundle["progress"]["block"]["blocking_gate_ids"]
+    assert bundle["progress"]["block"]["phase"] == "calibration.end"
+    assert (
+        "uk_calibration_aggregate_admin"
+        in bundle["progress"]["block"]["blocking_gate_ids"]
+    )
     checks = [
         e for e in bundle["events"] if e["stage_id"] == "release_check_evaluation"
     ]
-    assert checks[-1]["details"]["gate_statuses"]["uk_aggregate_admin"] == "failed"
+    statuses = checks[-1]["details"]["gate_statuses"]
+    assert statuses["uk_calibration_aggregate_admin"] == "failed"
     assert load_spool_rows(out / "build" / "logbook-spool")[0].disposition == "failed"
 
 

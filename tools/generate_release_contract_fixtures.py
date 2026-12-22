@@ -49,14 +49,17 @@ versions and each certification part's census arrive as arguments.
 
 The US builder reads the clock, the checkout and the installed packages through
 module globals, and ``_build_manifests`` computes the calibration gate itself.
-The generator replaces four globals of the builder's module and nothing else:
+The generator replaces seven globals of the builder's module and nothing else:
 
 * ``_runtime_versions`` returns the synthetic versions in ``US_RUNTIME``;
 * ``_git_output`` returns one synthetic commit for ``rev-parse HEAD``;
 * ``datetime`` becomes a clock fixed at ``FIXTURE_TIME``;
-* ``_release_gate_failures`` returns no failures, so the US build manifest
-  records a passing calibration gate, as the UK inputs give each certification
-  part a passing census.
+* ``_release_gate_failures`` and the release checks' three target fits
+  (``_release_zero_support_target_failures``,
+  ``_release_critical_target_fit_failures`` and
+  ``_release_soi_table_1_4_national_dollar_fit_failures``) return no
+  failures, so the US build manifest records a passing calibration gate, as
+  the UK inputs give each certification part a passing census.
 
 Synthetic and live values
 -------------------------
@@ -374,7 +377,7 @@ class _FixtureTargetRegistry:
 def _c1_us_national(root: Path) -> None:
     """Write the US national build folder's manifests with the US builder.
 
-    The module docstring names the four globals of the builder's module this
+    The module docstring names the seven globals of the builder's module this
     replaces. Everything else is the builder's own code: ``_build_manifests``,
     ``_staging_manifest_block`` and ``_finish_build_folder_release``.
     """
@@ -387,9 +390,15 @@ def _c1_us_national(root: Path) -> None:
     builder.datetime = _FixtureClock
     # Given a synthetic solve, the builder's own gate fails and lists every
     # critical fiscal target the solve's diagnostics lack, so a golden that
-    # kept its verdict would move with the US critical-target list. This seam
-    # returns no failures, and the solve result below then needs no diagnostics.
-    builder._release_gate_failures = lambda *args, **kwargs: []
+    # kept its verdict would move with the US critical-target list. These
+    # return no failures, and the solve result below then needs no diagnostics.
+    for release_check in (
+        "_release_gate_failures",
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    ):
+        setattr(builder, release_check, lambda *args, **kwargs: [])
     with tempfile.TemporaryDirectory(prefix="release-contract-us-") as temporary:
         work = Path(temporary)
         release_dir = work / "releases" / US_RELEASE

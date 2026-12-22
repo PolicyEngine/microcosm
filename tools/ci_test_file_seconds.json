@@ -276,7 +276,6 @@
   "packages/microcosm-build/tests/engine_free/uk/test_uk_bus_targets.py": 0.5,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_bus_use_incidence.py": 0.2,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_calibration_line_selection.py": 4.4,
-  "packages/microcosm-build/tests/engine_free/uk/test_uk_candidate_fact_index.py": 0.1,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_carers_allowance_take_up.py": 1.9,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_centax_childcare_parents.py": 6.0,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_cgt_asset_type.py": 80.2,

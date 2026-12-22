@@ -300,6 +300,7 @@ def _cloned_acs_earnings_universe_fixture() -> Frame:
         "SEMP",
     ):
         person.loc[structural, column] = np.nan
+    cloned = cloned.replace_tables(person=person)
     return stacked_spine_module._materialize_stacked_acs_earnings_universe(cloned).frame
 
 
@@ -1135,7 +1136,7 @@ def _late_universe_entry_fixture() -> Frame:
             "self_employment_income_before_lsr",
         ],
     ] = np.nan
-    return initial
+    return initial.replace_tables(person=initial_person)
 
 
 def _humanitarian_late_executor_entry_fixture() -> Frame:
@@ -1191,7 +1192,10 @@ def _humanitarian_late_executor_entry_fixture() -> Frame:
     asec_person["source_year"] = 2024
     asec_person["source_household_id"] = asec_person["person_household_id"]
     asec_person["source_person_id"] = asec_person["person_id"]
-    asec.table("household")["tenure_type"] = "RENTED"
+    asec = asec.replace_tables(
+        person=asec_person,
+        household=asec.table("household").assign(tenure_type="RENTED"),
+    )
 
     acs = _source_frame(
         household_ids=list(range(101, 101 + len(positive_draws))),
@@ -1213,8 +1217,10 @@ def _humanitarian_late_executor_entry_fixture() -> Frame:
     acs_person["source_year"] = 2024
     acs_person["source_household_id"] = acs_person["person_household_id"]
     acs_person["source_person_id"] = acs_person["person_id"]
-    acs.table("household")["TYPEHUGQ"] = 1
-    acs.table("household")["tenure_type"] = "RENTED"
+    acs = acs.replace_tables(
+        person=acs_person,
+        household=acs.table("household").assign(TYPEHUGQ=1, tenure_type="RENTED"),
+    )
 
     registry = stacked_spine_module.CANONICAL_US_LATE_PRODUCER_REGISTRY
     primary_contract = registry[stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE]
@@ -1241,7 +1247,7 @@ def _humanitarian_late_executor_entry_fixture() -> Frame:
             "self_employment_income_before_lsr",
         ],
     ] = np.nan
-    return initial
+    return initial.replace_tables(person=initial_person)
 
 
 def _run_real_late_executor_fixture(
@@ -1261,6 +1267,7 @@ def _run_real_late_executor_fixture(
         initial_person.loc[asec_row, "employment_income_before_lsr"] += (
             asec_earnings_delta
         )
+        initial = initial.replace_tables(person=initial_person)
     events: list[str] = []
     finalizer_calls = 0
 
@@ -1373,6 +1380,7 @@ def _run_real_late_executor_fixture(
             .index
         )
         completed_person.loc[adult_carriers, "pre_subsidy_care_expenses"] = 1.0
+        completed = completed.replace_tables(person=completed_person)
         return stacked_spine_module.StackedPufPassResult(
             completed,
             {

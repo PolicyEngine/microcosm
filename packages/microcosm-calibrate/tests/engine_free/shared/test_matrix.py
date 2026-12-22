@@ -258,7 +258,8 @@ def test_group_sum_target_collapses_with_unsorted_weight_entity_ids() -> None:
         EntitySchema(group_entities=("benunit", "household")),
         {"household": Weights(weights, WeightKind.DESIGN)},
     )
-    frame.table("household").sort_values(
+    # A frame refuses an unsorted table, so the one it stores is sorted.
+    frame._tables["household"].sort_values(
         "household_id",
         ascending=False,
         inplace=True,

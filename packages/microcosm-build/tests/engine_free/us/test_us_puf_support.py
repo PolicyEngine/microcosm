@@ -133,10 +133,12 @@ def test_puf_support_channel_refuses_duplicate_or_missing_puf_channel() -> None:
 
 def test_puf_support_channel_rejects_fractional_ids_without_truncation() -> None:
     frame = _minimal_us_frame()
-    frame.table("person")["person_id"] = frame.table("person")["person_id"].astype(
-        np.float64
+    frame = frame.with_columns(
+        "person", person_id=frame.table("person")["person_id"].astype(np.float64)
     )
-    frame.table("person").loc[0, "person_id"] = 1.5
+    person = frame.table("person")
+    person.loc[0, "person_id"] = 1.5
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="integral"):
         clone_us_frame_for_puf_support(frame)
@@ -1159,7 +1161,7 @@ def test_cps_carried_derivations_reject_formula_owned_input_columns() -> None:
 
 def test_cps_carried_derives_spm_unit_childcare_from_replicated_asec_column() -> None:
     frame = _raw_asec_predictor_frame()
-    frame.table("person")["SPM_CHILDCAREXPNS"] = [800.0, 800.0, 0.0]
+    frame = frame.with_columns("person", SPM_CHILDCAREXPNS=[800.0, 800.0, 0.0])
 
     derived = derive_us_cps_carried_inputs(frame)
 
@@ -1170,11 +1172,14 @@ def test_cps_carried_derives_spm_unit_childcare_from_replicated_asec_column() ->
 
 def test_cps_carried_preserves_existing_spm_unit_childcare_values() -> None:
     frame = _raw_asec_predictor_frame()
-    frame.table("person")["SPM_CHILDCAREXPNS"] = [800.0, 800.0, 0.0]
-    frame.table("spm_unit")["spm_unit_pre_subsidy_childcare_expenses"] = [
-        111.0,
-        222.0,
-    ]
+    frame = frame.with_columns("person", SPM_CHILDCAREXPNS=[800.0, 800.0, 0.0])
+    frame = frame.with_columns(
+        "spm_unit",
+        spm_unit_pre_subsidy_childcare_expenses=[
+            111.0,
+            222.0,
+        ],
+    )
 
     derived = derive_us_cps_carried_inputs(frame)
 
@@ -2071,11 +2076,14 @@ def test_puf_tax_detail_imputation_writes_only_puf_channel() -> None:
 
 def test_puf_tax_detail_imputation_distributes_contributions_by_earnings() -> None:
     frame = _minimal_us_frame()
-    frame.table("person")["self_employment_income_before_lsr"] = [
-        0.0,
-        40_000.0,
-        10_000.0,
-    ]
+    frame = frame.with_columns(
+        "person",
+        self_employment_income_before_lsr=[
+            0.0,
+            40_000.0,
+            10_000.0,
+        ],
+    )
     expanded = clone_us_frame_for_puf_support(frame)
     donor = pd.DataFrame(
         {
@@ -2174,6 +2182,7 @@ def test_puf_tax_detail_imputation_reconciles_social_security_components(
     person["social_security_disability"] = [0.0, 100.0, 0.0]
     person["social_security_dependents"] = [0.0, 0.0, 0.0]
     person["social_security_survivors"] = [0.0, 0.0, 0.0]
+    base = base.replace_tables(person=person)
     expanded = clone_us_frame_for_puf_support(base)
     donor = pd.DataFrame(
         {
@@ -2712,6 +2721,7 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     # row 4 housing unit (1).
     hh = expanded.table("household")
     hh["TYPEHUGQ"] = np.resize(np.array([1.0, 2.0, 3.0, 1.0]), len(hh))
+    expanded = expanded.replace_tables(household=hh)
     puf_tu = expanded.table("tax_unit").loc[
         puf_support_module.puf_tax_detail_clone_mask(
             expanded.table("tax_unit"), entity="tax_unit"
@@ -2768,6 +2778,7 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     )
     bad_hh = bad_hu.table("household")
     bad_hh["TYPEHUGQ"] = np.ones(len(bad_hh), dtype=np.float64)
+    bad_hu = bad_hu.replace_tables(household=bad_hh)
     with pytest.raises(ValueError, match="missing household.tenure_type"):
         puf_support_module.finalize_us_puf_tax_detail_predictions(
             bad_hu,
@@ -2794,6 +2805,9 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     )
     null_hh_table = null_hh_with_spm_owner.table("household")
     null_hh_table["TYPEHUGQ"] = np.ones(len(null_hh_table), dtype=np.float64)
+    null_hh_with_spm_owner = null_hh_with_spm_owner.replace_tables(
+        household=null_hh_table
+    )
     with pytest.raises(ValueError, match="missing household.tenure_type"):
         puf_support_module.finalize_us_puf_tax_detail_predictions(
             null_hh_with_spm_owner,

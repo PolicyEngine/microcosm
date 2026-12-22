@@ -2809,16 +2809,16 @@
         "weight_entity": "household",
         "country": "be",
         "gates": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "json"
         },
         "gates_sha256": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "sha256"
         },
-        "phase": "terminal",
+        "phase": "build.end",
         "release_candidate": false
       },
       "artifact_inputs": [

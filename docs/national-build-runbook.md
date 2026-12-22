@@ -217,7 +217,7 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <
 `tools/uk_cut_inputs.json` says where each input lives. Every expected digest
 is read at run time from the pins the build already checks:
 `uk/source_stages.json`, `uk/frs_release.json`, `uk/chronicle_feed.json`,
-`uk/gates.json` and the register of conditioned atomic-area supports in
+`uk/checks.json` and the register of conditioned atomic-area supports in
 `uk/spec/sources.yaml`. A file is installed only if it is byte-identical to
 what the build accepts, and nothing unverified is ever left at an input's
 path.
@@ -351,6 +351,16 @@ for each step. [tools/route_a/README.md](../tools/route_a/README.md)
 describes every stage, setting and record; this section is the order to run
 them in.
 
+The sparse cut of a dense build (microcosm#1928) is one command, with none of
+the steps below between: `bash tools/route_a/sparse_cut.sh`, with
+`SPARSE_CUT_FROM_RUN` set to the dense run's directory and
+`SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
+build's commit on the machine that holds the dense run. It builds on that
+run's base and compiled targets, cuts the L0+refit arm to that count,
+certifies the build and runs both preflights, then packs the evidence. See
+"The sparse cut of a dense build" in
+[tools/route_a/README.md](../tools/route_a/README.md).
+
 #### US host
 
 | Need | Value | Set in |
@@ -426,17 +436,17 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `STOP_BEFORE_RELEASE=1 bash tools/route_a/route_a.sh`. It runs the base,
    the base preflight, then a dry run of the build's checks on that base
    (`tools/dry_run_us_release_gates.py`), and stops with `release.STOPPED`
-   before the build. The base's checks are the ones `gates.json` declares
-   for it, which the gate battery decides: a check that blocks stops the
+   before the build. The base's checks are the ones `us/checks.json`
+   declares for its `base` part, which the gate battery decides: a check that blocks stops the
    base before it writes, and the battery's report is in
    `base-out/gate_battery/`. The dry run grades every data-dependent
    register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
    exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. The
-   build's checks before the solve are the ones `gates.json` declares for
+   build's checks before the solve are the ones `us/checks.json` declares for
    it, which the gate battery decides: the dry run stops where a build
-   would stop, and its battery records every phase without stopping it, in
+   would stop, and its battery records every stage without stopping it, in
    `release-dry-run.gate_battery/`. A check whose stage the build doesn't
-   run is `not_applicable` where `gates.json` names the argument that runs
+   run is `not_applicable` where `us/checks.json` names the argument that runs
    it: the CPS educational-attainment entry
    (`us_national_cps_educational_attainment`), for one, without
    `--cps-educational-attainment`.
@@ -525,13 +535,13 @@ if base and (base.get("shippable") is not True or base.get("blocked_at_phase") i
     problems.append(f"base gate battery: not shippable (blocked at {base.get('blocked_at_phase')})")
 waived = base.get("waivers") or {}
 dry = read("release-dry-run.gate_battery/us_national.gate_battery_report.json")
-manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
+manifest = "packages/microcosm-build/src/microcosm/build/us/checks.json"
 shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
-phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)["gates"]}
-before_solve = ("preflight", "assembled")
+stage = {check["id"]: check["stage"] for check in json.loads(shown.stdout)["checks"]}
+before_solve = ("national.preflight", "national.assembled")
 if dry and not set(before_solve) <= set(dry.get("phases_evaluated") or ()):
     problems.append(f"dry run gate battery phases_evaluated: {dry.get('phases_evaluated')}")
-unseen = [entry for entry, row in (dry.get("gates") or {}).items() if phase.get(entry) in before_solve and row.get("status") == "evidence_absent"]
+unseen = [entry for entry, row in (dry.get("gates") or {}).items() if stage.get(entry) in before_solve and row.get("status") == "evidence_absent"]
 if unseen:
     problems.append(f"dry run gate battery, not evaluated before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")
@@ -869,12 +879,16 @@ candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
-| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint store a resumed build reads |
-| `cuts/<label>-<sha9>/dense-spine-profile/stage_profile.json` | each graph node's peak memory and wall-clock time, and the failure message of a node that fails |
-| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the profile |
+| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint folder a resumed build reads |
+| `cuts/<label>-<sha9>/dense-spine/.uk_frs_spine_2024_25.checkpoints/stage-resource-use/<build ID>.json` | each step's peak memory footprint of the build's processes and its CPU and wall-clock time, written as each step ends, with the running step's figures so far every minute; each build attempt has its own file, in which a step loaded from the checkpoints shows only the cost of loading it |
+| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the step figures, as `uk_frs_spine_2024_25.stage_resource_use.json` |
 
-The command resumes: a finished spine is not built again, and an unfinished
-attempt stays until `--retry-spine` moves it and its profile aside. Once the
+The spine's `.build.json` holds the same step figures in its
+`stage_resource_use` block, with the whole build's peak footprint
+(`run_tree_peak_footprint_bytes`), which also covers the work between steps,
+and its `resource_plan`. The command resumes: a finished spine is not built
+again, and an unfinished attempt stays until `--retry-spine` moves it, with
+its step figures, aside. Once the
 spine is finished, the command prints its upload, a separate call that needs
 `HF_TOKEN` to write to `policyengine/microcosm-uk-build-inputs`:
 
@@ -900,8 +914,8 @@ spine at 5 copies measures its own, and the memory floor stays 72 GiB until
 it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
 GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
 build it on a machine with more than 64 GiB of memory, and 96 GiB or more
-leaves room for the rest of the system. The profile records each build's own
-figures.
+leaves room for the rest of the system. The step figures record each
+build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

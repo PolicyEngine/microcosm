@@ -10,6 +10,7 @@ adapter with the in-memory emitter; one test reads this process's own tree.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from microcosm.build import stage_resource_use as resource_use
 from microcosm.build.stage_resource_use import StageResourceRecorder, TreeFootprints
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter, TelemetryRun
 from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+from test_support.paths import paths_for
 
 FIGURE_NAMES = (
     "tree_peak_footprint_bytes",
@@ -338,6 +340,327 @@ def test_the_manifest_block_names_the_measure_and_the_interval() -> None:
         "stages": entries,
     }
     assert block["stages"] is not entries
+
+
+def test_readings_between_steps_raise_only_the_run_s_peak() -> None:
+    """The background thread reads the tree whether or not a step is open, so
+    the run's peak covers the work between steps (the UK household build's
+    validation nodes, say). Each step's own figures, which telemetry and the
+    US manifests carry, stay as they were."""
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+
+    recorder.start_stage("materialize")
+    first = recorder.end_stage("completed")
+    readings.footprints = TreeFootprints(main_process_bytes=900, child_bytes=(50,))
+    recorder.take_reading()
+    readings.footprints = TreeFootprints(main_process_bytes=200, child_bytes=())
+    recorder.start_stage("calibrate")
+    second = recorder.end_stage("completed")
+
+    assert first["tree_peak_footprint_bytes"] == 100
+    assert second["tree_peak_footprint_bytes"] == 200
+    assert second["footprint_readings"] == 2
+    assert recorder.run_tree_peak_footprint_bytes == 950
+    assert [
+        entry["tree_peak_footprint_bytes"] for entry in recorder.completed_stages()
+    ] == [
+        100,
+        200,
+    ]
+
+
+def test_the_run_s_peak_counts_the_readings_at_each_step_s_start_and_end() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+    assert recorder.run_tree_peak_footprint_bytes is None
+
+    recorder.start_stage("qa")
+    readings.footprints = TreeFootprints(main_process_bytes=300, child_bytes=(20,))
+    recorder.end_stage("completed")
+
+    assert recorder.run_tree_peak_footprint_bytes == 320
+
+
+def test_a_reading_with_nothing_read_leaves_the_run_s_peak_unset() -> None:
+    readings = ChosenReadings()
+    readings.footprints = TreeFootprints(main_process_bytes=None, child_bytes=())
+    recorder = _recorder(readings)
+
+    recorder.take_reading()
+
+    assert recorder.run_tree_peak_footprint_bytes is None
+
+
+def test_a_reading_taken_while_one_step_ends_and_the_next_starts_counts_in_neither() -> (
+    None
+):
+    """The background thread reads the process tree outside the recorder's
+    lock, and the build's thread may end one step and start the next while
+    it reads: that reading counts in the run's peak, but in neither step's
+    figures, which telemetry and the US manifests carry."""
+    readings = ChosenReadings()
+    switch_during_the_next_read = {"pending": False}
+
+    def read_footprints() -> TreeFootprints:
+        if not switch_during_the_next_read["pending"]:
+            return readings.footprints
+        switch_during_the_next_read["pending"] = False
+        recorder.end_stage("completed")
+        recorder.start_stage("calibrate")
+        return TreeFootprints(main_process_bytes=5000, child_bytes=())
+
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=read_footprints,
+        read_cpu=readings.read_cpu,
+        clock=readings.clock,
+    )
+    recorder.start_stage("materialize")
+    switch_during_the_next_read["pending"] = True
+    recorder.take_reading()
+    recorder.end_stage("completed")
+
+    [first, second] = recorder.completed_stages()
+    assert (first["stage_id"], second["stage_id"]) == ("materialize", "calibrate")
+    for entry in (first, second):
+        assert entry["tree_peak_footprint_bytes"] == 100
+        assert entry["main_process_peak_footprint_bytes"] == 100
+        assert entry["footprint_readings"] == 2
+    assert recorder.run_tree_peak_footprint_bytes == 5000
+
+
+def test_a_reading_listener_receives_the_running_step_s_figures_at_each_report() -> (
+    None
+):
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+    received = []
+    recorder.add_reading_listener(received.append)
+    recorder.start_stage("calibrating")
+
+    readings.now = 69.0
+    recorder.read_and_report()
+    assert received == []
+    readings.cpu = (3.0, 0.75)
+    readings.now = 70.0
+    recorder.read_and_report()
+
+    assert received == [
+        {
+            "run_id": "run-1",
+            "stage_id": "calibrating",
+            "status": "running",
+            "tree_peak_footprint_bytes": 100,
+            "main_process_peak_footprint_bytes": 100,
+            "largest_child_peak_footprint_bytes": None,
+            "main_and_largest_child_peak_footprint_bytes": 100,
+            "tree_cpu_user_seconds": 2.0,
+            "tree_cpu_system_seconds": 0.25,
+            # The start reading and one at each call.
+            "footprint_readings": 3,
+            "wall_seconds": 60.0,
+        }
+    ]
+    assert recorder.current_stage == "calibrating"
+    assert recorder.completed_stages() == []
+
+
+def test_a_reading_listener_hears_nothing_between_steps() -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+    received = []
+    recorder.add_reading_listener(received.append)
+    recorder.start_stage("qa")
+    recorder.end_stage("completed")
+
+    readings.now = 200.0
+    recorder.read_and_report()
+
+    assert received == []
+
+
+def test_a_failing_reading_listener_warns_and_the_recording_goes_on(capsys) -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+
+    def refuse(entry) -> None:
+        raise OSError("figures disk full")
+
+    recorder.add_reading_listener(refuse)
+    recorder.start_stage("calibrating")
+    readings.now = 70.0
+    recorder.read_and_report()
+
+    assert "figures disk full" in capsys.readouterr().err
+    assert recorder.end_stage("completed") is not None
+
+
+def test_the_background_thread_hands_the_running_step_to_reading_listeners() -> None:
+    readings = ChosenReadings()
+    received = []
+    received_once = threading.Event()
+
+    def keep(entry) -> None:
+        received.append(entry)
+        received_once.set()
+
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=readings.read_footprints,
+        read_cpu=readings.read_cpu,
+        reading_interval_seconds=0.01,
+        report_interval_seconds=0.05,
+    )
+    recorder.add_reading_listener(keep)
+    recorder.start_stage("calibrating")
+    readings.footprints = TreeFootprints(main_process_bytes=100, child_bytes=(900,))
+    # No report function: the listeners hear each report all the same.
+    recorder.start_background_readings()
+    try:
+        assert received_once.wait(timeout=5)
+    finally:
+        recorder.stop()
+
+    assert received[0]["stage_id"] == "calibrating"
+    assert received[0]["status"] == "running"
+    assert received[0]["tree_peak_footprint_bytes"] == 1000
+    assert recorder.run_tree_peak_footprint_bytes == 1000
+
+
+# ---------------------------------------------------------------------------
+# The per-step figures file
+# ---------------------------------------------------------------------------
+
+
+def _ended(stage_id: str, run_id: str = "run-1", status: str = "completed") -> dict:
+    return {
+        "run_id": run_id,
+        "stage_id": stage_id,
+        "status": status,
+        **{name: 1 for name in FIGURE_NAMES},
+    }
+
+
+def test_the_figures_file_keeps_each_ended_step_in_the_order_it_ended(
+    tmp_path,
+) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "checkpoint" / "figures.json")
+    assert figures.entries() == []
+
+    figures.add(_ended("materialize"))
+    figures.add(_ended("calibrate", status="failed"))
+
+    assert figures.entries() == [
+        _ended("materialize"),
+        _ended("calibrate", status="failed"),
+    ]
+    assert figures.path.read_text() == json.dumps(
+        [_ended("materialize"), _ended("calibrate", status="failed")], indent=1
+    )
+    assert sorted(path.name for path in figures.path.parent.iterdir()) == [
+        "figures.json"
+    ]
+
+
+def test_the_figures_file_writes_the_bytes_the_us_local_area_tool_wrote(
+    tmp_path,
+) -> None:
+    """The fixture is the file the US local-area tool's own functions wrote
+    before the shared class replaced them: three stage ends, then a second
+    invocation's start of ``calibrate``, which drops it and every later
+    stage, and that invocation's ``calibrate`` end. A checkpoint written
+    before the change resumes with the same file."""
+    fixture = (
+        paths_for("microcosm-build").tests
+        / "fixtures"
+        / "stage_resource_use"
+        / "us_local_area_figures_file.json"
+    )
+    kept = json.loads(fixture.read_text())
+    earlier, rerun = kept[0], kept[1]
+    figures = resource_use.StageResourceFile(tmp_path / "stage_resource_use.json")
+
+    figures.add(earlier)
+    figures.add({**rerun, "run_id": "first-run"})
+    figures.add(_ended("qa", run_id="first-run", status="failed"))
+    assert figures.drop_stages(["calibrate", "qa", "finalize", "package"])
+    figures.add(rerun)
+
+    assert figures.path.read_bytes() == fixture.read_bytes()
+
+
+def test_dropping_steps_writes_only_when_one_goes(tmp_path) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+
+    assert not figures.drop_stages(["qa"])
+    assert not figures.path.exists()
+    figures.add(_ended("materialize"))
+    written = figures.path.stat().st_mtime_ns
+    assert not figures.drop_stages(["qa"])
+    assert figures.path.stat().st_mtime_ns == written
+    assert figures.drop_stages(["materialize"])
+    assert figures.entries() == []
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '{"stages": []}'])
+def test_a_figures_file_that_cannot_be_read_counts_as_none_with_a_warning(
+    tmp_path, capsys, text
+) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+    figures.path.write_text(text)
+
+    assert figures.entries() == []
+    assert str(figures.path) in capsys.readouterr().err
+    figures.add(_ended("materialize"))
+    assert figures.entries() == [_ended("materialize")]
+
+
+def test_the_running_step_is_shown_but_never_counted_as_ended(tmp_path) -> None:
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+    figures.add(_ended("input_verification"))
+
+    figures.show_running({**_ended("hmrc_spi_income_spine"), "status": "completed"})
+    shown = json.loads(figures.path.read_text())
+    assert [(entry["stage_id"], entry["status"]) for entry in shown] == [
+        ("input_verification", "completed"),
+        ("hmrc_spi_income_spine", "running"),
+    ]
+    assert figures.entries() == [_ended("input_verification")]
+
+    # A later reading replaces the running entry, and the step's end too.
+    figures.show_running({**_ended("hmrc_spi_income_spine"), "wall_seconds": 120})
+    assert [entry["stage_id"] for entry in json.loads(figures.path.read_text())] == [
+        "input_verification",
+        "hmrc_spi_income_spine",
+    ]
+    figures.add(_ended("hmrc_spi_income_spine"))
+    assert json.loads(figures.path.read_text()) == [
+        _ended("input_verification"),
+        _ended("hmrc_spi_income_spine"),
+    ]
+
+
+def test_the_recorder_keeps_a_figures_file_as_steps_end_and_while_they_run(
+    tmp_path,
+) -> None:
+    readings = ChosenReadings()
+    recorder = _recorder(readings, report_interval_seconds=60.0)
+    figures = resource_use.StageResourceFile(tmp_path / "figures.json")
+    recorder.add_stage_end_listener(figures.add)
+    recorder.add_reading_listener(figures.show_running)
+
+    recorder.start_stage("graph_evidence_capture")
+    recorder.end_stage("completed")
+    recorder.start_stage("validation")
+    readings.now = 70.0
+    recorder.read_and_report()
+
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in json.loads(figures.path.read_text())
+    ] == [("graph_evidence_capture", "completed"), ("validation", "running")]
+    assert figures.entries() == recorder.completed_stages()
 
 
 # ---------------------------------------------------------------------------

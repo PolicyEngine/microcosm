@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
+from microcosm.build.graph_frames import cast_owned, created_frame, owned_column
 from microcosm.calibrate import geography_constants, record_aging
 from microcosm.fit import categorical as fit_categorical
 from microcosm.fit import donors as fit_donors
@@ -35,7 +36,11 @@ from microcosm.fit import qrf as fit_qrf
 from microcosm.frame import Frame, MassChangeRecord, WeightKind
 from microcosm.frame import materialize as frame_materialize
 from microcosm.frame import rules as frame_rules
-from microcosm.frame.adapters import engine_identifiers, engine_population
+from microcosm.frame.adapters import (
+    engine_identifiers,
+    engine_population,
+    engine_release,
+)
 from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 from microcosm.frame.adapters import (
     policyengine_uk_population as uk_engine_population_declaration,
@@ -70,6 +75,7 @@ from .. import (
     derived_resource,
     donor_aging_declaration,
     gates,
+    graph_frames,
     ledger_targets,
     logit_level,
     margin_rates,
@@ -127,7 +133,6 @@ from . import (
     geographic_identity,
     geography_first_roster,
     geography_sources,
-    graph_frames,
     hmrc_capital_gains,
     hmrc_company_car_statistics,
     hmrc_income,
@@ -178,7 +183,6 @@ from . import (
 )
 from . import donor_aging as uk_donor_aging
 from .graph import UK_SPINE_STRUCTURAL_STAGES
-from .graph_frames import cast_owned, normalize_create_frame
 from .national_frame import UK_NATIONAL_SCHEMA
 
 if TYPE_CHECKING:
@@ -277,15 +281,17 @@ _STAGE_MODULES = {
 }
 
 # What every stage that calls the engine computes through: the adapter, which
-# runs a call whose frame carries several clones one clone at a time, and the
+# runs a call whose frame carries several clones one clone at a time, the
 # shared engine-block machinery with the UK declaration it judges each batch
-# against (microcosm#931). An edit to any of them moves the hash of every such
-# stage; test_uk_graph derives the stages from their engine calls and from
-# their transforms' engine parameter. Every stage also hashes the adapter
-# beside national_frame (_implementation_hash).
+# against (microcosm#931), and the shared functions through which that
+# machinery releases each batch's simulation (engine_release). An edit to any
+# of them moves the hash of every such stage; test_uk_graph derives the stages
+# from their engine calls and from their transforms' engine parameter. Every
+# stage also hashes the adapter beside national_frame (_implementation_hash).
 _ENGINE_MODULES = (
     uk_engine_adapter,
     engine_population,
+    engine_release,
     uk_engine_population_declaration,
 )
 # What else the injected engine computes through when those stages call it:
@@ -1474,10 +1480,10 @@ def _implementation_hash(kernel: object, stage: str, transform: object | None) -
     # the time period of their frames through it (microcosm#931). It stamps
     # each frame it builds with the engine adapter's ISA income contract and
     # savings income projection, so every kernel hashes the adapter with it.
-    # Every kernel casts the cells it owns, and the root normalises the frame
-    # it creates, through graph_frames. Every stage builds its frame from one
-    # copy of each input table (_minimal_frame, through table_copies,
-    # microcosm#1746).
+    # Every kernel casts the cells it owns, and the root builds the frame it
+    # creates, through graph_frames. Every stage builds its frame from one
+    # copy of each input table (_minimal_frame), and the root's frame is one
+    # copy of the tables it loads, both through table_copies (microcosm#1746).
     dependencies = getattr(transform, "graph_implementation_dependencies", None)
     return source_hash(
         type(kernel),
@@ -2320,18 +2326,6 @@ def _minimal_frame(
     )
 
 
-def _id_index(frame: Frame, entity: str) -> pd.Index:
-    id_column = frame.schema.entity_id_column(entity)
-    return pd.Index(frame.table(entity)[id_column].to_numpy(copy=True), name=id_column)
-
-
-def _owned_series(frame: Frame, entity: str, column: str, dtype: str) -> pd.Series:
-    values = cast_owned(frame.table(entity)[column].copy(deep=True), dtype)
-    values.index = _id_index(frame, entity)
-    values.name = column
-    return values
-
-
 class UKCreateKernel(KernelBase):
     """Load fixture CSV tables or invoke the bound FRS root transform."""
 
@@ -2365,7 +2359,14 @@ class UKCreateKernel(KernelBase):
                 f"The UK root transform returned {type(frame).__name__}, not Frame."
             )
         return KernelResult(
-            frame=normalize_create_frame(frame, context),
+            frame=created_frame(
+                frame,
+                context.node.outputs,
+                metadata={
+                    **frame.metadata,
+                    "time_period": str(context.params.get("time_period", "2024")),
+                },
+            ),
             artifacts=_stage_artifacts(
                 "frs_spine",
                 self.transform,
@@ -2474,7 +2475,7 @@ class UKStageKernel(KernelBase):
                 f"UK stage {self.stage!r} returned {type(after).__name__}, not Frame."
             )
         columns = {
-            (owned.entity, owned.column): _owned_series(
+            (owned.entity, owned.column): owned_column(
                 after, owned.entity, owned.column, owned.dtype
             )
             for owned in context.node.outputs
@@ -2684,7 +2685,7 @@ class UKExpandStageKernel(KernelBase):
             )
         columns: dict[tuple[str, str], pd.Series] = {}
         for entity, column, dtype in cells:
-            columns[(entity, column)] = _owned_series(after, entity, column, dtype)
+            columns[(entity, column)] = owned_column(after, entity, column, dtype)
         weight_entity = str(context.params["expand_weight_entity"])
         after_weights = after.weights_for(weight_entity)
         declared_kind = WeightKind(str(context.params["expand_weight_kind"]))

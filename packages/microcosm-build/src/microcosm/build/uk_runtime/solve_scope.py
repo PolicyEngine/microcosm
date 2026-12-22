@@ -17,7 +17,7 @@ contract pins its digest.
 
 The names are literals rather than imports of the register constants
 (``weighted_integrity``), which import the gate machinery; a test holds the
-two in lockstep with the ``gates.json`` resource parameters.
+two in lockstep with the ``checks.json`` resource parameters.
 
 The land side of the stock cell table (microcosm#1524) leaves the
 fingerprint too, as :data:`UK_POST_SOLVE_RESOURCES`: its building costs, its

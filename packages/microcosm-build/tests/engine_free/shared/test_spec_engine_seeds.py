@@ -615,7 +615,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # stage's supplied anchor, draw keys and rates for units outside the
     # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248),
     # whose donor-level pin receipt gives no donor level since 17 Dec.
-    # Taking the national gates' thresholds from us/gates.json alone
+    # Taking the national gates' thresholds from us/checks.json alone
     # (microcosm#1585 item 11) moves it again: eight attested modules'
     # bytes change.
     # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
@@ -624,9 +624,17 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # microcosm#453's fixed-cutoff callback for the child SSI stage in
     # source_runtime and the under-18 band's exact capacity and reporter
     # floor in ssi_take_up move it again.
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves it again.
+    # The capital-gains tail reading its input tables without copying them
+    # moves it again: its bytes change, and no draw does.
+    # One check file per country (microcosm#2174) moves it again: attested
+    # modules name us/checks.json.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
+    # again through its attested bytes; no draw or solve changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '722bd2a70ba802971d428a84d12b803ced1d4f3dcc950313b321c962dc16c5f4'
+        == '78c394174b2acc1d8e2fcec99c27e558cb575e4aebe833d0da272dfb9e921a40'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

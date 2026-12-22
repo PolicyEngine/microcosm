@@ -423,10 +423,10 @@ def _bedroom_donor() -> pd.DataFrame:
 
 def _bedroom_acs_source(native_bedrooms: int) -> Frame:
     frame = _source_frame(offset=100.0)
-    frame.table("person")["PERIDNUM"] = ["", "   "]
-    frame.table("household")["bedrooms"] = [float(native_bedrooms), np.nan]
-    frame.table("household")["TYPEHUGQ"] = [1, 2]
-    return frame
+    frame = frame.with_columns("person", PERIDNUM=["", "   "])
+    return frame.with_columns(
+        "household", bedrooms=[float(native_bedrooms), np.nan], TYPEHUGQ=[1, 2]
+    )
 
 
 class _RowSensitiveRentFitted:
