@@ -121,16 +121,14 @@ def _open(
     release_candidate: bool = True,
     ladder: bool = True,
     waivers=None,
-    enforcing: bool = True,
     reduced_build: ReducedBuild | None = None,
     report_criticality: str = "diagnostic",
     save_path=None,
     carry_from=(),
     missing_file_advice: str | None = None,
     discard=(),
-    mode: str | None = None,
+    mode: str = "enforce",
 ):
-    mode_setting = {"enforcing": enforcing} if mode is None else {"mode": mode}
     return open_check_run(
         _manifest(report_criticality=report_criticality),
         "base",
@@ -145,7 +143,7 @@ def _open(
         reduced_build=reduced_build,
         conditions={"ladder": ladder},
         waivers=waivers,
-        **mode_setting,
+        mode=mode,
     )
 
 
@@ -263,7 +261,7 @@ def test_every_entry_of_a_stage_is_evaluated_before_one_blocks(tmp_path) -> None
 def test_a_check_that_crashes_fails_closed_blocks_and_names_its_error(
     tmp_path,
 ) -> None:
-    with _open(tmp_path, enforcing=False) as run:
+    with _open(tmp_path, mode="report") as run:
         result = run_stage("base.beta", {"b_only": "crash"})
         run.finish()
     assert result.blocking == ("b_only",)
@@ -272,7 +270,7 @@ def test_a_check_that_crashes_fails_closed_blocks_and_names_its_error(
 
 
 def test_the_stage_result_gives_each_entrys_verdict(tmp_path) -> None:
-    with _open(tmp_path, ladder=False, release_candidate=False, enforcing=False):
+    with _open(tmp_path, ladder=False, release_candidate=False, mode="report"):
         result = run_stage("base.alpha", {"a_first": False})
         ladder = run_stage("base.gamma", {})
     assert result.stage == "base.alpha" and result.decided
@@ -334,7 +332,7 @@ def test_the_check_files_criticality_alone_decides_whether_a_failure_blocks(
 
 
 def test_a_dry_run_records_every_stage_and_never_stops(tmp_path) -> None:
-    with _open(tmp_path, enforcing=False) as run:
+    with _open(tmp_path, mode="report") as run:
         _run_all(a_first=False, b_only=False)
         run.finish()
     part = _part(tmp_path / "check_results.json")
@@ -580,7 +578,7 @@ def test_a_manifest_holding_another_parts_stage_is_refused(tmp_path) -> None:
 
 
 def test_evidence_may_be_a_context_with_artifacts_added(tmp_path) -> None:
-    with _open(tmp_path, enforcing=False):
+    with _open(tmp_path, mode="report"):
         result = run_stage("base.alpha", EvidenceContext(frame={"a_first": False}))
     assert result.blocking == ("a_first",)
 
@@ -1012,9 +1010,7 @@ def test_a_skipped_run_saves_and_carries_nothing(tmp_path) -> None:
     assert first.is_file()
     assert not second.exists()
     assert not third.exists()
-    with _open(
-        tmp_path, carry_from=[("first", first), ("second", second)]
-    ) as run:
+    with _open(tmp_path, carry_from=[("first", first), ("second", second)]) as run:
         assert run.missing == ("the second step saved no check results",)
 
 
@@ -1111,7 +1107,7 @@ def _waived(tmp_path) -> None:
 
 
 def _dry_run(tmp_path) -> None:
-    with _open(tmp_path, enforcing=False) as run:
+    with _open(tmp_path, mode="report") as run:
         _run_all(b_only=False, skip=("base.sized",))
         run.finish()
 

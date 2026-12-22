@@ -260,7 +260,7 @@ def test_a_passing_full_build_writes_finished_check_results(
     args = _args(tmp_path, **_EVERY_CONDITION)
     check_run = _open(release, args)
     assert current_check_run(NATIONAL_PART) is check_run
-    assert check_run.enforcing is True
+    assert check_run.mode == "enforce"
     reached = pass_national_stages_before(release, NATIONAL_END_STAGE, args)
     assert (*reached, NATIONAL_END_STAGE) == _STAGES
     assert check_run.absent_evidence_lines(NATIONAL_END_STAGE) == []
@@ -1244,7 +1244,7 @@ def test_a_dry_run_stops_where_a_build_would_with_the_builds_block(
     stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     args = _dry_args(tmp_path)
     check_run = _open(release, args)
-    assert check_run.enforcing is False
+    assert check_run.mode == "report"
     reached = pass_national_stages_before(release, _PREGNANCY_STAGE, args)
     with pytest.raises(StageBlockedError) as stopped:
         release._national_check(_PREGNANCY_STAGE, object())

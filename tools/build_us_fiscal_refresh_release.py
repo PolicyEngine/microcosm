@@ -21165,7 +21165,11 @@ def _open_national_check_run(args: argparse.Namespace, *, release_id: str) -> Ch
             ),
             conditions=_national_gate_conditions(args),
             waivers=_national_gate_waivers(args),
-            enforcing=getattr(args, "dry_run_gates_report", None) is None,
+            mode=(
+                "enforce"
+                if getattr(args, "dry_run_gates_report", None) is None
+                else "report"
+            ),
         )
     )
     return _NATIONAL_CHECK_RUN
@@ -21352,7 +21356,7 @@ def _national_stage(
         crashed = next(iter(result.errors))
         lines = "; ".join(result.verdicts[crashed].failures)
         raise RuntimeError(f"[{crashed}] {lines}") from blocked
-    if blocked is None and not current_check_run(US_NATIONAL_PART).enforcing:
+    if blocked is None and current_check_run(US_NATIONAL_PART).mode != "enforce":
         blocked = _dry_run_block(result)
     if blocked is None:
         return result
