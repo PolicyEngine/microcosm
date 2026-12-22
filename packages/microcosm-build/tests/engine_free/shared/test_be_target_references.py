@@ -2382,6 +2382,176 @@ def test_rows_equal_to_the_fpb_level_declare_it():
     assert len(flagged) == 3
 
 
+def _direct_fpb(rows):
+    """The rows that read an FPB level with no ratio, by name."""
+
+    return {
+        row["name"]: row
+        for row in rows
+        if row["ledger_selector"]["source_name"] == "fpb_economic_outlook"
+        and not row.get("value_operands")
+    }
+
+
+def _spec_id(record_set_id):
+    """The record-set spec id the generator looks a committed record set up by."""
+
+    for fragment, spec_id in (
+        (".declaration_type_age.by_decile", generator.B4),
+        (".by_decile.decile_values", generator.B1_VALUES),
+        (".top_decile_percentile_values", generator.B1_PERCENTILES),
+        (
+            ".household_non_financial_transactions.",
+            "eurostat.nasa_10_nf_tr.household_non_financial_transactions"
+            ".direction.country.v1",
+        ),
+    ):
+        if fragment in record_set_id:
+            return spec_id
+    return re.sub(r"\.cy\d{4}", "", record_set_id) + ".v1"
+
+
+def _synthetic_feed():
+    """One fact per cell the calibration, holdout and diagnostic rows read.
+
+    FPB facts carry their reviewed levels. Every other value is a placeholder.
+    """
+
+    reviewed = {
+        f"{generator.FPB}cy{year}.{row}": int(token)
+        for row, levels in (
+            *(
+                (pair["row"], pair["operands"])
+                for pair in generator.AGEING_PAIRS.values()
+            ),
+            *generator.FPB_DIRECT_LEVELS.items(),
+        )
+        for year, token in levels.items()
+    }
+    facts = {}
+    for row in (*_rows("calibration"), *_rows("holdout"), *_rows("diagnostic")):
+        for selector in _selectors(row):
+            record_set = selector["record_set_id"]
+            members = [
+                (name, member)
+                for name, value in selector.get("dimension_values", {}).items()
+                if isinstance(value, list)
+                for member in value
+            ]
+            for member in members or [None]:
+                fact = _synthetic_fact(selector, reviewed.get(record_set, 1000), member)
+                fact["layout"] |= {
+                    "record_set_spec_id": _spec_id(record_set),
+                    "source_row_id": record_set.rsplit(".", 1)[-1],
+                }
+                cell = (
+                    record_set,
+                    selector["source_measure_id"],
+                    json.dumps([selector["geography_id"], fact["dimensions"]]),
+                )
+                facts[cell] = fact
+    return facts
+
+
+def _rebuilt(facts):
+    """The rows the generator builds from these facts, but for the pre-calibration ones."""
+
+    inventory = generator.Inventory(facts)
+    pairs = {
+        pair_id: generator._pair(inventory, pair_id, min(pair["operands"]))
+        for pair_id, pair in generator.AGEING_PAIRS.items()
+    }
+    members = generator._band_members(A1_CLASSES)
+    targets, _ = generator.calibration_references(inventory, pairs, members)
+    holdouts, _ = generator.holdout_references(inventory, pairs)
+    diagnostics, _ = generator.diagnostic_references(inventory)
+    return [*targets, *holdouts, *diagnostics]
+
+
+def _feed_with(record_set, **changes):
+    """The synthetic feed with one record set's only fact changed."""
+
+    feed = _synthetic_feed()
+    (cell,) = [cell for cell in feed if cell[0] == record_set]
+    feed[cell] = {**feed[cell], **changes}
+    return feed.values()
+
+
+def test_direct_fpb_rows_rebuild_from_their_reviewed_levels():
+    committed = _direct_fpb(row for name in SETS for row in _rows(name))
+    assert _direct_fpb(_rebuilt(_synthetic_feed().values())) == committed
+    assert {row["ledger_selector"]["record_set_id"] for row in committed.values()} == {
+        f"{generator.FPB}cy2025.{row}" for row in generator.FPB_DIRECT_LEVELS
+    }
+
+
+@pytest.mark.parametrize("row", sorted(generator.FPB_DIRECT_LEVELS))
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"value": 1}, "Reviewed FPB level .* 2025 changed"),
+        ({"assertion": "source_projection"}, "is not a 2025 observation"),
+    ],
+    ids=["value", "assertion"],
+)
+def test_a_changed_direct_fpb_fact_refuses_generation(row, changes, message):
+    facts = _feed_with(f"{generator.FPB}cy2025.{row}", **changes)
+    with pytest.raises(ValueError, match=message):
+        _rebuilt(facts)
+
+
+@pytest.mark.parametrize("row", sorted(generator.FPB_DIRECT_LEVELS))
+def test_a_direct_fpb_row_without_a_reviewed_level_refuses(row):
+    facts = _synthetic_feed().values()
+    levels = {**generator.FPB_DIRECT_LEVELS, row: {2024: "1"}}
+    with (
+        mock.patch.object(generator, "FPB_DIRECT_LEVELS", levels),
+        pytest.raises(ValueError, match="has no reviewed 2025 FPB level"),
+    ):
+        _rebuilt(facts)
+
+
+def test_a_projected_income_tax_holdout_refuses_generation():
+    """Eurostat's row is the one direct 2025 observation outside FPB and Statbel."""
+
+    row = next(
+        row
+        for row in _rows("holdout")
+        if row["name"] == "eurostat_d51a_c1_individual_income_tax"
+    )
+    facts = _feed_with(
+        row["ledger_selector"]["record_set_id"], assertion="source_projection"
+    )
+    with pytest.raises(ValueError, match="is not a 2025 observation"):
+        _rebuilt(facts)
+
+
+def test_the_destination_mass_reads_a_reviewed_fpb_operand():
+    """The mass row is written by hand, so its level is reviewed as a pair operand."""
+
+    ((name, row),) = _direct_fpb(
+        _document("mass_references.json")["target_references"]
+    ).items()
+    assert name == "fpb_national_population_annual_average_2025"
+    receipt = next(
+        receipt
+        for receipt in _document("reference_inventory.json")["ageing_pairs"]
+        if receipt["id"] == "fpb_t07_total_population"
+    )
+    assert row["ledger_selector"] == receipt["numerator_selector"]
+    assert receipt["numerator_assertion"] == "observation"
+    reviewed = generator.AGEING_PAIRS["fpb_t07_total_population"]["operands"][2025]
+    assert receipt["numerator"] == float(reviewed)
+
+
+def test_the_money_status_says_who_settles_each_choice():
+    status = _document("money_normalization.json")["status"]
+    assert status == generator.MONEY_TEXT["status"]
+    assert "awaiting Max" not in status
+    assert "are the Belgium session's to settle" in status
+    assert "open with Max in d4552" in status
+
+
 def test_band_edges_strictly_increase_and_partition_the_positive_range():
     document = _document("reference_intervals.json")
     tables = validate_interval_document(document)
@@ -2703,6 +2873,19 @@ def test_belgium_has_no_shared_activation_gaps_with_receipts():
     spec = load_transport_spec(_SPEC)
     assert "receipt_contract" in spec["resources"]
     assert validate_transport_activation(spec) is None
+
+
+def test_the_receipt_contract_bounds_the_brussels_age_gap():
+    """Brussels already tests the status of a child who is 18 on 1 January."""
+
+    (text,) = [
+        text
+        for text in _document("receipt_contract.json")["disclosures"]
+        if text.startswith("Ages are read on 1 January 2025")
+    ]
+    assert "everyone who turns 18" not in text
+    assert "still aged 17 on 1 January 2025" in text
+    assert "no qualifying status in September" in text
 
 
 def test_reference_selection_exempts_all_parked_rows():

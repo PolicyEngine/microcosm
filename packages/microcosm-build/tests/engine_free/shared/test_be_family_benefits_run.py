@@ -462,3 +462,48 @@ def test_real_engine_flanders_and_wallonia_eligibility(
         output,
     )
     assert dict(zip(expected, actual.tolist(), strict=True)) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "output"),
+    [
+        (
+            "be-vlg/statutes/family_benefits/eligibility.yaml",
+            "flanders_family_benefits_eligible_monthly_amount",
+        ),
+        (
+            "be-bru/statutes/family_benefits/eligibility.yaml",
+            "brussels_family_benefits_eligible_monthly_amount",
+        ),
+        (
+            "be-wal/statutes/family_benefits/eligibility.yaml",
+            "wallonia_family_benefits_eligible_monthly_amount",
+        ),
+        (
+            "be-dg/statutes/family_benefits/eligibility.yaml",
+            "german_speaking_community_family_benefits_eligible_monthly_amount",
+        ),
+    ],
+)
+def test_real_engine_pays_entitled_children_only(real_engine, path, output):
+    """Each region pays some entitled child in September 2025, locally.
+
+    The entitlement tests above fix who is entitled. Under 18 every child is,
+    and at 24 without enrolment or at 25 nobody is, in all four regions.
+    """
+    entitled = [(age, "primary") for age in (0, 3, 5, 10)]
+    entitled += [(17, band) for band in _ADULT_BANDS]
+    outside = [(24, "not_enrolled")]
+    outside += [(25, band) for band in _ADULT_BANDS]
+    amounts = _real_engine_run(
+        real_engine.engine,
+        real_engine.rulespec,
+        real_engine.closure,
+        _real_engine_rows(real_engine.mapping, entitled + outside),
+        path,
+        output,
+    ).astype(np.float64)
+    assert np.isfinite(amounts).all()
+    assert (amounts >= 0).all()
+    assert (amounts[: len(entitled)] > 0).any()
+    assert not amounts[len(entitled) :].any()

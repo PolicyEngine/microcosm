@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "e3b7ffefe807311c8117a71689ae8acd81dd5b634148888afbdf1d4fbb9fd371",
+  "fingerprint": "2222270d131a11f17ced55624f08bd7b891e5c61ca7808be015072d6336e4c1f",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -50,10 +50,10 @@
     "geography_spine.json": "6112a825294b86a70c839426cccd5a6524d0465d0cffa7a86487f6659ed31e9d",
     "holdout_references.json": "1f4692f8cf8fde242443642253254d837be3d8ac80a19b51733b00104c2291e7",
     "mass_references.json": "c8c5e9973a44ac5a414cf78e18e5620b7f1777fa389e37a09c62d5eb16c8df60",
-    "money_normalization.json": "d75b2f8940feab12dad42b6f85f852e70b1f15e353d31c8d3b490ce89e050c5b",
+    "money_normalization.json": "53a0a0c27d9efe5c917fdfb584f82f1b5363702b200e3a341c3aaf4c2fab7e2b",
     "precal_references.json": "1544598931003bc5fbc3857038ec64a6e4613860bf1dd5eb18954684ccd60e12",
     "quantile_surfaces.json": "64f93be884af2f57d85de0e579d815f1d231d826a9dbe110e0e3c903dc5ca530",
-    "receipt_contract.json": "32fbd0494d3cc08867ecbe283579972b16457c034a9a247a78815600e2359cc2",
+    "receipt_contract.json": "8de98d736e2820f7c33382a5a1bc2dfc2d729b9eaa88fc4d84839ea30ed352f5",
     "reference_aging.json": "a37e69c883643eb6c9a611175fe9d124bdb3ba9b873b597bad2dd18ff7e8aae7",
     "reference_intervals.json": "81161ef2b478eed9f754b984ac5d44bf183dbefccb85b474e69f0a0a26035841",
     "reference_inventory.json": "8b1d190855345d5b5279143d14ba8b29488d66f46ddfb099b4ffa89454cb33d2",
