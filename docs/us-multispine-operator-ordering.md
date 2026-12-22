@@ -206,9 +206,11 @@ us_immigration_composition_gate
    with the original greppable `missing values before coercion` diagnostic and
    the responsible rule ID. All-child units remain
    recipients with receipted zero earnings predictors; they are not generic
-   `fillna` results. PUF earnings allocation is limited to age-15-plus people,
-   so an under-15 first person and every member of an all-child unit remain
-   zero even when the unit prediction is positive. The mapped leaves' exact
+   `fillna` results. A predicted earnings total goes to the unit's head and
+   spouse, and only from age 15. A unit with no head or spouse aged 15 or over
+   holds none of it, and finalization records the total it left out. A
+   dependent aged 15 or over keeps the earnings copied from the survey, and
+   everybody under 15 holds zero (microcosm#2105). The mapped leaves' exact
    universe zeros must agree with the raw `WAGP`/`SEMP` authority columns,
    which are mandatory on scoped ACS rows. A
    same-named tax-unit/person source

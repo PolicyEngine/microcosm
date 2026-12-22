@@ -136,8 +136,8 @@ def test_filers_hold_the_total_or_it_is_recorded_as_dropped(case: _Case) -> None
             if total != 0.0:
                 dropped.append(total * case.weights[unit])
     assert split.dropped.units == len(dropped)
-    assert split.dropped.weighted_dollars == pytest.approx(sum(dropped), abs=1e-3)
-    assert split.dropped.weighted_absolute_dollars == pytest.approx(
+    assert split.dropped.weighted_total == pytest.approx(sum(dropped), abs=1e-3)
+    assert split.dropped.weighted_absolute_total == pytest.approx(
         sum(map(abs, dropped)), abs=1e-3
     )
 

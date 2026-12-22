@@ -9,6 +9,7 @@ import pytest
 from microcosm.build.us_runtime.unit_placement import (
     DroppedUnitTotals,
     UnitTotalSplit,
+    dropped_unit_totals,
     split_by_weights,
     split_unit_totals,
     tax_unit_carrier_mask,
@@ -151,9 +152,53 @@ def test_a_total_no_filer_may_hold_is_dropped_and_recorded() -> None:
     assert split.amounts.tolist() == [0.0, 0.0, 0.0, 0.0, 5.0]
     assert split.dropped == DroppedUnitTotals(
         units=2,
-        weighted_dollars=9.0 * 10.0 - 4.0 * 100.0,
-        weighted_absolute_dollars=9.0 * 10.0 + 4.0 * 100.0,
+        weighted_total=9.0 * 10.0 - 4.0 * 100.0,
+        weighted_absolute_total=9.0 * 10.0 + 4.0 * 100.0,
     )
+
+
+def test_the_record_leaves_out_units_that_drew_nothing() -> None:
+    weights = pd.Series([10.0, 100.0, 1_000.0], index=[1, 2, 3])
+    record = dropped_unit_totals(
+        pd.Series([2.0, 0.0, -3.0], index=[1, 2, 3]), unit_weights=weights
+    )
+    assert record == DroppedUnitTotals(2, 20.0 - 3_000.0, 20.0 + 3_000.0)
+    empty = pd.Series([], index=pd.Index([], dtype="int64"), dtype="float64")
+    assert dropped_unit_totals(empty, unit_weights=weights) == _NOTHING_DROPPED
+    # A unit with no weight cannot be counted, so it is refused.
+    with pytest.raises(ValueError, match="weight of a unit with a dropped total"):
+        dropped_unit_totals(pd.Series([2.0], index=[9]), unit_weights=weights)
+
+
+@pytest.mark.parametrize(
+    ("superset", "expected"),
+    [
+        # A part follows the size of what it is part of, a loss included, and
+        # neither the own amounts (9, 0) nor the dependent's 500 matter.
+        ([60.0, -20.0, 500.0], [60.0, 20.0, 0.0]),
+        ([0.0, -20.0, 500.0], [0.0, 80.0, 0.0]),
+        ([np.nan, 40.0, 0.0], [0.0, 80.0, 0.0]),
+    ],
+)
+def test_a_part_follows_the_filers_supersets(
+    superset: list[float], expected: list[float]
+) -> None:
+    split = _split_one_unit(
+        [_HEAD, _SPOUSE, _DEPENDENT], [9.0, 0.0, 0.0], 80.0, superset=superset
+    )
+    assert split.amounts.tolist() == expected
+    assert split.dropped == _NOTHING_DROPPED
+
+
+def test_a_part_of_nothing_is_dropped_instead_of_put_on_the_head() -> None:
+    split = _split_one_unit(
+        [_HEAD, _SPOUSE, _DEPENDENT],
+        [9.0, 0.0, 0.0],
+        80.0,
+        superset=[0.0, 0.0, 500.0],
+    )
+    assert split.amounts.tolist() == [0.0, 0.0, 0.0]
+    assert split.dropped == DroppedUnitTotals(1, 800.0, 800.0)
 
 
 def test_a_total_that_is_not_a_number_is_refused() -> None:

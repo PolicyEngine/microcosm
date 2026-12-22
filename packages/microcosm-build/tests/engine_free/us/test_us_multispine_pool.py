@@ -1821,6 +1821,7 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     person = pd.DataFrame(
         {
             "person_tax_unit_id": [10, 10, 20, 20],
+            "tax_unit_role_input": ["HEAD", "DEPENDENT", "HEAD", "DEPENDENT"],
             "qualified_tuition_expenses": [np.nan, np.nan, np.nan, np.nan],
             "is_full_time_college_student": pd.Series(
                 [False, True, pd.NA, False],
@@ -1831,10 +1832,12 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     student_basis = person["is_full_time_college_student"].copy()
     puf_support_module._write_person_tax_unit_totals(
         person,
-        mask=pd.Series(True, index=person.index),
+        mask=np.ones(len(person), dtype=bool),
         column="qualified_tuition_expenses",
         totals=pd.Series({10: 100.0, 20: 50.0}),
+        unit_weights=pd.Series({10: 1.0, 20: 1.0}),
         nonnegative=True,
+        all_members=True,
         fallback_basis_columns=("is_full_time_college_student",),
     )
     np.testing.assert_array_equal(
@@ -1849,6 +1852,7 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     qbi_person = pd.DataFrame(
         {
             "person_tax_unit_id": [30, 30],
+            "tax_unit_role_input": ["HEAD", "SPOUSE"],
             "sstb_w2_wages_from_qualified_business": [np.nan, np.nan],
             "business_is_sstb": pd.Series([False, True], dtype="boolean"),
         }
@@ -1856,9 +1860,10 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     qbi_basis = qbi_person["business_is_sstb"].copy()
     puf_support_module._write_person_tax_unit_totals(
         qbi_person,
-        mask=pd.Series(True, index=qbi_person.index),
+        mask=np.ones(len(qbi_person), dtype=bool),
         column="sstb_w2_wages_from_qualified_business",
         totals=pd.Series({30: 60.0}),
+        unit_weights=pd.Series({30: 1.0}),
         nonnegative=True,
         fallback_basis_columns=("business_is_sstb",),
     )

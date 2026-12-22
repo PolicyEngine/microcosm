@@ -269,6 +269,7 @@ def _two_person_frame() -> Frame:
             "person_spm_unit_id": person_household,
             "person_family_id": person_household,
             "person_marital_unit_id": person_household,
+            "tax_unit_role_input": np.where(first, "HEAD", "SPOUSE"),
             # Copied ASEC shares inside each unit: retirement on the first
             # person, disability on the second, line 32 split 3 to 1.
             "social_security_retirement": np.where(first, 600.0, 0.0),

@@ -66,6 +66,7 @@ def _expanded_frame() -> Frame:
             "person_spm_unit_id": np.asarray([100, 100, 200], dtype=np.int64),
             "person_family_id": np.asarray([1000, 1000, 2000], dtype=np.int64),
             "person_marital_unit_id": np.asarray([10000, 10000, 20000], dtype=np.int64),
+            "tax_unit_role_input": ["HEAD", "SPOUSE", "HEAD"],
         },
         index=pd.Index([101, 103, 107], name="source_person_row"),
     )
@@ -576,6 +577,8 @@ def test_resumed_earnings_chain_keeps_children_out_of_allocation(
     person = frame.table("person")
     source_age = {1: 12.0, 2: 40.0, 3: 10.0}
     person["age"] = person["person_source_id"].map(source_age).astype("float64")
+    source_role = {1: "DEPENDENT", 2: "HEAD", 3: "HEAD"}
+    person["tax_unit_role_input"] = person["person_source_id"].map(source_role)
     frame = frame.replace_tables(person=person)
     donor = _donor()
     donor["employment_income_before_lsr"] = np.linspace(

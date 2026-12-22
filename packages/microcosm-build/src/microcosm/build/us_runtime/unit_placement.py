@@ -26,6 +26,7 @@ __all__ = [
     "TAX_UNIT_ROLE_COLUMN",
     "DroppedUnitTotals",
     "UnitTotalSplit",
+    "dropped_unit_totals",
     "split_by_weights",
     "split_unit_totals",
     "tax_unit_carrier_mask",
@@ -44,14 +45,14 @@ _HEAD_RANK, _SPOUSE_RANK, _DEPENDENT_RANK = range(len(TAX_UNIT_ROLES))
 class DroppedUnitTotals:
     """Drawn totals of one output that nobody in the unit could hold.
 
-    ``weighted_dollars`` is the weighted sum of the dropped totals.
-    ``weighted_absolute_dollars`` sums their sizes, because dropped gains and
-    losses offset in the first.
+    ``weighted_total`` is the weighted sum of the dropped totals, in dollars
+    for an amount and in people for a flag. ``weighted_absolute_total`` sums
+    their sizes, because dropped gains and losses offset in the first.
     """
 
     units: int
-    weighted_dollars: float
-    weighted_absolute_dollars: float
+    weighted_total: float
+    weighted_absolute_total: float
 
 
 @dataclass(frozen=True)
@@ -172,6 +173,7 @@ def split_unit_totals(
     own: Any,
     allowed: Any,
     basis: Any | None = None,
+    superset: Any | None = None,
     nonnegative: bool = False,
     all_members: bool = False,
 ) -> UnitTotalSplit:
@@ -192,6 +194,11 @@ def split_unit_totals(
     amount as zero, for an output that cannot be one. A missing own amount or
     basis reads as zero, and so does a negative basis.
 
+    An output that is part of another amount follows that amount instead: with
+    ``superset``, the one weight is the size of the holder's superset, a loss
+    included. A unit whose holders have none of the superset has nobody to
+    hold a part of it, so its total is dropped.
+
     Args:
         unit_ids: Each row's tax unit.
         roles: Each row's declared tax-unit role.
@@ -202,6 +209,8 @@ def split_unit_totals(
         own: Each row's own amount before the split.
         allowed: The rows this output may sit on.
         basis: A declared stand-in for shares, where nobody has an own amount.
+        superset: Each row's signed amount that this output is part of. It
+            replaces all four weights.
         nonnegative: Whether the output cannot be negative.
         all_members: Whether dependents may hold the output too.
 
@@ -225,16 +234,21 @@ def split_unit_totals(
     row_total = np.zeros(rows, dtype=np.float64)
     row_total[has_total] = total_values[position[has_total]]
 
-    own_amount = _numbers(own, label="own amount", rows=rows)
-    if nonnegative:
-        own_amount = np.clip(own_amount, 0.0, None)
-    candidates = [
-        np.clip(np.sign(row_total) * own_amount, 0.0, None),
-        np.abs(own_amount),
-    ]
-    if basis is not None:
-        candidates.append(np.clip(_numbers(basis, label="basis", rows=rows), 0.0, None))
-    candidates.append(np.ones(rows, dtype=np.float64) * carriers)
+    if superset is not None:
+        candidates = [np.abs(_numbers(superset, label="superset", rows=rows))]
+    else:
+        own_amount = _numbers(own, label="own amount", rows=rows)
+        if nonnegative:
+            own_amount = np.clip(own_amount, 0.0, None)
+        candidates = [
+            np.clip(np.sign(row_total) * own_amount, 0.0, None),
+            np.abs(own_amount),
+        ]
+        if basis is not None:
+            candidates.append(
+                np.clip(_numbers(basis, label="basis", rows=rows), 0.0, None)
+            )
+        candidates.append(carriers.astype(np.float64))
     weight, weight_sum = _first_positive_weight(
         codes, unit_count, [candidate * holders for candidate in candidates]
     )
@@ -243,33 +257,36 @@ def split_unit_totals(
     held[position[has_total & (weight > 0.0)]] = True
     return UnitTotalSplit(
         amounts=_shares_of(row_total, weight, weight_sum),
-        dropped=_dropped_totals(
-            totals.index[~held], total_values[~held], unit_weights=unit_weights
+        dropped=dropped_unit_totals(
+            pd.Series(total_values, index=totals.index)[~held],
+            unit_weights=unit_weights,
         ),
     )
 
 
-def _dropped_totals(
-    units: pd.Index,
-    totals: np.ndarray,
-    *,
-    unit_weights: pd.Series,
+def dropped_unit_totals(
+    totals: pd.Series, *, unit_weights: pd.Series
 ) -> DroppedUnitTotals:
-    nonzero = totals != 0.0
-    units, totals = units[nonzero], totals[nonzero]
+    """Count the units of ``totals`` that are not zero, and add them up.
+
+    Both arguments are indexed by tax unit. Zeros are left out: a unit that
+    drew nothing dropped nothing.
+    """
+
+    nonzero = totals[totals != 0.0]
     if not unit_weights.index.is_unique:
         raise ValueError("Unit weights must name each tax unit once.")
     weights = _numbers(
-        unit_weights.reindex(units),
+        unit_weights.reindex(nonzero.index),
         label="weight of a unit with a dropped total",
         missing_is_zero=False,
     )
     # fsum is exact, so the order of the units cannot move the record.
-    weighted = weights * totals
+    weighted = weights * nonzero.to_numpy(dtype=np.float64)
     return DroppedUnitTotals(
-        units=len(units),
-        weighted_dollars=math.fsum(weighted),
-        weighted_absolute_dollars=math.fsum(np.abs(weighted)),
+        units=len(nonzero),
+        weighted_total=math.fsum(weighted),
+        weighted_absolute_total=math.fsum(np.abs(weighted)),
     )
 
 

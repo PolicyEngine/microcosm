@@ -70,6 +70,10 @@ from microcosm.build.us_runtime.support_provenance import (
 from microcosm.build.us_runtime.unit_placement import (
     TAX_UNIT_ROLE_COLUMN,
     TAX_UNIT_ROLES,
+    DroppedUnitTotals,
+    dropped_unit_totals,
+    split_unit_totals,
+    tax_unit_carrier_mask,
     tax_unit_filer_mask,
 )
 from microcosm.frame import (
@@ -107,6 +111,7 @@ __all__ = [
     "PUF_TAX_DETAIL_PERSON_LEAVES",
     "PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE",
     "PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE",
+    "PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE",
     "PufTaxDetailChainInputs",
     "PUF_ABSENT_CELLS_LEGACY_ZERO_FILL",
     "PUF_ABSENT_CELLS_PRESERVE_NULLS",
@@ -381,6 +386,89 @@ PUF_TAX_DETAIL_PERSON_LEAVES = (
     *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     "taxable_federal_pension_income",
 )
+
+# Who holds a drawn total on a copied record (microcosm#2105). A return's total
+# is its head's and spouse's, so it is split between those two. What a
+# dependent holds depends on the output, and each person output is named in
+# exactly one of the three sets below. A test fails on an output that is in
+# none of them, so whoever adds one has to say what a dependent holds.
+#
+# The survey asks each person about these amounts. A dependent keeps the amount
+# copied from their own survey record, a missing one read as zero. Their
+# federal pension follows their own public pension.
+_PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS = frozenset(
+    {
+        "employment_income_before_lsr",
+        "self_employment_income_before_lsr",
+        "taxable_interest_income",
+        "qualified_dividend_income",
+        "non_qualified_dividend_income",
+        "short_term_capital_gains",
+        "long_term_capital_gains_before_response",
+        "taxable_private_pension_income",
+        "taxable_public_pension_income",
+        "taxable_ira_distributions",
+        "social_security_retirement",
+        "social_security_disability",
+        "social_security_dependents",
+        "social_security_survivors",
+        "alimony_income",
+        "rental_income",
+        "farm_operations_income",
+        "miscellaneous_income",
+    }
+)
+# These belong to the return's filers alone. A dependent holds zero, or False
+# for a flag.
+_PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS = frozenset(
+    {
+        "tax_exempt_interest_income",
+        "long_term_capital_gains_on_collectibles",
+        "non_sch_d_capital_gains",
+        "alimony_expense",
+        "salt_refund_income",
+        "charitable_cash_donations",
+        "charitable_non_cash_donations",
+        "real_estate_taxes",
+        "home_mortgage_interest",
+        "investment_interest_expense",
+        "investment_income_elected_form_4952",
+        "student_loan_interest",
+        "educator_expense",
+        "casualty_loss",
+        "unreimbursed_business_employee_expenses",
+        "traditional_ira_contributions_desired",
+        "self_employed_pension_contributions_desired",
+        "estate_income",
+        "farm_income",
+        "farm_rent_income",
+        "partnership_income",
+        "s_corp_income",
+        "passive_partnership_s_corp_income",
+        "partnership_self_employment_net_earnings",
+        "estate_income_would_be_qualified",
+        "farm_operations_income_would_be_qualified",
+        "farm_rent_income_would_be_qualified",
+        "partnership_s_corp_income_would_be_qualified",
+        "rental_income_would_be_qualified",
+        "self_employment_income_would_be_qualified",
+        "sstb_self_employment_income_would_be_qualified",
+        "business_is_sstb",
+        "qualified_bdc_income",
+        "qualified_reit_and_ptp_income",
+        "sstb_self_employment_income_before_lsr",
+        "sstb_unadjusted_basis_qualified_property",
+        "sstb_w2_wages_from_qualified_business",
+        "unadjusted_basis_qualified_property",
+        "w2_wages_from_qualified_business",
+    }
+)
+# Tuition is paid for a student, who is often a dependent, and
+# policyengine-us reads it for each student. Everybody in the unit may hold it.
+_PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS = frozenset({"qualified_tuition_expenses"})
+
+#: Rule name of the diagnostics record for drawn totals nobody could hold.
+PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE = "no_eligible_holder"
 
 PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS = (
     "taxable_private_pension_income",
@@ -670,8 +758,9 @@ _PERSON_OUTPUT_TAX_UNIT_GRAIN_SOURCES: Mapping[str, str] = {
     ),
 }
 # Distribution basis for person outputs the ASEC channel carries no values
-# for: the imputed tax-unit total is split by these person columns' shares
-# (falling back to the unit's first person when the basis is empty).
+# for: the imputed tax-unit total is split by its holders' shares of these
+# person columns, and goes to the unit's head, else its spouse, when no holder
+# has any. The holders are the head and spouse, or for tuition everybody.
 # Contributions require compensation, so an earnings basis keeps per-person
 # contribution limits binding the way they do on the donor records.
 _PERSON_OUTPUT_DISTRIBUTION_BASIS: Mapping[str, tuple[str, ...]] = {
@@ -1971,13 +2060,16 @@ def impute_us_puf_tax_detail_support(
     """Impute PUF-observed inputs onto the PUF support channel.
 
     Baseline ASEC support rows are left untouched. PUF support rows receive
-    tax-unit predictions from the PUF donor; person-grain predicted tax-unit
-    totals are distributed over the cloned people using their copied ASEC
-    within-tax-unit shares, falling back to the first person in the unit when
-    the copied support has no mass for a variable. Boolean QBI targets are
-    modeled as tax-unit person counts, snapped to observed integer counts, and
-    placed on source-aligned people instead of collapsing every positive count
-    onto one person.
+    tax-unit predictions from the PUF donor. A predicted total of a person
+    output is the return's, so it is split between the unit's head and spouse
+    by their copied ASEC amounts, else by a declared basis, else it goes to the
+    head, or to the spouse where the head may not hold it. A dependent keeps
+    the copied amounts of the outputs the survey asks each person about and
+    holds nothing else; tuition alone also goes to dependents, by who is a
+    student (microcosm#2105). Boolean QBI targets are modeled as tax-unit
+    person counts, snapped to observed integer counts, and placed on the
+    source-aligned filers instead of collapsing every positive count onto one
+    person.
 
     Args:
         fit_records: An optional sink for the build-level weights audit (microcosm
@@ -2030,7 +2122,9 @@ def impute_us_puf_tax_detail_support(
     tax_unit_outputs = tuple(tax_unit_outputs)
     # Refuse a partial or misordered signed-subset basis before any fit, not
     # only at finalization after the QRF has run (review of microcosm#1261).
+    # The same goes for an output that names no holder.
     _require_signed_subset_outputs_after_their_basis(person_outputs)
+    _require_declared_person_output_holders(person_outputs)
     outputs = (*person_outputs, *tax_unit_outputs)
     puf_mask = puf_tax_detail_clone_mask(
         frame.table("tax_unit"),
@@ -2038,6 +2132,10 @@ def impute_us_puf_tax_detail_support(
     )
     if not puf_mask.any():
         raise ValueError("PUF detail clone has no tax-unit rows.")
+    if person_outputs:
+        # Placement needs every copied person's role, so refuse a missing or
+        # unknown one before any fit too.
+        _recipient_filer_rows(frame, puf_mask)
     strict_features: pd.DataFrame | None = None
     if require_complete_recipient_predictors:
         strict_features, predictor_universe = _strict_recipient_predictor_surface(
@@ -2143,7 +2241,9 @@ def prepare_us_puf_tax_detail_chain_inputs(
     tax_unit_outputs = tuple(tax_unit_outputs)
     # Refuse a partial or misordered signed-subset basis before any fit, not
     # only at finalization after the QRF has run (review of microcosm#1261).
+    # The same goes for an output that names no holder.
     _require_signed_subset_outputs_after_their_basis(person_outputs)
+    _require_declared_person_output_holders(person_outputs)
     outputs = (*person_outputs, *tax_unit_outputs)
     puf_mask = puf_tax_detail_clone_mask(
         frame.table("tax_unit"),
@@ -2151,6 +2251,10 @@ def prepare_us_puf_tax_detail_chain_inputs(
     )
     if not puf_mask.any():
         raise ValueError("PUF detail clone has no tax-unit rows.")
+    if person_outputs:
+        # Placement needs every copied person's role, so refuse a missing or
+        # unknown one before any fit too.
+        _recipient_filer_rows(frame, puf_mask)
     strict_features: pd.DataFrame | None = None
     predictor_universe: Mapping[str, object] = {}
     if require_complete_recipient_predictors:
@@ -2220,6 +2324,17 @@ def finalize_us_puf_tax_detail_predictions(
     CPS Social Security reporters retain their source components after
     placement; only nonreporters receive the PUF Social Security imputation.
 
+    A drawn total of a person output is the return's, so its holders are the
+    unit's head and spouse, among the people the output's age or tenure rule
+    allows (microcosm#2105). A dependent keeps the copied survey amount in
+    ``_PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS`` and holds zero elsewhere.
+    ``_PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS`` may sit on anybody. A total
+    nobody may hold is written nowhere. Where an output had any, one
+    diagnostics record under :data:`PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE` gives
+    the units and the weighted total; an output without a record dropped
+    nothing. Every copied person needs a tax-unit role, and a missing or
+    unknown one raises.
+
     The module tail-bound configuration is validated against the canonical
     production surface and applies whenever a configured target is present.
     Deliberately reduced chains disjoint from every configured target remain
@@ -2266,6 +2381,7 @@ def finalize_us_puf_tax_detail_predictions(
     preserve_nulls = absent_cells == PUF_ABSENT_CELLS_PRESERVE_NULLS
     person_outputs = tuple(person_outputs)
     tax_unit_outputs = tuple(tax_unit_outputs)
+    _require_declared_person_output_holders(person_outputs)
     outputs = (*person_outputs, *tax_unit_outputs)
     if tail_bound_quantiles is None:
         canonical_outputs = (
@@ -2358,12 +2474,14 @@ def finalize_us_puf_tax_detail_predictions(
             "PUF raw predictions changed recipient row order or index before "
             "finalization."
         )
-    if resolved_tail_bounds or share_bound_outputs:
-        recipient_tax_unit_ids = frame.table("tax_unit").loc[puf_mask, "tax_unit_id"]
-        recipient_weights = _tax_unit_household_weights(
-            frame,
-            recipient_tax_unit_ids,
-        )
+    tax_unit_ids = frame.table("tax_unit").loc[puf_mask, "tax_unit_id"].to_numpy()
+    recipient_weights = _tax_unit_household_weights(frame, tax_unit_ids)
+    # A copied record's drawn totals go to its head and spouse.
+    filers = (
+        _recipient_filer_rows(frame, puf_mask)
+        if person_outputs
+        else np.zeros(len(frame.table("person")), dtype=bool)
+    )
     snapped_outputs = (
         _PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS | _PUF_TAX_DETAIL_SPARSE_TAX_UNIT_OUTPUTS
     )
@@ -2471,7 +2589,6 @@ def finalize_us_puf_tax_detail_predictions(
     tables = {
         entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
     }
-    tax_unit_ids = tables["tax_unit"].loc[puf_mask, "tax_unit_id"].to_numpy()
     _reconcile_puf_social_security_components(
         predictions,
         tables["person"],
@@ -2559,8 +2676,12 @@ def finalize_us_puf_tax_detail_predictions(
             tables["person"],
             person_puf_mask=person_puf_mask,
         )
+    unit_weights = pd.Series(recipient_weights, index=tax_unit_ids)
     for column in person_outputs:
-        if column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls:
+        is_boolean_column = (
+            column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls
+        )
+        if is_boolean_column:
             _ensure_boolean_output_column(tables["person"], column)
         else:
             _ensure_float_output_column(
@@ -2583,33 +2704,45 @@ def finalize_us_puf_tax_detail_predictions(
             and mortgaged_eligible_mask is not None
         ):
             allocation_mask = allocation_mask & mortgaged_eligible_mask
-        if allocation_mask is not person_puf_mask:
-            # Explicit produced-frame universe zero outside the eligible
-            # population; no fillna or first-person fallback can reach these
-            # rows.
-            tables["person"].loc[
-                person_puf_mask & ~allocation_mask,
-                column,
-            ] = 0.0
+        allocation_mask = np.asarray(allocation_mask, dtype=bool)
+        all_members = column in _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
+        holders = allocation_mask if all_members else allocation_mask & filers
+        keeps_survey_amount = (
+            allocation_mask & ~filers
+            if column in _PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+            else np.zeros(len(filers), dtype=bool)
+        )
+        # Everybody else on the copied half holds an explicit zero: a dependent
+        # in an output they don't keep, and anybody outside the output's age or
+        # tenure universe.
+        tables["person"].loc[
+            person_puf_mask & ~holders & ~keeps_survey_amount, column
+        ] = False if is_boolean_column else 0.0
+        tables["person"].loc[keeps_survey_amount, column] = (
+            tables["person"].loc[keeps_survey_amount, column].fillna(0.0)
+        )
         totals = pd.Series(predictions[column].to_numpy(), index=tax_unit_ids)
         if column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS:
-            _write_person_tax_unit_boolean_counts(
+            unplaced = _write_person_tax_unit_boolean_counts(
                 tables["person"],
-                mask=allocation_mask,
+                mask=holders,
                 column=column,
                 totals=totals,
+                unit_weights=unit_weights,
                 preserve_boolean_dtype=preserve_nulls,
                 fallback_basis_columns=_PERSON_OUTPUT_DISTRIBUTION_BASIS.get(
                     column, ()
                 ),
             )
         else:
-            _write_person_tax_unit_totals(
+            unplaced = _write_person_tax_unit_totals(
                 tables["person"],
-                mask=allocation_mask,
+                mask=holders,
                 column=column,
                 totals=totals,
+                unit_weights=unit_weights,
                 nonnegative=column in _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS,
+                all_members=all_members,
                 allow_legacy_numeric_boolean_basis=not preserve_nulls,
                 fallback_basis_columns=_PERSON_OUTPUT_DISTRIBUTION_BASIS.get(
                     column, ()
@@ -2618,6 +2751,8 @@ def finalize_us_puf_tax_detail_predictions(
                     column in _PERSON_OUTPUT_SIGNED_SUBSET_DISTRIBUTION_OUTPUTS
                 ),
             )
+        if unplaced.units and tail_bound_diagnostics is not None:
+            tail_bound_diagnostics.append(_unplaced_totals_record(column, unplaced))
     for column in person_outputs:
         if column in _PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS:
             _sparsify_tax_unit_person_output_to_donor_positive_rate(
@@ -2670,6 +2805,47 @@ def finalize_us_puf_tax_detail_predictions(
         requested_components=person_outputs,
     )
     return frame.replace_tables(**tables)
+
+
+def _require_declared_person_output_holders(person_outputs: Sequence[str]) -> None:
+    """Refuse a person output nobody has said a dependent holds or doesn't."""
+
+    declared = (
+        _PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+        | _PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
+        | _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
+    )
+    undeclared = sorted(set(person_outputs) - declared)
+    if undeclared:
+        raise ValueError(
+            f"PUF person output(s) {undeclared} do not say what a dependent "
+            "holds: name each in one of the three holder sets (microcosm#2105)."
+        )
+
+
+def _unplaced_totals_record(
+    output: str, unplaced: DroppedUnitTotals
+) -> dict[str, object]:
+    """Describe one output's drawn totals that nobody could hold.
+
+    The totals are withheld when fewer units than the donor-aging receipt
+    floor dropped one, as the donor-level pin's receipt withholds its factors.
+    """
+
+    withheld = unplaced.units < DONOR_AGING_RECEIPT_MIN_RECORDS
+    return {
+        "output": output,
+        "rule": PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE,
+        "measure": (
+            "people" if output in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS else "dollars"
+        ),
+        "tax_unit_count": None if withheld else unplaced.units,
+        "weighted_total": None if withheld else unplaced.weighted_total,
+        "weighted_absolute_total": (
+            None if withheld else unplaced.weighted_absolute_total
+        ),
+        "withheld": withheld,
+    }
 
 
 def _require_signed_subset_outputs_after_their_basis(
@@ -3626,7 +3802,8 @@ def _strict_recipient_predictor_surface(
                 tax_unit.loc[recipient_mask, "tax_unit_id"],
             ),
             "person_output_allocation": _earnings_allocation_receipt(
-                person,
+                frame,
+                recipient_mask,
                 person_scope=person_scope,
                 person_outputs=person_outputs,
             ),
@@ -3637,13 +3814,15 @@ def _strict_recipient_predictor_surface(
 
 
 def _earnings_allocation_receipt(
-    person: pd.DataFrame,
+    frame: Frame,
+    recipient_mask: np.ndarray,
     *,
     person_scope: pd.Series,
     person_outputs: Sequence[str],
 ) -> dict[str, object]:
     """Describe the exact cross-arm allocation universe bound into QRF banks."""
 
+    person = frame.table("person")
     earnings_outputs = sorted(
         set(person_outputs) & _PUF_EARNINGS_UNIVERSE_PERSON_OUTPUTS
     )
@@ -3664,16 +3843,20 @@ def _earnings_allocation_receipt(
     age = pd.to_numeric(person["age"], errors="coerce")
     out_of_universe = person_scope & age.lt(ACS_PUMS_EARNINGS_MINIMUM_AGE)
     scoped_people = person.loc[person_scope, ["person_tax_unit_id"]].copy()
+    filers = _recipient_filer_rows(frame, recipient_mask)
     scoped_people["eligible"] = (
-        age.loc[person_scope].ge(ACS_PUMS_EARNINGS_MINIMUM_AGE).to_numpy()
-    )
+        age.ge(ACS_PUMS_EARNINGS_MINIMUM_AGE).to_numpy() & filers
+    )[person_scope.to_numpy()]
     eligible_by_unit = scoped_people.groupby("person_tax_unit_id", sort=False)[
         "eligible"
     ].any()
     return {
         "minimum_age": ACS_PUMS_EARNINGS_MINIMUM_AGE,
         "person_outputs": earnings_outputs,
-        "policy": "allocate only to age-15-plus persons; explicit zero otherwise",
+        "policy": (
+            "allocate only to age-15-plus heads and spouses; age-15-plus "
+            "dependents keep their survey amount; explicit zero under age 15"
+        ),
         "out_of_universe_person_rows": int(out_of_universe.sum()),
         "empty_eligible_tax_unit_rows": int((~eligible_by_unit).sum()),
         "first_person_fallback_out_of_universe_rows": 0,
@@ -3962,16 +4145,17 @@ def _recipient_tax_unit_demographics(
 def _recipient_filer_rows(frame: Frame, recipient_rows: np.ndarray) -> np.ndarray:
     """Mark the head and spouse of every recipient tax unit (microcosm#2105).
 
-    Only recipients' roles are read: nobody else's income enters a predictor
-    that asks for the filers. A recipient without one of the three declared
-    roles is refused, never counted as a filer or as a dependent.
+    The predictors that ask for the filers and the placement of a drawn total
+    both use it. Only recipients' roles are read. A recipient without one of
+    the three declared roles is refused, never counted as a filer or as a
+    dependent.
     """
 
     person = frame.table("person")
     if TAX_UNIT_ROLE_COLUMN not in person.columns:
         raise ValueError(
-            "PUF recipient income predictors read the tax unit's filers and "
-            f"need person column {TAX_UNIT_ROLE_COLUMN!r} (microcosm#2105)."
+            "PUF tax detail is read from and placed on each tax unit's filers "
+            f"and needs person column {TAX_UNIT_ROLE_COLUMN!r} (microcosm#2105)."
         )
     recipient_ids = frame.table("tax_unit").loc[recipient_rows, "tax_unit_id"]
     members = person["person_tax_unit_id"].isin(recipient_ids).to_numpy(dtype=bool)
@@ -4665,151 +4849,170 @@ def _allocation_basis_values(
 def _write_person_tax_unit_boolean_counts(
     person: pd.DataFrame,
     *,
-    mask: pd.Series,
+    mask: np.ndarray,
     column: str,
     totals: pd.Series,
+    unit_weights: pd.Series,
     preserve_boolean_dtype: bool = False,
     fallback_basis_columns: tuple[str, ...] = (),
-) -> None:
-    """Place a predicted number of true people within each tax unit.
+) -> DroppedUnitTotals:
+    """Place a predicted number of true people among each tax unit's holders.
 
     PUF QBI flags are person inputs, but the shared support model trains at
     tax-unit grain. Their donor targets are therefore integer counts. Treating
     a count as an amount would put (say) ``2`` on one person and ``0`` on the
     spouse; a later boolean cast would silently turn two true people into one.
-    This placement preserves the snapped count and ranks people by the source
-    columns the flag qualifies, with stable first-person fallback for ties.
+    ``mask`` marks the rows that may hold the flag. This placement ranks them
+    by the source columns the flag qualifies; on a tie the unit's head comes
+    before its spouse. A count larger than the unit's number of holders flags
+    them all, and the people left over are returned, weighted by
+    ``unit_weights``.
     """
 
-    row_ids = person.loc[mask, "person_tax_unit_id"]
+    basis_columns = [name for name in fallback_basis_columns if name in person.columns]
+    rows = person.loc[
+        mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN, *basis_columns]
+    ]
+    row_ids = rows["person_tax_unit_id"]
+    counts = totals.fillna(0.0).round().clip(lower=0.0).astype(np.float64)
+    holders = row_ids.value_counts().reindex(counts.index).fillna(0.0)
+    unplaced = dropped_unit_totals(
+        (counts - holders).clip(lower=0.0), unit_weights=unit_weights
+    )
     if row_ids.empty:
-        return
+        return unplaced
     score = np.zeros(len(row_ids), dtype=np.float64)
-    for basis_column in fallback_basis_columns:
-        if basis_column not in person.columns:
-            continue
+    for basis_column in basis_columns:
         score += _nonnegative_allocation_basis_values(
-            person.loc[mask, basis_column],
+            rows[basis_column],
             output_column=column,
             basis_column=basis_column,
         )
 
+    # A unit has one carrier and at most two filers, so the carrier settles
+    # every tie between filers.
     placement = pd.DataFrame(
         {
             "tax_unit_id": row_ids.to_numpy(),
             "score": score,
-            "source_position": np.arange(len(row_ids), dtype=np.int64),
+            "carrier": tax_unit_carrier_mask(row_ids, rows[TAX_UNIT_ROLE_COLUMN]),
         },
         index=row_ids.index,
     ).sort_values(
-        ["tax_unit_id", "score", "source_position"],
-        ascending=[True, False, True],
+        ["tax_unit_id", "score", "carrier"],
+        ascending=[True, False, False],
         kind="mergesort",
     )
-    placement["rank"] = placement.groupby("tax_unit_id", sort=False).cumcount()
-    placement["unit_size"] = placement.groupby("tax_unit_id", sort=False)[
-        "tax_unit_id"
-    ].transform("size")
-    desired = (
-        placement["tax_unit_id"]
-        .map(totals)
-        .fillna(0.0)
-        .round()
-        .clip(lower=0.0)
-        .to_numpy(dtype=np.float64)
-    )
-    desired = np.minimum(
-        desired,
-        placement["unit_size"].to_numpy(dtype=np.float64),
-    )
-    placement["selected"] = placement["rank"].to_numpy() < desired
-    selected = placement["selected"].reindex(row_ids.index).fillna(False)
-    selected_values = selected.to_numpy(dtype=bool)
+    rank = placement.groupby("tax_unit_id", sort=False).cumcount().to_numpy()
+    placement["selected"] = rank < placement["tax_unit_id"].map(counts).fillna(0.0)
+    selected_values = placement["selected"].reindex(row_ids.index).to_numpy(dtype=bool)
     if not preserve_boolean_dtype:
         selected_values = selected_values.astype(np.float64)
     person.loc[mask, column] = selected_values
+    return unplaced
 
 
 def _write_person_tax_unit_totals(
     person: pd.DataFrame,
     *,
-    mask: pd.Series,
+    mask: np.ndarray,
     column: str,
     totals: pd.Series,
+    unit_weights: pd.Series,
     nonnegative: bool,
+    all_members: bool = False,
     allow_legacy_numeric_boolean_basis: bool = False,
     fallback_basis_columns: tuple[str, ...] = (),
     fallback_basis_is_signed_superset: bool = False,
-) -> None:
-    """Split each tax unit's total across its people.
+) -> DroppedUnitTotals:
+    """Split each tax unit's drawn total among its holders (microcosm#2105).
 
-    The split follows the people's current values of ``column``; where a unit
-    has none, it follows ``fallback_basis_columns`` (clipped at zero), and
-    otherwise the unit's first person takes the total. With
-    ``fallback_basis_is_signed_superset`` the output is a subset of the basis
-    columns' signed sum: it ignores the column's current values, the weight is
-    the magnitude of each person's own signed sum, and a unit whose people all
-    have a zero sum gets nothing, because a subset of a zero total is zero.
+    ``mask`` marks the rows that may hold the output, and every one of them is
+    written. The unit's head and spouse hold the total; with ``all_members``,
+    everybody in ``mask`` may. The split follows the holders' current values of
+    ``column``, those on the total's side of zero first. Where a unit has none,
+    it follows ``fallback_basis_columns`` (clipped at zero), and otherwise the
+    head takes the total, or the spouse where ``mask`` leaves the head out (see
+    :func:`~microcosm.build.us_runtime.unit_placement.split_unit_totals`).
+
+    With ``fallback_basis_is_signed_superset`` the output is a subset of the
+    basis columns' signed sum: it ignores the column's current values, the
+    weight is the magnitude of each person's own signed sum, and a unit whose
+    holders all have a zero sum gets nothing, because a subset of a zero total
+    is zero.
+
+    Returns the totals of units with nobody to hold them, weighted by
+    ``unit_weights``.
+    """
+
+    basis_columns = [name for name in fallback_basis_columns if name in person.columns]
+    if fallback_basis_is_signed_superset and not basis_columns:
+        raise ValueError(
+            f"PUF output {column!r} is a subset of "
+            f"{list(fallback_basis_columns)!r}, none of which is on "
+            "the person table to place it by."
+        )
+    rows = person.loc[
+        mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN, column, *basis_columns]
+    ]
+    basis = np.zeros(len(rows), dtype=np.float64)
+    basis_values = (
+        _allocation_basis_values
+        if fallback_basis_is_signed_superset
+        else _nonnegative_allocation_basis_values
+    )
+    for basis_column in basis_columns:
+        basis += basis_values(
+            rows[basis_column],
+            output_column=column,
+            basis_column=basis_column,
+            allow_legacy_numeric_boolean=allow_legacy_numeric_boolean_basis,
+        )
+    split = split_unit_totals(
+        rows["person_tax_unit_id"],
+        rows[TAX_UNIT_ROLE_COLUMN],
+        totals=totals,
+        unit_weights=unit_weights,
+        own=rows[column],
+        allowed=np.ones(len(rows), dtype=bool),
+        basis=basis,
+        superset=basis if fallback_basis_is_signed_superset else None,
+        nonnegative=nonnegative,
+        all_members=all_members,
+    )
+    person.loc[mask, column] = split.amounts
+    return split.dropped
+
+
+def _rescale_person_amounts_to_unit_totals(
+    person: pd.DataFrame,
+    *,
+    mask: pd.Series,
+    column: str,
+    totals: pd.Series,
+) -> None:
+    """Scale each unit's amounts to a new unit total, keeping everybody's share.
+
+    Pruning only shrinks or grows amounts people already hold, so nobody has to
+    be chosen to hold one: a unit with no positive amount keeps what it has. A
+    missing amount becomes zero.
     """
 
     row_ids = person.loc[mask, "person_tax_unit_id"]
     current = pd.to_numeric(person.loc[mask, column], errors="coerce").fillna(0.0)
-    basis = current.clip(lower=0.0) if nonnegative else current
-    if fallback_basis_is_signed_superset:
-        # A subset always follows its superset, never values the column
-        # already held.
-        basis = pd.Series(0.0, index=current.index)
-    basis_sum = basis.groupby(row_ids, sort=False).transform("sum")
-    target = row_ids.map(totals).fillna(0.0).to_numpy(dtype=np.float64)
-    first = row_ids.groupby(row_ids, sort=False).cumcount() == 0
-
-    allocation = np.zeros(len(row_ids), dtype=np.float64)
-    has_basis = basis_sum.to_numpy(dtype=np.float64) != 0.0
-    allocation[has_basis] = (
-        target[has_basis]
-        * basis.to_numpy(dtype=np.float64)[has_basis]
-        / basis_sum.to_numpy(dtype=np.float64)[has_basis]
+    positive = current.clip(lower=0.0)
+    unit_positive = (
+        positive.groupby(row_ids, sort=False).transform("sum").to_numpy(np.float64)
     )
-    unallocated = ~has_basis
-    if fallback_basis_columns:
-        fallback = np.zeros(len(row_ids), dtype=np.float64)
-        basis_values = (
-            _allocation_basis_values
-            if fallback_basis_is_signed_superset
-            else _nonnegative_allocation_basis_values
-        )
-        for basis_column in fallback_basis_columns:
-            if basis_column not in person.columns:
-                continue
-            fallback += basis_values(
-                person.loc[mask, basis_column],
-                output_column=column,
-                basis_column=basis_column,
-                allow_legacy_numeric_boolean=allow_legacy_numeric_boolean_basis,
-            )
-        if fallback_basis_is_signed_superset:
-            if not any(c in person.columns for c in fallback_basis_columns):
-                raise ValueError(
-                    f"PUF output {column!r} is a subset of "
-                    f"{list(fallback_basis_columns)!r}, none of which is on "
-                    "the person table to place it by."
-                )
-            fallback = np.abs(fallback)
-        fallback_sum = (
-            pd.Series(fallback, index=row_ids.index)
-            .groupby(row_ids, sort=False)
-            .transform("sum")
-            .to_numpy(dtype=np.float64)
-        )
-        use_fallback = unallocated & (fallback_sum > 0.0)
-        allocation[use_fallback] = (
-            target[use_fallback] * fallback[use_fallback] / fallback_sum[use_fallback]
-        )
-        unallocated &= ~use_fallback
-        if fallback_basis_is_signed_superset:
-            unallocated[:] = False
-    allocation[unallocated & first.to_numpy()] = target[unallocated & first.to_numpy()]
-    person.loc[mask, column] = allocation
+    target = row_ids.map(totals).fillna(0.0).to_numpy(dtype=np.float64)
+    amounts = current.to_numpy(dtype=np.float64, copy=True)
+    has_amount = unit_positive != 0.0
+    amounts[has_amount] = (
+        target[has_amount]
+        * positive.to_numpy(dtype=np.float64)[has_amount]
+        / unit_positive[has_amount]
+    )
+    person.loc[mask, column] = amounts
 
 
 def _weighted_positive_rate(values: pd.Series, weights: pd.Series) -> float:
@@ -5003,13 +5206,11 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
         if original_total != 0.0 and sparse_total != 0.0:
             sparse_totals *= original_total / sparse_total
 
-        mask = person[person_role_column] == clone_index
-        _write_person_tax_unit_totals(
+        _rescale_person_amounts_to_unit_totals(
             person,
-            mask=mask,
+            mask=person[person_role_column] == clone_index,
             column=column,
             totals=sparse_totals,
-            nonnegative=column in _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS,
         )
 
 
