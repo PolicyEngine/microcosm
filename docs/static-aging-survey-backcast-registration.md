@@ -81,9 +81,7 @@ its scores are not blind.
   processed ASEC file, weights them by `HSUP_WGT`, carries the raw values onto
   input leaves (`cps_carried.derive_us_cps_carried_inputs`, which splits
   Social Security into retirement, disability, survivors and dependents by
-  `RESNSS1` and `RESNSS2`), and adds the SSA age cells. Without a pinned
-  `census_person_source`, it leaves taxable interest at zero. The registered
-  quantities do not use interest, and `INT_VAL` includes retirement interest.
+  `RESNSS1` and `RESNSS2`), and adds the SSA age cells.
 - `survey_backcast_inputs(base, target)` measures the target year's inputs on
   the later frame: person counts by SSA age cell and sex, the population, and
   the Social Security total. They are realized and carry one series,
