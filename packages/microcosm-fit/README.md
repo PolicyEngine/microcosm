@@ -64,11 +64,16 @@ does not hold out to stop its boosting, and bins them in 0.4 seconds of CPU
 time instead of 40, at the same edges (microcosm#2239). On the QRF test
 fixtures 1.10.0 imputes the same values as 1.9.1. 1.10 adds up each
 histogram's odd-position rows in a separate histogram, so a large weighted
-fit's probabilities can move in their last bits: fitted on the real UK
-donors, the SPI self-employment income sign classifier's moved by at most
-1.9e-15, which changes a drawn sign only where its uniform falls between
-the two probabilities, while the LCFS TV licence classifier, whose
-probability a build stores, gave identical probabilities. 1.10 also rewrote
+fit's probabilities can move in their last bits, and the sign classifier's
+calibration fits (`_fit_gate_calibration`, `_fit_gate_level_calibration`),
+which stop at no convergence tolerance, magnify such moves. Fitted on the
+real UK donors, the SPI self-employment income sign classifier's
+probabilities moved by at most 1.9e-15 (those below 1e-10 by up to 3.9e-6
+of their value), which changes a drawn sign only where its uniform falls
+between the two probabilities; the APS occupation stage's held-out
+calibration slope for skilled trades moved by 1.26e-9 of its value; and the
+LCFS TV licence classifier, whose probability a build stores, gave
+identical probabilities. 1.10 also rewrote
 `LogisticRegression`'s objective, so the multinomial logit in
 `microcosm.fit.categorical` gives probabilities that differ in their last
 bits: on the test fixtures the drawn categories are the same, and a few
