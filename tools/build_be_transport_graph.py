@@ -12,13 +12,13 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
-import yaml
 
 from microcosm.build.calibration_columns import prepare_calibration_columns
 from microcosm.build.money_normalization import (
     money_column_rosters,
     validate_money_normalization,
 )
+from microcosm.build.spec_engine import load_yaml12_file
 from microcosm.build.transport.codecs import (
     DONOR_SOURCE_CODEC,
     FACTS_SOURCE_CODEC,
@@ -86,8 +86,11 @@ def read(resource):
 
 
 def policy_year():
-    """Read the one year that sets every policy date in this graph."""
-    bundle = yaml.safe_load((BE / "spec/bundle.yaml").read_text())
+    """Read the one year that sets every policy date in this graph.
+
+    The bundle compiler's own loader reads it, so both see the same value.
+    """
+    bundle = load_yaml12_file(BE / "spec/bundle.yaml")
     year = bundle["dataset_run"]["target_period"]
     if type(year) is not int:
         raise ValueError(
