@@ -2930,12 +2930,19 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
             if binds_phase(sub)
         ]
         assert bound == ["phase = str(context.params['phase'])"], (ref, bound)
+        # The calls that evaluate a stage, and the argument that names it:
+        # the battery's ``evaluate_phase(gates, stage)`` and the check
+        # runner's ``run_stage_in_node(gates, part, stage)`` (2.1 · 1).
+        stage_arguments = {
+            "evaluate_phase": (1, "phase"),
+            "run_stage_in_node": (2, "stage"),
+        }
         evaluated = [
             sub
             for item in run.body[index + 1 :]
             for sub in ast.walk(item)
             if isinstance(sub, ast.Call)
-            and getattr(sub.func, "id", None) == "evaluate_phase"
+            and getattr(sub.func, "id", None) in stage_arguments
         ]
         # Each stage it evaluates is named by that phase: every place the run
         # binds the name it passes reads ``phase`` (``spine_stage``, and each
@@ -2960,9 +2967,10 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
         stages = [
             getattr(stage, "id", None)
             for sub in evaluated
+            for position, keyword in (stage_arguments[sub.func.id],)
             for stage in (
-                *sub.args[1:2],
-                *(word.value for word in sub.keywords if word.arg == "phase"),
+                *sub.args[position : position + 1],
+                *(word.value for word in sub.keywords if word.arg == keyword),
             )
         ]
         assert evaluated and len(stages) == len(evaluated), ref
