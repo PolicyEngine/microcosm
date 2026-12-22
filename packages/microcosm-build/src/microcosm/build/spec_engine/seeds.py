@@ -344,6 +344,7 @@ _DIRECT_KERNEL_MODULES = (
     "microcosm.build.us_runtime.ssi_disability_criteria",
     "microcosm.build.us_runtime.ssi_take_up",
     "microcosm.build.us_runtime.take_up",
+    "microcosm.build.us_runtime.unit_placement",
     "microcosm.build.us_runtime.weeks_unemployed",
     "microcosm.build.us_runtime.wic_claim",
     "microcosm.build.us_runtime.workers_compensation",

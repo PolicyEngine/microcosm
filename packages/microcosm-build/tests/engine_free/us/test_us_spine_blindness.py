@@ -228,6 +228,7 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "sipp_head_start.py",
     "ssi_disability_criteria.py",
     "ssi_take_up.py",
+    "unit_placement.py",
     "voluntary_filing.py",
     "weeks_unemployed.py",
     "wic_claim.py",
