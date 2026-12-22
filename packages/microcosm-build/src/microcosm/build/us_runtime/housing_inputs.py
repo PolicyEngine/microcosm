@@ -184,9 +184,13 @@ _DEFAULT_N_ESTIMATORS = 100
 US_HOUSING_ASSISTANCE_PUF_N_ESTIMATORS = 100
 US_HOUSING_ASSISTANCE_PUF_MAX_TRAIN_SAMPLES = 5_000
 _RENT_SHARE_BAND = (0.05, 0.25)
-# Allow up to one owner in five to pay nothing, and allow all-positive small
-# samples. Verify this range on the pinned donor before drawing from it.
-_OWNER_TAX_SHARE_BAND = (0.80, 1.0)
+# In the pinned donor 95.0% of owner households pay property tax, by weight, and
+# owners average $3,953 with the zeros counted. Allow twice the donor's share of
+# zeros, and all-positive small samples. The loader checks this range on the donor.
+_OWNER_TAX_SHARE_BAND = (0.90, 1.0)
+# About half to double that average. The share alone passes $1 bills and monthly
+# amounts, so this band catches a wrong scale. It can't catch swapped amounts.
+_OWNER_TAX_MEAN_BAND = (2_000.0, 8_000.0)
 _HOUSING_ASSISTANCE_SHARE_BAND = (0.005, 0.08)
 
 _HOUSEHOLD_TENURE_MAP = {
@@ -907,10 +911,6 @@ def _draw_acs_head_amount(
 ) -> np.ndarray:
     """Fit one tenure-specific forest and match draws to heads by household ID."""
 
-    features, tenures, head_mask = heads
-    eligible = tenures == tenure
-    if not eligible.any():
-        return np.zeros(frame.n("person"), dtype=np.float64)
     required = (
         *ACS_RENT_PREDICTORS,
         "tenure_type",
@@ -921,6 +921,10 @@ def _draw_acs_head_amount(
     missing = [column for column in required if column not in donor.columns]
     if missing:
         raise ValueError(f"ACS {target} donor table missing column(s): {missing}.")
+    features, tenures, head_mask = heads
+    eligible = tenures == tenure
+    if not eligible.any():
+        return np.zeros(frame.n("person"), dtype=np.float64)
     fit_frame = _sample_acs_training_rows(
         donor.loc[:, required], target=target, tenure=tenure, allocation=allocation
     )
@@ -1414,14 +1418,22 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
     household_ids = household["household_id"]
     membership = person["person_household_id"]
     survey_owners = household_ids.isin(membership[survey & owner]).to_numpy()
-    paying_owners = household_ids.isin(
-        membership[positive_tax & owner & head]
-    ).to_numpy()
+    # Each household's tax on its owner head, and zero where that head pays none.
+    owner_tax = (
+        pd.Series(np.where(positive_tax & owner & head, taxes, 0.0))
+        .groupby(membership.to_numpy())
+        .sum()
+        .reindex(household_ids, fill_value=0.0)
+        .to_numpy()
+    )
     weights = np.asarray(frame.resolve_weights("household").values, dtype=np.float64)
     owner_weight = float(weights[survey_owners].sum())
     tax_share = (
-        float(weights[paying_owners].sum()) / owner_weight if owner_weight > 0 else 0.0
+        float(weights[owner_tax > 0.0].sum()) / owner_weight
+        if owner_weight > 0
+        else 0.0
     )
+    tax_mean = float(weights @ owner_tax) / owner_weight if owner_weight > 0 else 0.0
 
     receives, receives_missing, receives_invalid = _strict_boolean_signal(
         spm_unit["receives_housing_assistance"]
@@ -1475,6 +1487,8 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         "pre_subsidy_rent_unweighted_total": float(np.nansum(rent)),
         "real_estate_taxes_owner_share": tax_share,
         "real_estate_taxes_owner_share_band": list(_OWNER_TAX_SHARE_BAND),
+        "real_estate_taxes_owner_mean": tax_mean,
+        "real_estate_taxes_owner_mean_band": list(_OWNER_TAX_MEAN_BAND),
         "nonfinite_real_estate_taxes": int(
             np.count_nonzero(survey & ~np.isfinite(taxes))
         ),
@@ -1519,7 +1533,7 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
     """Require plausible non-default signal for all six restored inputs.
 
     Survey property tax may sit only on owner heads. Check its positive
-    share among survey owner households using household weights.
+    share and its mean among survey owner households using household weights.
     Positive rent may sit only on the head of a renter household. Rent written
     to anyone in an owner or no-cash-rent household fails; rent moved from one
     renter household's head to another's passes. Housing assistance may sit
@@ -1605,7 +1619,7 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
         count = int(summary[key])
         if count:
             failures.append(f"{label}: {count}.")
-    for share_key, band_key, label in (
+    for value_key, band_key, label in (
         (
             "pre_subsidy_rent_share",
             "pre_subsidy_rent_share_band",
@@ -1617,16 +1631,21 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
             "positive real_estate_taxes share among survey owner households",
         ),
         (
+            "real_estate_taxes_owner_mean",
+            "real_estate_taxes_owner_mean_band",
+            "mean real_estate_taxes among survey owner households",
+        ),
+        (
             "housing_assistance_share",
             "housing_assistance_share_band",
             "housing-assistance receipt share",
         ),
     ):
-        share = float(summary[share_key])
+        value = float(summary[value_key])
         low, high = summary[band_key]
-        if not (low <= share <= high):
+        if not (low <= value <= high):
             failures.append(
-                f"{label} {share:.3f} outside plausibility band [{low}, {high}]."
+                f"{label} {value:.3f} outside plausibility band [{low}, {high}]."
             )
     channel_shares = summary["housing_assistance_share_by_support_channel"]
     if summary["has_spm_support_channel_metadata"]:

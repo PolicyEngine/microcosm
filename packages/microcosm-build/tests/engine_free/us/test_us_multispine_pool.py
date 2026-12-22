@@ -2374,7 +2374,7 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
         calls.append("housing_gate")
         return GateResult("fixture_housing", True)
 
-    def unexpected_rent(*args, **kwargs):
+    def unexpected_draw(*args, **kwargs):
         raise AssertionError("the existing housing gate already passes")
 
     def bedrooms(frame, donor, **kwargs):
@@ -2393,9 +2393,8 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
     monkeypatch.setattr(
         housing_inputs_module, "us_housing_inputs_signal_gate", passed_gate
     )
-    monkeypatch.setattr(
-        housing_inputs_module, "impute_us_pre_subsidy_rent", unexpected_rent
-    )
+    # Rent and property tax are both drawn here.
+    monkeypatch.setattr(housing_inputs_module, "_draw_acs_head_amount", unexpected_draw)
     monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
     result = prepare_multispine_source_inputs_for_clone(
         prepared.frame,

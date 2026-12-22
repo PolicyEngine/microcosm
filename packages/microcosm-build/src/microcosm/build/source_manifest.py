@@ -178,6 +178,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "draw_spi_donor_ages_by_population",
         "fit_labor_market_models",
         "fit_tip_income_model",
+        "fit_weighted_acs_property_tax_qrf",
         "fit_weighted_acs_rent_qrf",
         "fit_vehicle_model",
         "fit_weighted_imputer",
