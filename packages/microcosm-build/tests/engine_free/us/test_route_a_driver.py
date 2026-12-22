@@ -46,15 +46,16 @@ def _function(name: str) -> str:
 
 
 def _release_result(
-    staging: str | None, *, tail: str = "", extras: str = ""
+    staging: str | None, *, checks: str | None = None, extras: str = ""
 ) -> subprocess.CompletedProcess[bytes]:
+    """release_command on fixture settings. ``checks`` is ROUTE_A_CHECKS,
+    left unset when None."""
     settings = {
         "W": "/fixture/worktree",
         "PY": sys.executable,
         "BASE_H5": "/fixture/base with spaces.h5",
         "FEED": "/fixture/feed.jsonl",
         "FEED_SHA": "a" * 64,
-        "TAIL": tail,
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
@@ -70,9 +71,11 @@ def _release_result(
     script += "\n".join(
         f"{key}={shlex.quote(value)}" for key, value in settings.items()
     )
-    script += "\nunset ROUTE_A_STAGING\n"
+    script += "\nunset ROUTE_A_STAGING ROUTE_A_CHECKS\n"
     if staging is not None:
         script += f"ROUTE_A_STAGING={shlex.quote(staging)}\n"
+    if checks is not None:
+        script += f"ROUTE_A_CHECKS={shlex.quote(checks)}\n"
     script += _function("release_command")
     script += '\nrelease_command\nprintf "%s\\0" "${RELEASE_ARGV[@]}"\n'
     return subprocess.run(
@@ -1059,15 +1062,18 @@ def test_shell_scripts_pass_shellcheck() -> None:
     assert result.returncode == 0, result.stdout.decode() + result.stderr.decode()
 
 
+@pytest.mark.parametrize("checks", [None, "report", "skip"])
 @pytest.mark.parametrize("staging", [None, "1", "0"])
-def test_every_release_flag_is_declared(staging: str | None) -> None:
+def test_every_release_flag_is_declared(
+    staging: str | None, checks: str | None
+) -> None:
     checker = _flag_checker()
     source = (
         _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
     ).read_text(encoding="utf-8")
     argv = _release_argv(
         staging,
-        tail="/fixture/tail register.json",
+        checks=checks,
         extras=_example_extra_args() + " --epochs 6000",
     )
     flags = [item.partition("=")[0] for item in argv if item.startswith("--")]
@@ -1707,11 +1713,13 @@ def _after_the_release_stage(
     owners: str = "",
     blocked: str = "0",
     base_from_run: str | None = None,
+    checks: str = "enforce",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver from the release stage's acceptance to the certify
     stage, on a release stage that exited ``returncode``. ``base_from_run``,
     when given, is the run whose accepted base the build used; otherwise the
-    setting is left unset, as in a driver from before it existed."""
+    setting is left unset, as in a driver from before it existed. ``checks``
+    is ROUTE_A_CHECKS."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
     end = source.index("wait_prior_supervisor certify\n")
@@ -1739,6 +1747,7 @@ def _after_the_release_stage(
         "ROUTE_A_CERTIFY": certify,
         "ROUTE_A_CERTIFY_TIER": tier,
         "ROUTE_A_EVIDENCE_FAILURE_OWNERS": owners,
+        "ROUTE_A_CHECKS": checks,
         "LOG": str(run_root / "route_a.log"),
         "MODE": "run",
     }
@@ -1924,6 +1933,15 @@ def test_the_dry_run_setting_accepts_only_zero_or_one(
         assert "ROUTE_A_DRY_RUN must be 0 or 1" in result.stderr.decode()
 
 
+#: The opening of the release-gate dry run's section: it runs only for a
+#: release that will start, with ROUTE_A_DRY_RUN=1, and when the run enforces
+#: its checks.
+_DRY_RUN_GUARD = (
+    'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && '
+    '[ "$ROUTE_A_CHECKS" = enforce ]; then'
+)
+
+
 def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
     """The dry run is a stage between the release config and the release: 0
     and 2 let the release start, a certain failure (1) stops the run, and a
@@ -1932,9 +1950,7 @@ def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     assert _RELEASE_CONFIG in source
     config = source.index(_RELEASE_CONFIG)
-    guard = source.index(
-        'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then'
-    )
+    guard = source.index(_DRY_RUN_GUARD)
     dry_run = source.index('( run_stage release-dry-run "0 2" )')
     key = source.index('echo "$DRY_KEY" > "$RUN/release-dry-run.key"')
     stop = source.index(
@@ -1956,15 +1972,15 @@ def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
 
 
 def _dry_run_left_by_a_stopped_driver(
-    tmp_path: Path, *, recorded_key: str
+    tmp_path: Path, *, recorded_key: str, checks: str = "enforce"
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver's release-gate dry run section where an earlier driver
     was stopped during the dry run and its supervisor then finished it: an
     accepted result, no acceptance marker, and ``recorded_key`` as the
     recorded settings key. A launch only records that it would have
-    started."""
+    started. ``checks`` is ROUTE_A_CHECKS."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    opening = 'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then\n'
+    opening = _DRY_RUN_GUARD + "\n"
     assert opening in source
     start = source.index(opening)
     end = source.index("\nfi\n", start) + len("\nfi\n")
@@ -1978,6 +1994,7 @@ def _dry_run_left_by_a_stopped_driver(
     settings = {
         "RELEASE_PENDING": "1",
         "ROUTE_A_DRY_RUN": "1",
+        "ROUTE_A_CHECKS": checks,
         "RUN": str(run),
         "RUN_ROOT": str(run.parent),
         "LOG": str(run.parent / "route_a.log"),
@@ -2001,7 +2018,7 @@ def _dry_run_left_by_a_stopped_driver(
     script += 'wait_resources() { echo launched >> "$LAUNCHED"; exit 0; }\n'
     for name in ("release_settings_key", "stage_done", "result_accepted", "run_stage"):
         script += _function(name) + "\n"
-    script += source[start:end] + 'echo "KEY=$DRY_KEY"\n'
+    script += source[start:end] + 'echo "KEY=${DRY_KEY-}"\n'
     result = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=30
     )
@@ -2161,8 +2178,6 @@ def _inputs_key_result(tmp_path: Path, **changes: str):
         "FEED": "/fixture/feed.jsonl",
         "FEED_SHA": "a" * 64,
         "FEED_BYTES": "1",
-        "TAIL": "/fixture/tail.json",
-        "QRF_TAIL_EXCLUSIONS_SHA": "c" * 64,
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "d" * 64,
         "SCF": "/fixture/scf.dta",
@@ -2203,14 +2218,20 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
 
 def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> None:
     """The rerun guard compares the digests of what the release reads by
-    path beside its command: a QRF tail register edited in place with a new
-    QRF_TAIL_EXCLUSIONS_SHA, another export input-mass reference record or a
-    rebuilt base changes the key; a base-only input does not (review of
-    #1676). Without the run's resolved record there is no key, so no release
-    starts (microcosm#2088)."""
+    path beside its command: another export input-mass reference record, a
+    rebuilt base or another pinned release input changes the key; a base-only
+    input does not (review of #1676). The release reads no QRF tail register
+    of the run's (its exclusions are a committed list), so the retired
+    QRF_TAIL_EXCLUSIONS_SHA is no input. Without the run's resolved record
+    there is no key, so no release starts (microcosm#2088)."""
     same = _inputs_key(tmp_path)
     assert _inputs_key(tmp_path) == same
-    assert _inputs_key(tmp_path, QRF_TAIL_EXCLUSIONS_SHA="9" * 64) != same
+    assert (
+        _inputs_key(
+            tmp_path, TAIL="/fixture/tail.json", QRF_TAIL_EXCLUSIONS_SHA="9" * 64
+        )
+        == same
+    )
     assert _inputs_key(tmp_path, BASE_SHA="8" * 64) != same
     assert _inputs_key(tmp_path, SSI_SHA="7" * 64) != same
     # The base's own inputs belong to the base, which --rebuild keeps.
@@ -2758,6 +2779,54 @@ def test_a_settings_file_naming_the_retired_reference_is_refused(
 
 
 @pytest.mark.parametrize(
+    ("setting", "value", "replacement"),
+    [
+        ("RELEASE_DESPITE_PREFLIGHT_FAIL", "1", "ROUTE_A_CHECKS=report"),
+        ("RELEASE_DESPITE_PREFLIGHT_FAIL", "yes", "ROUTE_A_CHECKS=report"),
+        (
+            "QRF_TAIL_EXCLUSIONS",
+            "/fixture/qrf_tail_exclusions.json",
+            "packages/microcosm-build/src/microcosm/build/us/"
+            "qrf_tail_reviewed_exclusions.json",
+        ),
+    ],
+)
+def test_a_settings_file_naming_a_retired_variable_is_refused(
+    tmp_path: Path, setting: str, value: str, replacement: str
+) -> None:
+    """A settings file that still sets a retired variable to a value that
+    would change the run is refused before anything runs, naming what
+    replaces it."""
+    result = run_driver_settings(tmp_path, {setting: value}, "\nexit 0\n")
+
+    assert result.returncode == 64
+    stderr = result.stderr.decode()
+    assert f"{setting} is retired" in stderr
+    assert replacement in stderr
+
+
+@pytest.mark.parametrize(
+    "retired",
+    [
+        {"RELEASE_DESPITE_PREFLIGHT_FAIL": "0"},
+        {"RELEASE_DESPITE_PREFLIGHT_FAIL": ""},
+        {"QRF_TAIL_EXCLUSIONS": "", "QRF_TAIL_EXCLUSIONS_SHA": "f" * 64},
+    ],
+)
+def test_a_settings_file_with_the_old_preflight_default_still_starts(
+    tmp_path: Path, retired: dict[str, str]
+) -> None:
+    """Settings files copied from route_a.env.example set
+    RELEASE_DESPITE_PREFLIGHT_FAIL to 0, which changed nothing, so such a file
+    starts with no edit, and its run enforces its checks. So does an empty
+    QRF_TAIL_EXCLUSIONS; its SHA-256 setting is no longer read."""
+    result = run_driver_settings(tmp_path, retired, '\necho "$ROUTE_A_CHECKS"\n')
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert result.stdout.decode().strip() == "enforce"
+
+
+@pytest.mark.parametrize(
     "extra",
     ["--export-input-mass-reference-h5=/x.h5", "--export-input-mass-reference-record"],
 )
@@ -2916,15 +2985,49 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _recorded_base_argv(*checks: str) -> list[str]:
+    """A base stage's command as its supervisor records it in COMMAND.json,
+    with ``checks`` just before its --out, where the driver puts them."""
+
+    return [
+        "/earlier/worktree/.venv/bin/python",
+        "-B",
+        "tools/build_us_puf_support_base.py",
+        "--stage",
+        "all",
+        "--target-year",
+        "2024",
+        "--seed",
+        "0",
+        *checks,
+        "--out",
+        "/earlier/run-123456789abc/base-out",
+    ]
+
+
 def _accepted_base_run(
-    root: Path, *, payload: bytes = b"fixture base\n", recorded: str | None = None
+    root: Path,
+    *,
+    payload: bytes = b"fixture base\n",
+    recorded: str | None = None,
+    base_argv: list[str] | None = None,
 ) -> Path:
     """An earlier run's directory with an accepted base, whose base.sha256
-    records ``recorded`` (the payload's own digest by default)."""
+    records ``recorded`` (the payload's own digest by default) and whose
+    supervisor recorded ``base_argv`` as the base's command (one without
+    --checks by default)."""
 
     run = root / "run-123456789abc"
     (run / "base-sup").mkdir(parents=True)
     (run / "base-sup" / "ACCEPTED").write_text("returncode=0 2026-11-27 19:00:00\n")
+    (run / "base-sup" / "COMMAND.json").write_text(
+        json.dumps(
+            {
+                "argv": _recorded_base_argv() if base_argv is None else base_argv,
+                "cwd": "/earlier/worktree",
+            }
+        )
+    )
     base = run / "base-out" / "base_populace_us_2024_puf_support.h5"
     base.parent.mkdir()
     base.write_bytes(payload)
@@ -3153,7 +3256,6 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
     ).read_text(encoding="utf-8")
     flags = [
         "--l0-target-records",
-        "--fence-ssi-adult-bands",
         "--max-weight-ratio",
         "--target-loss-multiplier",
     ]
@@ -3162,7 +3264,7 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
         ["refuse_bad_release_args"],
         {
             "RELEASE_EXTRA_ARGS": "--target-surface national_state "
-            "--l0-target-records 57240 --fence-ssi-adult-bands "
+            "--l0-target-records 57240 "
             "--max-weight-ratio 10 --target-loss-multiplier a@2024=4",
             "DENSE_RELEASE_D122": "0",
         },
@@ -3216,7 +3318,8 @@ _SPARSE_CUT_STUB = """#!/bin/bash
 for name in COMMIT REQUIRE_ON_MAIN PREFLIGHT_COMMIT RUN_ROOT BASE_FROM_RUN \\
     DENSE_RELEASE_D122 RELEASE_EXTRA_ARGS EXPORT_MASS_REF_H5 STOP_BEFORE_RELEASE \\
     ROUTE_A_DRY_RUN ROUTE_A_CERTIFY ROUTE_A_CERTIFY_TIER \\
-    ROUTE_A_EVIDENCE_FAILURE_OWNERS FEED; do
+    ROUTE_A_EVIDENCE_FAILURE_OWNERS ROUTE_A_CHECKS RELEASE_DESPITE_PREFLIGHT_FAIL \\
+    QRF_TAIL_EXCLUSIONS QRF_TAIL_EXCLUSIONS_SHA FEED; do
   printf 'SETTING %s=%s\\n' "$name" "${!name-<unset>}"
 done
 printf 'ARGS %s\\n' "$*"
@@ -3281,6 +3384,10 @@ def _sparse_cut(
         "ROUTE_A_CERTIFY_TIER=evidence\n"
         "EXPORT_MASS_REF_H5=/settings/mass-reference.h5\n"
         'RELEASE_EXTRA_ARGS="--county-files-only-flag"\n'
+        "ROUTE_A_CHECKS=report\n"
+        "RELEASE_DESPITE_PREFLIGHT_FAIL=1\n"
+        "QRF_TAIL_EXCLUSIONS=/settings/qrf_tail_exclusions.json\n"
+        f"QRF_TAIL_EXCLUSIONS_SHA={'c' * 64}\n"
     )
     home = tmp_path / "home"
     home.mkdir()
@@ -3335,13 +3442,13 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["BASE_FROM_RUN"] == str(paths["dense"])
     assert settings["DENSE_RELEASE_D122"] == "0"
     # The dense release's own arguments, not the settings file's, without
-    # the dense flag and with the count and the fence. The export-mass
-    # reference the dense run named by hand is dropped from both: the driver
-    # refuses it and resolves the reference itself (microcosm#2088).
+    # the dense flag and with the count. The export-mass reference the dense
+    # run named by hand is dropped from both: the driver refuses it and
+    # resolves the reference itself (microcosm#2088).
     assert settings["RELEASE_EXTRA_ARGS"] == (
         "--maximum-microsim-batch-size 2000 --target-surface national_state "
         "--scf-education-debt --target-family-loss-multiplier ssa=4 "
-        "--l0-target-records 57240 --fence-ssi-adult-bands"
+        "--l0-target-records 57240"
     )
     assert settings["EXPORT_MASS_REF_H5"] == ""
     assert settings["STOP_BEFORE_RELEASE"] == "0"
@@ -3349,6 +3456,13 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["ROUTE_A_CERTIFY"] == "1"
     assert settings["ROUTE_A_CERTIFY_TIER"] == "certified"
     assert settings["ROUTE_A_EVIDENCE_FAILURE_OWNERS"] == ""
+    # The cut is certified, so it enforces its checks, whatever the dense
+    # run's settings say; the retired variables they may still set, which
+    # the driver refuses, are cleared.
+    assert settings["ROUTE_A_CHECKS"] == "enforce"
+    assert settings["RELEASE_DESPITE_PREFLIGHT_FAIL"] == ""
+    assert settings["QRF_TAIL_EXCLUSIONS"] == ""
+    assert settings["QRF_TAIL_EXCLUSIONS_SHA"] == ""
     # Everything else is the dense run's settings.
     assert settings["FEED"] == "/feed.jsonl"
     assert "ARGS --certify" in result.stdout
@@ -3414,8 +3528,10 @@ def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
     extra = _stub_settings(result.stdout)["RELEASE_EXTRA_ARGS"].split()
     assert "--no-staging" not in extra
     assert extra.count("--l0-target-records") == 1
-    assert extra.count("--fence-ssi-adult-bands") == 1
-    assert extra[-3:] == ["--l0-target-records", "57240", "--fence-ssi-adult-bands"]
+    # The adult SSI band fence is an option the release no longer has, so a
+    # recorded one is dropped and none is added.
+    assert "--fence-ssi-adult-bands" not in extra
+    assert extra[-2:] == ["--l0-target-records", "57240"]
     assert "1" not in extra and "--l0-target-records=2" not in extra
 
 
@@ -3439,10 +3555,9 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     # The cap replaces the dense release's, in either spelling.
     assert extra.count("--max-weight-ratio") == 1
     assert "3" not in extra and "--max-weight-ratio=4" not in extra
-    assert extra[-5:] == [
+    assert extra[-4:] == [
         "--l0-target-records",
         "100000",
-        "--fence-ssi-adult-bands",
         "--max-weight-ratio",
         "10",
     ]
@@ -3457,12 +3572,11 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     assert uncapped.returncode == 0, uncapped.stdout + uncapped.stderr
     settings = _stub_settings(uncapped.stdout)
     extra = settings["RELEASE_EXTRA_ARGS"].split()
-    assert extra[-5:] == [
+    assert extra[-4:] == [
         "3",
         "--max-weight-ratio=4",
         "--l0-target-records",
         "57240",
-        "--fence-ssi-adult-bands",
     ]
     assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
 
@@ -3498,10 +3612,9 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     extra = settings["RELEASE_EXTRA_ARGS"].split()
     # The cut's weights replace the dense release's, sorted, after the cap.
     assert "old@2024=9" not in extra
-    assert extra[-9:] == [
+    assert extra[-8:] == [
         "--l0-target-records",
         "100000",
-        "--fence-ssi-adult-bands",
         "--max-weight-ratio",
         "8",
         "--target-loss-multiplier",
@@ -3615,3 +3728,398 @@ def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:
     assert "## Building on another run's base" in readme
     assert "tools/route_a/sparse_cut.sh" in readme
     assert "BASE_FROM_RUN" in readme
+
+
+# ---------------------------------------------------------------------------
+# ROUTE_A_CHECKS: how the base's and the release's checks run (the tools'
+# --checks option), and the release-gate dry run and preflights around them.
+# ---------------------------------------------------------------------------
+
+_CHECKS_MODES = ["enforce", "report", "skip"]
+
+
+def _driver_base_command(tmp_path: Path, overrides: dict[str, str]) -> list[str]:
+    """The base stage's command (section 4 of route_a.sh), as bash expands it
+    after the driver's settings part, with ``overrides`` as settings."""
+
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    match = re.search(r'(?ms)^  write_config base .*?--out "\$BASE_OUT"$', source)
+    assert match is not None, "route_a.sh has no base write_config"
+    commands = "\n".join(
+        [
+            "",
+            # write_config takes six settings and '--', then the command.
+            "write_config() { shift 7; printf '%s\\0' \"$@\"; }",
+            "PY=/fixture/worktree/.venv/bin/python",
+            "W=/fixture/worktree",
+            "BASE_CKPT=/fixture/run/base-checkpoints",
+            "BASE_OUT=/fixture/run/base-out",
+            "base_disk=26",
+            "BUILD_ENV='{}'",
+            "base_location_args",
+            match.group(0),
+            "",
+        ]
+    )
+    result = run_driver_settings(tmp_path, overrides, commands)
+    assert result.returncode == 0, result.stderr.decode()
+    return result.stdout.decode().rstrip("\0").split("\0")
+
+
+@pytest.mark.parametrize("checks", [None, *_CHECKS_MODES])
+def test_route_a_passes_checks_only_when_not_enforce(
+    tmp_path: Path, checks: str | None
+) -> None:
+    """ROUTE_A_CHECKS, enforce when unset, reaches the base and the release as
+    --checks <mode> only when it is not enforce, so an enforcing run's
+    commands are those of a run before the setting existed. The commit check
+    requires the build commit's base and release tools to declare --checks
+    whatever the mode, and the preflight commit's preflight tool only when
+    the preflights get it, at report."""
+    overrides = {} if checks is None else {"ROUTE_A_CHECKS": checks}
+    mode = checks or "enforce"
+    passed = [] if mode == "enforce" else ["--checks", mode]
+
+    base = _driver_base_command(tmp_path, overrides)
+    assert base.count("--checks") == len(passed) // 2
+    # On a line of its own, just before --out, the base command's last flag.
+    out = base.index("--out")
+    assert base[out:] == ["--out", "/fixture/run/base-out"]
+    assert base[out - len(passed) : out] == passed
+
+    release = _release_argv("1", checks=checks)
+    assert release.count("--checks") == len(passed) // 2
+    if passed:
+        given = release.index("--checks")
+        assert release[given : given + 2] == passed
+        # Before --seed: the sparse cut takes what follows --seed in a dense
+        # release's command as its extra arguments, which may not carry it.
+        assert given < release.index("--seed")
+
+    flags = run_driver_settings(
+        tmp_path,
+        overrides,
+        '\nprintf "%s\\n" "$BASE_FLAGS" "$RELEASE_FLAGS" "$PREFLIGHT_FLAGS"\n',
+    )
+    assert flags.returncode == 0, flags.stderr.decode()
+    base_flags, release_flags, preflight_flags = (
+        line.split() for line in flags.stdout.decode().splitlines()
+    )
+    assert "--checks" in base_flags
+    assert "--checks" in release_flags
+    assert "--qrf-tail-concentration-exclusions" not in release_flags
+    assert ("--checks" in preflight_flags) is (mode == "report")
+
+
+@pytest.mark.parametrize("value", ["Report", "relaxed", "enforce ", "0"])
+def test_an_unknown_checks_mode_is_refused(tmp_path: Path, value: str) -> None:
+    result = run_driver_settings(tmp_path, {"ROUTE_A_CHECKS": value}, "\nexit 0\n")
+    assert result.returncode == 64
+    assert "ROUTE_A_CHECKS must be enforce, report or skip" in result.stderr.decode()
+
+
+@pytest.mark.parametrize("location_rule", ["legacy", "block_v1"])
+def test_every_base_flag_is_declared(tmp_path: Path, location_rule: str) -> None:
+    """Every flag the commit check requires of the base tool is declared by
+    this checkout's base tool, as the check reads it (a quoted flag in the
+    source)."""
+    result = run_driver_settings(
+        tmp_path, {"LOCATION_RULE": location_rule}, '\nprintf "%s" "$BASE_FLAGS"\n'
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    source = (ROUTE_A_TOOLS.parent / "build_us_puf_support_base.py").read_text(
+        encoding="utf-8"
+    )
+    flags = result.stdout.decode().split()
+    assert flags
+    assert [flag for flag in flags if f'"{flag}"' not in source] == []
+
+
+def _release_start(
+    tmp_path: Path, *, checks: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver's release stage start on a pending release, with a
+    run_stage that only records that it ran, over a dry run an earlier attempt
+    accepted with exit 2."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index('rm -f "$RUN/release.STOPPED"\n')
+    end = source.index("RID=$(accepted_release_id)")
+    run = tmp_path / "run-root" / "run-abc"
+    (run / "release-dry-run-sup").mkdir(parents=True)
+    (run / "release-dry-run-sup" / "ACCEPTED").write_text(
+        "returncode=2 2026-12-03 19:00:00\n"
+    )
+    settings = {
+        "RUN": str(run),
+        "RUN_ROOT": str(run.parent),
+        "LOG": str(run.parent / "route_a.log"),
+        "RELEASE_PENDING": "1",
+        "ROUTE_A_DRY_RUN": "1",
+        "ROUTE_A_CHECKS": checks,
+        "BUILT_FAILED_GATES_RC": "3",
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += helpers + 'run_stage() { echo "ran $1"; }\n'
+    script += _function("stage_done") + "\n" + source[start:end]
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    return result, run
+
+
+def _preflight_sections(
+    tmp_path: Path, *, checks: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver's two release-gate preflight sections, on the base and
+    on the certified build, with stages that record their command and the
+    exit codes they accept."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    on_base = source[
+        source.index("# --- 5. Release-gate preflight on the fresh base") : (
+            source.index("# --- 6. Release tool")
+        )
+    ]
+    on_build = source[
+        source.index("# --- 7. Release-gate preflight against the built release") : (
+            source.index("# --- 8. Publisher preflight")
+        )
+    ]
+    run_root = tmp_path / "run-root"
+    run = run_root / "run-abc"
+    run.mkdir(parents=True)
+    settings = {
+        "MODE": "run",
+        "ROUTE_A_CHECKS": checks,
+        "PREFLIGHT_NEW_LINEAGE_ARGS": "--new-lineage",
+        "RUN_ROOT": str(run_root),
+        "RUN": str(run),
+        "LOG": str(run_root / "route_a.log"),
+        "PW": "/fixture/preflight-worktree",
+        "PF_ENV": "{}",
+        "BASE_H5": "/fixture/base.h5",
+        "FEED": "/fixture/feed.jsonl",
+        "FEED_SHA": "a" * 64,
+        "EXPORT_MASS_REF_RECORD": str(run_root / "reference" / "absent.json"),
+        "REL_DIR": "/fixture/release-out/releases/microcosm-us-2024-national",
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += helpers + "NOSECRETS=(/usr/bin/env -u HF_TOKEN)\n"
+    script += "stage_done() { return 1; }\n"
+    script += (
+        "write_config() { local name=$1; shift 7; "
+        'printf "%s\\0" "$@" > "$RUN/$name.argv"; }\n'
+    )
+    script += (
+        'run_stage() { mkdir -p "$RUN/$1-sup"; '
+        'echo "returncode=0 fixture" > "$RUN/$1-sup/ACCEPTED"; '
+        'echo "STAGE $1 accepts $2"; }\n'
+    )
+    script += on_base + on_build + 'echo "PF_BLOCKED=$PF_BLOCKED"\n'
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    return result, run
+
+
+@pytest.mark.parametrize("checks", _CHECKS_MODES)
+def test_route_a_runs_the_dry_run_and_preflights_by_checks_mode(
+    tmp_path: Path, checks: str
+) -> None:
+    """Run, not read: the release-gate dry run runs only when the run
+    enforces its checks, and a release started without it records why. The
+    two release-gate preflights accept 0 and 2 at enforce; at report they run
+    with --checks report and also accept 1, a failure they still report; at
+    skip neither runs, the build-only hand-off says so, and the run may not
+    certify."""
+    enforcing = checks == "enforce"
+
+    dry_run, run = _dry_run_left_by_a_stopped_driver(
+        tmp_path / "dry-run", recorded_key="settings checked before", checks=checks
+    )
+    assert dry_run.returncode == 0, dry_run.stdout + dry_run.stderr
+    assert (tmp_path / "dry-run" / "launched.txt").is_file() is enforcing
+    assert bool(list(run.glob("release-dry-run-sup.stale-*"))) is enforcing
+
+    started, run = _release_start(tmp_path / "release", checks=checks)
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert "ran release" in started.stdout
+    recorded = (run / "release-dry-run.result").read_text().strip()
+    if enforcing:
+        assert recorded == "returncode=2 2026-12-03 19:00:00"
+    else:
+        assert recorded == f"not run (ROUTE_A_CHECKS={checks})"
+
+    preflights, run = _preflight_sections(tmp_path / "preflights", checks=checks)
+    assert preflights.returncode == 0, preflights.stdout + preflights.stderr
+    assert "PF_BLOCKED=0" in preflights.stdout
+    for stage in ("preflight-base", "preflight-release"):
+        if checks == "skip":
+            assert f"STAGE {stage}" not in preflights.stdout
+            assert f"{stage}: not run (ROUTE_A_CHECKS=skip)" in preflights.stdout
+            assert not (run / f"{stage}.argv").exists()
+            continue
+        accepted = "0 2" if enforcing else "0 1 2"
+        assert f"STAGE {stage} accepts {accepted}\n" in preflights.stdout
+        argv = (run / f"{stage}.argv").read_text().rstrip("\0").split("\0")
+        assert "tools/preflight_us_release_gates.py" in argv
+        assert argv.count("--checks") == (0 if enforcing else 1)
+        if not enforcing:
+            assert argv[argv.index("--checks") + 1] == "report"
+
+    built, root = _after_the_release_stage(
+        tmp_path / "built", returncode=0, certify="0", checks=checks
+    )
+    assert built.returncode == 0, built.stdout + built.stderr
+    hand_off = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+    assert hand_off["preflight_base"] == (
+        "not run (ROUTE_A_CHECKS=skip)" if checks == "skip" else "BLOCKED"
+    )
+
+    (tmp_path / "certify").mkdir()
+    for overrides, arguments in (
+        ({"ROUTE_A_CHECKS": checks, "ROUTE_A_CERTIFY": "1"}, ()),
+        ({"ROUTE_A_CHECKS": checks}, ("--certify",)),
+    ):
+        certify = run_driver_settings(
+            tmp_path / "certify", overrides, "\necho STARTED\n", arguments
+        )
+        if checks == "skip":
+            assert certify.returncode == 64
+            assert "ROUTE_A_CHECKS=skip" in certify.stderr.decode()
+            assert "STARTED" not in certify.stdout.decode()
+        else:
+            assert certify.returncode == 0, certify.stderr.decode()
+            assert "STARTED" in certify.stdout.decode()
+
+
+@pytest.mark.parametrize(
+    ("extra", "refused"),
+    [
+        ("--checks report", "--checks"),
+        ("--checks=report", "--checks=report"),
+        ("--checks=skip", "--checks=skip"),
+    ],
+)
+def test_route_a_refuses_checks_in_release_extra_args(extra: str, refused: str) -> None:
+    """The release's --checks comes from ROUTE_A_CHECKS alone, so the base and
+    the release always run their checks alike."""
+    result = _run_functions(
+        ["refuse_bad_release_args"],
+        {
+            "RELEASE_EXTRA_ARGS": f"--target-surface national_state {extra}",
+            "DENSE_RELEASE_D122": "0",
+        },
+        "refuse_bad_release_args\necho ACCEPTED_ARGS\n",
+    )
+    assert result.returncode != 0
+    assert f"may not carry {refused}" in result.stderr
+    assert "ROUTE_A_CHECKS" in result.stderr
+    assert "ACCEPTED_ARGS" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("recorded", "checks", "refusal"),
+    [
+        # A base command without --checks enforced its checks: any run may
+        # build on it.
+        ((), "enforce", None),
+        ((), "report", None),
+        ((), "skip", None),
+        (("--checks", "enforce"), "enforce", None),
+        (("--checks", "enforce"), "skip", None),
+        # A base whose checks were relaxed is used only by a run whose checks
+        # are relaxed the same way.
+        (("--checks", "report"), "enforce", "built its base with --checks report"),
+        (("--checks", "report"), "report", None),
+        (("--checks", "report"), "skip", "built its base with --checks report"),
+        (("--checks", "skip"), "enforce", "built its base with --checks skip"),
+        (("--checks", "skip"), "report", "built its base with --checks skip"),
+        (("--checks", "skip"), "skip", None),
+        (("--checks=report",), "enforce", "built its base with --checks report"),
+        (("--checks=report",), "report", None),
+        # Without the base's recorded command its checks cannot be told.
+        (None, "enforce", "cannot read the command"),
+    ],
+)
+def test_route_a_refuses_a_base_built_with_relaxed_checks(
+    tmp_path: Path,
+    recorded: tuple[str, ...] | None,
+    checks: str,
+    refusal: str | None,
+) -> None:
+    run = _accepted_base_run(
+        tmp_path / "earlier", base_argv=_recorded_base_argv(*(recorded or ()))
+    )
+    if recorded is None:
+        (run / "base-sup" / "COMMAND.json").unlink()
+    result = run_driver_settings(
+        tmp_path,
+        {"BASE_FROM_RUN": str(run), "ROUTE_A_CHECKS": checks},
+        "\necho STARTED\n",
+    )
+    if refusal is None:
+        assert result.returncode == 0, result.stderr.decode()
+        assert "STARTED" in result.stdout.decode()
+        return
+    assert result.returncode == 64
+    stderr = result.stderr.decode()
+    assert refusal in stderr
+    assert str(run) in stderr
+    if recorded:
+        mode = recorded[-1].removeprefix("--checks=")
+        assert f"ROUTE_A_CHECKS={mode}" in stderr
+
+
+@pytest.mark.parametrize(
+    "launcher",
+    [
+        [str(ROUTE_A_TOOLS / "with_hf_token.sh"), "/earlier/bin/agent-secret"],
+        ["/usr/bin/env", "-u", "HF_TOKEN", "-u", "HUGGING_FACE_HUB_TOKEN"],
+    ],
+    ids=["token_wrapper", "env_without_tokens"],
+)
+def test_route_a_reads_a_base_s_checks_after_the_wrapper(
+    tmp_path: Path, launcher: list[str]
+) -> None:
+    """The recorded base command may start with a launcher before the
+    interpreter, so its --checks is found wherever it is in the command, not
+    at a fixed place."""
+    run = _accepted_base_run(
+        tmp_path / "earlier",
+        base_argv=[*launcher, *_recorded_base_argv("--checks", "report")],
+    )
+    enforcing = run_driver_settings(
+        tmp_path, {"BASE_FROM_RUN": str(run), "ROUTE_A_CHECKS": "enforce"}, "\n"
+    )
+    assert enforcing.returncode == 64
+    assert "built its base with --checks report" in enforcing.stderr.decode()
+    reporting = run_driver_settings(
+        tmp_path,
+        {"BASE_FROM_RUN": str(run), "ROUTE_A_CHECKS": "report"},
+        "\necho STARTED\n",
+    )
+    assert reporting.returncode == 0, reporting.stderr.decode()
+    assert "STARTED" in reporting.stdout.decode()
+
+
+def test_the_example_and_readme_document_the_checks_setting() -> None:
+    """The example settings set ROUTE_A_CHECKS and no retired variable, the
+    README's settings table documents it, and the README names the retired
+    variables beside the other retired setting."""
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert ': "${ROUTE_A_CHECKS:=enforce}"' in example
+    for retired in ("RELEASE_DESPITE_PREFLIGHT_FAIL", "QRF_TAIL_EXCLUSIONS"):
+        assert retired not in example
+    readme = (ROUTE_A_TOOLS / "README.md").read_text(encoding="utf-8")
+    assert "| `ROUTE_A_CHECKS` |" in readme
+    assert "| `QRF_TAIL_EXCLUSIONS` |" not in readme
+    flowed = " ".join(readme.split())
+    for retired in ("RELEASE_DESPITE_PREFLIGHT_FAIL", "QRF_TAIL_EXCLUSIONS"):
+        assert f"`{retired}`" in flowed
+    assert "qrf_tail_reviewed_exclusions.json" in flowed
