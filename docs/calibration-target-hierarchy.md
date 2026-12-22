@@ -88,7 +88,8 @@ metadata, not hints for constructing display text.
   from `layout.groupby_ordinal`: the value's position, from 0, among the
   source table's rows, so a reader can list the values in the source's order
   (FSA's debt-size bands from "Less than 5K" to "200K+") rather than by
-  label. Every selected fact must give the same ordinal; otherwise, and for a
+  label. Every selected fact must come from the same table row
+  (`layout.groupby_value_id`) and give the same ordinal; otherwise, and for a
   Microcosm-derived fact (`microcosm.derived_fact.*`), the value has no rank.
   Chronicle gives the remaining dimensions' values no position, so they have
   none either.
@@ -129,10 +130,13 @@ metadata, not hints for constructing display text.
 - A multi-fact aggregate inherits only dimensions present with the same value
   on every member fact, by either id. Facts from the rows `hawaii_aged` and
   `ohio_aged` share `aged`. If the rows' ids differ and the facts share more
-  than one id, the target takes the one that sorts first. The ids of dimensions that vary across every fact
-  the target's value uses are serialized in
-  `metadata.ledger_aggregation_varying_dimensions` as provenance. The key is
-  absent when none vary.
+  than one id, the target takes the one that sorts first.
+- `metadata.ledger_aggregation_varying_dimensions` lists, as provenance, the
+  ids of the dimensions that the facts behind the target's value don't all
+  share. The key is absent when they share every one. It covers more facts than
+  the hierarchy does: a target scaled by a ratio takes its hierarchy from its
+  base facts alone. So it can inherit a dimension, such as `loan_type`, that
+  this key also lists.
 
 Dimensions are therefore automatic for new Chronicle facts, while their labels
 remain Chronicle-authored. Authors define a provider/category once, select a

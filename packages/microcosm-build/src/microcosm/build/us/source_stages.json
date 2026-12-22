@@ -671,7 +671,7 @@
         {
           "kind": "public_microdata",
           "format": "census_asec",
-          "vintage": "2022-2024 pooled",
+          "vintage": "hermetic ASEC pool years",
           "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
           "locator": "Census CPS ASEC person annual workers' compensation amount WC_VAL"
         },
@@ -2516,7 +2516,7 @@
         {
           "kind": "public_microdata",
           "format": "census_asec",
-          "vintage": "2022-2024 pooled",
+          "vintage": "hermetic ASEC pool years",
           "locator": "SHA-locked Census CPS ASEC person Medicare coverage last year (MCARE)"
         },
         {
@@ -2869,7 +2869,7 @@
         {
           "kind": "public_microdata",
           "format": "census_asec_hdf5",
-          "vintage": "2022-2024 pooled",
+          "vintage": "hermetic ASEC pool years",
           "locator": "SHA-locked Census CPS ASEC person and household tables",
           "source_columns": [
             "H_TENURE",
