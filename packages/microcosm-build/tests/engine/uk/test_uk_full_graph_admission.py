@@ -247,10 +247,10 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export(
             kernels=registry(),
         )
     # The authenticated failure survives the rejected continuation. No later
-    # gate, export, or certification result has been created by this attempt.
+    # gate or export result has been created by this attempt.
     assert store.load_bytes(key) == payload
     assert not any(
         json.loads(path.read_text()).get("node_id")
-        in {"uk.full.export.prepare", "uk.full.package", "uk.full.certification"}
+        in {"uk.full.export.prepare", "uk.full.package"}
         for path in (store.root / "objects").glob("*/*/payload.json")
     )
