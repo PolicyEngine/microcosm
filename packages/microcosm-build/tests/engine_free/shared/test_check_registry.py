@@ -116,7 +116,7 @@ class TestUniqueness:
 
     def test_the_counts(self) -> None:
         assert len(SHARED_CHECK_BINDINGS) == 18
-        assert len(UK_CHECK_BINDINGS) == 77
+        assert len(UK_CHECK_BINDINGS) == 83
         assert len(US_CHECK_SPECS) == len(check_bindings("us"))
         assert all(name.startswith("us_") for name in US_CHECK_SPECS)
 
