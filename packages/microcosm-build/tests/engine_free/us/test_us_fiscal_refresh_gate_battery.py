@@ -30,8 +30,8 @@ from microcosm.build.check_run import StageBlockedError, current_check_run
 from microcosm.build.gate_battery import EvidenceContext, GateStatus
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
+    US_CHECK_SPECS,
     GateReturnValue,
-    us_gate_specs,
 )
 from microcosm.build.us_runtime.gate_shadow import US_GATE_SHADOW_SWITCH
 from microcosm.diagnostics.check_results import CheckResultsV1
@@ -60,7 +60,7 @@ from test_support.microcosm_build.us_national_gate_battery import (
 
 _ENTRIES = us_national_entries()
 _STAGES = us_national_part_stages()
-_SPECS = {spec.check: spec for spec in us_gate_specs(NATIONAL_PART)}
+_SPECS = {entry.gate: US_CHECK_SPECS[entry.gate] for entry in _ENTRIES.values()}
 _NO_OPEN_RUN = "no check run of part 'national' is open"
 #: The arguments under which every entry applies.
 _EVERY_CONDITION = {
@@ -244,7 +244,7 @@ def test_the_tool_reads_no_shadow_switch(tmp_path, monkeypatch, release) -> None
     # The tests run with the US shadow switch off (tests/conftest.py); the
     # national release reads no switch, so its check run decides regardless.
     monkeypatch.setenv(US_GATE_SHADOW_SWITCH, "off")
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     _open(release, args)
     pass_national_stages_before(release, _PREGNANCY_STAGE, args)
@@ -351,7 +351,7 @@ def test_an_injected_fault_stops_the_build_at_its_stage(
     args = _args(tmp_path, **_EVERY_CONDITION)
     entry = _ENTRIES[entry_id]
     stage = entry.phase
-    spec = _SPECS[entry.parameters["check"]]
+    spec = _SPECS[entry.gate]
     target, name = gate_namespace(release, spec.gate)
     line = f"{entry_id}: injected failure."
     injected = _injected(spec, entry_id, fault, line)
@@ -430,7 +430,7 @@ def test_an_injected_fault_stops_the_build_at_its_stage(
 def test_a_blocked_stage_writes_what_its_place_writes_then_stops(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     marked = []
     telemetry = SimpleNamespace(stage=lambda name, **details: marked.append(details))
@@ -454,7 +454,7 @@ def test_a_blocked_stage_writes_what_its_place_writes_then_stops(
         {
             "status": "failed",
             "message": "Pregnancy signal gate failed.",
-            "failures": ["pregnancy_signal: stand-in."],
+            "failures": ["us_pregnancy_signal: stand-in."],
         }
     ]
 
@@ -510,7 +510,7 @@ def test_a_waiting_failure_joins_the_builds_failures_and_stops_it_at_the_end(
     tmp_path, monkeypatch, release
 ) -> None:
     stand_in_gates(
-        monkeypatch, NATIONAL_PART, release, failing={"release_input_coverage"}
+        monkeypatch, NATIONAL_PART, release, failing={"us_release_input_coverage"}
     )
     args = _args(tmp_path)
     _open(release, args)
@@ -525,9 +525,9 @@ def test_a_waiting_failure_joins_the_builds_failures_and_stops_it_at_the_end(
     assert checked.error is None and checked.error_text == ""
     # The place's own record of the verdict carries the gate's name.
     assert checked.verdict == GateResult(
-        name=_SPECS["release_input_coverage"].legacy_name,
+        name=_SPECS["us_release_input_coverage"].legacy_name,
         passed=False,
-        failures=("release_input_coverage: stand-in.",),
+        failures=("us_release_input_coverage: stand-in.",),
     )
     written_file_failures, blocked = release._decide_national_checks(
         stage_evidence(NATIONAL_END_STAGE)
@@ -536,16 +536,16 @@ def test_a_waiting_failure_joins_the_builds_failures_and_stops_it_at_the_end(
     assert blocked is not None and blocked.blocking_gate_ids == (_COVERAGE,)
     # The refusal leads with the check run's block, then names every failure
     # the record carries.
-    failures = ["Input coverage failed: release_input_coverage: stand-in."]
+    failures = ["Input coverage failed: us_release_input_coverage: stand-in."]
     refusal = release._BuildFailedReleaseGatesError(failures, blocked=blocked)
     assert refusal.blocked is blocked
     assert refusal.failures == tuple(failures)
     assert str(refusal) == (
         f"{blocked}\nRelease gates failed: Input coverage failed: "
-        "release_input_coverage: stand-in."
+        "us_release_input_coverage: stand-in."
     )
     assert str(release._BuildFailedReleaseGatesError(failures)) == (
-        "Release gates failed: Input coverage failed: release_input_coverage: stand-in."
+        "Release gates failed: Input coverage failed: us_release_input_coverage: stand-in."
     )
 
 
@@ -553,7 +553,7 @@ def test_the_written_files_failure_lines_reach_the_build(
     tmp_path, monkeypatch, release
 ) -> None:
     (entry_id,) = stage_entries(NATIONAL_END_STAGE)
-    check = _ENTRIES[entry_id].parameters["check"]
+    check = _ENTRIES[entry_id].gate
     args = _args(tmp_path)
     _open(release, args)
     pass_national_stages_before(release, NATIONAL_END_STAGE, args)
@@ -836,7 +836,7 @@ def test_the_attainment_stage_gates_through_its_entry(
         release,
         "us_cps_educational_attainment_signal_gate",
         lambda base_frame, **_thresholds: GateResult(
-            name=_SPECS["cps_educational_attainment_signal"].legacy_name,
+            name=_SPECS["us_cps_educational_attainment_signal"].legacy_name,
             passed=passed,
             failures=() if passed else ("stand-in failure.",),
         ),
@@ -895,7 +895,7 @@ _PARITY_STAGE = "national.ecps_parity"
 def test_an_allow_flag_waives_a_failure_its_gate_measured(
     tmp_path, monkeypatch, release, allowed
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"ecps_parity"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_ecps_parity"})
     args = _args(tmp_path, allow_ecps_parity_gaps=allowed)
     _open(release, args)
     reached = pass_national_stages_before(release, _PARITY_STAGE, args)
@@ -906,9 +906,9 @@ def test_an_allow_flag_waives_a_failure_its_gate_measured(
     verdict = release._national_check(_PARITY_STAGE, object())
     # The gate's own verdict, as the build records it.
     assert verdict == GateResult(
-        name=_SPECS["ecps_parity"].legacy_name,
+        name=_SPECS["us_ecps_parity"].legacy_name,
         passed=False,
-        failures=("ecps_parity: stand-in.",),
+        failures=("us_ecps_parity: stand-in.",),
     )
     pass_national_stages_before(
         release, NATIONAL_END_STAGE, args, skip=(*reached, _PARITY_STAGE)
@@ -989,7 +989,7 @@ def test_a_sample_build_lets_through_what_its_entries_declare_and_nothing_else(
         monkeypatch,
         NATIONAL_PART,
         release,
-        failing={entry.parameters["check"] for entry in _ENTRIES.values()},
+        failing={entry.gate for entry in _ENTRIES.values()},
     )
     args = _args(tmp_path, **_sample(tmp_path))
     check_run = _open(release, args)
@@ -1027,21 +1027,23 @@ def test_a_sample_build_goes_on_past_a_let_through_failure_at_its_place(
 ) -> None:
     farm = "us_national_farm_business_income"
     stand_in_gates(
-        monkeypatch, NATIONAL_PART, release, failing={"farm_business_income_signal"}
+        monkeypatch, NATIONAL_PART, release, failing={"us_farm_business_income_signal"}
     )
     _open(release, _args(tmp_path, **_sample(tmp_path)))
     result = release._national_stage("national.farm_business_income", object())
     assert result.decided is True
     assert result.blocking == ()
     assert result.verdicts[farm].passed is False
-    assert result.verdicts[farm].failures == ("farm_business_income_signal: stand-in.",)
+    assert result.verdicts[farm].failures == (
+        "us_farm_business_income_signal: stand-in.",
+    )
 
 
 def test_a_sample_build_still_stops_on_a_check_that_declares_nothing(
     tmp_path, monkeypatch, release
 ) -> None:
     assert _PREGNANCY not in _SIZE_DEPENDENT
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     _open(release, _args(tmp_path, **_sample(tmp_path)))
     with pytest.raises(StageBlockedError, match=re.escape(f"[{_PREGNANCY}]")):
         release._national_check(_PREGNANCY_STAGE, object())
@@ -1107,7 +1109,7 @@ def _failing_release_evidence(target: float | None = 5.0) -> EvidenceContext:
         problem=None,
         skipped=(),
     )
-    spec = _SPECS["release_gate_failures"]
+    spec = _SPECS["us_release_gate_failures"]
     return EvidenceContext(
         artifacts={
             **{key: None for key in spec.artifact_keys},
@@ -1239,7 +1241,7 @@ def test_main_evaluates_the_release_checks_once_and_keeps_every_line(release) ->
 def test_a_dry_run_stops_where_a_build_would_with_the_builds_block(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     args = _dry_args(tmp_path)
     check_run = _open(release, args)
     assert check_run.enforcing is False
@@ -1304,7 +1306,7 @@ def test_a_dry_run_records_every_stage_at_its_stop_point(
 def test_a_dry_run_the_release_refuses_still_writes_its_results(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     args = _dry_args(tmp_path)
     refused = []
 
@@ -1383,7 +1385,7 @@ def test_a_finished_build_completes_its_staging_run_once(
 def test_a_build_a_stage_stops_fails_its_staging_run_once(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     emitter = _Recorder()
     progress = _Recorder(emitter)
@@ -1425,7 +1427,7 @@ def test_a_stage_stop_closes_the_staging_run_as_a_stop_in_code_did(
     # closed its staging run failed, with the generic failure class. A
     # stage's stop, with or without the place's hint, closes it the same way;
     # the refusal at the end of the build still closes it blocked.
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
     args = _args(tmp_path)
     _open(release, args)
     pass_national_stages_before(release, _PREGNANCY_STAGE, args)
@@ -1475,7 +1477,7 @@ def _recording_input_mass_gate(monkeypatch, release) -> list[tuple]:
     def gate(export_frame, reference, **kwargs):
         seen.append((export_frame, reference, kwargs))
         return GateResult(
-            name=_SPECS["export_input_mass_parity"].legacy_name, passed=True
+            name=_SPECS["us_export_input_mass_parity"].legacy_name, passed=True
         )
 
     monkeypatch.setitem(vars(release), "_export_input_mass_gate", gate)
@@ -1487,7 +1489,7 @@ def test_a_gate_outside_a_build_runs_through_its_binding(monkeypatch, release) -
     # the gate this tool's namespace holds, nothing is recorded or blocked.
     calls = []
     failing = GateResult(
-        name=_SPECS["target_profile_coverage"].legacy_name,
+        name=_SPECS["us_target_profile_coverage"].legacy_name,
         passed=False,
         failures=("short.",),
         details={"missing": 1},

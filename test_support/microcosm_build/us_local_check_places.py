@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from microcosm.build.gate_battery import EvidenceContext
-from microcosm.build.us_runtime.battery_bindings import us_gate_specs, us_part_manifest
+from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS, us_part_manifest
 
 US_LOCAL_PART = "local"
 #: The stage, holding no entry, whose call decides finalize's other stages.
@@ -98,12 +98,11 @@ def stage_evidence(stage: str) -> EvidenceContext:
     """Evidence of the right shape for every entry of ``stage``; the stand-in
     check functions ignore its values."""
 
-    specs = {spec.check: spec for spec in us_gate_specs(US_LOCAL_PART)}
     needs_frame = False
     artifacts: dict[str, object] = {}
     for entry in us_local_entries().values():
         if entry.phase == stage:
-            spec = specs[entry.parameters["check"]]
+            spec = US_CHECK_SPECS[entry.gate]
             needs_frame = needs_frame or spec.needs_frame
             artifacts.update({key: object() for key in spec.artifact_keys})
     return EvidenceContext(frame=object() if needs_frame else None, artifacts=artifacts)

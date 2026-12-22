@@ -372,7 +372,7 @@ from microcosm.build.us_runtime.acs_transfer import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.battery_bindings import (
-    us_entry_thresholds,
+    us_declared_thresholds,
     us_part_manifest,
 )
 from microcosm.build.us_runtime.esi_premiums import (
@@ -4065,7 +4065,7 @@ def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
     grades against it, and the check run hands that gate the same value.
     """
 
-    return us_entry_thresholds(us_part_manifest(US_LOCAL_PART), entry_id)
+    return us_declared_thresholds(entry_id)
 
 
 def _open_local_check_run(args, step: str) -> CheckRun:

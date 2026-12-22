@@ -36,7 +36,7 @@
           "outcomes": [
             {
               "entry": "us_base_relationship_inputs",
-              "check": "stage_health",
+              "check": "us_relationship_inputs_signal",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -52,7 +52,7 @@
             },
             {
               "entry": "us_base_spm_independence_role",
-              "check": "stage_health",
+              "check": "us_spm_independence_role_signal",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -74,7 +74,7 @@
           "outcomes": [
             {
               "entry": "us_base_weights_audit",
-              "check": "weights_audit",
+              "check": "us_weights_audit",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -90,7 +90,7 @@
             },
             {
               "entry": "us_base_prior_year_income",
-              "check": "stage_health",
+              "check": "us_prior_year_income_signal",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -112,7 +112,7 @@
           "outcomes": [
             {
               "entry": "us_base_geography_ladder",
-              "check": "stage_health",
+              "check": "us_geography_ladder",
               "criticality": "release_blocking",
               "status": "failed",
               "blocking": false,
@@ -130,7 +130,7 @@
             },
             {
               "entry": "us_base_block_location",
-              "check": "stage_health",
+              "check": "us_block_location",
               "criticality": "release_blocking",
               "status": "not_applicable",
               "blocking": false,
@@ -171,7 +171,7 @@
           "outcomes": [
             {
               "entry": "us_pool_puma_ladder",
-              "check": "stage_health",
+              "check": "us_puma_ladder",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -193,7 +193,7 @@
           "outcomes": [
             {
               "entry": "us_pool_weights_audit",
-              "check": "weights_audit",
+              "check": "us_weights_audit",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -215,7 +215,7 @@
           "outcomes": [
             {
               "entry": "us_pool_stacked_completeness",
-              "check": "stage_health",
+              "check": "us_stacked_completeness",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -261,7 +261,7 @@
           "outcomes": [
             {
               "entry": "us_national_target_parity",
-              "check": "stage_health",
+              "check": "us_target_parity",
               "criticality": "release_blocking",
               "status": "evidence_absent",
               "blocking": false,
@@ -281,7 +281,7 @@
           "outcomes": [
             {
               "entry": "us_national_casualty_loss",
-              "check": "stage_health",
+              "check": "us_casualty_loss_signal",
               "criticality": "release_blocking",
               "status": "failed",
               "blocking": false,
@@ -302,7 +302,7 @@
             },
             {
               "entry": "us_national_misc_itemized",
-              "check": "stage_health",
+              "check": "us_misc_itemized_signal",
               "criticality": "release_blocking",
               "status": "failed",
               "blocking": false,
@@ -323,7 +323,7 @@
             },
             {
               "entry": "us_national_weeks_unemployed",
-              "check": "stage_health",
+              "check": "us_weeks_unemployed_signal",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -345,7 +345,7 @@
           "outcomes": [
             {
               "entry": "us_national_release_gates",
-              "check": "stage_health",
+              "check": "us_release_gate_failures",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -360,7 +360,7 @@
             },
             {
               "entry": "us_national_ssi_take_up_final",
-              "check": "stage_health",
+              "check": "us_ssi_take_up",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,

@@ -399,14 +399,13 @@ def _national_stage_gates(trees: list[ast.AST]) -> set[str]:
     """The tool functions the national checks' bindings call for the stages
     ``trees`` name (``tool:`` gates, microcosm#1585 item 11)."""
     from microcosm.build.us_runtime.battery_bindings import (
-        us_gate_specs,
+        US_CHECK_SPECS,
         us_part_manifest,
     )
 
-    gates = {spec.check: spec.gate for spec in us_gate_specs("national")}
     stage_gates: dict[str, list[str]] = {}
     for entry in us_part_manifest("national").gates:
-        stage_gates.setdefault(entry.phase, []).append(gates[entry.parameters["check"]])
+        stage_gates.setdefault(entry.phase, []).append(US_CHECK_SPECS[entry.gate].gate)
     named = {
         node.value
         for tree in trees

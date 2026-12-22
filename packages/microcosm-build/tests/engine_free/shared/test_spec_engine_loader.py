@@ -87,8 +87,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # it again through the seed protocol; no draw changes.
     # One check file per country (microcosm#2174) moves it again: the package
     # declares us/checks.json, and attested modules name it.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
+    # again through its attested bytes; no draw or solve changes.
     assert first.spec_sha256 == (
-        '219c7535b7313988ba6d4d792fc81d7e07347eb0f5c30549ca477f5008ba95b3'
+        'f4486363ac6abcc6d885bbeb80119f72739e924ebd56d34ce6ed118a3f703bd0'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

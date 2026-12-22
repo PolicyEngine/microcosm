@@ -26,7 +26,6 @@ from microcosm.build import FitWeightRecord, GateResult
 from microcosm.build.check_run import current_check_run
 from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
 from microcosm.build.gates import UNWEIGHTED_KIND
-from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 from microcosm.diagnostics.check_results import CheckResultsV1
 from test_support.microcosm_build.us_base_check_places import (
     US_BASE_LOCATION_EVIDENCE,
@@ -39,6 +38,7 @@ from test_support.microcosm_build.us_base_check_places import (
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
     load_us_gate_tool,
+    part_check_specs,
     stage_places_in_call_order,
     stand_in_gates,
 )
@@ -49,7 +49,8 @@ _LOCATION = "us_base_block_location"
 _AUDIT = "us_base_weights_audit"
 _ENTRIES = us_base_entries()
 _STAGES = us_base_part_stages()
-_SPECS = {spec.check: spec for spec in us_gate_specs("base")}
+#: The spec of each check the part names, but the fit weight audit.
+_SPECS = part_check_specs("base")
 
 
 @pytest.fixture
@@ -116,11 +117,21 @@ def _run_stages(base, args, *, before: str | None = None, skip=()) -> list[str]:
 
 def test_the_tool_keeps_every_gate_its_bindings_call(base) -> None:
     tool = vars(base)
-    names = {spec.gate.removeprefix("tool:") for spec in _SPECS.values()}
+    references = {spec.gate for spec in _SPECS.values()}
+    names = {
+        reference.removeprefix("tool:")
+        for reference in references
+        if reference.startswith("tool:")
+    }
     assert all(name in tool for name in names)
     assert len(base._BATTERY_GATE_FUNCTIONS) == len(names)
     assert {id(tool[name]) for name in names} == {
         id(gate) for gate in base._BATTERY_GATE_FUNCTIONS
+    }
+    # The one check that calls a function on its own module, not a tool
+    # global: the block draw's.
+    assert references - {f"tool:{name}" for name in names} == {
+        "microcosm.build.us_runtime.block_location:us_block_location_gate"
     }
 
 
@@ -202,7 +213,7 @@ def _fault_cases():
     return [
         pytest.param(entry_id, id=entry_id)
         for entry_id, entry in _ENTRIES.items()
-        if entry.gate == "stage_health"
+        if entry.gate in _SPECS
     ]
 
 
@@ -215,7 +226,7 @@ def test_an_injected_fault_stops_the_build_at_its_stage(
     stand_in_gates(monkeypatch, "base", base)
     args = _args(tmp_path, location="block_v1")
     entry = _ENTRIES[entry_id]
-    spec = _SPECS[entry.parameters["check"]]
+    spec = _SPECS[entry.gate]
     target, name = gate_namespace(base, spec.gate)
     line = f"{entry_id}: injected failure."
     failing = GateResult(name=spec.legacy_name, passed=False, failures=(line,))
@@ -282,7 +293,10 @@ def test_the_allow_flag_waives_a_location_failure_the_gate_measured(
     tmp_path, monkeypatch, base, allowed
 ) -> None:
     stand_in_gates(
-        monkeypatch, "base", base, failing={"geography_ladder", "block_location"}
+        monkeypatch,
+        "base",
+        base,
+        failing={"us_geography_ladder", "us_block_location"},
     )
     args = _args(
         tmp_path,
@@ -356,7 +370,7 @@ def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
 def test_a_sample_build_still_stops_on_a_failed_gate(
     tmp_path, monkeypatch, base
 ) -> None:
-    stand_in_gates(monkeypatch, "base", base, failing={"pregnancy_signal"})
+    stand_in_gates(monkeypatch, "base", base, failing={"us_pregnancy_signal"})
     args = _args(tmp_path, asec_max_households=1_000)
     with base._base_check_run(args):
         _run_stages(base, args, before="base.pregnancy")
@@ -438,7 +452,7 @@ def _sample_run(root, base) -> tuple[dict, str | None]:
     "failing",
     [
         pytest.param((), id="every_check_passes"),
-        pytest.param(("pregnancy_signal",), id="a_check_fails"),
+        pytest.param(("us_pregnancy_signal",), id="a_check_fails"),
     ],
 )
 def test_the_reduction_changes_no_outcome_of_the_base_checks(
@@ -468,7 +482,7 @@ def test_the_housing_hint_follows_a_housing_block(tmp_path, monkeypatch, base) -
     entry = _ENTRIES["us_base_housing_inputs_pre_clone"]
     with base._base_check_run(args):
         _run_stages(base, args, before=entry.phase)
-        stand_in_gates(monkeypatch, "base", base, failing={entry.parameters["check"]})
+        stand_in_gates(monkeypatch, "base", base, failing={entry.gate})
         with pytest.raises(SystemExit) as stopped:
             base._base_check(entry.phase, object(), hint=base._HOUSING_RESTORATION_HINT)
     message = str(stopped.value)
@@ -569,7 +583,7 @@ def test_a_step_that_stops_records_the_earlier_steps_stages(
     steps = _steps_before_final_export(base, _args(tmp_path))
     earlier = steps[: steps.index("prior_year_income_post_clone")]
     completed = _run_steps(base, tmp_path, earlier)
-    stand_in_gates(monkeypatch, "base", base, failing={"qbi_inputs_signal"})
+    stand_in_gates(monkeypatch, "base", base, failing={"us_qbi_inputs_signal"})
     stopping = _args(tmp_path, stage="prior_year_income_post_clone")
     with pytest.raises(SystemExit, match=r"\[us_base_qbi_inputs\]"):
         with base._step_check_run(stopping, tuple(completed)):

@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import microcosm.build.us_runtime.block_location as block_location_module
 from microcosm.build.gates import GateResult
 from microcosm.build.outer_stage_runtime import frame_identity
 from microcosm.build.us_runtime.block_location import (
@@ -475,7 +476,11 @@ def test_block_v1_location_gate_failure_aborts_unless_allowed(
         failures=("tract_geoid: 1 row",),
         details={},
     )
-    monkeypatch.setattr(builder, "us_block_location_gate", lambda *_a, **_k: failing)
+    # The block draw's check calls the gate on its own module, not through a
+    # global of the builder.
+    monkeypatch.setattr(
+        block_location_module, "us_block_location_gate", lambda *_a, **_k: failing
+    )
     frame = _located_source_frame()
 
     with pytest.raises(

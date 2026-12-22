@@ -111,6 +111,7 @@ RELEASE_CERTIFICATION_US_CHECK_FILES: Mapping[str, str] = {
     "us_population_structure_holdout": "us_population_structure_holdout.json",
     "us_source_coverage": "us_source_coverage.json",
     "us_aca_take_up": "us_aca_take_up.json",
+    "us_medicaid_take_up": "us_medicaid_take_up.json",
     "esi_premiums": "esi_premiums.json",
     "input_coverage": "input_coverage.json",
     "input_mass_parity": "input_mass_parity.json",

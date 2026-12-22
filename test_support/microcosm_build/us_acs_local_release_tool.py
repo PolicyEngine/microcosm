@@ -61,22 +61,25 @@ def passing_self_employment_identity(*_args, **_kwargs):
 
 
 def _passing_registry():
-    """A ``stage_health`` binding under which every ``local`` entry passes,
-    on no evidence."""
+    """A binding under each check name the ``local`` entries name, with
+    which every entry passes on no evidence."""
 
     from microcosm.build.gate_battery import FunctionBinding
     from microcosm.build.gates import GateResult
     from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
-    keys = frozenset(
-        key for entry in us_part_manifest("local").gates for key in entry.parameters
-    )
-    return {
-        "stage_health": FunctionBinding(
-            "stage_health",
-            lambda **_: GateResult(name="stage_health", passed=True),
+    entries = us_part_manifest("local").gates
+    keys = frozenset(key for entry in entries for key in entry.parameters)
+
+    def passing_binding(check: str) -> FunctionBinding:
+        return FunctionBinding(
+            check,
+            lambda **_: GateResult(name=check, passed=True),
             parameter_keys=keys,
         )
+
+    return {
+        check: passing_binding(check) for check in {entry.gate for entry in entries}
     }
 
 

@@ -262,7 +262,6 @@ from microcosm.build.us_runtime.block_location import (
     US_LOCATION_RULE_LEGACY,
     UsLocationLadder,
     load_us_location_ladder,
-    us_block_location_gate,
     us_block_location_manifest,
     with_household_us_block_location,
 )
@@ -1705,15 +1704,15 @@ def _report_step_start(report_fd: int, step: str) -> None:
 #: ``run_stage``, which stops the build only when an entry blocks under the
 #: run's release-candidate status, conditions and waivers (microcosm#2172).
 US_BASE_PART = "base"
-#: The gate functions the part's bindings call through this module's globals
-#: (``tool:<name>`` in ``us_runtime.battery_bindings``). The runner looks each
-#: name up when it evaluates, so a stand-in a test puts in its place is the
-#: function the runner calls; this tuple only keeps every one of them imported
-#: now that no place calls them by name.
+#: The gate functions the part's checks call through this module's globals
+#: (``tool:<name>`` in ``us_runtime.battery_bindings``).
+#: ``us_block_location_gate`` is not one: its check calls it on its own module.
+#: The runner looks each name up when it evaluates, so a stand-in a test puts
+#: in its place is the function the runner calls; this tuple only keeps every
+#: one of them imported now that no place calls them by name.
 _BATTERY_GATE_FUNCTIONS = (
     us_adult_care_signal_gate,
     us_alimony_signal_gate,
-    us_block_location_gate,
     us_capital_gain_details_signal_gate,
     us_casualty_loss_signal_gate,
     us_child_support_signal_gate,

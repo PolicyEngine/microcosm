@@ -488,7 +488,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "local_hours_staging: stand-in."
+            "us_local_hours_staging: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -658,7 +658,7 @@
       "settings": {
         "allow_esi_premium_gaps": false,
         "failing_checks": [
-          "local_hours_staging"
+          "us_local_hours_staging"
         ],
         "failing_step": "calibrate",
         "location": "block_v1",
@@ -1155,7 +1155,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "local_hours_staging: stand-in."
+            "us_local_hours_staging: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -1325,7 +1325,7 @@
       "settings": {
         "allow_esi_premium_gaps": false,
         "failing_checks": [
-          "local_hours_staging"
+          "us_local_hours_staging"
         ],
         "failing_step": "calibrate",
         "location": "block_v1",
@@ -1490,7 +1490,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "spm_unit_signal: stand-in."
+            "us_spm_unit_signal: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -1527,7 +1527,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "take_up_signal: stand-in."
+            "us_local_take_up_signal: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -1550,8 +1550,8 @@
       "settings": {
         "allow_esi_premium_gaps": false,
         "failing_checks": [
-          "take_up_signal",
-          "spm_unit_signal"
+          "us_local_take_up_signal",
+          "us_spm_unit_signal"
         ],
         "failing_step": "finalize",
         "location": "block_v1",
@@ -1767,7 +1767,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "work_experience_inputs: stand-in."
+            "us_work_experience_inputs: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -1776,7 +1776,7 @@
       "settings": {
         "allow_esi_premium_gaps": false,
         "failing_checks": [
-          "work_experience_inputs"
+          "us_work_experience_inputs"
         ],
         "failing_step": "package",
         "location": "block_v1",
@@ -1815,7 +1815,7 @@
           "blocking": false,
           "details": {},
           "failures": [
-            "esi_premiums_anchor: stand-in."
+            "us_local_esi_premiums_anchor: stand-in."
           ],
           "status": "failed",
           "waived": true
@@ -1824,7 +1824,7 @@
           "blocking": false,
           "details": {},
           "failures": [
-            "esi_premiums_signal: stand-in."
+            "us_local_esi_premiums_signal: stand-in."
           ],
           "status": "failed",
           "waived": true
@@ -2005,8 +2005,8 @@
       "settings": {
         "allow_esi_premium_gaps": true,
         "failing_checks": [
-          "esi_premiums_signal",
-          "esi_premiums_anchor"
+          "us_local_esi_premiums_signal",
+          "us_local_esi_premiums_anchor"
         ],
         "failing_step": null,
         "location": "block_v1",
@@ -2017,5 +2017,5 @@
     }
   },
   "description": "What the US local-area tool's old check runner decided for each entry of the local part of us/checks.json, recorded at the commit named here by driving the old tool's helpers with stand-in check functions. Per case: the settings, the phase the old report says the run stopped at, the step that stopped, and per entry the old report's status, failures and details, with blocking and waived computed by gate_battery.blocking_outcomes and _measured_failure.",
-  "recorded_at_commit": "5416f3ee08cc9dd68d7dc4b50ec6934491246782"
+  "recorded_at_commit": "cf41ee50f8e4a079f9c414f434d1cc59e85575ee"
 }

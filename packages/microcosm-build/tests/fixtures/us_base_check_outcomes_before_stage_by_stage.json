@@ -1,11 +1,6 @@
 {
   "description": "What the US base tool's old check runner decided for each entry of the base part of us/checks.json, before the tool ran its checks one stage at a time through check_run (microcosm#2172). Recorded by driving the old tool's own helpers with the stand-in check functions of test_support/microcosm_build/us_gate_shadow.py and evidence of the right shape, at the places each step evaluated its entries, for the cases named here. Per case: its settings, the old phase the old report stopped at, whether the run stopped, and per entry the old report's status, failures and details, with blocking and waived computed by gate_battery.blocking_outcomes and _measured_failure from the run's release-candidate status, reduction and waivers. The recording script is in the description of the pull request that fixes microcosm#2172.",
-  "recorded_with": {
-    "main": "ca25e62bb",
-    "microcosm#2157": "2cf3ba9af",
-    "claude/checks-json-per-country": "ccc727fe5",
-    "claude/1.1-5-check-results-schemas": "9a8d570c4"
-  },
+  "recorded_at_commit": "cf41ee50f8e4a079f9c414f434d1cc59e85575ee",
   "old_phases": [
     {
       "phase": "base.assembled",
@@ -1206,7 +1201,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "block_location: stand-in."
+            "us_block_location: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -1313,7 +1308,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "geography_ladder: stand-in."
+            "us_geography_ladder: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -1464,8 +1459,8 @@
         "allow_geography_ladder_gate_failures": false,
         "asec_max_households": null,
         "failing_checks": [
-          "geography_ladder",
-          "block_location"
+          "us_geography_ladder",
+          "us_block_location"
         ],
         "location": "block_v1",
         "missing_step": null,
@@ -1662,7 +1657,7 @@
           "blocking": true,
           "details": {},
           "failures": [
-            "qbi_inputs_signal: stand-in."
+            "us_qbi_inputs_signal: stand-in."
           ],
           "status": "failed",
           "waived": false
@@ -1750,7 +1745,7 @@
         "allow_geography_ladder_gate_failures": false,
         "asec_max_households": null,
         "failing_checks": [
-          "qbi_inputs_signal"
+          "us_qbi_inputs_signal"
         ],
         "location": "block_v1",
         "missing_step": null,
@@ -1884,7 +1879,7 @@
           "blocking": false,
           "details": {},
           "failures": [
-            "geography_ladder: stand-in."
+            "us_geography_ladder: stand-in."
           ],
           "status": "failed",
           "waived": true
@@ -2035,7 +2030,7 @@
         "allow_geography_ladder_gate_failures": true,
         "asec_max_households": null,
         "failing_checks": [
-          "geography_ladder"
+          "us_geography_ladder"
         ],
         "location": "block_v1",
         "missing_step": null,

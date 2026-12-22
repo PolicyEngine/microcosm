@@ -11748,11 +11748,9 @@ def test_the_esi_entries_grade_the_premium_as_finalize_does(
     refuse the lane frame, so binding them would be a verdict difference on
     every local build."""
 
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.us_runtime.battery_bindings import (
-        us_gate_registry,
-        us_part_manifest,
-    )
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
     from microcosm.build.us_runtime.esi_premiums import (
         us_esi_premiums_anchor_gate,
         us_esi_premiums_signal_gate,
@@ -11760,8 +11758,10 @@ def test_the_esi_entries_grade_the_premium_as_finalize_does(
 
     module = _load_tool_module()
     frame = _with_acs_premium_scaled(esi_lane_frame, factor)
-    binding = us_gate_registry("local", tool=vars(module))["stage_health"]
     entries = {entry.id: entry for entry in us_part_manifest("local").gates}
+    registry = check_bindings(
+        "us", checks={entry.gate for entry in entries.values()}, tool=vars(module)
+    )
     today = {
         "us_local_esi_premiums_signal": module.acs_local_esi_premium_signal_gate(frame),
         "us_local_esi_premiums_anchor": module.acs_local_esi_premium_anchor_gate(
@@ -11770,7 +11770,8 @@ def test_the_esi_entries_grade_the_premium_as_finalize_does(
     }
     context = EvidenceContext(frame=frame, artifacts={"time_period": module.PERIOD})
     for entry_id, legacy in today.items():
-        verdict = binding.evaluate(context, entries[entry_id].parameters)
+        entry = entries[entry_id]
+        verdict = registry[entry.gate].evaluate(context, entry.parameters)
         assert verdict.passed is legacy.passed, (entry_id, verdict.failures)
         assert tuple(verdict.failures) == tuple(legacy.failures), entry_id
     if factor != 1.0:

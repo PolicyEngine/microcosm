@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from microcosm.build import FitWeightRecord
 from microcosm.build.gate_battery import EvidenceContext
-from microcosm.build.us_runtime.battery_bindings import us_gate_specs, us_part_manifest
+from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS, us_part_manifest
 
 US_BASE_PART = "base"
 US_BASE_LADDER = "us_base_geography_ladder"
@@ -127,11 +127,10 @@ def stage_evidence(stage: str) -> EvidenceContext:
     if [entry.gate for entry in entries] == ["weights_audit"]:
         records = [FitWeightRecord("us_puf_tax_detail_support", "design")]
         return EvidenceContext(artifacts={"fit_weight_records": records})
-    specs = {spec.check: spec for spec in us_gate_specs(US_BASE_PART)}
     needs_frame = False
     artifacts: dict[str, object] = {}
     for entry in entries:
-        spec = specs[entry.parameters["check"]]
+        spec = US_CHECK_SPECS[entry.gate]
         needs_frame = needs_frame or spec.needs_frame
         artifacts.update({key: object() for key in spec.artifact_keys})
     return EvidenceContext(frame=object() if needs_frame else None, artifacts=artifacts)

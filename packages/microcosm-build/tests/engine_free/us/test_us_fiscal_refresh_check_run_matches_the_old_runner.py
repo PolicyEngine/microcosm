@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 
 from microcosm.build.check_run import StageBlockedError, current_check_run
-from microcosm.build.us_runtime.battery_bindings import us_gate_specs
+from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
 from microcosm.diagnostics.check_results import CheckResultsV1
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
@@ -66,7 +66,6 @@ _COMPARED = (
     "blocking",
     "waived",
 )
-_SPECS = {spec.check: spec for spec in us_gate_specs(NATIONAL_PART)}
 
 #: Per case whose build stops on a check: the phase the old report named in
 #: ``blocked_at_phase``, and the stage the run stops at now.
@@ -150,10 +149,7 @@ def _faults_at(release, settings: dict, stage: str):
     stand-ins change place by place."""
 
     entries = us_national_entries()
-    check_of = {
-        entry_id: entries[entry_id].parameters["check"]
-        for entry_id in stage_entries(stage)
-    }
+    check_of = {entry_id: entries[entry_id].gate for entry_id in stage_entries(stage)}
     failing = {check_of[i] for i in check_of if i in settings["failing_entries"]}
     crashing = [check_of[i] for i in check_of if i in settings["crashing_entries"]]
     with pytest.MonkeyPatch.context() as patch:
@@ -164,7 +160,7 @@ def _faults_at(release, settings: dict, stage: str):
             def crashes(*_args, _name=name, **_kwargs):
                 raise KeyError(f"{_name}: stand-in crash")
 
-            patch.setitem(*gate_namespace(release, _SPECS[name].gate), crashes)
+            patch.setitem(*gate_namespace(release, US_CHECK_SPECS[name].gate), crashes)
         yield
 
 
