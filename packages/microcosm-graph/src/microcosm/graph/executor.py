@@ -2658,10 +2658,10 @@ def _settle_failed_run(
 
     A :class:`~microcosm.frame.SharedColumnChangedError` evicts everything the
     run wrote too, whether ``Frame.replace_tables`` raised it while a step's
-    result was stored or the end-of-run comparison raised it after the
-    sources were settled: nodes that ran after the raw write computed from the
-    changed memory and stored their results under the keys a clean run
-    computes.
+    result was stored, a kernel's ``Frame`` raised it, or the end-of-run
+    comparison raised it after the sources were settled: nodes that ran after
+    the raw write computed from the changed memory and stored their results
+    under the keys a clean run computes.
     """
 
     written = set(written)
@@ -2768,7 +2768,9 @@ def run_graph(
     run, and everything the run wrote is evicted from the store, so a resumed
     run computes again what was derived from the changed memory. The same
     refusal, and the same eviction, comes earlier when a step replaces a
-    shared column or weight vector that a raw write changed. A
+    shared column or weight vector that a raw write changed, or when a kernel
+    builds a ``Frame`` over memory that a raw write changed, whatever the
+    kernel's role. A
     write made before a column was first shared, such as one into the column
     a node just wrote, becomes its recorded value and is not found. The
     comparison costs about a second per GiB of the kept populations' shared
@@ -2817,7 +2819,9 @@ def run_graph(
     objects back out before the refusal reaches this caller. A run that leaves
     by any other exception never reaches that pass, so the same re-derivation
     runs on its way out (:func:`_settle_failed_run`): unchanged sources keep
-    the run's work for a later resume, anything else evicts it.
+    the run's work for a later resume, anything else evicts it. A
+    :class:`~microcosm.frame.SharedColumnChangedError` evicts it whatever the
+    sources.
 
     What no in-process check can cover is a process that stops without
     unwinding -- SIGKILL, a power loss -- after a rewrite that left every stat
@@ -3083,6 +3087,14 @@ def _execute_graph(
                     "run refuses and stores nothing for that node (graph "
                     "amendment 29)."
                 )
+                raise
+            except SharedColumnChangedError as error:
+                # A Frame the kernel built found a raw write into memory the
+                # populations share. Nodes after that write computed from the
+                # changed memory, so this is neither the node's failure nor a
+                # verdict: it leaves the run unchanged, whatever the kernel's
+                # role, and run_graph evicts everything the run wrote.
+                error.add_note(f"Raised by node {node.id!r} (kernel {node.kernel!r}).")
                 raise
             except Exception as error:
                 if kernel.capabilities.role is KernelRole.GATE:

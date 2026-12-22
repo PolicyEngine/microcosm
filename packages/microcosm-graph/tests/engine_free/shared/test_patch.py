@@ -20,7 +20,9 @@ only when a write reaches it. These tests pin that contract:
   population it keeps once at the end of the run, so a ``ufunc.at`` write
   into one, which read-only memory does not stop, fails the run and evicts
   what the run wrote, and it compares nothing when the run keeps no
-  population;
+  population; the same refusal raised earlier, while a step's result is
+  stored or inside a kernel that builds a ``Frame``, evicts what the run
+  wrote too;
 - a stored population's tables refuse item writes, and a pandas write into a
   later population's table leaves the earlier population's values as they
   were.
