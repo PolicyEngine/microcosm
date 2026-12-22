@@ -169,7 +169,13 @@ def test_prepare_real_checkpoint_preserves_source_year_and_wires_preflight(
         resume="require",
     )
     assert replay.nodes["uk.full.spine_checkpoint"].hit
-    assert not args.out.exists()
+    # Preparing writes under --out only the stage calibration.household_base
+    # it ran and saved for the build's calibration part (2.1 · 1); the build
+    # writes everything else.
+    written = [path for path in args.out.rglob("*") if path.is_file()]
+    assert [path.relative_to(args.out).parts[-2:] for path in written] == [
+        (".check_runs", "calibration.household_base.json")
+    ]
 
 
 @pytest.mark.parametrize("damage", ["identity", "gate_bytes"])
