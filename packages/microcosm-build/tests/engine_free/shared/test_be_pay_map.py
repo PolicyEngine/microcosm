@@ -193,11 +193,11 @@ def test_the_packaged_switch_is_off():
     references, selection = _read("precal_references"), _read("reference_selection")
     assert builder.pay_step_released(references, selection) is False
     graph = _read("transport_graph")
-    builder.check_pay_nodes(graph, False)
+    builder.check_pay_nodes(graph, False, False)
     assert "earnings_bands" not in json.dumps(graph)
     assert _read("earnings_bands")["status"] == "pending_d4552"
     with pytest.raises(ValueError, match="don't match the pay switch"):
-        builder.check_pay_nodes(graph, True)
+        builder.check_pay_nodes(graph, True, False)
     # A listed reader is refused too, even one that writes no pay.
     comparison = {"id": builder.PAY_COMPARISON, "kernel": "takeup.compare@1"}
     for added in (
@@ -206,20 +206,23 @@ def test_the_packaged_switch_is_off():
         [comparison],
     ):
         changed = {**graph, "nodes": [*graph["nodes"], *added]}
-        with pytest.raises(ValueError, match="don't match the pay switch"):
-            builder.check_pay_nodes(changed, False)
+        for compared in (False, True):
+            with pytest.raises(ValueError, match="don't match the pay switch"):
+                builder.check_pay_nodes(changed, False, compared)
 
 
 def test_only_the_comparison_may_be_missing_while_the_switch_is_on():
-    """It needs an active diagnostic row as well as the switch."""
+    """And only while no diagnostic row is active."""
     nodes = [{"id": name} for name in builder.MONEY_READERS]
     assert nodes[-1]["id"] == builder.PAY_COMPARISON
-    builder.check_pay_nodes({"nodes": nodes}, True)
-    builder.check_pay_nodes({"nodes": nodes[:-1]}, True)
-    for index in range(len(nodes) - 1):
+    builder.check_pay_nodes({"nodes": nodes}, True, True)
+    builder.check_pay_nodes({"nodes": nodes[:-1]}, True, False)
+    with pytest.raises(ValueError, match="don't match the pay switch"):
+        builder.check_pay_nodes({"nodes": nodes}, True, False)
+    for index in range(len(nodes)):
         missing = nodes[:index] + nodes[index + 1 :]
         with pytest.raises(ValueError, match="don't match the pay switch"):
-            builder.check_pay_nodes({"nodes": missing}, True)
+            builder.check_pay_nodes({"nodes": missing}, True, True)
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])

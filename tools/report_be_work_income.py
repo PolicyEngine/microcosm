@@ -33,17 +33,20 @@ ROWS = {
         "overlaps": "None. Its fact is not read by any input.",
         "caveats": [
             DONOR,
+            "FPB's figure is national accounts net mixed income, for households and non-profit institutions. Ours is US tax-return profit, converted and aged. No Belgian rule touches it.",
             "The wage index leaves the total 4.98% short of published growth. That says nothing about the 2024 level.",
         ],
     },
     "onss_worker_personal_contributions": {
         "role": "holdout",
         "label": "worker contributions before the work bonus",
-        "published_as": "ONSS, 2024, grown to 2025",
+        "published_as": "ONSS 2024, grown to 2025 by FPB's household social contributions, a wider series",
         "overlaps": "13.07% of a pay column shaped by RSZ. ONSS and RSZ are the same office.",
         "caveats": [
             "One rate for everyone. Civil servants pay about 3.55% on this line, which makes the total too high.",
-            "Two gaps make it too low: manual workers pay on 108% of their pay, and the special social security contribution is left out.",
+            "Manual workers pay on 108% of their pay. Leaving that out makes the total too low.",
+            "The special social security contribution is left out of ours. ONSS lists it apart from personal contributions, so we don't expect it in this figure.",
+            "ONSS has published 2025, EUR 21,567.4m, but the pinned feed doesn't hold it. It is 0.5% below the grown figure.",
         ],
     },
     "rsz_people_with_pay": {
@@ -61,7 +64,9 @@ ROWS = {
         "published_as": "RSZ ordinary pay plus premiums, 2025",
         "overlaps": "Both facts enter the pay map's 224.1 factor. The ordinary total is in both RSZ wage factors too.",
         "caveats": [
-            "Double holiday pay, severance and departure holiday pay are outside both figures."
+            "RSZ counts pay for work in Belgium, wherever the worker lives, and leaves out posted workers. Ours is residents' pay, and its total also depends on how many people the donor gives pay to.",
+            "RSZ's 2025 figures are pre-publication.",
+            "Double holiday pay, severance, departure holiday pay and manual workers' holiday pay from a holiday fund are outside both figures.",
         ],
     },
     "fpb_gross_wages_and_salaries": {
@@ -70,7 +75,7 @@ ROWS = {
         "published_as": "FPB gross wages and salaries, 2025",
         "overlaps": "It is the numerator of the factor that ages money to 2025.",
         "caveats": [
-            "National accounts pay is a wider concept, by about EUR 57bn. One pay column can't match both."
+            "FPB's total is about EUR 57bn above RSZ's. It is a wider concept and covers different people. We haven't split the gap. One pay column can't match both."
         ],
     },
 }
@@ -232,13 +237,17 @@ def work_income_totals(person, weights):
     def total(column, mask=slice(None)):
         return float((person[column].to_numpy(float)[mask] * weights[mask]).sum())
 
-    pay, before = total(PAY), total(BEFORE)
+    pay, before, people = total(PAY), total(BEFORE), total("people_with_pay")
+    if not pay or not people:
+        raise ValueError(
+            "The person table holds no pay, so nothing can be divided by it."
+        )
     has_partner = person["partner_person_id"].notna().to_numpy()
     married = has_partner & person["legal_marital_status"].eq("married").to_numpy()
     values = {
         "work_bonus": total(BONUS),
         "self_employed_contributions": total(SELF_EMPLOYED),
-        "mean_pay_per_person_with_pay": pay / total("people_with_pay"),
+        "mean_pay_per_person_with_pay": pay / people,
         "contributions_before_bonus_over_pay": before / pay,
         "under_18": {
             column: total(column, under_18)

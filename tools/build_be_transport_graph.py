@@ -957,44 +957,58 @@ def calibration_ancestors(graph):
     return ancestors
 
 
-def carries_diagnostics(value, names):
-    """Whether a parameter selects the diagnostic document or holds a row of it.
+def carries_compared_rows(value, resource, references):
+    """Whether a parameter selects a compared document or holds a row of it.
 
-    Rows reach a node as JSON text, so text that parses is searched too.
+    A row is known by its name, its reference_set, its selector or the fact key
+    in that selector. Rows reach a node as JSON text, so text is parsed until it
+    is no longer text.
     """
-    if isinstance(value, str):
+    while isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
             return False
     if isinstance(value, dict):
+        rows = references["target_references"]
+        selectors = [row["ledger_selector"] for row in rows]
+        key = value.get("aggregate_fact_key")
         if (
-            str(value.get("resource")).removesuffix(".json") == DIAGNOSTICS
-            or value.get("reference_set") == "diagnostic"
-            or value.get("name") in names
+            str(value.get("resource")).removesuffix(".json") == resource
+            or value.get("reference_set") == references["reference_set"]
+            or value.get("name") in [row["name"] for row in rows]
+            or value in selectors
+            or (key and key in [item.get("aggregate_fact_key") for item in selectors])
         ):
             return True
         value = list(value.values())
     return isinstance(value, list | tuple) and any(
-        carries_diagnostics(item, names) for item in value
+        carries_compared_rows(item, resource, references) for item in value
     )
 
 
-def check_diagnostics_ancestry(graph, diagnostics):
-    """Keep the diagnostic rows away from the weights they are compared with.
+def check_comparison_ancestry(graph, documents):
+    """Keep the compared rows away from the weights they are compared with.
 
-    The shared validate_transport_calibration_ancestry looks for
-    holdout_references only, so this covers the other compared document.
+    The shared validate_transport_calibration_ancestry refuses a selection of
+    holdout_references and a source named for holdouts. This also refuses
+    embedded holdout rows, and does all of it for the diagnostic document.
     """
-    names = [row["name"] for row in diagnostics["target_references"]]
     ancestors = calibration_ancestors(graph)
     for row in graph["nodes"]:
-        if row["id"] in ancestors and carries_diagnostics(row.get("params"), names):
+        if row["id"] not in ancestors:
+            continue
+        if any("diagnostic" in source.lower() for source in row.get("sources", ())):
             raise ValueError(
-                f"{row['id']} selects or embeds {DIAGNOSTICS}.json, and calibration "
-                "waits for it. Those rows are compared with the calibrated model, so "
-                "nothing that can move its weights may hold them."
+                f"{row['id']} reads a diagnostic source, and calibration waits for it."
             )
+        for resource, references in documents.items():
+            if carries_compared_rows(row.get("params"), resource, references):
+                raise ValueError(
+                    f"{row['id']} selects or embeds {resource}.json, and calibration "
+                    "waits for it. Those rows are compared with the calibrated model, "
+                    "so nothing that can move its weights may hold them."
+                )
 
 
 def validate_money(graph, money, aging, year):
@@ -1115,10 +1129,10 @@ def pay_nodes(released):
     ]
 
 
-def check_pay_nodes(graph, released):
+def check_pay_nodes(graph, released, compared):
     """The graph holds every pay reader when the rows release them, else none.
 
-    The comparison may be absent, because it needs an active diagnostic row too.
+    The comparison also needs an active diagnostic row, which ``compared`` says.
     """
     found = [
         row["id"]
@@ -1132,7 +1146,7 @@ def check_pay_nodes(graph, released):
     expected = [
         name
         for name in MONEY_READERS
-        if released and (name != PAY_COMPARISON or name in found)
+        if released and (name != PAY_COMPARISON or compared)
     ]
     if found != expected:
         raise ValueError(
@@ -1352,11 +1366,27 @@ def work_rule_nodes(bindings, closure, mapping):
     ]
 
 
+# Why a run's annual factor isn't the main run's. Each ends before its rounding.
+RUN_FACTOR_BASIS = {
+    "known_pay_days": (
+        "The main run's paid days and premiums, over the 3,923,849.5 workers with "
+        "known pay instead of all 4,126,003, give 235.657. Everyone with known pay "
+        "is assumed to work the average year."
+    ),
+    "uneven_work_time": (
+        "Average paid time is 0.75 + 0.25 / 2 = 0.875 of a full worker's, so the "
+        "main run's 224.1113 becomes 224.1113 / 0.875 = 256.127 for full workers."
+    ),
+}
+
+
 def run_documents(name):
     """The documents one sensitivity run changes, as copies. The package keeps none.
 
-    Each run makes one declared change. Its weights are the main run's, because
-    nothing here is an ancestor of be.calibrate.
+    Each run makes one declared change and should keep the main run's weights.
+    be.facts.precal does run before calibration, and five runs change the file it
+    reads. But they change only the five pay rows, and geography support, its only
+    reader before calibration, resolves only the commune rows.
     """
     references, selection = read("precal_references"), read("reference_selection")
     if not pay_step_released(references, selection):
@@ -1379,12 +1409,26 @@ def run_documents(name):
         return {"concept_mapping.json": mapping}
     scenarios = json.loads(PAY_SCENARIOS.read_text())
     references, shape = apply_pay_run(name, references, selection, scenarios)
-    factor = scenarios["runs"][name]["annual_factor"]
+    run = scenarios["runs"][name]
+    factor = run["annual_factor"]
+    bands.update(shape)
+    if factor != bands["annual_factor"]:
+        bands["annual_factor"] = factor
+        bands["annual_factor_basis"] = f"{run['change']}. {RUN_FACTOR_BASIS[name]}"
     return {
         "precal_references.json": references,
-        "earnings_bands.json": {**bands, **shape, "annual_factor": factor},
+        "earnings_bands.json": bands,
         "concept_mapping.json": reference_pay_mapping(mapping, factor),
     }
+
+
+def active_rows(references):
+    """A missing or empty status counts as active, as in shared code."""
+    return [
+        row
+        for row in references["target_references"]
+        if (row["metadata"].get("activation_status") or "active") == "active"
+    ]
 
 
 def comparison_nodes(documents, selection):
@@ -1396,16 +1440,17 @@ def comparison_nodes(documents, selection):
     nodes = []
     exemptions = selection_resources(selection)
     for resource, references in documents.items():
-        rows = [
-            row
-            for row in references["target_references"]
-            if (row["metadata"].get("activation_status") or "active") == "active"
-        ]
+        rows = active_rows(references)
         exempt = {
             row["name"] for row in exemptions.get(resource, {"exempt": []})["exempt"]
         }
         if both := sorted(exempt.intersection(row["name"] for row in rows)):
             raise ValueError(f"{resource} rows are active and exempt: {both}.")
+        if other := [row["name"] for row in rows if row["entity"] != "person"]:
+            raise ValueError(
+                f"{resource} rows must measure a person column, because the graph "
+                f"writes no other compared one: {other}."
+            )
         if not rows:
             continue
         compared = {
@@ -2035,9 +2080,16 @@ def documents():
     # Check the year before anything uses it, so the error names every file.
     check_policy_year(year, money, read("target_references"), bindings, closure)
     released = pay_step_released(read("precal_references"), read("reference_selection"))
+    compared = {resource: read(resource) for resource in COMPARISON_NODES}
     merged = {}
     work = []
-    if released:
+    if not released:
+        for resource, references in compared.items():
+            if names := [row["name"] for row in active_rows(references)]:
+                raise ValueError(
+                    f"{resource} rows are active while the pay switch is off: {names}."
+                )
+    else:
         # The release pull request writes these documents into the package and
         # deletes the file.
         if WORK_INCOME.is_file():
@@ -2060,10 +2112,7 @@ def documents():
             work_flags_node(year),
             *rate_nodes(read(RATES), year),
             *work_rule_nodes(bindings, closure, mapping),
-            *comparison_nodes(
-                {resource: read(resource) for resource in COMPARISON_NODES},
-                read("reference_selection"),
-            ),
+            *comparison_nodes(compared, read("reference_selection")),
         ]
     assigned = list(assignment["outputs"].values())
     derived = {
@@ -2161,8 +2210,8 @@ def documents():
     graph["nodes"][index:index] = evidence_nodes(graph, money, bindings, closure)
     validate_rules(graph, assignment, money)
     validate_money(graph, money, read(AGING), year)
-    check_pay_nodes(graph, released)
-    check_diagnostics_ancestry(graph, read(DIAGNOSTICS))
+    check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
+    check_comparison_ancestry(graph, compared)
     validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts, year)
     validate_other_bindings(graph, bindings, closure)

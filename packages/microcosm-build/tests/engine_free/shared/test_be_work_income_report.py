@@ -197,6 +197,32 @@ def test_an_active_exempt_row_is_refused(references):
         builder.comparison_nodes(changed, selection)
 
 
+def test_a_household_row_is_refused_by_name(references):
+    name = "nbb_household_gross_disposable_income"
+    for row in references["holdout_references"]["target_references"]:
+        if row["name"] == name:
+            row["metadata"]["activation_status"] = "active"
+    with pytest.raises(ValueError, match=f"must measure a person column.*{name}"):
+        builder.comparison_nodes(references, NOTHING_EXEMPT)
+
+
+@pytest.mark.parametrize("resource", builder.COMPARISON_NODES)
+def test_no_compared_row_is_active_while_the_switch_is_off(monkeypatch, resource):
+    document = READ(resource)
+    row = document["target_references"][0]
+    row["metadata"]["activation_status"] = "active"
+    monkeypatch.setattr(
+        builder,
+        "read",
+        lambda name: deepcopy(document) if name == resource else READ(name),
+    )
+    with pytest.raises(
+        ValueError,
+        match=f"{resource} rows are active while the pay switch is off.*{row['name']}",
+    ):
+        builder.documents()
+
+
 def test_every_compared_row_has_a_report_entry():
     roles = {
         "holdout_references": "holdout",
@@ -241,8 +267,9 @@ def test_the_tax_row_says_what_it_leaves_out():
     assert "belgian income tax" not in texts.lower()
 
 
-def test_totals_without_a_published_row():
-    person = pd.DataFrame(
+@pytest.fixture
+def person():
+    return pd.DataFrame(
         {
             "age": [40, 41, 12],
             "employment_income": [40_000.0, 0.0, 0.0],
@@ -256,6 +283,9 @@ def test_totals_without_a_published_row():
             "legal_marital_status": ["married", "married", "never_married"],
         }
     )
+
+
+def test_totals_without_a_published_row(person):
     rows = report.work_income_totals(person, [2.0, 2.0, 2.0])
     assert rows.keys() == report.TOTALS.keys()
     assert all(row["label"] and row["caveats"] for row in rows.values())
@@ -273,6 +303,13 @@ def test_totals_without_a_published_row():
     assert totals["self_employed_contributions"] == 300
     assert totals["under_18"][report.SELF_EMPLOYMENT] == 500
     assert totals["partner_couples"] == totals["married_couples"] == 2
+
+
+@pytest.mark.parametrize("column", ["employment_income", "people_with_pay"])
+def test_a_table_without_pay_is_refused(person, column):
+    person[column] = 0
+    with pytest.raises(ValueError, match="holds no pay"):
+        report.work_income_totals(person, [2.0, 2.0, 2.0])
 
 
 _RUNS = {
@@ -308,6 +345,23 @@ def test_each_run_makes_its_one_change(switch_on, run):
     }
     documents, factor = _RUNS[run]
     assert differ == documents
+    # be.facts.precal runs before calibration, so only the pay rows may change.
+    if "precal_references.json" in changed:
+        before, after = (
+            {
+                **document,
+                "target_references": [
+                    row
+                    for row in document["target_references"]
+                    if row["metadata"].get("precal_use") != builder.PAY_USE
+                ],
+            }
+            for document in (
+                switch_on["precal_references"],
+                changed["precal_references.json"],
+            )
+        )
+        assert before == after
     mapping = changed.get("concept_mapping.json", main["concept_mapping.json"])
     assert {
         row["transform"]["factor"]
@@ -326,6 +380,26 @@ def test_each_run_makes_its_one_change(switch_on, run):
                 "no_pension_receipt": "be.work.flags",
             }[run]
         ]
+
+
+def test_a_run_explains_its_own_annual_factor(switch_on):
+    main = builder.read("earnings_bands")
+    explained = {}
+    for run in _RUNS:
+        bands = builder.run_documents(run).get("earnings_bands.json", main)
+        if bands["annual_factor"] == main["annual_factor"]:
+            assert bands["annual_factor_basis"] == main["annual_factor_basis"]
+        else:
+            explained[run] = bands["annual_factor_basis"]
+    assert explained.keys() == builder.RUN_FACTOR_BASIS.keys()
+    assert "3,923,849.5 workers with known pay" in explained["known_pay_days"]
+    assert "224.1113 / 0.875 = 256.127" in explained["uneven_work_time"]
+    for text in explained.values():
+        assert "over 4,126,003" not in text
+    fte = 611_652_552 + 1_887_231.3e3 / 7.6
+    paid = fte * (1 + 12_873_048 / 171_074_878.6)
+    assert round(paid / 3_923_849.5, 3) == 235.657
+    assert round(paid / 4_126_003 / 0.875, 3) == 256.127
 
 
 def test_each_run_has_its_text():

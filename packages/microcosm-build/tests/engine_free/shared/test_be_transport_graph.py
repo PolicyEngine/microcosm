@@ -1042,8 +1042,11 @@ def test_a_listed_money_reader_must_run_after_calibration(monkeypatch):
         _money_reads(graph)
 
 
+_COMPARED = {resource: _read(resource) for resource in builder.COMPARISON_NODES}
+
+
 def _check_ancestry(graph):
-    builder.check_diagnostics_ancestry(graph, _read("diagnostic_references"))
+    builder.check_comparison_ancestry(graph, _COMPARED)
 
 
 def _reader(population, params, **kwargs):
@@ -1057,31 +1060,41 @@ def _reader(population, params, **kwargs):
     )
 
 
-_DIAGNOSTIC_ROW = _read("diagnostic_references")["target_references"][0]
+def _embedded(*rows):
+    return {"references": json.dumps({"target_references": rows})}
 
 
-def _embedded(row):
-    return {"references": json.dumps({"target_references": [row]})}
+def _carriers(resource):
+    """Parameters that select a compared document or hold a row of it."""
+    row = _COMPARED[resource]["target_references"][0]
+    selector = row["ledger_selector"]
+    unlabelled = {**row, "name": "other", "metadata": {}}
+    return {
+        "document": {"references": builder.select(resource)},
+        "file-name": {"references": builder.select(f"{resource}.json")},
+        "digest": {"references_sha256": builder.select(resource, "sha256")},
+        "part": {"rows": [builder.select(resource, "value", "target_references")]},
+        "row": _embedded(row),
+        "renamed-row": _embedded({**row, "name": "other"}),
+        "row-without-metadata": _embedded({**row, "metadata": {}}),
+        "renamed-row-without-metadata": _embedded(unlabelled),
+        "encoded-twice": {"references": json.dumps(json.dumps([unlabelled]))},
+        "encoded-inside": _embedded({"row": json.dumps(row)}),
+        "fact-key": {"keys": [{"aggregate_fact_key": selector["aggregate_fact_key"]}]},
+    }
 
 
-_CARRIES_DIAGNOSTICS = {
-    "document": {"references": builder.select("diagnostic_references")},
-    "file-name": {"references": builder.select("diagnostic_references.json")},
-    "digest": {"references_sha256": builder.select("diagnostic_references", "sha256")},
-    "part": {
-        "rows": [builder.select("diagnostic_references", "value", "target_references")]
-    },
-    "row": _embedded(_DIAGNOSTIC_ROW),
-    "renamed-row": _embedded({**_DIAGNOSTIC_ROW, "name": "other"}),
-    "row-without-metadata": _embedded({**_DIAGNOSTIC_ROW, "metadata": {}}),
-}
+_CARRIERS = [
+    pytest.param(resource, params, id=f"{resource}-{form}")
+    for resource in _COMPARED
+    for form, params in _carriers(resource).items()
+]
+_CARRIES_DIAGNOSTICS = _carriers("diagnostic_references")
 
 
 @pytest.mark.parametrize("population", ["be.open", "be.central"])
-@pytest.mark.parametrize(
-    "params", _CARRIES_DIAGNOSTICS.values(), ids=list(_CARRIES_DIAGNOSTICS)
-)
-def test_diagnostic_rows_never_run_before_calibration(population, params):
+@pytest.mark.parametrize("resource, params", _CARRIERS)
+def test_compared_rows_never_run_before_calibration(population, resource, params):
     graph = _read("transport_graph")
     _check_ancestry(graph)
     reader = _reader(population, params)
@@ -1089,10 +1102,39 @@ def test_diagnostic_rows_never_run_before_calibration(population, params):
     with pytest.raises(ValueError) as error:
         _check_ancestry(graph)
     assert str(error.value) == (
-        "be.toy.reader selects or embeds diagnostic_references.json, and calibration "
+        f"be.toy.reader selects or embeds {resource}.json, and calibration "
         "waits for it. Those rows are compared with the calibrated model, so nothing "
         "that can move its weights may hold them."
     )
+    reader["population"] = builder.FAMILY_BENEFITS
+    _check_ancestry(graph)
+
+
+@pytest.mark.parametrize("resource", _COMPARED)
+def test_every_compared_row_is_known_by_its_selector(resource):
+    for row in _COMPARED[resource]["target_references"]:
+        graph = _read("transport_graph")
+        params = _embedded({**row, "name": "other", "metadata": {}})
+        graph["nodes"].append(_reader("be.central", params))
+        with pytest.raises(ValueError, match=f"selects or embeds {resource}"):
+            _check_ancestry(graph)
+
+
+def test_other_reference_rows_may_run_before_calibration():
+    graph = _read("transport_graph")
+    for name in ("precal_references", "target_references"):
+        params = _embedded(*_read(name)["target_references"])
+        graph["nodes"].append(_reader("be.central", params))
+    _check_ancestry(graph)
+
+
+def test_a_diagnostic_source_never_runs_before_calibration():
+    graph = _read("transport_graph")
+    reader = _reader("be.central", {})
+    reader["sources"] = ["be_Diagnostic_facts"]
+    graph["nodes"].append(reader)
+    with pytest.raises(ValueError, match="be.toy.reader reads a diagnostic source"):
+        _check_ancestry(graph)
     reader["population"] = builder.FAMILY_BENEFITS
     _check_ancestry(graph)
 

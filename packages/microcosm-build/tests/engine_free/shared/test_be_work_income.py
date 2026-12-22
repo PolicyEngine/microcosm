@@ -715,10 +715,14 @@ def test_income_comparisons_compose_after_calibration(switch_on):
     # The builder's own guard sees the ancestors that the compiler does.
     graph = made["transport_graph.json"]
     assert builder.calibration_ancestors(graph) == ancestors | {"be.calibrate"}
-    builder.check_diagnostics_ancestry(graph, switch_on[builder.DIAGNOSTICS])
-    nodes[builder.PAY_COMPARISON]["population"] = "be.central"
-    with pytest.raises(ValueError, match="selects or embeds diagnostic_references"):
-        builder.check_diagnostics_ancestry(graph, switch_on[builder.DIAGNOSTICS])
+    documents = {name: switch_on[name] for name in builder.COMPARISON_NODES}
+    builder.check_comparison_ancestry(graph, documents)
+    for resource, name in builder.COMPARISON_NODES.items():
+        moved = deepcopy(graph)
+        (row,) = (row for row in moved["nodes"] if row["id"] == f"be.{name}")
+        row["population"] = "be.central"
+        with pytest.raises(ValueError, match=f"selects or embeds {resource}"):
+            builder.check_comparison_ancestry(moved, documents)
 
 
 #: What be.encode.work writes from pay or profit.
