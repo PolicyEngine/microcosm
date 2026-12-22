@@ -757,6 +757,359 @@
         ],
         "receipt_sha256": "7a4c26bd1d1692d412178fa85ff3781d1006583f1ad8d2b16a55f4197513ff3d"
       }
+    },
+    {
+      "declaration": {
+        "schema_version": 1,
+        "id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
+        "operation": "projected_period_average_ratio",
+        "operation_version": 1,
+        "purpose": "money_normalization_input",
+        "feed_identity": {
+          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
+          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
+          "consumer_fact_schema_versions": [
+            "chronicle.consumer_fact.v5"
+          ],
+          "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
+          "fact_row_count": 87112
+        },
+        "source_period": 2024,
+        "target_period": 2025,
+        "source_schedule": [
+          {
+            "selector": {
+              "source_name": "fpb_economic_outlook",
+              "source_measure_id": "amount_meur",
+              "source_concept": "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
+              "entity_name": "household",
+              "period_type": "calendar_year",
+              "period_value": 2024,
+              "geography_level": "country",
+              "geography_id": "BE",
+              "geography_vintage": "current",
+              "record_set_id": "fpb.economic_outlook_2026_2031.cy2024.household_account.gross_wages_and_salaries",
+              "dimensions": [],
+              "aggregate_fact_key": "ledger.aggregate_fact.v2:3f218bf97d2095d193e6f5b4",
+              "assertion": "observation"
+            },
+            "validation": {
+              "unit": "eur",
+              "source_sha256": "b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e",
+              "source_vintage": "fpb_economic_outlook_2026_2031_june_2026",
+              "entity_role": "households_and_npish",
+              "provenance_class": "model_output",
+              "assertion": "observation",
+              "period_coverage": {
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31"
+              },
+              "source_column_id": "2024"
+            },
+            "weight": "1",
+            "sequence": 0
+          }
+        ],
+        "target_schedule": [
+          {
+            "selector": {
+              "source_name": "fpb_economic_outlook",
+              "source_measure_id": "amount_meur",
+              "source_concept": "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
+              "entity_name": "household",
+              "period_type": "calendar_year",
+              "period_value": 2025,
+              "geography_level": "country",
+              "geography_id": "BE",
+              "geography_vintage": "current",
+              "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.gross_wages_and_salaries",
+              "dimensions": [],
+              "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55",
+              "assertion": "observation"
+            },
+            "validation": {
+              "unit": "eur",
+              "source_sha256": "b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e",
+              "source_vintage": "fpb_economic_outlook_2026_2031_june_2026",
+              "entity_role": "households_and_npish",
+              "provenance_class": "model_output",
+              "assertion": "observation",
+              "period_coverage": {
+                "start_date": "2025-01-01",
+                "end_date": "2025-12-31"
+              },
+              "source_column_id": "2025"
+            },
+            "weight": "1",
+            "sequence": 0,
+            "projection_offset": 0
+          }
+        ],
+        "growth": null,
+        "subperiods_per_year": 1,
+        "projection_policy": "observed_preferred_latest_contiguous",
+        "rounding": {
+          "digits": 6,
+          "mode": "nearest_half_even"
+        },
+        "expected_operational_factor": {
+          "numerator": 1031993,
+          "denominator": 1000000
+        },
+        "validity": {
+          "declared_on": "2026-12-22",
+          "valid_from": "2026-12-22",
+          "valid_until": "2027-06-30",
+          "as_of": "2026-12-22"
+        },
+        "evidence": [
+          "Federal Planning Bureau, Economic outlook 2026-2031, June 2026 edition, household account table 11, gross wages and salaries, calendar years 2024 and 2025. Both years are observations in the pinned feed.",
+          "The ratio measures wages. Its use for profits, capital income, private pensions and owner housing costs is a convention."
+        ],
+        "decision_references": [
+          "Session decisions, 22 December 2026: choices-ruled.md items 13 and 20, and M4, M6, M7 and M10",
+          "G8-r2 factor resolver: projected_period_average_ratio@1"
+        ]
+      },
+      "operational_factor": {
+        "numerator": 1031993,
+        "denominator": 1000000
+      },
+      "receipt": {
+        "schema_version": 1,
+        "operation": "projected_period_average_ratio",
+        "operation_version": 1,
+        "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
+        "declaration_sha256": "6831ff37a22235d834fd7fa7205a8ceffcd673b6382d1469b1eb06b06f076791",
+        "feed_identity": {
+          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
+          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
+          "consumer_fact_schema_versions": [
+            "chronicle.consumer_fact.v5"
+          ],
+          "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
+          "fact_row_count": 87112
+        },
+        "source_period": 2024,
+        "target_period": 2025,
+        "source_schedule": [
+          {
+            "selector": {
+              "source_name": "fpb_economic_outlook",
+              "source_measure_id": "amount_meur",
+              "source_concept": "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
+              "entity_name": "household",
+              "period_type": "calendar_year",
+              "period_value": 2024,
+              "geography_level": "country",
+              "geography_id": "BE",
+              "geography_vintage": "current",
+              "record_set_id": "fpb.economic_outlook_2026_2031.cy2024.household_account.gross_wages_and_salaries",
+              "dimensions": [],
+              "aggregate_fact_key": "ledger.aggregate_fact.v2:3f218bf97d2095d193e6f5b4",
+              "assertion": "observation"
+            },
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:3f218bf97d2095d193e6f5b4",
+            "decimal_operand": "233079000000",
+            "numeric_token_proof": {
+              "numeric_representation": "exact_integer",
+              "lexical_token": "233079000000",
+              "recovered_decimal": "233079000000",
+              "decimal_values_equal": true
+            },
+            "validation": {
+              "unit": "eur",
+              "source_sha256": "b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e",
+              "source_vintage": "fpb_economic_outlook_2026_2031_june_2026",
+              "entity_role": "households_and_npish",
+              "provenance_class": "model_output",
+              "assertion": "observation",
+              "period_coverage": {
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31"
+              },
+              "source_column_id": "2024"
+            },
+            "period": {
+              "type": "calendar_year",
+              "value": 2024
+            },
+            "source": {
+              "extracted_at": "2026-08-23",
+              "extraction_method": "CellSelectorSpec and SourceRecordSpec resolved from cells",
+              "method_notes": "Each fact carries source_record_id, source_cell_keys, and source_row_keys when available.",
+              "raw_r2_bucket": "ledger-raw",
+              "raw_r2_key": "raw/fpb/fpb-economic-outlook-2026-2031-june-2026/2026/b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e/DATA_FOR_MLT_FR.xlsx",
+              "raw_r2_uri": "r2://ledger-raw/raw/fpb/fpb-economic-outlook-2026-2031-june-2026/2026/b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e/DATA_FOR_MLT_FR.xlsx",
+              "source_file": "DATA_FOR_MLT_FR.xlsx",
+              "source_name": "fpb_economic_outlook",
+              "source_sha256": "b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e",
+              "source_size_bytes": 238644,
+              "source_table": "Economic Outlook 2026-2031, June 2026 statistical annex (T01, T06, T07, T11, T17, T24)",
+              "url": "https://www.plan.be/sites/default/files/documents/DATA_FOR_MLT_FR.xlsx",
+              "vintage": "fpb_economic_outlook_2026_2031_june_2026"
+            },
+            "unit": "eur",
+            "assertion": "observation",
+            "provenance_class": "model_output",
+            "entity_role": "households_and_npish",
+            "period_coverage": {
+              "basis": "calendar",
+              "end_date": "2024-12-31",
+              "notes": "Column headed 2024 in FPB's June 2026 Economic Outlook statistical annex; a year before the FPB's 2026-2031 projection period.",
+              "source_period_label": "2024",
+              "start_date": "2024-01-01"
+            },
+            "weight": "1",
+            "sequence": 0
+          }
+        ],
+        "target_schedule": [
+          {
+            "selector": {
+              "source_name": "fpb_economic_outlook",
+              "source_measure_id": "amount_meur",
+              "source_concept": "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
+              "entity_name": "household",
+              "period_type": "calendar_year",
+              "period_value": 2025,
+              "geography_level": "country",
+              "geography_id": "BE",
+              "geography_vintage": "current",
+              "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.gross_wages_and_salaries",
+              "dimensions": [],
+              "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55",
+              "assertion": "observation"
+            },
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55",
+            "decimal_operand": "240536000000",
+            "numeric_token_proof": {
+              "numeric_representation": "exact_integer",
+              "lexical_token": "240536000000",
+              "recovered_decimal": "240536000000",
+              "decimal_values_equal": true
+            },
+            "validation": {
+              "unit": "eur",
+              "source_sha256": "b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e",
+              "source_vintage": "fpb_economic_outlook_2026_2031_june_2026",
+              "entity_role": "households_and_npish",
+              "provenance_class": "model_output",
+              "assertion": "observation",
+              "period_coverage": {
+                "start_date": "2025-01-01",
+                "end_date": "2025-12-31"
+              },
+              "source_column_id": "2025"
+            },
+            "period": {
+              "type": "calendar_year",
+              "value": 2025
+            },
+            "source": {
+              "extracted_at": "2026-08-23",
+              "extraction_method": "CellSelectorSpec and SourceRecordSpec resolved from cells",
+              "method_notes": "Each fact carries source_record_id, source_cell_keys, and source_row_keys when available.",
+              "raw_r2_bucket": "ledger-raw",
+              "raw_r2_key": "raw/fpb/fpb-economic-outlook-2026-2031-june-2026/2026/b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e/DATA_FOR_MLT_FR.xlsx",
+              "raw_r2_uri": "r2://ledger-raw/raw/fpb/fpb-economic-outlook-2026-2031-june-2026/2026/b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e/DATA_FOR_MLT_FR.xlsx",
+              "source_file": "DATA_FOR_MLT_FR.xlsx",
+              "source_name": "fpb_economic_outlook",
+              "source_sha256": "b51b41fbe6a3bd797a2fc9de648af66ec318e872b4d90200e2e8edbe9d26e56e",
+              "source_size_bytes": 238644,
+              "source_table": "Economic Outlook 2026-2031, June 2026 statistical annex (T01, T06, T07, T11, T17, T24)",
+              "url": "https://www.plan.be/sites/default/files/documents/DATA_FOR_MLT_FR.xlsx",
+              "vintage": "fpb_economic_outlook_2026_2031_june_2026"
+            },
+            "unit": "eur",
+            "assertion": "observation",
+            "provenance_class": "model_output",
+            "entity_role": "households_and_npish",
+            "period_coverage": {
+              "basis": "calendar",
+              "end_date": "2025-12-31",
+              "notes": "Column headed 2025 in FPB's June 2026 Economic Outlook statistical annex; a year before the FPB's 2026-2031 projection period.",
+              "source_period_label": "2025",
+              "start_date": "2025-01-01"
+            },
+            "status": "observed",
+            "sequence": 0,
+            "weight": "1",
+            "projection_offset": 0
+          }
+        ],
+        "subperiods_per_year": 1,
+        "projection_policy": "observed_preferred_latest_contiguous",
+        "denominator_mean": {
+          "numerator": 233079000000,
+          "denominator": 1
+        },
+        "growth": null,
+        "root_bounds": {
+          "lower": {
+            "numerator": 1,
+            "denominator": 1
+          },
+          "upper": {
+            "numerator": 1,
+            "denominator": 1
+          },
+          "exact": true,
+          "decimal_places": 14,
+          "degree": 1,
+          "radicand": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        },
+        "numerator_mean_bounds": {
+          "lower": {
+            "numerator": 240536000000,
+            "denominator": 1
+          },
+          "upper": {
+            "numerator": 240536000000,
+            "denominator": 1
+          }
+        },
+        "unrounded_factor_bounds": {
+          "lower": {
+            "numerator": 240536,
+            "denominator": 233079
+          },
+          "upper": {
+            "numerator": 240536,
+            "denominator": 233079
+          }
+        },
+        "rounding": {
+          "digits": 6,
+          "mode": "nearest_half_even"
+        },
+        "operational_factor": {
+          "numerator": 1031993,
+          "denominator": 1000000
+        },
+        "validity": {
+          "declared_on": "2026-12-22",
+          "valid_from": "2026-12-22",
+          "valid_until": "2027-06-30",
+          "as_of": "2026-12-22"
+        },
+        "evidence": [
+          "Federal Planning Bureau, Economic outlook 2026-2031, June 2026 edition, household account table 11, gross wages and salaries, calendar years 2024 and 2025. Both years are observations in the pinned feed.",
+          "The ratio measures wages. Its use for profits, capital income, private pensions and owner housing costs is a convention."
+        ],
+        "decision_references": [
+          "Session decisions, 22 December 2026: choices-ruled.md items 13 and 20, and M4, M6, M7 and M10",
+          "G8-r2 factor resolver: projected_period_average_ratio@1"
+        ],
+        "receipt_sha256": "b1fdc0588a21c8b9ab24880c85582b2d33b9cf2c526d4f51d18fccd270c25afc"
+      }
     }
   ]
 }
