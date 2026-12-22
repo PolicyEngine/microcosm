@@ -87,14 +87,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # (#1585 item 11, PR 3b).
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
+        # Moved by each entry running at its part's own stage (microcosm#2172).
         "gates_manifest_sha256": (
-            "fdcf04ab1e47fb33f6853f3c9866f61d393e1887b3516a85624a7187c3ac56e7"
+            "82a93d3db3502f89bc728432119b8ded9b72479d0388ae133c68a69dc5191393"
         ),
         "policy_sha256": (
-            "b8b8013f43c96e577021743b69832a11b65e95bae8989f5e15f2a7cb5c21c869"
+            "01ce79f94d949bc7ed888b85125a55f52f5d18bb4e3e8beb34d460a0f0e106f6"
         ),
         "spec_fingerprint": (
-            "46aa4e3216b2f83194eecfa886abd4492756962ab663c188ac88b968befec59d"
+            "7da031fb23189caac85251f32ff3a917ef2b19997b6d0bae054a4dd9046007cd"
         ),
     },
     "pool": {
@@ -134,14 +135,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # are declared size-dependent, and the release checks' three target
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
+        # Moved by each entry running at its part's own stage (microcosm#2172).
         "gates_manifest_sha256": (
-            "3e7dc44d5b387a021cb7810182ed1db0d2de1a3aae15578e661f79608230b12d"
+            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
         ),
         "policy_sha256": (
-            "694c0ce226f3d706e4f8b3733a21d4363e58586d58abdc7a4f053287e995224d"
+            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
         ),
         "spec_fingerprint": (
-            "ae6811f15cc33a51a908825ff59f581b641748543fefcdfbff5b8bbd8bb95ba1"
+            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
         ),
     },
     "local": {
@@ -157,14 +159,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
+        # Moved by each entry running at its part's own stage (microcosm#2172).
         "gates_manifest_sha256": (
-            "c90daf39e8ee14ed1062d0995a12bbfe9e0b6731d145a827117c3ff11079505b"
+            "d424e0377e0814eb5d562bfdbfebbc3f8bb1187a183a39f35faf597af9d79ec4"
         ),
         "policy_sha256": (
-            "00a904d5ca9dbfda713a1029719ead275955c9f4f8ebd74d6971c56b312406a5"
+            "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
         ),
         "spec_fingerprint": (
-            "a866cf99de8d6b86709e45d0927b129a413fa225909735e0a317ee6679f71f56"
+            "3f8ca6a29173d056a358c800f6e1c4e8c1960aaa9941331211f8c94151a0a779"
         ),
     },
 }
