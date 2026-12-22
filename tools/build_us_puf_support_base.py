@@ -270,6 +270,9 @@ from microcosm.build.us_runtime.cps_source_geography import (
     household_source_keys,
     load_cps_household_geography,
 )
+from microcosm.build.us_runtime.dependent_drawn_income import (
+    us_dependent_drawn_income_gate,
+)
 from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
     refuse_denied_frame,
@@ -1723,6 +1726,7 @@ _BATTERY_GATE_FUNCTIONS = (
     us_casualty_loss_signal_gate,
     us_child_support_signal_gate,
     us_childcare_signal_gate,
+    us_dependent_drawn_income_gate,
     us_disability_benefits_signal_gate,
     us_domestic_production_ald_signal_gate,
     us_education_inputs_signal_gate,
@@ -3067,6 +3071,7 @@ def _run_all_steps(
         "base.retirement_distributions", imputed
     )
     support_half_levels_gate = _base_check("base.support_half_levels", imputed)
+    dependent_drawn_income_gate = _base_check("base.dependent_drawn_income", imputed)
     _observe_frame_boundary(
         boundary_observer, "retirement_distributions_post_clone", imputed
     )
@@ -3412,6 +3417,7 @@ def _run_all_steps(
             "details": dict(retirement_distributions_gate.details),
         },
         "support_half_levels": _checked_gate_payload(support_half_levels_gate),
+        "dependent_drawn_income": _checked_gate_payload(dependent_drawn_income_gate),
         "relationship_inputs_signal": {
             "passed": relationship_inputs_gate.passed,
             "failures": list(relationship_inputs_gate.failures),
@@ -4724,6 +4730,9 @@ def _post_qrf_frame_stage(
         signals["support_half_levels"] = _checked_gate_payload(
             _base_check("base.support_half_levels", frame)
         )
+        signals["dependent_drawn_income"] = _checked_gate_payload(
+            _base_check("base.dependent_drawn_income", frame)
+        )
     elif stage == "education_inputs_post_clone":
         education_assistance_source = load_asec_education_assistance_sources(
             _asec_education_source_paths(args),
@@ -4933,6 +4942,7 @@ def _export_staged_result(
         "retirement_contributions_signal",
         "retirement_distributions_signal",
         "support_half_levels",
+        "dependent_drawn_income",
         "relationship_inputs_signal",
         "medicare_take_up_input_signal",
         "housing_inputs_signal",

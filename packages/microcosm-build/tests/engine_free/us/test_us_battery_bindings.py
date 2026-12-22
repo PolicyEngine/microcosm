@@ -280,6 +280,24 @@ def test_the_contract_doc_counts_each_parts_entries() -> None:
     ) in " ".join(doc.split())
 
 
+def test_both_holder_checks_use_one_binding_and_only_the_declared_limits() -> None:
+    name = "us_dependent_drawn_income"
+    for part in ("base", "national"):
+        (entry,) = [entry for entry in _entries(part) if entry.gate == name]
+        assert entry.id == f"us_{part}_dependent_drawn_income"
+        assert entry.phase == f"{part}.dependent_drawn_income"
+        assert entry.criticality == "release_blocking"
+        binding = _registry(part)[name]
+        assert binding.spec is US_CHECK_SPECS[name]
+        assert not binding.pinned_values()
+        gate = resolve_reference(binding.spec.gate, tool=binding.tool)
+        parameters = inspect.signature(gate).parameters
+        assert binding.spec.parameters == {"max_ratio", "min_tax_file_rows"}
+        for key in binding.spec.parameters:
+            assert parameters[key].kind is inspect.Parameter.KEYWORD_ONLY
+            assert parameters[key].default is inspect.Parameter.empty
+
+
 def test_an_undeclared_part_is_refused() -> None:
     with pytest.raises(ValueError, match="declares no part 'elsewhere'"):
         us_part_manifest("elsewhere")
