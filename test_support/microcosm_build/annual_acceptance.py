@@ -44,9 +44,15 @@ def acceptance_inputs(
     if person_dtypes:
         # A column the builder only carries, such as a survey vintage.
         if "source_year" in person_dtypes:
-            frame.person["source_year"] = 2024
-        for column, dtype in person_dtypes.items():
-            frame.person[column] = frame.person[column].astype(dtype)
+            frame = frame.with_columns("person", source_year=2024)
+        person = frame.person
+        frame = frame.with_columns(
+            "person",
+            **{
+                name: person[name].astype(dtype)
+                for name, dtype in person_dtypes.items()
+            },
+        )
         assert dict(frame.person.dtypes[list(person_dtypes)]) == person_dtypes
     ssa = aging.write_ssa_csv(tmp_path / "ssa.csv")
     # Give the household with a gain different growth from the one with a loss.
