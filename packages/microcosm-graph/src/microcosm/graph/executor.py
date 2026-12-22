@@ -2655,10 +2655,28 @@ def _settle_failed_run(
     run had any source key to compare against evicts everything the run
     wrote. The original error is never replaced: what happened here is added
     to it as a note.
+
+    A :class:`~microcosm.frame.SharedColumnChangedError` evicts everything the
+    run wrote too, whether ``Frame.replace_tables`` raised it while a step's
+    result was stored or the end-of-run comparison raised it after the
+    sources were settled: nodes that ran after the raw write computed from the
+    changed memory and stored their results under the keys a clean run
+    computes.
     """
 
     written = set(written)
-    if run_sources.settled or not written:
+    if not written:
+        return
+    if isinstance(error, SharedColumnChangedError):
+        _evict_and_note(
+            store,
+            written,
+            error,
+            reason="a raw write changed memory its populations share",
+            derived_from="the changed memory",
+        )
+        return
+    if run_sources.settled:
         return
     moved: list[str] = []
     unverified = ""
@@ -2681,19 +2699,34 @@ def _settle_failed_run(
             )
     if not moved and not unverified:
         return
-    stranded = _evict_run_writes(store, written)
     reason = (
         "source " + ", ".join(repr(name) for name in moved) + " changed while it ran"
         if moved
         else unverified
     )
+    _evict_and_note(
+        store, written, error, reason=reason, derived_from="a changed source"
+    )
+
+
+def _evict_and_note(
+    store: ContentStore,
+    written: Iterable[str],
+    error: BaseException,
+    *,
+    reason: str,
+    derived_from: str,
+) -> None:
+    """Evict everything a refused run wrote, and say so in a note on ``error``."""
+
+    stranded = _evict_run_writes(store, written)
     note = f"Everything this run wrote was evicted, because {reason}."
     if stranded:
         note = (
             f"Everything this run wrote was evicted, because {reason}, except "
             + ", ".join(stranded)
-            + ", which could not be evicted and may hold work derived from a"
-            " changed source."
+            + f", which could not be evicted and may hold work derived from"
+            f" {derived_from}."
         )
     error.add_note(note)
 
@@ -2732,8 +2765,10 @@ def run_graph(
     began sharing that memory (``Frame.check_shared_columns``). A raw write
     into it, such as ``np.<ufunc>.at``, which a read-only table does not stop,
     raises :class:`~microcosm.frame.SharedColumnChangedError` and fails the
-    run, and everything the run wrote is evicted from the store first, so a
-    resumed run computes again what was derived from the changed memory. A
+    run, and everything the run wrote is evicted from the store, so a resumed
+    run computes again what was derived from the changed memory. The same
+    refusal, and the same eviction, comes earlier when a step replaces a
+    shared column or weight vector that a raw write changed. A
     write made before a column was first shared, such as one into the column
     a node just wrote, becomes its recorded value and is not found. The
     comparison costs about a second per GiB of the kept populations' shared
@@ -3350,29 +3385,10 @@ def _execute_graph(
     # such as one into the column the observed node just wrote, is not found.
     # With no population kept, nothing is compared.
     #
-    # Nodes after the write computed from the changed memory and stored their
-    # results under the keys a clean run computes, so a refusal evicts
-    # everything the run wrote, as for a changed source; run_sources is
-    # settled, so run_graph does not.
-    try:
-        for population in populations.values():
-            population.frame.check_shared_columns()
-    except SharedColumnChangedError as refusal:
-        stranded = _evict_run_writes(store, written)
-        note = (
-            "Everything this run wrote was evicted, because a raw write changed "
-            "memory its populations share."
-        )
-        if stranded:
-            note = (
-                "Everything this run wrote was evicted, because a raw write "
-                "changed memory its populations share, except "
-                + ", ".join(stranded)
-                + ", which could not be evicted and may hold work derived from"
-                " the changed memory."
-            )
-        refusal.add_note(note)
-        raise
+    # A refusal evicts everything the run wrote, in _settle_failed_run, as one
+    # raised while a step's result is stored does.
+    for population in populations.values():
+        population.frame.check_shared_columns()
 
     return RunManifest(
         country=compiled.graph.country,
