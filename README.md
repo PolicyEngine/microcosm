@@ -875,6 +875,10 @@ gate's verdict: the release tool measures after the gate runs and lists an
 output it cannot measure under `unmeasured` with the reason. A column with no
 mass reports no share. The dry run reports the same two numbers at base weights,
 and the post-export probe compares the block, unmeasured reasons included.
+`final_weight_report.single_record_concentration` in the same file repeats the
+measurements at final weights, and `final_weight_report.above_single_record_share`
+lists the outputs where one record carries more than 5%. That list marks outputs
+to look at and decides nothing.
 
 A US release may not store a column that looks like a policyengine-us variable
 (lowercase snake_case) unless the engine it is certified against defines that
