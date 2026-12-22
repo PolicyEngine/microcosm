@@ -233,11 +233,15 @@ def test_the_declared_settings_are_the_measured_blend() -> None:
 
 # --- the occupation_redraw stage-health gate ---------------------------------
 
+#: The receipt check the stage's entry evaluates, declared as the check
+#: ``uk_stage_occupation_redraw``.
+_CHECK = "occupation_redraw"
+
 
 def _gate_parameters() -> dict:
     gates = load_country_spec("uk").gates
     entry = next(e for e in gates.gates if e.id == "uk_stage_spi_employment_shell_fit")
-    assert (entry.gate, entry.phase) == ("stage_health", "spine.transferred")
+    assert (entry.gate, entry.phase) == (f"uk_stage_{_CHECK}", "spine.transferred")
     assert entry.population_fact_check and entry.evidence_absent_blocks
     return dict(entry.parameters)
 
@@ -265,7 +269,7 @@ def _gate(evidence: dict):
     return uk_stage_health_gate(
         evidence=evidence,
         stage=STAGE,
-        check=parameters["check"],
+        check=_CHECK,
         parameters=parameters,
     )
 

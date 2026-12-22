@@ -79,6 +79,7 @@ from .. import (
     ledger_targets,
     logit_level,
     margin_rates,
+    pinned_inputs,
     raking,
     replicate_strata,
     source_lineage,
@@ -86,7 +87,6 @@ from .. import (
     stage_evidence,
     stochastic_assignment,
     target_materialization,
-    trace,
     weighted_quantiles,
 )
 from .. import donor_aging as shared_donor_aging
@@ -331,8 +331,9 @@ _ENGINE_STAGE_MODULES = (*_ENGINE_MODULES, *_ENGINE_COMPUTE_MODULES)
 # it against the pinned chronicle feed and the feed's accepted schema epochs.
 _FEED_FACT_MODULES = (ledger_fact_vendoring, chronicle_feed, chronicle_epoch)
 # A pinned source tab is read through frs_spine's tab reader, which checks the
-# tab's digest through trace.
-_PINNED_TAB_MODULES = (frs_spine, weekly_annualisation, trace)
+# tab's size and digest, and reads a tab's named columns, through
+# pinned_inputs.
+_PINNED_TAB_MODULES = (frs_spine, weekly_annualisation, pinned_inputs)
 # A stage that reads raw FRS tabs reads each pooled FRS year through
 # frs_pool's per-year transforms (microcosm#1765).
 _FRS_YEAR_MODULES = (frs_pool,)
@@ -648,8 +649,8 @@ _STAGE_HELPER_MODULES = {
     # support stages mint through the support channel's clone helper, and the
     # high-value split weighs its copies through the CGT split's exact-total
     # correction (microcosm#931). The executor reads each id-offset stage's
-    # declared radix from the table too. The root reads its tabs through
-    # trace's digest, ages people by birth month, caps pension contributions
+    # declared radix from the table too. The root checks its tabs through
+    # pinned_inputs, ages people by birth month, caps pension contributions
     # with their receipt, and codes council tax bands in the shared band order
     # (microcosm#931). It writes the annuity and trust descriptor under the
     # name annuity_trust_column holds (microcosm#931, ruled 9 Nov (late)), and
@@ -672,7 +673,7 @@ _STAGE_HELPER_MODULES = {
         geography_constants,
         pension_coherence,
         receipt_counts,
-        trace,
+        pinned_inputs,
         stochastic_assignment,
     ),
     # The support channel draws its keyed share and bounds its zero-weight
@@ -1278,7 +1279,7 @@ _STAGE_HELPER_MODULES = {
         receipt_counts,
         spi_income,
         spi_support,
-        trace,
+        pinned_inputs,
         *_FEED_FACT_MODULES,
         *_DONOR_AGING_MODULES,
         stochastic_assignment,
@@ -1315,9 +1316,10 @@ _STAGE_HELPER_MODULES = {
     # The sub-major draw fits and scores through microcosm.fit's categorical
     # classifier and held-out scores, reads the shared occupation codes, and
     # counts its receipt's support by the shared disclosure rules
-    # (microcosm#1490); it reads its donor tab through trace's digest and
-    # records its fit's weight kind, and its classifier and held-out scores
-    # compute through the QRF modules (microcosm#931).
+    # (microcosm#1490); it reads its donor tab's named columns through
+    # frs_spine's tab reader and pinned_inputs, records its fit's weight
+    # kind, and its classifier and held-out scores compute through the QRF
+    # modules (microcosm#931).
     "aps_occupation": (
         fit_categorical,
         fit_held_out,
@@ -1325,7 +1327,8 @@ _STAGE_HELPER_MODULES = {
         occupation_constants,
         receipt_counts,
         gates,
-        trace,
+        frs_spine,
+        pinned_inputs,
         stochastic_assignment,
     ),
 }

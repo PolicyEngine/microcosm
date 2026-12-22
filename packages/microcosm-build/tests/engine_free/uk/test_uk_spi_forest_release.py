@@ -26,7 +26,10 @@ Two kinds of comparison:
   floating-point rounding alone (at most 1.7e-13 of the value, none between
   zero and non-zero); that changed the in-sample scenario's digests but not
   the cross-fitted scenario's, which compare floats at eight significant
-  digits (below). QRF draws are bitwise
+  digits (below). scikit-learn 1.10.0 (microcosm#2239) computes the sign
+  classifier's weighted bin edges with one call per column instead of one
+  per edge; on the same code it gives the same output and receipts as
+  1.9.1, so only the recorded versions moved. QRF draws are bitwise
   reproducible only within one platform (``docs/graph-qrf-cross-platform.md``),
   so the digests are kept per operating system and machine. Only macOS arm64
   is recorded; Linux x86_64 (CI's platform) has no recording, so the
@@ -34,9 +37,10 @@ Two kinds of comparison:
   warns with the digests it observed before it skips, and the run's warnings
   summary prints them, so a CI log can record the platform. They are checked
   only where the platform and the versions of the libraries that compute the
-  draws match the recording; elsewhere those tests skip. Those versions must
-  be the ones ``uv.lock`` holds, so a lock change that moves one of them fails
-  here until the digests are recorded again. The in-sample scenario's digests
+  draws match ``_RECORDED_DEPENDENCIES``; elsewhere those tests skip. Those
+  versions must be the ones ``uv.lock`` holds, so a lock change that moves
+  one of them fails here until the versions are recorded again, with the
+  digests where the outputs move. The in-sample scenario's digests
   are exact to the bit. The cross-fitted scenario's compare floats at eight
   significant digits, because its gates are calibrated through BLAS and the
   kernel BLAS loads on a given CPU moves the last bits of the transport
@@ -175,12 +179,16 @@ _STAGE2_TARGETS_REWRITTEN_AFTER_THE_DRAW = frozenset(
     }
 )
 
-#: Versions of the libraries that compute the draws, on the recording.
+#: Versions of the libraries that compute the draws, which the digests are
+#: checked under: those ``uv.lock`` holds. The digests were recorded under
+#: scikit-learn 1.9.1 and no longer match the current code on macOS arm64
+#: (microcosm#2210). On the same code 1.10.0 gives the output and receipts
+#: that 1.9.1 gives (microcosm#2239).
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.9.1",
+    "scikit-learn": "1.10.0",
     "quantile-forest": "1.5.0",
 }
 

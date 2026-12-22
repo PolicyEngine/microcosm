@@ -309,20 +309,23 @@ def test_the_us_release_checks_are_four_entries_evaluated_in_turn() -> None:
     entries = load_gates_manifest("us").gates
     start = [entry.id for entry in entries].index("us_national_release_gates")
     group = entries[start : start + 4]
-    assert [(entry.id, entry.parameters["check"]) for entry in group] == [
-        ("us_national_release_gates", "release_gate_failures"),
+    assert [(entry.id, entry.gate) for entry in group] == [
+        ("us_national_release_gates", "us_release_gate_failures"),
         (
             "us_national_release_zero_support_targets",
-            "release_zero_support_targets",
+            "us_release_zero_support_targets",
         ),
-        ("us_national_release_critical_target_fit", "release_critical_target_fit"),
+        (
+            "us_national_release_critical_target_fit",
+            "us_release_critical_target_fit",
+        ),
         (
             "us_national_release_soi_table_1_4_national_dollar_fit",
-            "release_soi_table_1_4_national_dollar_fit",
+            "us_release_soi_table_1_4_national_dollar_fit",
         ),
     ]
-    assert {(entry.gate, entry.phase, entry.criticality) for entry in group} == {
-        ("stage_health", "national.end", "release_blocking")
+    assert {(entry.phase, entry.criticality) for entry in group} == {
+        ("national.end", "release_blocking")
     }
     assert [entry.size_dependent is not None for entry in group] == [
         False,

@@ -23,6 +23,11 @@ from microcosm.build.gate_battery import (
     GateBatteryRun,
     GateStatus,
 )
+from test_support.microcosm_build.xx_check_bindings import xx_check_bindings
+
+#: The bindings of the example's three checks: two of the shared checks and
+#: the fit weight audit over the fits' weight records.
+_XX_BINDINGS = xx_check_bindings()
 
 #: The country's whole gate policy, as pure data. In a real country this is
 #: ``<cc>/checks.json`` declared in ``<cc>/country_package.json`` and loaded
@@ -81,6 +86,7 @@ class TestContractWorkedExample:
             report_path=report_path,
             release_candidate=False,  # a dev build: absent evidence records
             # a named gap instead of blocking
+            registry=_XX_BINDINGS,
         )
 
         # The build tool supplies runtime evidence under the canonical

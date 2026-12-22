@@ -8,20 +8,25 @@ verified, so a committed resource names the exact bytes it was built from.
 Nothing here is country-specific: the manifest names the publisher, the
 licence and the files. The functions moved here from the UK high-value home
 stock builder (microcosm#1524), which keeps its old private names as aliases.
+:func:`read_pinned_columns` reads the named columns of such a file after its
+pin check, a block of rows at a time, for the UK survey reader.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import yaml
 
 __all__ = [
     "LICENCE_FIELDS",
     "licence_of",
     "manifest_files",
+    "read_pinned_columns",
     "registration",
     "sha256_of_file",
     "verify_pinned_file",
@@ -125,7 +130,8 @@ def verify_pinned_file(
     The file must be a regular file, not a link. Its size is always checked;
     its sha256 is checked unless ``skip`` (development only). The result is
     the record a builder stores: file name, sha256, size, the publisher's
-    URL and the R2 key.
+    URL and the R2 key. An entry that names no file, such as a stage's
+    survey tab artifact, records the file's own name.
     """
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"{path} must be a regular local file.")
@@ -139,12 +145,101 @@ def verify_pinned_file(
         if digest != str(entry["sha256"]):
             raise ValueError(f"{path}: sha256 differs from the registered pin.")
     return {
-        "filename": str(entry["filename"]),
+        "filename": str(entry.get("filename", path.name)),
         "sha256": str(entry["sha256"]),
         "size_bytes": int(entry["size_bytes"]),
         "source_url": str(entry.get("source_url", "")),
         "r2_key": str(((entry.get("storage") or {}).get("r2") or {}).get("key", "")),
     }
+
+
+def read_pinned_columns(
+    path: Path,
+    entry: Mapping[str, object],
+    columns: Iterable[str],
+    *,
+    separator: str = "\t",
+    block_rows: int = 20_000,
+) -> pd.DataFrame:
+    """The named columns of a pinned file, as text, read a block of rows at a time.
+
+    The file is checked against ``entry`` first (:func:`verify_pinned_file`).
+    Each of ``columns`` is matched to the header's names without regard to
+    case, and must match exactly one of them: a name the header lacks, or
+    gives more than once in any case, is refused, naming it in lower case. The
+    named columns are read as text ``block_rows`` rows at a time, so a column
+    whose values turn from numbers to text partway through reads like any
+    other, and each column's blocks are joined in row order. The result holds
+    them under the header's names, in the file's column order, with the
+    file's own text: a field pandas reads as missing by default (an empty
+    one, say) is missing, and nothing is converted.
+
+    A first row of data with more fields than the header has names (every
+    row ending in a separator, say) is refused, naming the file: pandas would
+    read its first field as a row label and shift each column. A later row's
+    fields past the header's names are left out, as pandas leaves them out.
+    """
+
+    verify_pinned_file(path, entry)
+    # The header read as a row of text, so that a name the file repeats keeps
+    # its own spelling rather than the suffix pandas gives a repeated name.
+    header = [
+        str(name)
+        for name in pd.read_csv(
+            path, sep=separator, header=None, nrows=1, dtype=str, na_filter=False
+        ).iloc[0]
+    ]
+    positions_by_name: dict[str, list[int]] = {}
+    for position, name in enumerate(header):
+        positions_by_name.setdefault(name.lower(), []).append(position)
+    wanted = list(dict.fromkeys(str(column).lower() for column in columns))
+    if not wanted:
+        raise ValueError(f"Reading {path.name} needs at least one column name.")
+    missing = sorted(name for name in wanted if name not in positions_by_name)
+    if missing:
+        raise ValueError(f"{path.name} is missing required column(s): {missing}.")
+    repeated = sorted(name for name in wanted if len(positions_by_name[name]) > 1)
+    if repeated:
+        raise ValueError(
+            f"{path.name} has duplicate column(s) after lower-casing: {repeated}."
+        )
+    try:
+        first_row_fields = pd.read_csv(
+            path,
+            sep=separator,
+            header=None,
+            skiprows=1,
+            nrows=1,
+            dtype=str,
+            na_filter=False,
+        ).shape[1]
+    except pd.errors.EmptyDataError:  # a header and no rows
+        first_row_fields = len(header)
+    if first_row_fields > len(header):
+        raise ValueError(
+            f"{path.name}: its first row of data has {first_row_fields} fields, "
+            f"but its header has {len(header)} names, so pandas would read the "
+            "first field as a row label and shift each column."
+        )
+    positions = sorted(positions_by_name[name][0] for name in wanted)
+    blocks_by_position: dict[int, list[pd.Series]] = {
+        position: [] for position in positions
+    }
+    for block in pd.read_csv(
+        path, sep=separator, usecols=positions, dtype=str, chunksize=block_rows
+    ):
+        # pandas keeps the file's column order whatever order usecols gives.
+        for offset, position in enumerate(positions):
+            blocks_by_position[position].append(block.iloc[:, offset])
+    joined = {}
+    for position in positions:
+        blocks = blocks_by_position.pop(position)
+        joined[header[position]] = (
+            pd.concat(blocks, ignore_index=True)
+            if blocks
+            else pd.Series(np.array([], dtype=object), dtype=str)
+        )
+    return pd.DataFrame(joined)
 
 
 def registration(
