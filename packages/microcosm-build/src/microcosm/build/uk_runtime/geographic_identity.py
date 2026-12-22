@@ -74,7 +74,12 @@ from microcosm.build.uk_runtime.receipt_counts import (
     distinct_carriers,
     rounded_count,
 )
-from microcosm.frame import Frame, Weights
+from microcosm.frame import (
+    Frame,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 __all__ = [
@@ -267,6 +272,7 @@ def _vintages(years: np.ndarray, release: UKFRSRelease | None) -> list[str]:
     return [by_year[year] for year in years.tolist()]
 
 
+@fragmentation_warnings_silenced()
 def key_uk_households_by_clone_path(
     frame: Frame, *, release: UKFRSRelease | None = None
 ) -> UKGeographicIdentityResult:
@@ -277,7 +283,7 @@ def key_uk_households_by_clone_path(
     household's ``source_year``, its ``source_household_id`` and its copy path
     read from the lineage columns, which must hold the geographic expansion's
     clone index. Rows, ids, weights, the mass log and the metadata are the
-    frame's own.
+    frame's own, and every other column shares the frame's memory.
 
     Refused, by name: a frame that already carries the key, or
     lacks the clone index or an int64 ``source_household_id`` or
@@ -316,24 +322,17 @@ def key_uk_households_by_clone_path(
             "Households repeat an earlier household's geography key; every "
             "household needs its own source and clone path (microcosm#931)."
         )
-    keyed = household.copy()
+    keyed = copy_for_pandas_writes(household)
     keyed[GEOGRAPHY_HOUSEHOLD_KEY_COLUMN] = pd.Series(
         keys, index=household.index, dtype=pd.StringDtype(storage="python")
     )
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = keyed
     # The household weights pass through unchanged. Annotated so the stage's
     # static walk meets microcosm.frame's Weights module, as
     # test_the_core_modules_are_on_every_nodes_path requires.
     weights: Weights = frame.weights_for("household")
-    result = Frame(
-        tables,
-        frame.schema,
-        {"household": weights},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(household=keyed)
+    if result.weights_for("household") is not weights:
+        raise ValueError("The keyed frame carries its input's household weights.")
     validate_uk_national_frame(result)
     return UKGeographicIdentityResult(
         frame=result,

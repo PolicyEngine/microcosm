@@ -138,7 +138,14 @@ from microcosm.build.uk_runtime.spine_geography import (
     uk_copy_area_artifacts,
     uk_copy_area_predictor_operation,
 )
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 __all__ = [
@@ -550,6 +557,7 @@ def select_high_value_support_households(
     return selected, tuple(rows)
 
 
+@fragmentation_warnings_silenced()
 def split_high_value_support_households(
     frame: Frame,
     *,
@@ -575,9 +583,11 @@ def split_high_value_support_households(
     if isinstance(copies, bool) or copies < 2:
         raise ValueError("High-value support copies must be an integer of at least 2.")
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    # The person and benefit-unit tables are only read and joined below; the
+    # household table gains the stage's columns before it is joined.
+    person = frame.table("person")
+    benunit = frame.table("benunit")
+    household = copy_for_pandas_writes(frame.table("household"))
     for column in (
         HIGH_VALUE_SUPPORT_COPY_COLUMN,
         HIGH_VALUE_SUPPORT_COPIES_COLUMN,
@@ -766,22 +776,18 @@ def _copy_rows_off_declared(
 
 def _with_tables(frame: Frame, household: pd.DataFrame, person: pd.DataFrame) -> Frame:
     """``frame`` with ``household`` and ``person`` in place of its own tables;
-    ids, weights, strata, the mass log and the metadata are the frame's own."""
+    ids, weights, strata, the mass log and the metadata are the frame's own,
+    and the benefit-unit table and every column the two hold unchanged share
+    the frame's memory."""
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = household
-    tables["person"] = person
     # The household weights pass through unchanged. Annotated so the stage's
     # static walk meets microcosm.frame's Weights module.
     weights: Weights = frame.weights_for("household")
-    result = Frame(
-        tables,
-        frame.schema,
-        {"household": weights},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(household=household, person=person)
+    if result.weights_for("household") is not weights:
+        raise ValueError(
+            "The high-value home support frame carries its input's household weights."
+        )
     validate_uk_national_frame(result)
     return result
 

@@ -121,7 +121,14 @@ from microcosm.build.uk_runtime.support_channel_names import (
     SPI_INCOME_BAND_FULL_SEATING,
 )
 from microcosm.calibrate.geography_constants import UK_REGION_TIER_ENUM
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, engine_tables
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+    table_with_weights,
+)
 
 UK_SPI_INCOME_BAND_DONORS_STAGE_NAME = "spi_income_band_donors"
 #: HMRC Income Tax liabilities statistics Table 2.5 total-income bands from
@@ -932,6 +939,7 @@ def _band_region_targets(
     }
 
 
+@fragmentation_warnings_silenced()
 def stack_spi_income_band_donors(
     frame: Frame,
     *,
@@ -985,10 +993,12 @@ def stack_spi_income_band_donors(
     ):
         if not np.isfinite(share) or not 0.0 < share < 1.0:
             raise ValueError(f"{label} must lie strictly between zero and one.")
-    tables = engine_tables(frame)
-    person = tables["person"].copy()
-    benunit = tables["benunit"].copy()
-    household = tables["household"].copy()
+    # The household table carries its weights as a column, as the engine's
+    # tables do, and gains the donor columns; the person table gains the
+    # carrier flag; the benefit-unit table is only read and joined.
+    household = table_with_weights(frame, "household")
+    person = copy_for_pandas_writes(frame.table("person"))
+    benunit = frame.table("benunit")
     household_channel = support_channel_column("household")
     person_channel = support_channel_column("person")
     for column, table, label in (

@@ -229,7 +229,12 @@ from microcosm.build.uk_runtime.rfdr_area_layer import (
 from microcosm.build.uk_runtime.support_channel_names import (
     SUPPORT_CHANNEL_COPY_KINDS,
 )
-from microcosm.frame import Frame, Weights
+from microcosm.frame import (
+    Frame,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 from microcosm.graph.canonical import canonical_json
 
@@ -368,21 +373,19 @@ def _refuse_written(household: pd.DataFrame, columns: Sequence[str], what: str) 
 
 def _with_household(frame: Frame, household: pd.DataFrame) -> Frame:
     """``frame`` with ``household`` in place of its household table; ids,
-    weights, strata, the mass log and the metadata are the frame's own."""
+    weights, strata, the mass log and the metadata are the frame's own.
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = household
+    The other tables, and each column ``household`` holds unchanged, share
+    ``frame``'s memory. The new frame holds its own shallow copy of
+    ``household``, so the caller may go on writing to ``household``.
+    """
+
     # The household weights pass through unchanged. Annotated so the stage's
     # static walk meets microcosm.frame's Weights module.
     weights: Weights = frame.weights_for("household")
-    result = Frame(
-        tables,
-        frame.schema,
-        {"household": weights},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(household=household)
+    if result.weights_for("household") is not weights:
+        raise ValueError("A placed frame carries its input's household weights.")
     validate_uk_national_frame(result)
     return result
 
@@ -607,6 +610,7 @@ class UKAtomicAreaAssignResult:
         }
 
 
+@fragmentation_warnings_silenced()
 def assign_uk_spine_areas(
     frame: Frame,
     *,
@@ -629,7 +633,7 @@ def assign_uk_spine_areas(
     household = frame.table("household")
     _refuse_written(household, UK_ATOMIC_AREA_ASSIGN_OUTPUT_COLUMNS, "the area draw")
     draw = draw_uk_spine_areas(household, definition=definition, supports=supports)
-    placed = household.copy()
+    placed = copy_for_pandas_writes(household)
     for column in UK_ATOMIC_AREA_ASSIGN_OUTPUT_COLUMNS:
         placed[column] = draw.columns[column]
     result = _with_household(frame, placed)
@@ -792,6 +796,7 @@ class UKLocalAuthorityResult:
         }
 
 
+@fragmentation_warnings_silenced()
 def resolve_uk_spine_local_authorities(frame: Frame) -> UKLocalAuthorityResult:
     """``frame`` with every household's ``local_authority`` (G3).
 
@@ -809,7 +814,7 @@ def resolve_uk_spine_local_authorities(frame: Frame) -> UKLocalAuthorityResult:
     _require_columns(
         household, (UK_LOCAL_AUTHORITY_CODE_COLUMN,), "The local-authority stage"
     )
-    resolved = household.copy()
+    resolved = copy_for_pandas_writes(household)
     resolved[UK_LOCAL_AUTHORITY_INPUT_COLUMN] = uk_local_authorities(
         household[UK_LOCAL_AUTHORITY_CODE_COLUMN]
     )
@@ -1113,6 +1118,7 @@ class UKAreaBRMAResult:
         }
 
 
+@fragmentation_warnings_silenced()
 def assign_uk_spine_brmas(
     frame: Frame,
     *,
@@ -1151,7 +1157,7 @@ def assign_uk_spine_brmas(
         layer=layer,
         count_resource=count_resource,
     )
-    placed = household.copy()
+    placed = copy_for_pandas_writes(household)
     placed[_BRMA_COLUMN] = pd.Series(brmas, index=household.index, dtype=object)
     result = _with_household(frame, placed)
     sources = record_source_households(result, "household", stage=AREA_BRMA_STAGE_NAME)
@@ -1356,6 +1362,7 @@ class UKRFDRResult:
         }
 
 
+@fragmentation_warnings_silenced()
 def flag_uk_spine_rfdr(
     frame: Frame,
     *,
@@ -1379,7 +1386,7 @@ def flag_uk_spine_rfdr(
     household = frame.table("household")
     _refuse_written(household, UK_RFDR_OUTPUT_COLUMNS, "the fuel-relief stage")
     flags = uk_rfdr_flags(household, layer=layer, supports=supports)
-    flagged = household.copy()
+    flagged = copy_for_pandas_writes(household)
     flagged[RFDR_COLUMN] = pd.Series(flags, index=household.index, dtype=bool)
     result = _with_household(frame, flagged)
     sources = record_source_households(result, "household", stage=RFDR_STAGE_NAME)
@@ -1887,7 +1894,7 @@ def place_uk_copies(
     """
 
     household = frame.table("household")
-    rewritten = household.copy()
+    rewritten = copy_for_pandas_writes(household)
     rewritten[IDENTITY_COLUMN] = _rewrite(
         household[IDENTITY_COLUMN], copies, keys, what=what
     )

@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
+
 ROWWISE_GEOGRAPHY_COLUMNS = (
     "oa_code",
     "lsoa_code",
@@ -237,6 +239,7 @@ def validate_geography_coverage(
     return summary
 
 
+@fragmentation_warnings_silenced()
 def assign_household_geography(
     household: pd.DataFrame,
     crosswalk: pd.DataFrame,
@@ -320,9 +323,9 @@ def assign_household_geography(
     clone_frames: list[pd.DataFrame] = []
 
     for clone_index in range(n_clones):
-        clone = households.drop(
-            columns=["_assignment_country", "_assignment_region_code"]
-        ).copy()
+        clone = copy_for_pandas_writes(
+            households.drop(columns=["_assignment_country", "_assignment_region_code"])
+        )
         clone["household_id"] = _remap_ids(
             households["household_id"].to_numpy(),
             clone_index=clone_index,
@@ -487,6 +490,7 @@ def expected_uk_rowwise_area_support(
     )
 
 
+@fragmentation_warnings_silenced()
 def clone_entity_frame(
     frame: pd.DataFrame,
     *,
@@ -495,7 +499,11 @@ def clone_entity_frame(
     id_multiplier: int,
     clone_index_column: str | None = None,
 ) -> pd.DataFrame:
-    """Clone an entity frame and remap each ID/foreign-key column."""
+    """Clone an entity frame and remap each ID/foreign-key column.
+
+    Each clone is a shallow copy of ``frame`` with its id columns replaced, so
+    only the rows the clones are joined into are new memory.
+    """
 
     if not isinstance(n_clones, int) or n_clones <= 0:
         raise ValueError("n_clones must be a positive integer.")
@@ -509,7 +517,7 @@ def clone_entity_frame(
 
     clones: list[pd.DataFrame] = []
     for clone_index in range(n_clones):
-        clone = frame.copy()
+        clone = copy_for_pandas_writes(frame)
         for column in columns:
             clone[column] = _remap_ids(
                 clone[column].to_numpy(),
@@ -568,7 +576,7 @@ def _prepare_households(
     if country_column is not None and country_column not in household.columns:
         raise ValueError(f"household frame is missing {country_column!r}.")
 
-    frame = household.copy()
+    frame = copy_for_pandas_writes(household)
     if household_id_column != "household_id":
         frame = frame.rename(columns={household_id_column: "household_id"})
     if weight_column != "household_weight":

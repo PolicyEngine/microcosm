@@ -43,6 +43,7 @@ from microcosm.build.uk_runtime.cgt_imputation import (
 from microcosm.build.uk_runtime.hmrc_capital_gains import (
     HMRC_CGT_INCOME_BAND_LOWER_BOUNDS,
 )
+from microcosm.build.uk_runtime.hmrc_income import LOSS_RELIEF_COLUMN
 from microcosm.build.uk_runtime.national_frame import (
     uk_national_frame,
     uk_time_period,
@@ -52,7 +53,12 @@ from microcosm.build.uk_runtime.rowwise_geography import clone_entity_frame
 from microcosm.build.uk_runtime.spi_support import (
     _importance_weights_with_exact_total,
 )
-from microcosm.frame import Frame, MassChangeRecord, WeightKind
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    fragmentation_warnings_silenced,
+)
 
 CGT_CLONE_MASS_SPLIT = 0.5
 #: The copy-id field the incidence twin takes ordinal 1 in (microcosm#931).
@@ -244,17 +250,22 @@ class UKCGTIncidenceAnchorStageTransform:
         return {"evidence": self.last_result.evidence()}
 
 
+@fragmentation_warnings_silenced()
 def clone_cgt_incidence(
     frame: Frame,
     *,
     distribution: Mapping[str, Any],
 ) -> UKCGTIncidenceCloneResult:
-    """Clone every household at equal mass and assign A&S priors to clones."""
+    """Clone every household at equal mass and assign A&S priors to clones.
+
+    Each table is rebuilt once, at twice its rows, by ``clone_entity_frame``;
+    the incoming tables are only read.
+    """
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    person = frame.table("person")
+    benunit = frame.table("benunit")
+    household = frame.table("household")
     # The twin takes every id plus the declared radix of the copy-id table's
     # cgt_incidence_clone field, which sits above every field filled before
     # it (microcosm#931).
@@ -308,7 +319,7 @@ def clone_cgt_incidence(
         cloned_person,
         household_ids=set(cloned_household.loc[clone_flags, "household_id"].to_numpy()),
     )
-    carrier_income = _component_sum_income(cloned_person.loc[carrier_indices])
+    carrier_income = _component_sum_income(cloned_person, carrier_indices)
     carrier_draws = stable_identity_uniforms(
         cloned_person.loc[carrier_indices, "person_id"].to_numpy(),
         seed=CGT_PRIOR_SEED,
@@ -494,9 +505,10 @@ def anchor_cgt_incidence(
     """
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy().reset_index(drop=True)
-    benunit = frame.table("benunit").copy().reset_index(drop=True)
-    household = frame.table("household").copy().reset_index(drop=True)
+    # The tables are only read; the result holds them under its new weights.
+    person = frame.table("person").reset_index(drop=True)
+    benunit = frame.table("benunit").reset_index(drop=True)
+    household = frame.table("household").reset_index(drop=True)
     annual_exempt_amount = float(parameters.annual_exempt_amount)
     if not np.isfinite(annual_exempt_amount) or annual_exempt_amount <= 0.0:
         raise ValueError(
@@ -548,7 +560,7 @@ def anchor_cgt_incidence(
             "person with capital gains in a clone household."
         )
     carrier_gains = gains[carrier_rows]
-    income = _component_sum_income(person.loc[carrier_rows])
+    income = _component_sum_income(person, carrier_rows)
     propensity = _incidence_propensity(income, distribution=distribution)
     if not np.isfinite(propensity).all() or (propensity <= 0.0).any():
         raise ValueError(
@@ -712,10 +724,12 @@ def _oldest_adult_indices(
     missing = sorted(required - set(person.columns))
     if missing:
         raise ValueError(f"CGT carrier selection is missing person columns: {missing}.")
+    # The adults of those households, with only the columns the choice reads.
     candidates = person.loc[
         person.person_household_id.isin(household_ids)
-        & (pd.to_numeric(person.age, errors="coerce") >= CGT_ADULT_MINIMUM_AGE)
-    ].copy()
+        & (pd.to_numeric(person.age, errors="coerce") >= CGT_ADULT_MINIMUM_AGE),
+        ["person_id", "person_household_id", "age"],
+    ]
     missing_households = household_ids - set(candidates.person_household_id)
     if missing_households:
         raise ValueError(
@@ -733,15 +747,22 @@ def _oldest_adult_indices(
     )
 
 
-def _component_sum_income(person: pd.DataFrame) -> np.ndarray:
-    """The total income the clone's prior and the anchor band carriers on.
+def _component_sum_income(person: pd.DataFrame, rows: np.ndarray) -> np.ndarray:
+    """The total income the clone's prior and the anchor band carriers on,
+    for the people ``person`` labels ``rows``.
 
     It is the sum the Table 3 redraw's sub-AEA remainder bands on, so a
     carrier sits in one Advani-Summers band at every CGT stage: the trading
     profit counts after the losses brought forward (microcosm#1095,
-    microcosm#1879).
+    microcosm#1879). Only the columns that sum reads are selected; a missing
+    component is refused by name there.
     """
-    income = uk_cgt_component_sum_income(person)
+    read = [
+        column
+        for column in (*UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS, LOSS_RELIEF_COLUMN)
+        if column in person.columns
+    ]
+    income = uk_cgt_component_sum_income(person.loc[rows, read])
     if not np.isfinite(income).all():
         raise ValueError("CGT component-sum income contains non-finite values.")
     return income
