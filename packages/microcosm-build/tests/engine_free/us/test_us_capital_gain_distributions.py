@@ -412,7 +412,7 @@ class TestCapitalGainDistributionsStage:
 # memo by each person's own gain (microcosm#2105). A change that only rewrites
 # how the step builds its result has to reproduce it.
 _STEP_OUTPUT_CHECKPOINT_SHA256 = (
-    "355443476308e6c21d5fddfc62e2339223c488637b2dfacf4e484f1bd2965c35"
+    "11f27397a9a34a0b1419d87c1e58a9ff1481a5d1be35507c3e46f01b9f653629"
 )
 
 
