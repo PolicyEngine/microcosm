@@ -43,7 +43,7 @@ from microcosm.build.us_runtime.sipp_december_person_rows import (
 from microcosm.build.us_runtime.sipp_financial_assets import (
     household_head_carrier_mask,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, fragmentation_warnings_silenced
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -892,8 +892,9 @@ def with_us_sipp_vehicle_inputs(
         seed=int(seed),
         n_estimators=int(n_estimators),
     )
-    for column in US_SIPP_VEHICLE_OUTPUT_COLUMNS:
-        household[column] = imputed[column].to_numpy()
+    with fragmentation_warnings_silenced():
+        for column in US_SIPP_VEHICLE_OUTPUT_COLUMNS:
+            household[column] = imputed[column].to_numpy()
     household.attrs[SIPP_VEHICLE_RULE_ATTR] = _SIPP_VEHICLE_RULE
     return frame.replace_tables(household=household)
 

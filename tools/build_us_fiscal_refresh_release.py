@@ -4884,6 +4884,19 @@ def _write_release_location_attributes(
         )
 
 
+def _write_release_reference_person_rules(
+    dataset_path: Path, rules: Mapping[str, str]
+) -> None:
+    """Record on the release H5 which rule made its debt and vehicle draws."""
+
+    if not rules:
+        return
+    with pd.HDFStore(dataset_path, mode="a") as store:
+        root = store.get_node("/")._v_attrs
+        for key, rule in rules.items():
+            root[key] = rule
+
+
 def _load_incumbent_diagnostics_payload(path: Path | None) -> dict[str, object]:
     if path is None:
         return {}
@@ -25358,11 +25371,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # base's household-location rule onto it (root attributes only; no
     # column moves, so the stored-input verdict above still holds).
     _write_release_location_attributes(dataset_path, base_location_attributes)
-    if reference_person_rules:
-        with pd.HDFStore(dataset_path, mode="a") as store:
-            attributes = store.get_node("/")._v_attrs
-            for key, rule in reference_person_rules.items():
-                attributes[key] = rule
+    _write_release_reference_person_rules(dataset_path, reference_person_rules)
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
     # this process holds, so they run first. Every later stage scores the

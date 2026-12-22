@@ -4903,3 +4903,30 @@ def test_nullable_h5_writer_refuses_a_frame_whose_shared_column_changed(
 
     assert raised.value.changed_columns == (("person", "PERIDNUM"),)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_release_records_the_debt_and_vehicle_draw_rules(tmp_path: Path) -> None:
+    fiscal = _tool_module("tools/build_us_fiscal_refresh_release.py", "fiscal_rules")
+    path = tmp_path / "release.h5"
+    tables = {
+        "person": pd.DataFrame({"person_id": [1]}),
+        "household": pd.DataFrame({"household_id": [1]}),
+    }
+    with pd.HDFStore(path, mode="w") as store:
+        for name, table in tables.items():
+            store.put(name, table)
+    rules = {
+        h5_io.SCF_EDUCATION_DEBT_RULE_ATTR: "debt rule",
+        h5_io.SIPP_VEHICLE_RULE_ATTR: "vehicle rule",
+    }
+
+    fiscal._write_release_reference_person_rules(path, {})
+    with pd.HDFStore(path, mode="r") as store:
+        h5_io.restore_reference_person_rules(store, tables)
+    assert not any(table.attrs for table in tables.values())
+
+    fiscal._write_release_reference_person_rules(path, rules)
+    with pd.HDFStore(path, mode="r") as store:
+        h5_io.restore_reference_person_rules(store, tables)
+    assert tables["person"].attrs == {h5_io.SCF_EDUCATION_DEBT_RULE_ATTR: "debt rule"}
+    assert tables["household"].attrs == {h5_io.SIPP_VEHICLE_RULE_ATTR: "vehicle rule"}

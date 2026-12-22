@@ -214,7 +214,7 @@ loan. The SCF federal flag includes FFEL and Perkins loans that
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from importlib.resources import files
 from pathlib import Path
 
@@ -236,7 +236,7 @@ from microcosm.build.us_runtime.scf_wealth import (
 from microcosm.build.us_runtime.sipp_financial_assets import (
     household_head_carrier_mask,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, fragmentation_warnings_silenced
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -2053,7 +2053,7 @@ def with_us_scf_education_debt_inputs(
         raise ValueError("US SCF education-debt inputs require the US schema.")
     us_scf_education_debt_stage_spec()
     person = frame.table("person")
-    rule = f"{_SCF_EDUCATION_DEBT_RULE}:{definition.reference_person}"
+    rule = ":".join((_SCF_EDUCATION_DEBT_RULE, *astuple(definition)))
     recorded = person.attrs.get(SCF_EDUCATION_DEBT_RULE_ATTR)
     if recorded == rule and _surface_has_signal(person):
         return frame
@@ -2064,8 +2064,9 @@ def with_us_scf_education_debt_inputs(
         n_estimators=int(n_estimators),
         definition=definition,
     )
-    for column in US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS:
-        person[column] = imputed[column].to_numpy()
+    with fragmentation_warnings_silenced():
+        for column in US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS:
+            person[column] = imputed[column].to_numpy()
     person.attrs[SCF_EDUCATION_DEBT_RULE_ATTR] = rule
     return frame.replace_tables(person=person)
 
