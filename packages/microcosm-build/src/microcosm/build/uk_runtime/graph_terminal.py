@@ -1907,6 +1907,10 @@ def _optional_graph_json(manifest, store, node: str, artifact: str):
     return json.loads(_graph_payload(manifest, store, node, artifact))
 
 
+#: The status of an entry the run's conditions leave out (``applies_when``).
+_NOT_APPLICABLE = "not_applicable"
+
+
 def _gate_rows(document: Mapping) -> dict[str, dict]:
     """The battery-shaped ``gates`` mapping of one graph gate document.
 
@@ -2080,10 +2084,13 @@ def rowwise_candidate_manifest_from_graph(
     }
     enforcement = dict(gate_document["enforcement"])
     gate_rows = _gate_rows(gate_document)
+    # An entry whose run condition is false (the local fit entries of a build
+    # without local targets) is neither failing nor in the local scope.
     local_scope = {
         entry.id: gate_rows[entry.id]
         for entry in part_manifest(load_country_spec("uk").gates, "local").gates
         if entry.id in gate_rows
+        and gate_rows[entry.id].get("status") != _NOT_APPLICABLE
     }
     blocking_lines, diagnostic_lines = gate_failures_by_criticality(
         {"gates": gate_rows}
@@ -2417,7 +2424,8 @@ def rowwise_candidate_manifest_from_graph(
         "failing_gate_ids": sorted(
             gate_id
             for gate_id, payload in gate_rows.items()
-            if not isinstance(payload, Mapping) or payload.get("status") != "passed"
+            if not isinstance(payload, Mapping)
+            or payload.get("status") not in ("passed", _NOT_APPLICABLE)
         ),
         # microcosm#1124 (2026-10-13): a sized build is releasable only at the
         # local size doctrine; no matched-size certification is required.
