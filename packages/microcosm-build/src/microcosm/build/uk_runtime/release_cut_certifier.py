@@ -203,8 +203,11 @@ def certify_uk_release_cut(
     summary of the certification.
 
     Raises:
-        SystemExit: Naming the check that refused the candidate. The
-            attempt's Logbook row and error report are written first.
+        StageBlockedError: An entry of the ``national_release`` or the
+            ``national`` part blocks; its part file is written first.
+        SystemExit: Naming another check that refused the candidate.
+
+    The attempt's Logbook row and error report are written before either.
     """
 
     _refuse_malformed_inputs(inputs)

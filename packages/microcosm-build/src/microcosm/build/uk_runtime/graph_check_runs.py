@@ -28,8 +28,10 @@ from microcosm.build.gate_battery import (
     GatesManifest,
     ReducedBuild,
 )
+from microcosm.graph import ArtifactType
 
 __all__ = [
+    "CHECK_RESULTS_STAGE_TYPE",
     "NODE_RUN_RELEASE_ID",
     "finish_part",
     "run_stage_in_node",
@@ -40,6 +42,11 @@ __all__ = [
 #: reused whichever build runs it, so it states no build's id; its saved file
 #: records none, and the run that finishes the part states the build's.
 NODE_RUN_RELEASE_ID = "graph-check-node"
+
+#: A check node's saved stage (:func:`run_stage_in_node`): one unfinished part
+#: file holding the node's stage, which the build carries into the part it
+#: finishes after the graph. The spine and national check nodes both output it.
+CHECK_RESULTS_STAGE_TYPE = ArtifactType("microcosm.check-results-stage", 1)
 
 
 def run_stage_in_node(

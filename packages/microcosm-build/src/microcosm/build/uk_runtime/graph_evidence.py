@@ -49,6 +49,7 @@ from .frs_relationships import CHRONICLE_ONS_HOUSEHOLD_TYPE_VALUE_IDS
 from .geography_first_roster import ATOMIC_AREA_ASSIGN_STAGE
 from .graph import UK_SPINE_ASSEMBLED_FINAL_STAGE
 from .graph_check_runs import (
+    CHECK_RESULTS_STAGE_TYPE,
     NODE_RUN_RELEASE_ID,
     run_stage_in_node,
     saved_without_stages,
@@ -59,10 +60,10 @@ from .graph_check_runs import (
 SPINE_BUILD_STATE_TYPE = ArtifactType("microcosm.uk.spine-build-state", 1)
 
 SPINE_GATE_REPORT_TYPE = ArtifactType("microcosm.gate-phase-report", 1)
-#: A check node's saved stage (``graph_check_runs.run_stage_in_node``): one
-#: unfinished ``spine`` part file holding the node's stage, which the
-#: household-base build carries into the part it finishes after the graph.
-SPINE_CHECK_RESULTS_TYPE = ArtifactType("microcosm.check-results-stage", 1)
+#: The spine check node's saved stage: one unfinished ``spine`` part file,
+#: which the household-base build carries into the part it finishes after the
+#: graph.
+SPINE_CHECK_RESULTS_TYPE = CHECK_RESULTS_STAGE_TYPE
 
 
 class SpineGateBlockedError(ValueError):

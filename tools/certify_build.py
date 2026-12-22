@@ -412,7 +412,8 @@ def certify_uk_build(
     last.
 
     Raises:
-        SystemExit: Naming what refused the build. An existing release
+        SystemExit: Naming what refused the build, a stopped check stage
+            included. An existing release
             folder, calibration weights left in ``artifacts/`` by an earlier
             assembly, and without ``allow_missing_staging`` a build whose
             progress uploads never arrived, are refused before certification
@@ -444,7 +445,15 @@ def certify_uk_build(
     inputs = uk_certification_inputs(
         paths, overrides=[ALLOW_MISSING_STAGING] if allow_missing_staging else []
     )
-    certified = certify(inputs)
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+
+    try:
+        certified = certify(inputs)
+    except GateBatteryBlockedError as stopped:
+        # A check stage stopped the certifier (StageBlockedError): exit with
+        # its message, naming the stage and each failing entry, as the
+        # certifier's own refusals do.
+        raise SystemExit(f"error: {stopped}") from stopped
     print(json.dumps(certified, indent=2, sort_keys=True), flush=True)
     # The UK certification refuses a build whose checks did not all pass, and
     # writes no record for it; a summary that does not say certified stops

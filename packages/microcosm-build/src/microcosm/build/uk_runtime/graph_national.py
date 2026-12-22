@@ -109,7 +109,12 @@ from .graph_calibration import (
     UKGraphCalibrationConfig,
     uk_calibration_nodes,
 )
-from .graph_check_runs import NODE_RUN_RELEASE_ID, finish_part, run_stage_in_node
+from .graph_check_runs import (
+    CHECK_RESULTS_STAGE_TYPE,
+    NODE_RUN_RELEASE_ID,
+    finish_part,
+    run_stage_in_node,
+)
 from .graph_population import context_frame, population_columns, population_slices
 from .graph_targets import (
     register_uk_source_codecs,
@@ -141,9 +146,9 @@ NATIONAL_TARGET_TYPE = ArtifactType("microcosm.uk.national-target-registry", 1)
 #: Version 2 names the ``part`` it evaluated in place of version 1's
 #: ``policy_suffix``, ``scope`` and ``scope_exclusions`` (1.1 · 4).
 NATIONAL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.national-gate-report", 2)
-#: The national check node's saved stage (``graph_check_runs``): one
-#: unfinished ``calibration`` part file holding ``calibration.end``.
-NATIONAL_CHECK_RESULTS_TYPE = ArtifactType("microcosm.check-results-stage", 1)
+#: The national check node's saved stage: one unfinished ``calibration`` part
+#: file holding ``calibration.end``.
+NATIONAL_CHECK_RESULTS_TYPE = CHECK_RESULTS_STAGE_TYPE
 NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION = 2
 NATIONAL_EVIDENCE_TYPE = ArtifactType("microcosm.uk.national-calibration-evidence", 1)
 NATIONAL_READBACK_TYPE = ArtifactType("microcosm.uk.national-export-readback", 1)
