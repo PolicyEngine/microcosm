@@ -467,7 +467,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # package declares us/checks.json, and attested modules name it.
             # Caching the sparse constraint transpose in microcosm.calibrate.solve moves
             # it again through its attested bytes; no draw or solve changes.
-            "spec_sha256": 'ddbfdc29da8c002f938e4ad282c9cbe6b8e6f958dfd35e1a4d7008fe52534d2c',
+            "spec_sha256": 'dd324ccee62ba2299174ce1c5cc8f775889fa3e535a6ee0a0fd5a19eb3d53cab',
         },
     }
 

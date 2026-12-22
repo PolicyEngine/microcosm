@@ -410,12 +410,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23',
     "early_families": 'acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a',
-    "full_checkpoint": '2fc5980072d3588adbe5dc2bc67149aeac755f47e46567b90c56547408e2967e',
+    "full_checkpoint": 'ff53282e0aec7a4e14d0a2cd58499ba687d438b371a24b8750f352a3a5628bfb',
     "gap_fill_schedule": 'e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0',
     "graph_nodes": '6e6be57a957995b1c21168d214451301938969ea20251b5780373091c1b07c50',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": '45fdaa59747f8b86ce72bfbac0d7c1c026c8b5806934e5501840f2be274edb2b',
+    "late_resource_semantics": '67ae76357970a0122fc60b8e05006153364f5e8f81d0c48bb92450dc55a95002',
     "late_schedule": '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -551,9 +551,9 @@ EXPECTED_HASHES = {
     # modules name us/checks.json.
     # Caching the sparse constraint transpose in microcosm.calibrate.solve moves both
     # again through its attested bytes; no draw or solve changes.
-    "seed_map": 'e7b7eb7507e09f88396d83cc2151ca45c3f2d452594604df7e5350990014320c',
-    "seed_protocol": '577a528a9ed1809580a57928866a56f6bbfac6a585edf026201339d1508b8071',
-    "source_manifest": 'cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e',
+    "seed_map": 'bdb72f27019d488317ca4e427aef307794d41ad8b1171ca912d0c5d12a413276',
+    "seed_protocol": '8cd826b72f7573d2736c5332d70f91d874bd3ce3a99c3ef4fe55d9e2757559bd',
+    "source_manifest": '237d5ae6434ba758a03b6245a48e86b545bd76d441cad2088d41c919560817bb',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
