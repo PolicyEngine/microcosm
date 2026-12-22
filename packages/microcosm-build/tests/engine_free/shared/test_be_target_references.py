@@ -133,6 +133,7 @@ GENERATED = (
     "reference_profiles.json",
     SURFACES,
     "money_normalization.json",
+    "money_normalization_hold_fixed.json",
 )
 BELGIAN_LEVELS = {"country": {"BE"}, "nuts1": {"BE1", "BE2", "BE3"}}
 # B1's schema-2 profile required these; schema 1 can't, so this package test does.
@@ -722,7 +723,7 @@ def test_documents_are_value_free_uniquely_named_and_registered():
     assert {"chronicle_feed.json", *GENERATED} <= set(spec.resources)
     for name in GENERATED:
         payload = _document(name)
-        if name == "money_normalization.json":
+        if name.startswith("money_normalization"):
             # donor_money_period.value is the shared schema's year, not an observation.
             assert _carried_value_keys(payload) == {"value"}
             assert not _carried_value_keys(
@@ -2472,17 +2473,26 @@ def test_band_edges_off_class_edges_refuse(bands):
             generator._band_members(A1_CLASSES)
 
 
-def test_ageing_factors_are_g8r2_diagnostics_whose_periods_match_declarations():
+def test_ageing_factors_are_g8r2_factors_whose_periods_match_declarations():
     context = _document("reference_aging.json")
     feed = chronicle_feed_identity(_document("chronicle_feed.json"))
     assert context["feed_identity"] == feed
     selected = validate_factor_context(context)
-    assert set(selected) == set(generator.RSZ_FACTORS)
+    # RSZ's pair only cross-checks. FPB's gross wages age the donor's money.
+    expected_factors = {
+        **{name: (*pair, "diagnostic") for name, pair in generator.RSZ_FACTORS.items()},
+        generator.FPB_WAGE_FACTOR: (
+            2024,
+            generator.FPB_WAGE_EXPECTED,
+            "money_normalization_input",
+        ),
+    }
+    assert set(selected) == set(expected_factors)
     for factor_id, entry in selected.items():
         declaration, receipt = entry["declaration"], entry["receipt"]
-        assert declaration["purpose"] == "diagnostic"
+        source_year, expected, purpose = expected_factors[factor_id]
+        assert declaration["purpose"] == purpose
         assert declaration["feed_identity"] == feed
-        source_year, expected = generator.RSZ_FACTORS[factor_id]
         assert declaration["source_period"] == source_year
         assert declaration["target_period"] == 2025
         for schedule, period in (

@@ -125,6 +125,8 @@ def test_solver_settings_copy_nz_after_uniform_design_weights():
             ("household", "rent"),
         )
         if any(item["entity"] == entity for item in row.get("inputs", ()))
+        # The normalizer is the one node that reads rent.
+        and (row["id"], column) != (builder.MONEY_NORMALIZER, "rent")
     ],
 )
 def test_builder_refuses_money_inputs(node_id, entity, column):
@@ -929,7 +931,14 @@ def test_documents_refuse_a_package_without_family_bindings(monkeypatch):
 def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
     packaged = packaged_documents[0]
     monkeypatch.setattr(builder, "policy_year", lambda: 2026)
-    _replace_documents(monkeypatch, _year_documents(2026, "2026-01"))
+    documents = _year_documents(2026, "2026-01")
+    # The one money factor ends in 2025, so a 2026 build needs money it doesn't
+    # age. The next test shows the packaged file refused.
+    documents["money_normalization"] = {
+        **_read("money_normalization_hold_fixed"),
+        "target_period": 2026,
+    }
+    _replace_documents(monkeypatch, documents)
     graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
     changed = {
         new["id"]
@@ -939,6 +948,90 @@ def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
     assert changed == {"be.family_benefits.selectors", "be.export.prepare"}
     assert _node(graph, "be.export.prepare")["params"]["time_period"] == 2026
     builder.check_family_benefit_geography(graph)
+
+
+def test_money_aged_to_another_year_is_refused(monkeypatch):
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    _replace_documents(monkeypatch, _year_documents(2026, "2026-01"))
+    with pytest.raises(ValueError, match="ages money to 2025, not the declared"):
+        builder.documents()
+    graph, money = _read("transport_graph"), _read("money_normalization")
+    aging = _read("reference_aging")
+    builder.validate_money(graph, money, aging, 2025)
+    with pytest.raises(ValueError, match="cy2025_observed doesn't cover 2026"):
+        builder.validate_money(graph, money, aging, 2026)
+
+
+def _money_reads(graph):
+    builder.validate_rules(
+        graph, _read("geography_assignment"), _read("money_normalization")
+    )
+
+
+@pytest.mark.parametrize(
+    ("node_id", "entity", "column", "message"),
+    [
+        ("be.targets.prepare", "person", "interest_income", "reads money column"),
+        ("be.export.prepare", "household", "rent_cents", "reads money column"),
+        ("be.export.prepare", "person", "rental_income", "reads barred money column"),
+        (
+            "be.targets.prepare",
+            "person",
+            "rental_income_cents",
+            "reads barred money column",
+        ),
+    ],
+)
+def test_calibration_and_export_nodes_never_read_money(
+    node_id, entity, column, message
+):
+    graph = _read("transport_graph")
+    _money_reads(graph)
+    item = next(
+        item for item in _node(graph, node_id)["inputs"] if item["entity"] == entity
+    )
+    item["columns"].append(column)
+    with pytest.raises(ValueError) as error:
+        _money_reads(graph)
+    assert str(error.value) == f"{node_id} {message} {entity}.{column}."
+
+
+def test_a_listed_money_reader_must_run_after_calibration(monkeypatch):
+    graph = _read("transport_graph")
+    cell = ("person", "interest_income")
+    monkeypatch.setitem(builder.MONEY_READERS, "be.targets.prepare", {cell})
+    with pytest.raises(ValueError, match="may read money only on be.family_benefits"):
+        _money_reads(graph)
+
+
+def test_the_normalizer_runs_once_and_unchanged():
+    graph, money = _read("transport_graph"), _read("money_normalization")
+    aging = _read("reference_aging")
+    normalizer = _node(graph, builder.MONEY_NORMALIZER)
+    assert normalizer == json.loads(json.dumps(builder.money_node(money)))
+    second = deepcopy(graph)
+    second["nodes"].append({**normalizer, "id": "be.money.again"})
+    with pytest.raises(ValueError, match="be.money.again normalizes money"):
+        _money_reads(second)
+    # The no-ageing node differs only in the file it names, and isn't packaged.
+    held = "money_normalization_hold_fixed"
+    unaged = json.loads(json.dumps(builder.money_node(_read(held), held)))
+    assert unaged["params"].pop("declaration") == builder.select(held)
+    assert unaged["params"].pop("declaration_sha256") == builder.select(held, "sha256")
+    packaged = {**normalizer, "params": dict(normalizer["params"])}
+    for name in ("declaration", "declaration_sha256"):
+        del packaged["params"][name]
+    assert unaged == packaged
+    assert held not in json.dumps(graph)
+    for nodes in (
+        [row for row in graph["nodes"] if row["id"] != normalizer["id"]],
+        [
+            builder.money_node(_read(held), held) if row == normalizer else row
+            for row in graph["nodes"]
+        ],
+    ):
+        with pytest.raises(ValueError, match="must run once with the packaged"):
+            builder.validate_money({"nodes": nodes}, money, aging, 2025)
 
 
 def test_a_new_year_names_every_file_that_states_the_old_one(monkeypatch):
@@ -1537,6 +1630,11 @@ def test_composes_through_export_with_test_receipt():
             Owned("person", "take_up_seed", "float64"),
             Owned("household", "source_household_id", "int64"),
             Owned("family_benefit_unit", "family_benefit_unit_head_person_id", "int64"),
+            *(
+                Owned(entity, column, "float64")
+                for entity, columns in _read("money_normalization")["columns"].items()
+                for column in columns
+            ),
         ),
     )
     graph = compose_transport_graph(spec, config)
