@@ -65,6 +65,7 @@ from microcosm.graph.kernel import (
     KernelContext,
     KernelRegistry,
     KernelResult,
+    KernelRole,
 )
 from microcosm.graph.population import Population, PopulationError, patch
 from microcosm.graph.store import ContentStore
@@ -707,6 +708,28 @@ def _older(context: KernelContext) -> KernelResult:
     )
 
 
+def _framed(context: KernelContext) -> KernelResult:
+    """Build a ``Frame`` over the context's person table, as the US post-transfer
+    kernels do, and pass every person."""
+
+    person = context.tables["person"]
+    household_ids = np.unique(person["person_household_id"].to_numpy())
+    frame = Frame(
+        {"person": person, "household": pd.DataFrame({"household_id": household_ids})},
+        SCHEMA,
+        {"household": Weights(np.ones(len(household_ids)), WeightKind.DESIGN)},
+    )
+    person_ids = frame.table("person")["person_id"]
+    return KernelResult(
+        columns={
+            ("person", "third"): pd.Series(
+                "pass", index=pd.Index(person_ids, name="person_id"), dtype="string"
+            )
+        },
+        receipt={"outcome": "pass"},
+    )
+
+
 def _registry() -> KernelRegistry:
     registry = KernelRegistry()
     registry.register(
@@ -728,6 +751,16 @@ def _registry() -> KernelRegistry:
     )
     registry.register(
         _Kernel("older@1", Capabilities(Determinism.DETERMINISTIC), _older)
+    )
+    registry.register(
+        _Kernel("framed@1", Capabilities(Determinism.DETERMINISTIC), _framed)
+    )
+    registry.register(
+        _Kernel(
+            "framed.check@1",
+            Capabilities(Determinism.DETERMINISTIC, role=KernelRole.GATE),
+            _framed,
+        )
     )
     return registry
 
@@ -754,6 +787,21 @@ def _graph() -> Graph:
         outputs=(Owned("person", "age", "float64"),),
     )
     return Graph("toy", (SourceRef("survey", "csv-tables"),), (created, *members))
+
+
+def _framing_graph(kernel: str) -> Graph:
+    """:func:`_graph`, then ``third``, a member of ``survey`` whose kernel builds a
+    ``Frame`` over the people it reads."""
+
+    base = _graph()
+    third = Node(
+        "third",
+        kernel,
+        inputs=(Slice("person", ("age",)),),
+        outputs=(Owned("person", "third", "string"),),
+        population="survey",
+    )
+    return Graph(base.country, base.sources, (*base.nodes, third))
 
 
 def _rewriting_graph() -> Graph:
@@ -953,3 +1001,48 @@ def test_a_run_refused_during_its_steps_for_a_changed_shared_column_leaves_nothi
         120.0,
         130.0,
     ]
+
+
+@pytest.mark.parametrize(
+    ("kernel", "retain"),
+    [("framed@1", None), ("framed.check@1", ())],
+    ids=["ordinary_kernel", "validation_check_kernel"],
+)
+def test_a_run_refused_inside_a_kernel_for_a_changed_shared_column_leaves_nothing_to_reuse(
+    tmp_path: Path, kernel: str, retain: tuple[str, ...] | None
+) -> None:
+    # A kernel that builds a Frame over its context compares the memory its
+    # tables share with the populations. Neither a node's failure nor a
+    # validation check's "fail" verdict may stand in for that refusal.
+    source = _source(tmp_path)
+    store = ContentStore(tmp_path / "store")
+
+    def observe(observed_id: str, population: Population) -> None:
+        if observed_id == "first":
+            _add_at_into_age(population)
+
+    with pytest.raises(SharedColumnChangedError) as refusal:
+        run_graph(
+            compile_graph(_framing_graph(kernel)),
+            sources={"survey": source},
+            store=store,
+            kernels=_registry(),
+            retain_populations=retain,
+            _population_observer=observe,
+            _population_observer_detach=False,
+        )
+    assert "_framed" in {entry.name for entry in refusal.traceback}
+    assert any("evicted" in note for note in getattr(refusal.value, "__notes__", ()))
+
+    manifest = run_graph(
+        compile_graph(_framing_graph(kernel)),
+        sources={"survey": source},
+        store=store,
+        kernels=_registry(),
+    )
+
+    assert not any(receipt.hit for receipt in manifest.nodes.values())
+    survey = manifest.populations["survey"].table("person")
+    assert survey["age"].tolist() == [10.0, 20.0, 30.0]
+    assert survey["second"].tolist() == [20.0, 40.0, 60.0]
+    assert survey["third"].tolist() == ["pass", "pass", "pass"]
