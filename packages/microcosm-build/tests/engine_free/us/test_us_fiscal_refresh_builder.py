@@ -9915,6 +9915,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         lambda frame, *, seed, time_period: frame,
     )
     monkeypatch.setattr(
+        builder, "with_us_ssdi_medicare_months", lambda frame: (frame, {})
+    )
+    monkeypatch.setattr(
         builder,
         "with_us_retirement_distribution_inputs",
         lambda frame, *, seed, time_period: frame,

@@ -121,6 +121,9 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     # The reform-coverage smoke is a diagnostic (microcosm#2088), so this gate
     # is the structural check of every probe's binding inputs.
     "passive_partnership_s_corp_income",
+    # PolicyEngine/microcosm#876: without it nobody under 65 qualifies for
+    # Medicare through disability.
+    "months_receiving_social_security_disability",
 )
 
 # Shared tail of the three #978 reported-receipt notes: why each is a hard
@@ -272,6 +275,14 @@ POST_REFERENCE_COLUMN_NOTES = {
         "pensions (PolicyEngine/microcosm#2173). The build uses code 3 in "
         "either ASEC pension slot, reapplies the federal share to tax-detail "
         "support amounts and models that share for ACS recipients."
+    ),
+    "months_receiving_social_security_disability": (
+        "24 for people aged 20 to 64 whose ASEC record reports Social "
+        "Security and Medicare and who have a disability benefit, else 0 "
+        "(PolicyEngine/microcosm#876), written by the ssdi_medicare_months "
+        "release stage. Without it nobody under 65 qualifies for Medicare "
+        "through disability. Required with NO reviewed exclusion; absent on "
+        "artifacts built before the stage."
     ),
     "years_since_us_entry": (
         "Entry clock of the immigration stage (PolicyEngine/microcosm#776): "
@@ -1878,7 +1889,9 @@ def build_manifest() -> dict:
             "leaves taxable_public_pension_income and "
             "tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), "
             "the federal subset taxable_federal_pension_income "
-            "(PolicyEngine/microcosm#2173), "
+            "(PolicyEngine/microcosm#2173), the disability months "
+            "months_receiving_social_security_disability "
+            "(PolicyEngine/microcosm#876), "
             "and the engine's declared "
             "dataset source input is_spm_independent_minor_role (the "
             "spm_independence_role base-builder stage; "
