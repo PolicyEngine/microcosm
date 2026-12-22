@@ -263,6 +263,35 @@ def test_cancelled_slice_takes_the_documented_edge(
     )
 
 
+def test_a_large_earlier_slice_does_not_hide_a_cancellation():
+    # The second slice holds -3, 1 and 2 at equal weight. It is the last one and
+    # follows a loss, so it takes the gain. The $10 million before it leaves
+    # roundoff in a running total.
+    mapped = puf._rental_slice_means(
+        np.array([1000, 0.3]),
+        np.array([-10_000, -3, 1, 2]),
+        np.array([1000, 0.1, 0.1, 0.1]),
+    )
+    np.testing.assert_allclose(mapped, [-10_000, 2], rtol=1e-12)
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    st.integers(1, 60),
+    st.lists(st.integers(1, 9), min_size=1, max_size=6),
+    st.sampled_from([0.1, 0.3, 1.87, 1000.0]),
+)
+def test_a_cancelled_slice_is_found_after_any_earlier_slice(size, gains, scale):
+    # One loss offsets all the gains in the second slice, so its mean is zero
+    # whatever the first slice holds, and the last slice keeps the top gain.
+    gains = sorted(gains)
+    values = np.array([-(10.0**6), -float(sum(gains)), *gains])
+    donor_weights = np.r_[size * scale, np.full(len(gains) + 1, scale / 7)]
+    weights = np.array([donor_weights[0], donor_weights[1:].sum()])
+    mapped = puf._rental_slice_means(weights, values, donor_weights)
+    np.testing.assert_allclose(mapped, [-(10.0**6), gains[-1]], rtol=1e-12)
+
+
 @settings(max_examples=100, deadline=None)
 @given(_records, st.lists(st.integers(0, 3), min_size=1, max_size=15).filter(any))
 def test_zero_weight_slices_move_nobody(records, weights):
@@ -290,6 +319,27 @@ def test_zero_weight_carriers_stand_for_nobody():
     np.testing.assert_array_equal(copies[:, 0], taxable)
     with pytest.raises(ValueError, match="RNT_VAL"):
         _map(_frame([1, 0], [1, 1], weights=[0, 1]))
+
+
+@pytest.mark.parametrize("place", [0, 50, 101])
+def test_a_zero_weight_unit_moves_nobodys_income_rank(place):
+    # The middle unit's rank is exactly one half, the edge of a decile, and 1.87
+    # has no exact binary form. Another term in the running total could move the
+    # unit across the edge.
+    reports, taxable = np.arange(1, 102), np.repeat([1_000, 1], [50, 51])
+    income, weights = 1_000 * np.arange(101, 0, -1), np.full(101, 1.87)
+    alone = _map(_frame(reports, taxable, income=income, weights=weights))
+    joined = _map(
+        _frame(
+            np.insert(reports, place, 7),
+            np.insert(taxable, place, 3),
+            income=np.insert(income, place, 200_000 - 2_000 * place),
+            weights=np.insert(weights, place, 0.0),
+        )
+    )
+    np.testing.assert_array_equal(
+        np.delete(_people(joined)[0, :, 0], place), _people(alone)[0, :, 0]
+    )
 
 
 def test_groups_need_fifty_carriers_on_each_half():

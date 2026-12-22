@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -5762,24 +5763,31 @@ def _rental_slice_means(
     donor_edges = np.r_[0.0, np.cumsum(donor_weights)]
     edges = edges / edges[-1] * donor_edges[-1]
 
-    def between(amounts: np.ndarray) -> np.ndarray:
-        mass = np.r_[0.0, np.cumsum(amounts * donor_weights)]
-        return np.diff(np.interp(edges, donor_edges, mass))
-
+    mass = np.r_[0.0, np.cumsum(values * donor_weights)]
+    net, width = np.diff(np.interp(edges, donor_edges, mass)), np.diff(edges)
     first = np.searchsorted(donor_edges[1:], edges[:-1], side="right")
     low = values[np.minimum(first, len(values) - 1)]
     high = values[np.searchsorted(donor_edges[1:], edges[1:], side="left")]
     # A survey unit with no weight has no width. It takes the return at its
     # place in the order.
-    net, width = between(values), np.diff(edges)
-    means = np.divide(net, width, out=low.astype(float), where=width > 0)
+    means = np.where(width > 0, net / np.where(width > 0, width, 1.0), low)
     # Restore exact bounds in single-value slices despite roundoff in the
     # cumulative sums. Only one slice can straddle zero. If its two signs
     # cancel, keep a carrier at the adjacent loss (gain if this is the last
     # slice and there are already losses).
     means = np.clip(means, low, high)
-    crossing = (low < 0) & (high > 0)
-    means[crossing & (np.abs(net) <= 1e-9 * between(np.abs(values)))] = 0.0
+    for crossing in np.flatnonzero((low < 0) & (high > 0) & (width > 0)):
+        # Add up this slice's own returns. The cumulative sums carry the
+        # roundoff of every slice before it, which can hide the cancellation.
+        inside = np.minimum(donor_edges[1:], edges[crossing + 1]) - np.maximum(
+            donor_edges[:-1], edges[crossing]
+        )
+        # A sliver this small is roundoff in an edge, not a share of a return.
+        sliver = 1e-9 * np.minimum(donor_weights, width[crossing])
+        amounts = np.where(inside > sliver, values * inside, 0.0)
+        slice_net = math.fsum(amounts)
+        cancels = abs(slice_net) <= 1e-9 * math.fsum(np.abs(amounts))
+        means[crossing] = 0.0 if cancels else slice_net / width[crossing]
     weighted = np.flatnonzero(width > 0)
     if means[weighted[-1]] == 0 and len(weighted) > 1:
         means[weighted[-1]] = high[weighted[-1]]
@@ -5838,9 +5846,17 @@ def with_us_survey_rental_on_line_26(
         _person_tax_unit_sum(frame, column, people=survey_filers)[survey]
         for column in PUF_TAX_DETAIL_INCOME_RANK_COMPONENTS
     )
-    cells = np.minimum(9, np.floor(10 * _weighted_top_rank_share(income, wx))).astype(
-        int
-    )
+    # Rank the units that stand for somebody by themselves. A unit with no weight
+    # takes the rank of the next one down, so it can't move anybody's rank, not
+    # even by rounding.
+    weighted = wx > 0
+    ranks = np.empty(len(survey))
+    ranks[weighted] = _weighted_top_rank_share(income[weighted], wx[weighted])
+    descending = np.flatnonzero(weighted)
+    descending = descending[np.argsort(-income[descending], kind="stable")]
+    below = np.searchsorted(-income[descending], -income[~weighted])
+    ranks[~weighted] = ranks[descending[np.minimum(below, len(descending) - 1)]]
+    cells = np.minimum(9, np.floor(10 * ranks)).astype(int)
     draws = keyed_tie_uniforms(source_ids, seed=_RENTAL_SEED, salt=_RENTAL_MAP_SALT)
 
     def ordered(values: np.ndarray, inside: np.ndarray) -> np.ndarray:
