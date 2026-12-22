@@ -607,7 +607,7 @@ _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.9.1",
+    "scikit-learn": "1.10.0",
     "quantile-forest": "1.5.0",
 }
 
