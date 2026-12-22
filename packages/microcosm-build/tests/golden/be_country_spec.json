@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "0cbdeef98f6571a198560a217f1278831d53f23f4bcacf323bf3cad6b55a9d7e",
+  "fingerprint": "eca6961404a994f63f1fca7b4cc823f1ddc86d5e9a34be02db6e2940bce4da4d",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -35,6 +35,7 @@
     "staging_repo": "policyengine/populace-be-staging"
   },
   "resource_hashes": {
+    "additional_tax_rates.json": "93adb93e51ef9550cf36d64ecce200874ab1326f9892d083326029466effb0d3",
     "axiom_input_closure.json": "8dba52ace4579fae28f2df0d43151703318b6c3071d06227e9826e03d58deb78",
     "axiom_rules_bindings.json": "b584b75d91940f6133c81979c504e3503a1f00a14dc11c10d9965cbc843ec889",
     "calibration_bindings.json": "cad9a3f28af3b849606213fb0d7d56d8bdacb2c736326ef7029a113fa6c991e2",
@@ -42,7 +43,7 @@
     "checks.json": "37cc04b06fe0f31b248248b6ad52e773a60539c8a9eeff304920337b03b08430",
     "chronicle_feed.json": "291d9858510ec80baac4536bf4f821f85966f57f0a72be700889bbfeed0a4f4e",
     "concept_mapping.json": "8263fc2502f810955527c15cbd21d44314ff5cee5ff618a4fb66ed1988767c94",
-    "country_package.json": "3ec43b2dad16509a0fdf1965fba091fc76fc2d1ea6d2c5823fdf52ccca4339aa",
+    "country_package.json": "8ff99cd7ab40d09a3646964b9c7bc072d18bdb31cfdddaf90a7bc895365dd497",
     "donor_profile.json": "03c4c10208e7eaddf7dc5f196c8763d9cec0dbade71ab21fb24539a6a45e166c",
     "geography_assignment.json": "5836c532c550e90d2f21bb4708eddbaf283f0e07c7fc3253d79011b4ba9acb2b",
     "geography_spine.json": "6112a825294b86a70c839426cccd5a6524d0465d0cffa7a86487f6659ed31e9d",
@@ -79,6 +80,7 @@
     "spec/sources.yaml",
     "spec/spine.yaml",
     "spec/vintages.yaml",
+    "additional_tax_rates.json",
     "axiom_input_closure.json",
     "axiom_rules_bindings.json",
     "calibration_bindings.json",

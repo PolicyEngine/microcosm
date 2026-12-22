@@ -1,0 +1,3445 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "unit": "percent",
+  "communal": [
+    {
+      "income_year": 2025,
+      "assessment_year": 2026,
+      "source": {
+        "url": "https://fin.belgium.be/sites/default/files/media/documents/municipal-tax-rate-2026.pdf",
+        "source_sha256": "84fd75218ac34f343134dcdcd77272022479a55394ad829975c117c53bf3946a",
+        "extracted_at": "2026-10-23",
+        "consumer_facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+        "record_set_spec_id": "spf_finances.municipal_pit_surcharge.income_year2025.by_commune_nis2025.v1"
+      },
+      "rows": [
+        {
+          "commune_nis": "11001",
+          "name": "Aartselaar",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:65e92a896558237d6736af71"
+        },
+        {
+          "commune_nis": "11002",
+          "name": "Antwerpen",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e8ab87e10c0220f31cd3418a"
+        },
+        {
+          "commune_nis": "11004",
+          "name": "Boechout",
+          "rate": "7.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:145351f60684653ea3408c5b"
+        },
+        {
+          "commune_nis": "11005",
+          "name": "Boom",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c8d06b483cc6a0005c287d2b"
+        },
+        {
+          "commune_nis": "11008",
+          "name": "Brasschaat",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:81f88a4155ac75ed1f376c99"
+        },
+        {
+          "commune_nis": "11009",
+          "name": "Brecht",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:19b0e086eb5f67db9a42ebb7"
+        },
+        {
+          "commune_nis": "11013",
+          "name": "Edegem",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5c847b98c507d85af7a94363"
+        },
+        {
+          "commune_nis": "11016",
+          "name": "Essen",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9f61cc2d3f9e0f38a4ade9d7"
+        },
+        {
+          "commune_nis": "11018",
+          "name": "Hemiksem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:494c3496c7a5bdcb6874ca94"
+        },
+        {
+          "commune_nis": "11021",
+          "name": "Hove",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ae28ed9f5fecc6a57c0ebe9e"
+        },
+        {
+          "commune_nis": "11022",
+          "name": "Kalmthout",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:738783f41e737c7685bf0d88"
+        },
+        {
+          "commune_nis": "11023",
+          "name": "Kapellen",
+          "rate": "5.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:abc75b311d028bfe63ef38ab"
+        },
+        {
+          "commune_nis": "11024",
+          "name": "Kontich",
+          "rate": "5.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2d6a995fbc81fefc7828323b"
+        },
+        {
+          "commune_nis": "11025",
+          "name": "Lint",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a6d9dd76587fc9837ac1e4e1"
+        },
+        {
+          "commune_nis": "11029",
+          "name": "Mortsel",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:43b8ec0a650e49327a6cdb20"
+        },
+        {
+          "commune_nis": "11030",
+          "name": "Niel",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:42d916f0b67b5040f6bf8f75"
+        },
+        {
+          "commune_nis": "11035",
+          "name": "Ranst",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1b25a328bad3d5e4fe2b3381"
+        },
+        {
+          "commune_nis": "11037",
+          "name": "Rumst",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b0ff9df882ef188dc52975e2"
+        },
+        {
+          "commune_nis": "11038",
+          "name": "Schelle",
+          "rate": "6.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:974ad353abaef967c0868155"
+        },
+        {
+          "commune_nis": "11039",
+          "name": "Schilde",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:dbe3952899ba7e33ceee514c"
+        },
+        {
+          "commune_nis": "11040",
+          "name": "Schoten",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:deb4a99a51566f611d82e074"
+        },
+        {
+          "commune_nis": "11044",
+          "name": "Stabroek",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e20d1a34273298a589114d08"
+        },
+        {
+          "commune_nis": "11050",
+          "name": "Wijnegem",
+          "rate": "5.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9e270c2d400a5956b541417e"
+        },
+        {
+          "commune_nis": "11052",
+          "name": "Wommelgem",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6e8003e91aab0383f1b5e7db"
+        },
+        {
+          "commune_nis": "11053",
+          "name": "Wuustwezel",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6041a71c7084c90aeabf96c0"
+        },
+        {
+          "commune_nis": "11054",
+          "name": "Zandhoven",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2182feb20d2f22c9d7003937"
+        },
+        {
+          "commune_nis": "11055",
+          "name": "Zoersel",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9b737e4d2f6a6170d5e5debc"
+        },
+        {
+          "commune_nis": "11057",
+          "name": "Malle",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e020af3e822cfcbf106a9819"
+        },
+        {
+          "commune_nis": "12002",
+          "name": "Berlaar",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:69b1ab4c8449c6ee9bfece9f"
+        },
+        {
+          "commune_nis": "12005",
+          "name": "Bonheiden",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b271bd7fc2487443dee53932"
+        },
+        {
+          "commune_nis": "12007",
+          "name": "Bornem",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b624bcd2d8738e162326f7ac"
+        },
+        {
+          "commune_nis": "12009",
+          "name": "Duffel",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0845d748ff2fc5760790ff1b"
+        },
+        {
+          "commune_nis": "12014",
+          "name": "Heist-op-den-Berg",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:43f68b97f7357d142373a360"
+        },
+        {
+          "commune_nis": "12021",
+          "name": "Lier",
+          "rate": "7.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:de55edbf8023e440d1448bdc"
+        },
+        {
+          "commune_nis": "12025",
+          "name": "Mechelen",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:517824dc4590a4258e87a97b"
+        },
+        {
+          "commune_nis": "12026",
+          "name": "Nijlen",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7b60c477820dc0d08bbd7421"
+        },
+        {
+          "commune_nis": "12029",
+          "name": "Putte",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:88e615dfc24ed5624b6e6c35"
+        },
+        {
+          "commune_nis": "12035",
+          "name": "Sint-Katelijne-Waver",
+          "rate": "7.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e4446167f2db6715dd0f2efc"
+        },
+        {
+          "commune_nis": "12040",
+          "name": "Willebroek",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ce1326d01dc91a239c655700"
+        },
+        {
+          "commune_nis": "12041",
+          "name": "Puurs-Sint-Amands",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:42f3d40897aa77a064167a50"
+        },
+        {
+          "commune_nis": "13001",
+          "name": "Arendonk",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4e42894c106fd0e1c0bcc418"
+        },
+        {
+          "commune_nis": "13002",
+          "name": "Baarle-Hertog",
+          "rate": "7.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:24e9ba7f2110f21802e17f55"
+        },
+        {
+          "commune_nis": "13003",
+          "name": "Balen",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6cb44692b4861ca422b0910c"
+        },
+        {
+          "commune_nis": "13004",
+          "name": "Beerse",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bcb7db38f4d3d0d8fd852db0"
+        },
+        {
+          "commune_nis": "13006",
+          "name": "Dessel",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f47c0913a090622ccac72d6c"
+        },
+        {
+          "commune_nis": "13008",
+          "name": "Geel",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:17cd7811f9f6944543e6c1aa"
+        },
+        {
+          "commune_nis": "13010",
+          "name": "Grobbendonk",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9520a62bf40c8ad4fa9b71c1"
+        },
+        {
+          "commune_nis": "13011",
+          "name": "Herentals",
+          "rate": "7.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4fae19ed82de5404aaffa2de"
+        },
+        {
+          "commune_nis": "13012",
+          "name": "Herenthout",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:07987e09623236e6a3abd101"
+        },
+        {
+          "commune_nis": "13013",
+          "name": "Herselt",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6fdc980bcf810df9cd621eaa"
+        },
+        {
+          "commune_nis": "13014",
+          "name": "Hoogstraten",
+          "rate": "5.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ce0b30b2bcea7b0845c8236e"
+        },
+        {
+          "commune_nis": "13016",
+          "name": "Hulshout",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e905728e2e2f06732d36d982"
+        },
+        {
+          "commune_nis": "13017",
+          "name": "Kasterlee",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d77dbe44741933edf558150d"
+        },
+        {
+          "commune_nis": "13019",
+          "name": "Lille",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:85be9230b9f421bbaa8edd35"
+        },
+        {
+          "commune_nis": "13021",
+          "name": "Meerhout",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8156ad16c2c3b48388b751b8"
+        },
+        {
+          "commune_nis": "13023",
+          "name": "Merksplas",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7a18be6cd22849dc874ac96a"
+        },
+        {
+          "commune_nis": "13025",
+          "name": "Mol",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1223470d81581d35cff2eae3"
+        },
+        {
+          "commune_nis": "13029",
+          "name": "Olen",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:72a30443dadd901277ebc8c9"
+        },
+        {
+          "commune_nis": "13031",
+          "name": "Oud-Turnhout",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:444ea1700ca66b2b299cd208"
+        },
+        {
+          "commune_nis": "13035",
+          "name": "Ravels",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bc5fb347b2d4ec28ce32fce9"
+        },
+        {
+          "commune_nis": "13036",
+          "name": "Retie",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f9a7ecca5240a60ad9f6428d"
+        },
+        {
+          "commune_nis": "13037",
+          "name": "Rijkevorsel",
+          "rate": "7.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7ddfb7a6f41e0088e0bec844"
+        },
+        {
+          "commune_nis": "13040",
+          "name": "Turnhout",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aa7cfdbd65f2402c22cf9272"
+        },
+        {
+          "commune_nis": "13044",
+          "name": "Vorselaar",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c7f3f1ca8e74a21c910ef14d"
+        },
+        {
+          "commune_nis": "13046",
+          "name": "Vosselaar",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:97dbe87b2ccac8e975733c41"
+        },
+        {
+          "commune_nis": "13049",
+          "name": "Westerlo",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:05aa7376bd337641239094fc"
+        },
+        {
+          "commune_nis": "13053",
+          "name": "Laakdal",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:99da565257b26e41f8cbb8b8"
+        },
+        {
+          "commune_nis": "21001",
+          "name": "Anderlecht",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:91827a055f79d1fbf26e1693"
+        },
+        {
+          "commune_nis": "21002",
+          "name": "Auderghem",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c47a83c8ef7843c9828b3ad4"
+        },
+        {
+          "commune_nis": "21003",
+          "name": "Berchem-Sainte-Agathe",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:15c91eb7b8f36b6585f9bb86"
+        },
+        {
+          "commune_nis": "21004",
+          "name": "Bruxelles",
+          "rate": "4.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ec25db9cc9b1575be7f69bec"
+        },
+        {
+          "commune_nis": "21005",
+          "name": "Etterbeek",
+          "rate": "5.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:90bc8b685098cdac058f9202"
+        },
+        {
+          "commune_nis": "21006",
+          "name": "Evere",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0047aac3da6eaaa5832b4ece"
+        },
+        {
+          "commune_nis": "21007",
+          "name": "Forest",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b6815bd8a521925ad1e27b2b"
+        },
+        {
+          "commune_nis": "21008",
+          "name": "Ganshoren",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:497e742d12802ef0d64180c6"
+        },
+        {
+          "commune_nis": "21009",
+          "name": "Ixelles",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:04fa319181c39570123c261c"
+        },
+        {
+          "commune_nis": "21010",
+          "name": "Jette",
+          "rate": "7.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ba96697f3557316026f01528"
+        },
+        {
+          "commune_nis": "21011",
+          "name": "Koekelberg",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6afa3c8830ca8217b2311229"
+        },
+        {
+          "commune_nis": "21012",
+          "name": "Molenbeek-Saint-Jean",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7783139817e890f77331de97"
+        },
+        {
+          "commune_nis": "21013",
+          "name": "Saint-Gilles",
+          "rate": "6.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:13e9537f47bfda8eff1efa72"
+        },
+        {
+          "commune_nis": "21014",
+          "name": "Saint-Josse-ten-Noode",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:03bba9020296babcd76b3b66"
+        },
+        {
+          "commune_nis": "21015",
+          "name": "Schaerbeek",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:059e58ff9974c133b8157aa0"
+        },
+        {
+          "commune_nis": "21016",
+          "name": "Uccle",
+          "rate": "5.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2701ef75fc2321d729f2bce0"
+        },
+        {
+          "commune_nis": "21017",
+          "name": "Watermael-Boitsfort",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:de92f771081b2fecbe32425f"
+        },
+        {
+          "commune_nis": "21018",
+          "name": "Woluwe-Saint-Lambert",
+          "rate": "5.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7d837fb39e871605cde7c9e8"
+        },
+        {
+          "commune_nis": "21019",
+          "name": "Woluwe-Saint-Pierre",
+          "rate": "5.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4189d37dcd25de50914681ca"
+        },
+        {
+          "commune_nis": "23002",
+          "name": "Asse",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d28f043ecf09e6ca183d5bc7"
+        },
+        {
+          "commune_nis": "23003",
+          "name": "Beersel",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6d21cbbe8f42e574f706e1bd"
+        },
+        {
+          "commune_nis": "23009",
+          "name": "Bever",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0ad19f9fb9e91f78eb8919f5"
+        },
+        {
+          "commune_nis": "23016",
+          "name": "Dilbeek",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5a6647aa31f660b3b608d94f"
+        },
+        {
+          "commune_nis": "23025",
+          "name": "Grimbergen",
+          "rate": "7.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ce963ad0bbe04afa4a727707"
+        },
+        {
+          "commune_nis": "23027",
+          "name": "Halle",
+          "rate": "7.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:88a8db2434df3e23ef41bcc4"
+        },
+        {
+          "commune_nis": "23033",
+          "name": "Hoeilaart",
+          "rate": "6.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b290fcf81bd89146e894e2bb"
+        },
+        {
+          "commune_nis": "23038",
+          "name": "Kampenhout",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7ebbbe6d03a33f43036b4d30"
+        },
+        {
+          "commune_nis": "23039",
+          "name": "Kapelle-op-den-Bos",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9242febde50e1a0286fb6f27"
+        },
+        {
+          "commune_nis": "23044",
+          "name": "Liedekerke",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f2a5a79e2b004e4ed8defcc4"
+        },
+        {
+          "commune_nis": "23045",
+          "name": "Londerzeel",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1cd269139289db14f628d9e8"
+        },
+        {
+          "commune_nis": "23047",
+          "name": "Machelen",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d4ccf01019994a10ddd0d4c7"
+        },
+        {
+          "commune_nis": "23050",
+          "name": "Meise",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:762674599979eb00294039c7"
+        },
+        {
+          "commune_nis": "23052",
+          "name": "Merchtem",
+          "rate": "7.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d5e22f2d84b43fd5375c40f2"
+        },
+        {
+          "commune_nis": "23060",
+          "name": "Opwijk",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a1d40ee606d46fc3b9b8c743"
+        },
+        {
+          "commune_nis": "23062",
+          "name": "Overijse",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:62eaa2e936a490e47922eebf"
+        },
+        {
+          "commune_nis": "23064",
+          "name": "Pepingen",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:db651d73fed9ae4896054de9"
+        },
+        {
+          "commune_nis": "23077",
+          "name": "Sint-Pieters-Leeuw",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:baa01b49269439587d828a65"
+        },
+        {
+          "commune_nis": "23081",
+          "name": "Steenokkerzeel",
+          "rate": "6.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0fb486236b6321cc819aa588"
+        },
+        {
+          "commune_nis": "23086",
+          "name": "Ternat",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5a4e0f26a526d87e9ac7f657"
+        },
+        {
+          "commune_nis": "23088",
+          "name": "Vilvoorde",
+          "rate": "7.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:10f5c7fe8e46a70f44fa5d99"
+        },
+        {
+          "commune_nis": "23094",
+          "name": "Zaventem",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7c362b6cf5df658a66175126"
+        },
+        {
+          "commune_nis": "23096",
+          "name": "Zemst",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5dbf33f0b2a93b9fa652fae0"
+        },
+        {
+          "commune_nis": "23097",
+          "name": "Roosdaal",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7d59c439fe4b95b5a39c5d22"
+        },
+        {
+          "commune_nis": "23098",
+          "name": "Drogenbos",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:12b9d10b645dbe9e24bf8429"
+        },
+        {
+          "commune_nis": "23099",
+          "name": "Kraainem",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:451d928f15b4a1c27636da8b"
+        },
+        {
+          "commune_nis": "23100",
+          "name": "Linkebeek",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aaed65aa60f99f70a2386be1"
+        },
+        {
+          "commune_nis": "23101",
+          "name": "Sint-Genesius-Rode",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b60c0d9d5ce594cd8683c15c"
+        },
+        {
+          "commune_nis": "23102",
+          "name": "Wemmel",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9a88922e8f7dee74b0ba146e"
+        },
+        {
+          "commune_nis": "23103",
+          "name": "Wezembeek-Oppem",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b83ccd64ed9459480f64c700"
+        },
+        {
+          "commune_nis": "23104",
+          "name": "Lennik",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:410f0f7fa7be8fb21e08a86c"
+        },
+        {
+          "commune_nis": "23105",
+          "name": "Affligem",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3a240845c2afe74b4ddaacba"
+        },
+        {
+          "commune_nis": "23106",
+          "name": "Pajottegem",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:87fd346a589335af40f2774a"
+        },
+        {
+          "commune_nis": "24001",
+          "name": "Aarschot",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ccdada066af7235f3194ffb4"
+        },
+        {
+          "commune_nis": "24007",
+          "name": "Begijnendijk",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0ee81b75f1bbc4c225567c24"
+        },
+        {
+          "commune_nis": "24008",
+          "name": "Bekkevoort",
+          "rate": "7.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4f96bd609265d768c0b6761a"
+        },
+        {
+          "commune_nis": "24009",
+          "name": "Bertem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:10d67fd0046d90909072ae27"
+        },
+        {
+          "commune_nis": "24011",
+          "name": "Bierbeek",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f5ee51e6a13e6d8f497e58e0"
+        },
+        {
+          "commune_nis": "24014",
+          "name": "Boortmeerbeek",
+          "rate": "7.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a4c6d886fdc3f8216191ca1a"
+        },
+        {
+          "commune_nis": "24016",
+          "name": "Boutersem",
+          "rate": "7.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d8f9fc798262d0d80581c075"
+        },
+        {
+          "commune_nis": "24020",
+          "name": "Diest",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ecc108f0fb16f9e0711ed2a7"
+        },
+        {
+          "commune_nis": "24028",
+          "name": "Geetbets",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:20cb01e0fc7f2bc64602524f"
+        },
+        {
+          "commune_nis": "24033",
+          "name": "Haacht",
+          "rate": "6.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9aff273b5c664979b715d7d5"
+        },
+        {
+          "commune_nis": "24038",
+          "name": "Herent",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3fc8332ede78c6bf4d41935c"
+        },
+        {
+          "commune_nis": "24041",
+          "name": "Hoegaarden",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:cda663d31d45623c386c6b6a"
+        },
+        {
+          "commune_nis": "24043",
+          "name": "Holsbeek",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5b1f6eb518313ff927759ce6"
+        },
+        {
+          "commune_nis": "24045",
+          "name": "Huldenberg",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3109c1d4dcfce63e3251904f"
+        },
+        {
+          "commune_nis": "24048",
+          "name": "Keerbergen",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3cf6f7cf634c2b5070844d4c"
+        },
+        {
+          "commune_nis": "24054",
+          "name": "Kortenaken",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0aaed1e1a5bb6d5aa03bca7c"
+        },
+        {
+          "commune_nis": "24055",
+          "name": "Kortenberg",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d7573f53b12e1efae44c4cb8"
+        },
+        {
+          "commune_nis": "24059",
+          "name": "Landen",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:cb8bd7623ce4c1f02a7ca79a"
+        },
+        {
+          "commune_nis": "24062",
+          "name": "Leuven",
+          "rate": "6.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bc0f7c4eafe503973ba9e940"
+        },
+        {
+          "commune_nis": "24066",
+          "name": "Lubbeek",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3a1c1019c02ad4d581f5497f"
+        },
+        {
+          "commune_nis": "24086",
+          "name": "Oud-Heverlee",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9705a04d8a7139b65233d460"
+        },
+        {
+          "commune_nis": "24094",
+          "name": "Rotselaar",
+          "rate": "6.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2f3141775b01345d004c62bc"
+        },
+        {
+          "commune_nis": "24104",
+          "name": "Tervuren",
+          "rate": "6.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:940818dc75e6c9177c02fa89"
+        },
+        {
+          "commune_nis": "24107",
+          "name": "Tienen",
+          "rate": "8.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aa8ad8d5ccba19e1280a7eee"
+        },
+        {
+          "commune_nis": "24109",
+          "name": "Tremelo",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:20313213c83b8e1f82b0f8ba"
+        },
+        {
+          "commune_nis": "24130",
+          "name": "Zoutleeuw",
+          "rate": "8.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:33e936f342358ec1d573adde"
+        },
+        {
+          "commune_nis": "24133",
+          "name": "Linter",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:877555b0e6bc37dee9e03d19"
+        },
+        {
+          "commune_nis": "24134",
+          "name": "Scherpenheuvel-Zichem",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fdc655e85d937a2ae1da9365"
+        },
+        {
+          "commune_nis": "24135",
+          "name": "Tielt-Winge",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:65ffd0f8a7f5cc89d99132ba"
+        },
+        {
+          "commune_nis": "24137",
+          "name": "Glabbeek",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0f3d958e1252f3291203e012"
+        },
+        {
+          "commune_nis": "25005",
+          "name": "Beauvechain",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3bbabde5495e039e16256ecc"
+        },
+        {
+          "commune_nis": "25014",
+          "name": "Braine-l'Alleud",
+          "rate": "5.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4c902ae0a2b6c1a348139d80"
+        },
+        {
+          "commune_nis": "25015",
+          "name": "Braine-le-Château",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e645acc847cab17bcdd6bb33"
+        },
+        {
+          "commune_nis": "25018",
+          "name": "Chaumont-Gistoux",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:88c85364c8cdd9424dbb7990"
+        },
+        {
+          "commune_nis": "25023",
+          "name": "Court-Saint-Etienne",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a5afba65e84ee9dbb7ef4ed8"
+        },
+        {
+          "commune_nis": "25031",
+          "name": "Genappe",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:75c8b9d286440b7d044f6827"
+        },
+        {
+          "commune_nis": "25037",
+          "name": "Grez-Doiceau",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2edd7a2f8c0dc4767ae5a9c9"
+        },
+        {
+          "commune_nis": "25043",
+          "name": "Incourt",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:49c900f9f323d7dc83bb7672"
+        },
+        {
+          "commune_nis": "25044",
+          "name": "Ittre",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4d9c2fa9a9bef922d1341af4"
+        },
+        {
+          "commune_nis": "25048",
+          "name": "Jodoigne",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b5b9c72bb0f361e96ca6979f"
+        },
+        {
+          "commune_nis": "25050",
+          "name": "La Hulpe",
+          "rate": "6.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3af489f67648754fec1ffe2f"
+        },
+        {
+          "commune_nis": "25068",
+          "name": "Mont-Saint-Guibert",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b8ff5ec075a622aeb8fbc31f"
+        },
+        {
+          "commune_nis": "25072",
+          "name": "Nivelles",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6f5ba05b08d99662bf98eb4c"
+        },
+        {
+          "commune_nis": "25084",
+          "name": "Perwez",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ae2035c59c374607e34c54ad"
+        },
+        {
+          "commune_nis": "25091",
+          "name": "Rixensart",
+          "rate": "6.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:69b1eaa0d18dcb818da57c18"
+        },
+        {
+          "commune_nis": "25105",
+          "name": "Tubize",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:edc8a1b1d8e19f942aea0498"
+        },
+        {
+          "commune_nis": "25107",
+          "name": "Villers-la-Ville",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:dc9a871e81c100a39e871560"
+        },
+        {
+          "commune_nis": "25110",
+          "name": "Waterloo",
+          "rate": "5.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:df89fd5ff567f84271e584ac"
+        },
+        {
+          "commune_nis": "25112",
+          "name": "Wavre",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:151001630719821ec327307d"
+        },
+        {
+          "commune_nis": "25117",
+          "name": "Chastre",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:406807e21a893887bc9ed592"
+        },
+        {
+          "commune_nis": "25118",
+          "name": "Hélécine",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c3192e91a8cc4c0b9f606e9d"
+        },
+        {
+          "commune_nis": "25119",
+          "name": "Lasne",
+          "rate": "5.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3324ba80899a3095154c5bb8"
+        },
+        {
+          "commune_nis": "25120",
+          "name": "Orp-Jauche",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7d3d49534a5cab99832410ac"
+        },
+        {
+          "commune_nis": "25121",
+          "name": "Ottignies-Louvain-La-Neuve",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6335f7be48c63ff4857ef8b5"
+        },
+        {
+          "commune_nis": "25122",
+          "name": "Ramillies",
+          "rate": "8.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a85f53b879c268a05870cb8e"
+        },
+        {
+          "commune_nis": "25123",
+          "name": "Rebecq",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f1ac2e8cfef7ed70578be6f8"
+        },
+        {
+          "commune_nis": "25124",
+          "name": "Walhain",
+          "rate": "8.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:02b0476c7a4f0c9fd1563be5"
+        },
+        {
+          "commune_nis": "31003",
+          "name": "Beernem",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6374fc5e6c36e13fb51d63f1"
+        },
+        {
+          "commune_nis": "31004",
+          "name": "Blankenberge",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:207ed62e13d4bd90af46495e"
+        },
+        {
+          "commune_nis": "31005",
+          "name": "Brugge",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:de71b3e7c51eb3359066aac6"
+        },
+        {
+          "commune_nis": "31006",
+          "name": "Damme",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a6c041a1ba2c4dd79248cb24"
+        },
+        {
+          "commune_nis": "31012",
+          "name": "Jabbeke",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bb84ef2f9635b4f58e4c2116"
+        },
+        {
+          "commune_nis": "31022",
+          "name": "Oostkamp",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:49d6c413f7a4a81f0bd72ee4"
+        },
+        {
+          "commune_nis": "31033",
+          "name": "Torhout",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5db42ca5044f6f455ae7c316"
+        },
+        {
+          "commune_nis": "31040",
+          "name": "Zedelgem",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a89833679f1c31724fbfa2ff"
+        },
+        {
+          "commune_nis": "31042",
+          "name": "Zuienkerke",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:470889c0ae7bae6ee4ddd34e"
+        },
+        {
+          "commune_nis": "31043",
+          "name": "Knokke-Heist",
+          "rate": "0",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3465e605fe6199a00462b483"
+        },
+        {
+          "commune_nis": "32003",
+          "name": "Diksmuide",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:97430940be99efe79bced018"
+        },
+        {
+          "commune_nis": "32006",
+          "name": "Houthulst",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c32345c9560e400ae26e6ac1"
+        },
+        {
+          "commune_nis": "32010",
+          "name": "Koekelare",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:030254c06e2392c80121cc01"
+        },
+        {
+          "commune_nis": "32011",
+          "name": "Kortemark",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bbe5ae59b0771e75919a01ac"
+        },
+        {
+          "commune_nis": "32030",
+          "name": "Lo-Reninge",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6dca48f39a92584d2971773d"
+        },
+        {
+          "commune_nis": "33011",
+          "name": "Ieper",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7f3108ab8b722b1aa88781c7"
+        },
+        {
+          "commune_nis": "33016",
+          "name": "Mesen",
+          "rate": "9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bd30e39818863fa4a901cf31"
+        },
+        {
+          "commune_nis": "33021",
+          "name": "Poperinge",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2884cb635ca1e2d4a0acc8ec"
+        },
+        {
+          "commune_nis": "33029",
+          "name": "Wervik",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:db98c3b394ab617a797e32b9"
+        },
+        {
+          "commune_nis": "33037",
+          "name": "Zonnebeke",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e92a7326b30639a6246d3f01"
+        },
+        {
+          "commune_nis": "33039",
+          "name": "Heuvelland",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c4554698985d0fe6b571c224"
+        },
+        {
+          "commune_nis": "33040",
+          "name": "Langemark-Poelkapelle",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:be011155f30d301dfa14f4e3"
+        },
+        {
+          "commune_nis": "33041",
+          "name": "Vleteren",
+          "rate": "7.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4108ed0ef9ab84defbdf5a1a"
+        },
+        {
+          "commune_nis": "34002",
+          "name": "Anzegem",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9f7c2aa3caa9d8bd908b75fd"
+        },
+        {
+          "commune_nis": "34003",
+          "name": "Avelgem",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c1c6147d3f20433a5f82d18a"
+        },
+        {
+          "commune_nis": "34009",
+          "name": "Deerlijk",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e73e09fc9a122a54b57a2696"
+        },
+        {
+          "commune_nis": "34013",
+          "name": "Harelbeke",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:06b0923794566b99434d91e7"
+        },
+        {
+          "commune_nis": "34022",
+          "name": "Kortrijk",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:45fb9741217846aec2937fb2"
+        },
+        {
+          "commune_nis": "34023",
+          "name": "Kuurne",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:62235b0fc18428ad4632c5ab"
+        },
+        {
+          "commune_nis": "34025",
+          "name": "Lendelede",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:be2872daba497decaaf21953"
+        },
+        {
+          "commune_nis": "34027",
+          "name": "Menen",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:27d2fa23d774b9cc7510e072"
+        },
+        {
+          "commune_nis": "34040",
+          "name": "Waregem",
+          "rate": "6.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b6a19e605dbb97ad0088c254"
+        },
+        {
+          "commune_nis": "34041",
+          "name": "Wevelgem",
+          "rate": "6.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c0ba7038238b73e07ecd61eb"
+        },
+        {
+          "commune_nis": "34042",
+          "name": "Zwevegem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bacd48f508507590f0d3480d"
+        },
+        {
+          "commune_nis": "34043",
+          "name": "Spiere-Helkijn",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:29d723cee6efe6e626942b2d"
+        },
+        {
+          "commune_nis": "35002",
+          "name": "Bredene",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b59649fbd2bbefd7eeb612dd"
+        },
+        {
+          "commune_nis": "35005",
+          "name": "Gistel",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ad9830b0864bbb789e313c20"
+        },
+        {
+          "commune_nis": "35006",
+          "name": "Ichtegem",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b3922f04d2de29b33b63fef3"
+        },
+        {
+          "commune_nis": "35011",
+          "name": "Middelkerke",
+          "rate": "3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fbcc7a16fd8e7eac8a31dc14"
+        },
+        {
+          "commune_nis": "35013",
+          "name": "Oostende",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2d7edf6207031c81ef5b420c"
+        },
+        {
+          "commune_nis": "35014",
+          "name": "Oudenburg",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5a334e1a826dfbfd0897a0f9"
+        },
+        {
+          "commune_nis": "35029",
+          "name": "De Haan",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:da582cd7ebad89f414af2c25"
+        },
+        {
+          "commune_nis": "36006",
+          "name": "Hooglede",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:52468cfecdef28fee1277b31"
+        },
+        {
+          "commune_nis": "36007",
+          "name": "Ingelmunster",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8d88057cb7699d7cb33a386c"
+        },
+        {
+          "commune_nis": "36008",
+          "name": "Izegem",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9b0b0b4f4a4420da66f9b88f"
+        },
+        {
+          "commune_nis": "36010",
+          "name": "Ledegem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:99093dde4040717a52d03168"
+        },
+        {
+          "commune_nis": "36011",
+          "name": "Lichtervelde",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:840e37c7c5c976877c95dd9a"
+        },
+        {
+          "commune_nis": "36012",
+          "name": "Moorslede",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:82b2970b5d54fc7a3aeb2529"
+        },
+        {
+          "commune_nis": "36015",
+          "name": "Roeselare",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:dc72c2ec9fcbe9dda639c05b"
+        },
+        {
+          "commune_nis": "36019",
+          "name": "Staden",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fe055f342e5d1fba8f9191f5"
+        },
+        {
+          "commune_nis": "37002",
+          "name": "Dentergem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9db4e431ba803b6187742ea1"
+        },
+        {
+          "commune_nis": "37010",
+          "name": "Oostrozebeke",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5c1bd27c7c59eda7d2c296bb"
+        },
+        {
+          "commune_nis": "37011",
+          "name": "Pittem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d4742ac85f9097ea77483cb9"
+        },
+        {
+          "commune_nis": "37017",
+          "name": "Wielsbeke",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ee25c8601bd737d615e4f4db"
+        },
+        {
+          "commune_nis": "37020",
+          "name": "Ardooie",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:150d9fbfc2510515a952ea26"
+        },
+        {
+          "commune_nis": "37021",
+          "name": "Wingene",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1fdd2e2e7409eb856fd4a4ab"
+        },
+        {
+          "commune_nis": "37022",
+          "name": "Tielt",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:12282c0bb9d87c0b0272debf"
+        },
+        {
+          "commune_nis": "38002",
+          "name": "Alveringem",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a5788a57eb7298764af85de1"
+        },
+        {
+          "commune_nis": "38008",
+          "name": "De Panne",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3cf01808bbfcbca239bf2d83"
+        },
+        {
+          "commune_nis": "38014",
+          "name": "Koksijde",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:eba1593a9bbd6f0ba7832033"
+        },
+        {
+          "commune_nis": "38016",
+          "name": "Nieuwpoort",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3db8fef0c6bb287c872979fe"
+        },
+        {
+          "commune_nis": "38025",
+          "name": "Veurne",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8241f2825da0a98b9a60b7"
+        },
+        {
+          "commune_nis": "41002",
+          "name": "Aalst",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e2e22e89bfa4c7f406f35e34"
+        },
+        {
+          "commune_nis": "41011",
+          "name": "Denderleeuw",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:814a7a2438622672d9a4dc99"
+        },
+        {
+          "commune_nis": "41018",
+          "name": "Geraardsbergen",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b37fb4341f3ece19dbcb2b8b"
+        },
+        {
+          "commune_nis": "41024",
+          "name": "Haaltert",
+          "rate": "7.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:02a2f19b7dc88c944a4a016b"
+        },
+        {
+          "commune_nis": "41027",
+          "name": "Herzele",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0b20e1f076a27131b5000416"
+        },
+        {
+          "commune_nis": "41034",
+          "name": "Lede",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a519cb5ee61491d3ad5710c2"
+        },
+        {
+          "commune_nis": "41048",
+          "name": "Ninove",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:033ef8266d4a08863d4dd061"
+        },
+        {
+          "commune_nis": "41063",
+          "name": "Sint-Lievens-Houtem",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:61fa5cb9d3a7f6b72fd20d92"
+        },
+        {
+          "commune_nis": "41081",
+          "name": "Zottegem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:881704928c3bded3c98f0f80"
+        },
+        {
+          "commune_nis": "41082",
+          "name": "Erpe-Mere",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d5dcb796a6d1b570836f0a13"
+        },
+        {
+          "commune_nis": "42003",
+          "name": "Berlare",
+          "rate": "7.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0f7a0da0c095e1765f6c8de8"
+        },
+        {
+          "commune_nis": "42004",
+          "name": "Buggenhout",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ce645bd3b0f6929ee59e11e7"
+        },
+        {
+          "commune_nis": "42006",
+          "name": "Dendermonde",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3b3a783cad06bb87001b178d"
+        },
+        {
+          "commune_nis": "42008",
+          "name": "Hamme",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5b8f0b4cd5d936547902b90e"
+        },
+        {
+          "commune_nis": "42010",
+          "name": "Laarne",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:34ae8137b7cc49fbd25ecad8"
+        },
+        {
+          "commune_nis": "42011",
+          "name": "Lebbeke",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d4cfd547a6102bec90971d67"
+        },
+        {
+          "commune_nis": "42023",
+          "name": "Waasmunster",
+          "rate": "7.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:be68185f60684c8b2d031bfb"
+        },
+        {
+          "commune_nis": "42025",
+          "name": "Wetteren",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b69dcf292936154a8615a372"
+        },
+        {
+          "commune_nis": "42026",
+          "name": "Wichelen",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:929e49693abd8362fddc7630"
+        },
+        {
+          "commune_nis": "42028",
+          "name": "Zele",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d1e4c625542c0fe9ac8bce7c"
+        },
+        {
+          "commune_nis": "43002",
+          "name": "Assenede",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e0f1c80a2295bcdf0b915e35"
+        },
+        {
+          "commune_nis": "43005",
+          "name": "Eeklo",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2300d9382e1282663bd250ee"
+        },
+        {
+          "commune_nis": "43007",
+          "name": "Kaprijke",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bce56952c0523066a0faa34e"
+        },
+        {
+          "commune_nis": "43010",
+          "name": "Maldegem",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f71e0c4a1f1b5ebe117be44f"
+        },
+        {
+          "commune_nis": "43014",
+          "name": "Sint-Laureins",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0de08c0515de28f558dd72e8"
+        },
+        {
+          "commune_nis": "43018",
+          "name": "Zelzate",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:be87f9166a6b8b3f6adf701c"
+        },
+        {
+          "commune_nis": "44013",
+          "name": "Destelbergen",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:03b6b306f1b529e28d464567"
+        },
+        {
+          "commune_nis": "44019",
+          "name": "Evergem",
+          "rate": "7.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e9c5c579858c2b856d97b3ac"
+        },
+        {
+          "commune_nis": "44020",
+          "name": "Gavere",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:55368a6b3ad6c6736a01ce6f"
+        },
+        {
+          "commune_nis": "44021",
+          "name": "Gent",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8c0f20e2316d2425b694450d"
+        },
+        {
+          "commune_nis": "44052",
+          "name": "Oosterzele",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f9e4ab3212808848c5a37e93"
+        },
+        {
+          "commune_nis": "44064",
+          "name": "Sint-Martens-Latem",
+          "rate": "5.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e51b14ab662eb50c2e99e1f6"
+        },
+        {
+          "commune_nis": "44081",
+          "name": "Zulte",
+          "rate": "5.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:887c2b9d3f3bf2e6e2a6ed43"
+        },
+        {
+          "commune_nis": "44083",
+          "name": "Deinze",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6de28c7091f0a9f7329e0f3a"
+        },
+        {
+          "commune_nis": "44084",
+          "name": "Aalter",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d1d40f4f6496c47c88da3d22"
+        },
+        {
+          "commune_nis": "44085",
+          "name": "Lievegem",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e03e9f35437089cfed3b6d59"
+        },
+        {
+          "commune_nis": "44086",
+          "name": "Nazareth-De Pinte",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9cdbc91849bdb4882462f365"
+        },
+        {
+          "commune_nis": "44087",
+          "name": "Lochristi",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c399a8fc9438499f65c04082"
+        },
+        {
+          "commune_nis": "44088",
+          "name": "Merelbeke-Melle",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6a2de668b677431f41bbd0d2"
+        },
+        {
+          "commune_nis": "45035",
+          "name": "Oudenaarde",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ecd5caeb1bbdbf2b9d2d7edc"
+        },
+        {
+          "commune_nis": "45041",
+          "name": "Ronse",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7936e1b7a3c28c9d562adf4a"
+        },
+        {
+          "commune_nis": "45059",
+          "name": "Brakel",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8bb06a9b5aaa08cfc61379ea"
+        },
+        {
+          "commune_nis": "45060",
+          "name": "Kluisbergen",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:821a4bc38ba40b3fde4d33d7"
+        },
+        {
+          "commune_nis": "45061",
+          "name": "Wortegem-Petegem",
+          "rate": "8.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e3220487f01c955456979a24"
+        },
+        {
+          "commune_nis": "45062",
+          "name": "Horebeke",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:80234123aa5fc03058a8efd8"
+        },
+        {
+          "commune_nis": "45063",
+          "name": "Lierde",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3fbb19f4cc6a0e345f282ea4"
+        },
+        {
+          "commune_nis": "45064",
+          "name": "Maarkedal",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fd24910df4f4400abc68bc5d"
+        },
+        {
+          "commune_nis": "45065",
+          "name": "Zwalm",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:42054a762a24c57d2685452e"
+        },
+        {
+          "commune_nis": "45068",
+          "name": "Kruisem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a5f8a172387c4d03b4eb3c45"
+        },
+        {
+          "commune_nis": "46020",
+          "name": "Sint-Gillis-Waas",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3d6a05d22fe36a6451c4a8ee"
+        },
+        {
+          "commune_nis": "46021",
+          "name": "Sint-Niklaas",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:320d6534a0c0cddf44f240f2"
+        },
+        {
+          "commune_nis": "46024",
+          "name": "Stekene",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:30a9900d06be9a744ad981c8"
+        },
+        {
+          "commune_nis": "46025",
+          "name": "Temse",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:259b22436c6847c28ade9da1"
+        },
+        {
+          "commune_nis": "46029",
+          "name": "Lokeren",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8108aed46671ef3f4c99b6e9"
+        },
+        {
+          "commune_nis": "46030",
+          "name": "Beveren-Kruibeke-Zwijndrecht",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1e5f1d808b208cf1afd0e7aa"
+        },
+        {
+          "commune_nis": "51004",
+          "name": "Ath",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:94d4b8d8aefa00d0dce5e9ba"
+        },
+        {
+          "commune_nis": "51008",
+          "name": "Beloeil",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7bc0f174fc8c4654f3234b24"
+        },
+        {
+          "commune_nis": "51009",
+          "name": "Bernissart",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7cb0566cd4b982b878800e4e"
+        },
+        {
+          "commune_nis": "51012",
+          "name": "Brugelette",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2d74d14e2b321d585a9e2255"
+        },
+        {
+          "commune_nis": "51014",
+          "name": "Chièvres",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6aebfd6e6c5b07bddc1fd020"
+        },
+        {
+          "commune_nis": "51017",
+          "name": "Ellezelles",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:053ae4498e691cebad581ea3"
+        },
+        {
+          "commune_nis": "51019",
+          "name": "Flobecq",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6902448ba83205359785747e"
+        },
+        {
+          "commune_nis": "51065",
+          "name": "Frasnes-lez-Anvaing",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c70a4a19e499349f4abeef30"
+        },
+        {
+          "commune_nis": "51067",
+          "name": "Enghien",
+          "rate": "8.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e3337911e7860b3c962d9c93"
+        },
+        {
+          "commune_nis": "51068",
+          "name": "Silly",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6fff8ddd40afe2577767dcc7"
+        },
+        {
+          "commune_nis": "51069",
+          "name": "Lessines",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:67134d938bcc21dd18336eb5"
+        },
+        {
+          "commune_nis": "52010",
+          "name": "Chapelle-lez-Herlaimont",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:dadb3f61d05397bab27d55d3"
+        },
+        {
+          "commune_nis": "52011",
+          "name": "Charleroi",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:49eeda860bff7373182c677f"
+        },
+        {
+          "commune_nis": "52012",
+          "name": "Châtelet",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7ab9880a362faea83a985501"
+        },
+        {
+          "commune_nis": "52015",
+          "name": "Courcelles",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f8c5398b78c2092f14d69bc8"
+        },
+        {
+          "commune_nis": "52018",
+          "name": "Farciennes",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f7b54571577d0fcfde903ea7"
+        },
+        {
+          "commune_nis": "52021",
+          "name": "Fleurus",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ed07abf1f869113ddad75894"
+        },
+        {
+          "commune_nis": "52022",
+          "name": "Fontaine-l'Evêque",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:494d4df45018cf51ecafd20f"
+        },
+        {
+          "commune_nis": "52025",
+          "name": "Gerpinnes",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2454c647ff228d57005ce120"
+        },
+        {
+          "commune_nis": "52048",
+          "name": "Montigny-le-Tilleul",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9c077718bb600695de519d35"
+        },
+        {
+          "commune_nis": "52055",
+          "name": "Pont-à-Celles",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bed4ea4d8070d33f0047bcab"
+        },
+        {
+          "commune_nis": "52074",
+          "name": "Aiseau-Presles",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:36782bb8cdef7b7a93c917bd"
+        },
+        {
+          "commune_nis": "52075",
+          "name": "Les-Bons-Villers",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f4e570c30c212a978afd5827"
+        },
+        {
+          "commune_nis": "53014",
+          "name": "Boussu",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c481516041303b1ed1f1de59"
+        },
+        {
+          "commune_nis": "53020",
+          "name": "Dour",
+          "rate": "8.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7cf444ceabe11b9c9ed17b40"
+        },
+        {
+          "commune_nis": "53028",
+          "name": "Frameries",
+          "rate": "8.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1e6a8bd73bb81b9ffb0818b1"
+        },
+        {
+          "commune_nis": "53039",
+          "name": "Hensies",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:dfd5580ec9171a076cc2dcc2"
+        },
+        {
+          "commune_nis": "53044",
+          "name": "Jurbise",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:80643e9ed9be68e8313c5d6c"
+        },
+        {
+          "commune_nis": "53046",
+          "name": "Lens",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6cc1fe3639e395bf47551a69"
+        },
+        {
+          "commune_nis": "53053",
+          "name": "Mons",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c7cc43c9c949a5e03277e5fe"
+        },
+        {
+          "commune_nis": "53065",
+          "name": "Quaregnon",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3c886bcf135695e038893110"
+        },
+        {
+          "commune_nis": "53068",
+          "name": "Quiévrain",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4a9855a828b0f088dfb2d767"
+        },
+        {
+          "commune_nis": "53070",
+          "name": "Saint-Ghislain",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:14bffe64a53dd00af8067b00"
+        },
+        {
+          "commune_nis": "53082",
+          "name": "Colfontaine",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b8c0d9ce212b192acfe54c9a"
+        },
+        {
+          "commune_nis": "53083",
+          "name": "Honnelles",
+          "rate": "8.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:29185fd9a5c16c52c24a560c"
+        },
+        {
+          "commune_nis": "53084",
+          "name": "Quévy",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:00f70bcad496f8d3eabebec2"
+        },
+        {
+          "commune_nis": "55004",
+          "name": "Braine-le-Comte",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c179265b21fc4699e3f87c62"
+        },
+        {
+          "commune_nis": "55035",
+          "name": "Le Roeulx",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0cabba1b09d62bbfce5de4e1"
+        },
+        {
+          "commune_nis": "55040",
+          "name": "Soignies",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9eb3a277d2e65855a678949e"
+        },
+        {
+          "commune_nis": "55050",
+          "name": "Ecaussinnes",
+          "rate": "7.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c07c0e856d401fb7aac96b17"
+        },
+        {
+          "commune_nis": "55085",
+          "name": "Seneffe",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9ce8c7f97c652f988136caba"
+        },
+        {
+          "commune_nis": "55086",
+          "name": "Manage",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4e83587a25a93dc2e6b5ec71"
+        },
+        {
+          "commune_nis": "56001",
+          "name": "Anderlues",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:023d0248e3b14909c920ab59"
+        },
+        {
+          "commune_nis": "56005",
+          "name": "Beaumont",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:461ebdc992a0ab749b18c98e"
+        },
+        {
+          "commune_nis": "56016",
+          "name": "Chimay",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d27b5a73b898c4eade36bae5"
+        },
+        {
+          "commune_nis": "56022",
+          "name": "Erquelinnes",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5660b81e1a677c310312a49d"
+        },
+        {
+          "commune_nis": "56029",
+          "name": "Froidchapelle",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aa85349e8a264d84478b0369"
+        },
+        {
+          "commune_nis": "56044",
+          "name": "Lobbes",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8ca4952d2e309cb09107b162"
+        },
+        {
+          "commune_nis": "56049",
+          "name": "Merbes-le-Château",
+          "rate": "8.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4f4d156673740fea2ee78cd6"
+        },
+        {
+          "commune_nis": "56051",
+          "name": "Momignies",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b42f1a833111bb6047bf9640"
+        },
+        {
+          "commune_nis": "56078",
+          "name": "Thuin",
+          "rate": "8.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fdd8a2944fa478abcfd51e0f"
+        },
+        {
+          "commune_nis": "56086",
+          "name": "Ham-sur-Heure-Nalinnes",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9133552b67bc7f7068e9a605"
+        },
+        {
+          "commune_nis": "56088",
+          "name": "Sivry-Rance",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e593511ab97687689c62123f"
+        },
+        {
+          "commune_nis": "57003",
+          "name": "Antoing",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5933587b88fc8ca088be6a4b"
+        },
+        {
+          "commune_nis": "57018",
+          "name": "Celles",
+          "rate": "8.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f5d62b2ff41db62207428a3c"
+        },
+        {
+          "commune_nis": "57027",
+          "name": "Estaimpuis",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:529e32a77075eb20bb9a2c4a"
+        },
+        {
+          "commune_nis": "57062",
+          "name": "Pecq",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:be9ccdb39c18643bd2f111b3"
+        },
+        {
+          "commune_nis": "57064",
+          "name": "Péruwelz",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0644516a06a34ae9112b7def"
+        },
+        {
+          "commune_nis": "57072",
+          "name": "Rumes",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fc41e30b5dce462bf3adb6c1"
+        },
+        {
+          "commune_nis": "57081",
+          "name": "Tournai",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c9daa963ee65a3777f33e82d"
+        },
+        {
+          "commune_nis": "57093",
+          "name": "Brunehaut",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ed8b8f4052f8a8cfc3319c5c"
+        },
+        {
+          "commune_nis": "57094",
+          "name": "Leuze-en-Hainaut",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c30eb3581077e262dac75555"
+        },
+        {
+          "commune_nis": "57095",
+          "name": "Mont-de-l'Enclus",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5498497a6dd7c2de6dfb3f61"
+        },
+        {
+          "commune_nis": "57096",
+          "name": "Mouscron",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ee3d85bbcef1f422fcc8b6cb"
+        },
+        {
+          "commune_nis": "57097",
+          "name": "Comines-Warneton",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:93cf347fb7719567db2512a8"
+        },
+        {
+          "commune_nis": "58001",
+          "name": "La Louvière",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:72fc57f91b6882ca3893847b"
+        },
+        {
+          "commune_nis": "58002",
+          "name": "Binche",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a31f90c4ba7a160643f93e54"
+        },
+        {
+          "commune_nis": "58003",
+          "name": "Estinnes",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1e31754a5165c7846a2b931b"
+        },
+        {
+          "commune_nis": "58004",
+          "name": "Morlanwelz",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:13d6ccbd706eff8cddccc3e9"
+        },
+        {
+          "commune_nis": "61003",
+          "name": "Amay",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1196c539eb621c83db237abd"
+        },
+        {
+          "commune_nis": "61010",
+          "name": "Burdinne",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6f8246c42f533fe50fa0430f"
+        },
+        {
+          "commune_nis": "61012",
+          "name": "Clavier",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:df0c60c51da661275bedca65"
+        },
+        {
+          "commune_nis": "61019",
+          "name": "Ferrières",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4be4af55b67da0f8a024c085"
+        },
+        {
+          "commune_nis": "61024",
+          "name": "Hamoir",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:74943a6bf672a7e3ae01d2f8"
+        },
+        {
+          "commune_nis": "61028",
+          "name": "Héron",
+          "rate": "8.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f67b753a84bd563e71d5920b"
+        },
+        {
+          "commune_nis": "61031",
+          "name": "Huy",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:20572701e4a5e4a2de0587e0"
+        },
+        {
+          "commune_nis": "61039",
+          "name": "Marchin",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6607227ae3c29122f69c33d8"
+        },
+        {
+          "commune_nis": "61041",
+          "name": "Modave",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d2377f3e9d6be548c4852371"
+        },
+        {
+          "commune_nis": "61043",
+          "name": "Nandrin",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:bb8d61eafe09870050b1861e"
+        },
+        {
+          "commune_nis": "61048",
+          "name": "Ouffet",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6d44e0d095e90af6c5e0acc7"
+        },
+        {
+          "commune_nis": "61063",
+          "name": "Verlaine",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:479ba3984e4e6125078401e3"
+        },
+        {
+          "commune_nis": "61068",
+          "name": "Villers-le-Bouillet",
+          "rate": "8.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:20ebd770fc9eb28fbe0baa29"
+        },
+        {
+          "commune_nis": "61072",
+          "name": "Wanze",
+          "rate": "8.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:64ed93e2b406f677d5a7c5c3"
+        },
+        {
+          "commune_nis": "61079",
+          "name": "Anthisnes",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:adb25ba2d7144871f45aba97"
+        },
+        {
+          "commune_nis": "61080",
+          "name": "Engis",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:112767041aee6a8bd27f0f3e"
+        },
+        {
+          "commune_nis": "61081",
+          "name": "Tinlot",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9c09585dcca6b1e657e74061"
+        },
+        {
+          "commune_nis": "62003",
+          "name": "Ans",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:573f11aa2c02fcdbdc90d464"
+        },
+        {
+          "commune_nis": "62006",
+          "name": "Awans",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7f9f9fd642b7d5781f51c10e"
+        },
+        {
+          "commune_nis": "62009",
+          "name": "Aywaille",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f3477e10d11c420193a129cd"
+        },
+        {
+          "commune_nis": "62011",
+          "name": "Bassenge",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c9559618379b38252db9bc9d"
+        },
+        {
+          "commune_nis": "62015",
+          "name": "Beyne-Heusay",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6431db0ef74db1126376533c"
+        },
+        {
+          "commune_nis": "62022",
+          "name": "Chaudfontaine",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1932bf4af844ffdb038cd424"
+        },
+        {
+          "commune_nis": "62026",
+          "name": "Comblain-au-Pont",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e62d2e9c11b2e3e97d633ea8"
+        },
+        {
+          "commune_nis": "62027",
+          "name": "Dalhem",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7f286129519110d20da1c3bf"
+        },
+        {
+          "commune_nis": "62032",
+          "name": "Esneux",
+          "rate": "8.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6d005c10a0e45c7c09f48307"
+        },
+        {
+          "commune_nis": "62038",
+          "name": "Fléron",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1f533edea8a1ff5c444406aa"
+        },
+        {
+          "commune_nis": "62051",
+          "name": "Herstal",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5c425171b364e36a2195e5b9"
+        },
+        {
+          "commune_nis": "62060",
+          "name": "Juprelle",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e8887bc1cdc2bba7f8d0a452"
+        },
+        {
+          "commune_nis": "62063",
+          "name": "Liège",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8e2eef31cb97d83cde8645ff"
+        },
+        {
+          "commune_nis": "62079",
+          "name": "Oupeye",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:17a47c632e3362472c83ca34"
+        },
+        {
+          "commune_nis": "62093",
+          "name": "Saint-Nicolas",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4e160a6ac9b634365b2e81d3"
+        },
+        {
+          "commune_nis": "62096",
+          "name": "Seraing",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:22f1965bcb6a4c269493aa8d"
+        },
+        {
+          "commune_nis": "62099",
+          "name": "Soumagne",
+          "rate": "8.4",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1d1bb4f0e7564d2ad3c1b80b"
+        },
+        {
+          "commune_nis": "62100",
+          "name": "Sprimont",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:91c17fbbedc55407cc4277db"
+        },
+        {
+          "commune_nis": "62108",
+          "name": "Visé",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b4ad2b86ada345613e900134"
+        },
+        {
+          "commune_nis": "62118",
+          "name": "Grâce-Hollogne",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f7e59015f32470e656bf8883"
+        },
+        {
+          "commune_nis": "62119",
+          "name": "Blégny",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ab23ec260ceac8052fd4ff0f"
+        },
+        {
+          "commune_nis": "62120",
+          "name": "Flémalle",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aa201902cb86a3d24014c153"
+        },
+        {
+          "commune_nis": "62121",
+          "name": "Neupré",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:af6ad827ceab548678c1c058"
+        },
+        {
+          "commune_nis": "62122",
+          "name": "Trooz",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4c19a07cfe687b62c4098cb8"
+        },
+        {
+          "commune_nis": "63001",
+          "name": "Amel",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:46a6023535d282a9b98e0c5d"
+        },
+        {
+          "commune_nis": "63003",
+          "name": "Aubel",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:54f1b756a02fd400cf85f888"
+        },
+        {
+          "commune_nis": "63004",
+          "name": "Baelen",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ca81ea0695bdc7e4a697e75c"
+        },
+        {
+          "commune_nis": "63012",
+          "name": "Büllingen",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:90826ce86fba868cae912e16"
+        },
+        {
+          "commune_nis": "63013",
+          "name": "Bütgenbach",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:16db20571a1181cb23d6a353"
+        },
+        {
+          "commune_nis": "63020",
+          "name": "Dison",
+          "rate": "8.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f2693be97d5b053a2ffc8efb"
+        },
+        {
+          "commune_nis": "63023",
+          "name": "Eupen",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9e91c5e6daba18cb38c19004"
+        },
+        {
+          "commune_nis": "63035",
+          "name": "Herve",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ba07539a11763b1a25c26198"
+        },
+        {
+          "commune_nis": "63038",
+          "name": "Jalhay",
+          "rate": "6.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8021525cfe750bfe39c11f44"
+        },
+        {
+          "commune_nis": "63040",
+          "name": "Kelmis",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:002b4d7eddc5d6c7209a0bdf"
+        },
+        {
+          "commune_nis": "63045",
+          "name": "Lierneux",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8630b8e2f9937fd4f9543e29"
+        },
+        {
+          "commune_nis": "63046",
+          "name": "Limbourg",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:01585bc531e7e8c708166cce"
+        },
+        {
+          "commune_nis": "63048",
+          "name": "Lontzen",
+          "rate": "6.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7032a7465cdbe5e692a13706"
+        },
+        {
+          "commune_nis": "63049",
+          "name": "Malmedy",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9e7610465be5c7339abb2f43"
+        },
+        {
+          "commune_nis": "63057",
+          "name": "Olne",
+          "rate": "7.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f667d75a13f63551c4157ff9"
+        },
+        {
+          "commune_nis": "63058",
+          "name": "Pepinster",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d9bc1847bdaaf4f2fe7a8407"
+        },
+        {
+          "commune_nis": "63061",
+          "name": "Raeren",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:779b403a361c50d03f068fb1"
+        },
+        {
+          "commune_nis": "63067",
+          "name": "Sankt Vith",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d8cd805bc836e05b954b6f20"
+        },
+        {
+          "commune_nis": "63072",
+          "name": "Spa",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:18a5dfa936e8b00ead84ae5c"
+        },
+        {
+          "commune_nis": "63073",
+          "name": "Stavelot",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:af3450a8239ed2cd090c7347"
+        },
+        {
+          "commune_nis": "63075",
+          "name": "Stoumont",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f6c7c140f2584ff776de530c"
+        },
+        {
+          "commune_nis": "63076",
+          "name": "Theux",
+          "rate": "7.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:dd0251a12e37ae0171ede661"
+        },
+        {
+          "commune_nis": "63079",
+          "name": "Verviers",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:71dbec998d36eb66795e40d3"
+        },
+        {
+          "commune_nis": "63080",
+          "name": "Waimes",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3c3e34103da34008e4dc139a"
+        },
+        {
+          "commune_nis": "63084",
+          "name": "Welkenraedt",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:56f22325ac51bc7b252e834a"
+        },
+        {
+          "commune_nis": "63086",
+          "name": "Trois-Ponts",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:717fee7d77988e7f5426d308"
+        },
+        {
+          "commune_nis": "63087",
+          "name": "Burg-Reuland",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d4d670ad33cb33104f8acd7d"
+        },
+        {
+          "commune_nis": "63088",
+          "name": "Plombières",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1900f825c2d41ed00dc36c8f"
+        },
+        {
+          "commune_nis": "63089",
+          "name": "Thimister-Clermont",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:145f005e79107cb1dd6828fd"
+        },
+        {
+          "commune_nis": "64008",
+          "name": "Berloz",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3ed34b68db223e06c3b78478"
+        },
+        {
+          "commune_nis": "64015",
+          "name": "Braives",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1505af862803e3e3c47a0f25"
+        },
+        {
+          "commune_nis": "64021",
+          "name": "Crisnée",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:199a146281e2ac668118c760"
+        },
+        {
+          "commune_nis": "64023",
+          "name": "Donceel",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a6f06b832ca4f686d41eb37e"
+        },
+        {
+          "commune_nis": "64025",
+          "name": "Fexhe-le-Haut-Clocher",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:af762bc46e8c78cc4ac6b453"
+        },
+        {
+          "commune_nis": "64029",
+          "name": "Geer",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:75a1bf815e069a03f5a0f682"
+        },
+        {
+          "commune_nis": "64034",
+          "name": "Hannut",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f6e3145f41dfa9567ba1ed27"
+        },
+        {
+          "commune_nis": "64047",
+          "name": "Lincent",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2ba8ad1015afb49913b062ff"
+        },
+        {
+          "commune_nis": "64056",
+          "name": "Oreye",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1fe59f45ddda19c2a16c02f6"
+        },
+        {
+          "commune_nis": "64063",
+          "name": "Remicourt",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5a86f092c316155dba3bac24"
+        },
+        {
+          "commune_nis": "64065",
+          "name": "Saint-Georges-sur-Meuse",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6523cff003f7a5ab4678cc7a"
+        },
+        {
+          "commune_nis": "64074",
+          "name": "Waremme",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c0e6eb4c673b2bbe2756bf57"
+        },
+        {
+          "commune_nis": "64075",
+          "name": "Wasseiges",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1f63c2268fb9ca1f2aeeba1f"
+        },
+        {
+          "commune_nis": "64076",
+          "name": "Faimes",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:52fe42e96ee7e47b446a0c93"
+        },
+        {
+          "commune_nis": "71002",
+          "name": "As",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9d02a4a800b05b5250b2303f"
+        },
+        {
+          "commune_nis": "71004",
+          "name": "Beringen",
+          "rate": "7.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:81f0c964d5a7600bb63a5d9a"
+        },
+        {
+          "commune_nis": "71011",
+          "name": "Diepenbeek",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:33fc725033534dd9ef7f8463"
+        },
+        {
+          "commune_nis": "71016",
+          "name": "Genk",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:29e63e670fea0d1ecddf99bb"
+        },
+        {
+          "commune_nis": "71017",
+          "name": "Gingelom",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b0e75d6bb44586836daa923b"
+        },
+        {
+          "commune_nis": "71020",
+          "name": "Halen",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d6ac0a3322bd75eaca87d270"
+        },
+        {
+          "commune_nis": "71024",
+          "name": "Herk-de-Stad",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:12f69b5cbbe4e25e1d0ae282"
+        },
+        {
+          "commune_nis": "71034",
+          "name": "Leopoldsburg",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7c04ca668ff2aa2c401b06d0"
+        },
+        {
+          "commune_nis": "71037",
+          "name": "Lummen",
+          "rate": "6.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ea2c6f259f6b87baa1dc0b67"
+        },
+        {
+          "commune_nis": "71045",
+          "name": "Nieuwerkerken",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:33682ae440c0a57edc33aa60"
+        },
+        {
+          "commune_nis": "71053",
+          "name": "Sint-Truiden",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5b51401981d863e99a5323d4"
+        },
+        {
+          "commune_nis": "71066",
+          "name": "Zonhoven",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f1773ff3c6281ed47cc848cf"
+        },
+        {
+          "commune_nis": "71067",
+          "name": "Zutendaal",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:dd2015996c39dc707647a0fb"
+        },
+        {
+          "commune_nis": "71070",
+          "name": "Heusden-Zolder",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1ad1f4f6a5dde351664488fb"
+        },
+        {
+          "commune_nis": "71071",
+          "name": "Tessenderlo-Ham",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fa4576bf7013b2ab63b18910"
+        },
+        {
+          "commune_nis": "71072",
+          "name": "Hasselt",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aae38c0539cf357db309bcf3"
+        },
+        {
+          "commune_nis": "72003",
+          "name": "Bocholt",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5306e4d8f4b455efe1c55931"
+        },
+        {
+          "commune_nis": "72004",
+          "name": "Bree",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8541e57525531428a45d5df1"
+        },
+        {
+          "commune_nis": "72018",
+          "name": "Kinrooi",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5e24158a81ed84f56e7b05b6"
+        },
+        {
+          "commune_nis": "72020",
+          "name": "Lommel",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:743d56d55071e6ec2ffdf2b5"
+        },
+        {
+          "commune_nis": "72021",
+          "name": "Maaseik",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:368bcf6b9237adc62fb53eb6"
+        },
+        {
+          "commune_nis": "72030",
+          "name": "Peer",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0fd1877de71246803f495435"
+        },
+        {
+          "commune_nis": "72037",
+          "name": "Hamont-Achel",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:95d605683e2b982964c8194c"
+        },
+        {
+          "commune_nis": "72038",
+          "name": "Hechtel-Eksel",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7919876f1bf261ea38f7881a"
+        },
+        {
+          "commune_nis": "72039",
+          "name": "Houthalen-Helchteren",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5ad35eafc345a1fbf4fddebc"
+        },
+        {
+          "commune_nis": "72041",
+          "name": "Dilsen-Stokkem",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:54341437cf226d16b2ea0a5d"
+        },
+        {
+          "commune_nis": "72042",
+          "name": "Oudsbergen",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:91a8daa8e24b3543c6feb72f"
+        },
+        {
+          "commune_nis": "72043",
+          "name": "Pelt",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2937952f8ab3fe65efb5db56"
+        },
+        {
+          "commune_nis": "73001",
+          "name": "Alken",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7630ec24707c2aa95154ed68"
+        },
+        {
+          "commune_nis": "73022",
+          "name": "Heers",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ea436e74c55f04203fc6c480"
+        },
+        {
+          "commune_nis": "73028",
+          "name": "Herstappe",
+          "rate": "5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e937ad816b2be3d934409c48"
+        },
+        {
+          "commune_nis": "73042",
+          "name": "Lanaken",
+          "rate": "6.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4b345d3be3a351833cd3be21"
+        },
+        {
+          "commune_nis": "73066",
+          "name": "Riemst",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5f689977dd1f781ff48febd3"
+        },
+        {
+          "commune_nis": "73098",
+          "name": "Wellen",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:249a4d233e9bd1cb622a75da"
+        },
+        {
+          "commune_nis": "73107",
+          "name": "Maasmechelen",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4ae102668df745113778cb98"
+        },
+        {
+          "commune_nis": "73109",
+          "name": "Voeren",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ccf16611112461bdd7a94445"
+        },
+        {
+          "commune_nis": "73110",
+          "name": "Bilzen-Hoeselt",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0add4a948b7db1ee52fe16e1"
+        },
+        {
+          "commune_nis": "73111",
+          "name": "Tongeren-Borgloon",
+          "rate": "7.1",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9b9bd743decfc20b84596aca"
+        },
+        {
+          "commune_nis": "81001",
+          "name": "Arlon",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4f0c99b5493ced23e066e8a7"
+        },
+        {
+          "commune_nis": "81003",
+          "name": "Attert",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8d73f969ce1deebd700f0649"
+        },
+        {
+          "commune_nis": "81004",
+          "name": "Aubange",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:99fcb5a431fc96a1abc3836b"
+        },
+        {
+          "commune_nis": "81013",
+          "name": "Martelange",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9024efcb4618307dcb224419"
+        },
+        {
+          "commune_nis": "81015",
+          "name": "Messancy",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9046af942949b570119beb29"
+        },
+        {
+          "commune_nis": "82009",
+          "name": "Fauvillers",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:6953f6e16a769f59dbfbf6e5"
+        },
+        {
+          "commune_nis": "82014",
+          "name": "Houffalize",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:28f889fd5ea483a040532e91"
+        },
+        {
+          "commune_nis": "82032",
+          "name": "Vielsalm",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:038e28cb3c3c79e7909c6d38"
+        },
+        {
+          "commune_nis": "82036",
+          "name": "Vaux-sur-Sûre",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7fc771f0ed67680562015558"
+        },
+        {
+          "commune_nis": "82037",
+          "name": "Gouvy",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f272c9ddae6b1c45f28edb63"
+        },
+        {
+          "commune_nis": "82038",
+          "name": "Sainte-Ode",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:82437be9847334808d31df56"
+        },
+        {
+          "commune_nis": "82039",
+          "name": "Bastogne",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:25667685b153b598ae4a0b6d"
+        },
+        {
+          "commune_nis": "83012",
+          "name": "Durbuy",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2e9cdde1fa3fbfecea94af8b"
+        },
+        {
+          "commune_nis": "83013",
+          "name": "Erezée",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:35e75c0f0d5a053813e4630b"
+        },
+        {
+          "commune_nis": "83028",
+          "name": "Hotton",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4fc435db213efbe36ff67f31"
+        },
+        {
+          "commune_nis": "83031",
+          "name": "La Roche-en-Ardenne",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c45de872593fa730d8d2233f"
+        },
+        {
+          "commune_nis": "83034",
+          "name": "Marche-en-Famenne",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8229db228e9ac0c853c0d3d4"
+        },
+        {
+          "commune_nis": "83040",
+          "name": "Nassogne",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:76f2985d910592df94b92b10"
+        },
+        {
+          "commune_nis": "83044",
+          "name": "Rendeux",
+          "rate": "7.7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7e331976b9cc5b10ff01734a"
+        },
+        {
+          "commune_nis": "83049",
+          "name": "Tenneville",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9687c22c2ce4646318483b5d"
+        },
+        {
+          "commune_nis": "83055",
+          "name": "Manhay",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3e77bf57b1975c2094ff2b87"
+        },
+        {
+          "commune_nis": "84009",
+          "name": "Bertrix",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7dda7c96a2b55c960308dac0"
+        },
+        {
+          "commune_nis": "84010",
+          "name": "Bouillon",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:72f8a6f320c73c3d8dd75afb"
+        },
+        {
+          "commune_nis": "84016",
+          "name": "Daverdisse",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0540b3b019cbfd3f2df9bfba"
+        },
+        {
+          "commune_nis": "84029",
+          "name": "Herbeumont",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e25331caba3231daab648690"
+        },
+        {
+          "commune_nis": "84033",
+          "name": "Léglise",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e4081f6f65dd1e67fb715eef"
+        },
+        {
+          "commune_nis": "84035",
+          "name": "Libin",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5132874779b5f89a082dd17a"
+        },
+        {
+          "commune_nis": "84043",
+          "name": "Neufchâteau",
+          "rate": "7.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:4dc70aeea375711401d1c8c1"
+        },
+        {
+          "commune_nis": "84050",
+          "name": "Paliseul",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1c958a63c125c0acb7a1850b"
+        },
+        {
+          "commune_nis": "84059",
+          "name": "Saint-Hubert",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f2b195eb25fd712c87d5910c"
+        },
+        {
+          "commune_nis": "84068",
+          "name": "Tellin",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aa002672efa682d813f7a546"
+        },
+        {
+          "commune_nis": "84075",
+          "name": "Wellin",
+          "rate": "7.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:82dcaedc3f3d7fb251d0f7ac"
+        },
+        {
+          "commune_nis": "84077",
+          "name": "Libramont-Chevigny",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:5108079fe2336cea2578fe60"
+        },
+        {
+          "commune_nis": "85007",
+          "name": "Chiny",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f95421d80330b387e8351997"
+        },
+        {
+          "commune_nis": "85009",
+          "name": "Etalle",
+          "rate": "7",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a8db83a6a07ef15c1fea4acb"
+        },
+        {
+          "commune_nis": "85011",
+          "name": "Florenville",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a90c214ac61fc2f25e303a46"
+        },
+        {
+          "commune_nis": "85024",
+          "name": "Meix-devant-Virton",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2af37c6570dfb9aa9db58cc6"
+        },
+        {
+          "commune_nis": "85026",
+          "name": "Musson",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:741d21d884320fd32db6cd43"
+        },
+        {
+          "commune_nis": "85034",
+          "name": "Saint-Léger",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a29e06466d199e7c6a566c59"
+        },
+        {
+          "commune_nis": "85039",
+          "name": "Tintigny",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:cf3dc7f6781907b510413971"
+        },
+        {
+          "commune_nis": "85045",
+          "name": "Virton",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d886dbab553df8397079d181"
+        },
+        {
+          "commune_nis": "85046",
+          "name": "Habay",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ad99da7b3addacffd7a9bd95"
+        },
+        {
+          "commune_nis": "85047",
+          "name": "Rouvroy",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:2ca6d4849f9c1e10f6efd5d7"
+        },
+        {
+          "commune_nis": "91005",
+          "name": "Anhée",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:92f6f240ff368b020abe74e4"
+        },
+        {
+          "commune_nis": "91013",
+          "name": "Beauraing",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:d27556a1057aec399f34a0cd"
+        },
+        {
+          "commune_nis": "91015",
+          "name": "Bièvre",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:46f274bd5eab522918d41dea"
+        },
+        {
+          "commune_nis": "91030",
+          "name": "Ciney",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9d9f1bf5de9a13106fa8e221"
+        },
+        {
+          "commune_nis": "91034",
+          "name": "Dinant",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:e2208a02df1337dbd0126530"
+        },
+        {
+          "commune_nis": "91054",
+          "name": "Gedinne",
+          "rate": "6.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:8afc36dc0078baa1fdd8a848"
+        },
+        {
+          "commune_nis": "91059",
+          "name": "Hamois",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f20ab5a8b74c148b9e221653"
+        },
+        {
+          "commune_nis": "91064",
+          "name": "Havelange",
+          "rate": "8.8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c94a9cf94135214cee777deb"
+        },
+        {
+          "commune_nis": "91072",
+          "name": "Houyet",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:596a3fa0f37a7254960d6a53"
+        },
+        {
+          "commune_nis": "91103",
+          "name": "Onhaye",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:83ea72e1be06b4a750ac67e7"
+        },
+        {
+          "commune_nis": "91114",
+          "name": "Rochefort",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:32392138df7a3ed1d9136d6a"
+        },
+        {
+          "commune_nis": "91120",
+          "name": "Somme-Leuze",
+          "rate": "7.9",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1ad59890ebdeedaee3147208"
+        },
+        {
+          "commune_nis": "91141",
+          "name": "Yvoir",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b60538bd98c519302d61ddcb"
+        },
+        {
+          "commune_nis": "91142",
+          "name": "Hastière",
+          "rate": "8.2",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:0ec56272ac7b68d20607e9b4"
+        },
+        {
+          "commune_nis": "91143",
+          "name": "Vresse-sur-Semois",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7f266a563f7b006b1979cedf"
+        },
+        {
+          "commune_nis": "92003",
+          "name": "Andenne",
+          "rate": "8.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:7a833bde6bce823b37c9c0a1"
+        },
+        {
+          "commune_nis": "92006",
+          "name": "Assesse",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:66e5ced9728b475992817b9c"
+        },
+        {
+          "commune_nis": "92035",
+          "name": "Eghezée",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:cac4fb4702d94c98c7e2f7bd"
+        },
+        {
+          "commune_nis": "92045",
+          "name": "Floreffe",
+          "rate": "8.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:cda49b5b94daa85fc98ec80c"
+        },
+        {
+          "commune_nis": "92048",
+          "name": "Fosses-la-Ville",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f295ea0c152ce9c9efabc41b"
+        },
+        {
+          "commune_nis": "92054",
+          "name": "Gesves",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:59a388819975f2ac5370115e"
+        },
+        {
+          "commune_nis": "92087",
+          "name": "Mettet",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:f7ad935728a1ce4f701c1314"
+        },
+        {
+          "commune_nis": "92094",
+          "name": "Namur",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ad6efa110e4b3968f018a3b5"
+        },
+        {
+          "commune_nis": "92097",
+          "name": "Ohey",
+          "rate": "8.3",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:569cda5b6b1c0fe4f62782f7"
+        },
+        {
+          "commune_nis": "92101",
+          "name": "Profondeville",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:3e963e2710c65c38614e358f"
+        },
+        {
+          "commune_nis": "92114",
+          "name": "Sombreffe",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c451aac7e37eacd591170333"
+        },
+        {
+          "commune_nis": "92137",
+          "name": "Sambreville",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:aa0d9ca349496529aaf24d55"
+        },
+        {
+          "commune_nis": "92138",
+          "name": "Fernelmont",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:cc1b99a580498f40d73d9c1d"
+        },
+        {
+          "commune_nis": "92140",
+          "name": "Jemeppe-sur-Sambre",
+          "rate": "6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:44e2e885c098a49183f61c08"
+        },
+        {
+          "commune_nis": "92141",
+          "name": "La Bruyère",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:c0eeb1bfe48be8801cc52df2"
+        },
+        {
+          "commune_nis": "92142",
+          "name": "Gembloux",
+          "rate": "7.6",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:ac01d81c7ef7ada2ffd087a8"
+        },
+        {
+          "commune_nis": "93010",
+          "name": "Cerfontaine",
+          "rate": "7.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:b405081fc561e4dcf04716ec"
+        },
+        {
+          "commune_nis": "93014",
+          "name": "Couvin",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:fdb8fe2a084386ac98836724"
+        },
+        {
+          "commune_nis": "93018",
+          "name": "Doische",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:a136d868aa7e6a4c2ab28ba1"
+        },
+        {
+          "commune_nis": "93022",
+          "name": "Florennes",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:1e5a8cec7480bcf755734873"
+        },
+        {
+          "commune_nis": "93056",
+          "name": "Philippeville",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:081b0b67ff0d7d3439bfbcd0"
+        },
+        {
+          "commune_nis": "93088",
+          "name": "Walcourt",
+          "rate": "8",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:97ea4c104c3fc937be1a79c5"
+        },
+        {
+          "commune_nis": "93090",
+          "name": "Viroinval",
+          "rate": "8.5",
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:9d3fce7aa76111c9efbc170e"
+        }
+      ]
+    }
+  ],
+  "regional": [
+    {
+      "region_nuts1": "BE1",
+      "first_income_year": 2017,
+      "last_income_year": 2026,
+      "rate": "32.591",
+      "source": {
+        "url": "https://finance.belgium.be/sites/default/files/Statistieken_SD/FM_MF_TS_StM/TS2018_V01_entire.pdf#page=24",
+        "article": "FPS Finance Tax Survey 2018, preface, p. 22 and §1.4.6 (p. 83)",
+        "read_at": "2026-12-22"
+      }
+    },
+    {
+      "region_nuts1": "BE2",
+      "first_income_year": 2017,
+      "last_income_year": 2026,
+      "rate": "33.257",
+      "source": {
+        "url": "https://finance.belgium.be/sites/default/files/Statistieken_SD/FM_MF_TS_StM/TS2018_V01_entire.pdf#page=24",
+        "article": "FPS Finance Tax Survey 2018, preface, p. 22 and §1.4.6 (p. 83)",
+        "read_at": "2026-12-22"
+      }
+    },
+    {
+      "region_nuts1": "BE3",
+      "first_income_year": 2017,
+      "last_income_year": 2026,
+      "rate": "33.257",
+      "source": {
+        "url": "https://wallex.wallonie.be/files/pdfs/14/10374_D%C3%A9cret_portant_diverses_modifications_fiscales_01-01-2018-.pdf#page=9",
+        "article": "Décret du 13 décembre 2017 portant diverses modifications fiscales, articles 33 et 39",
+        "read_at": "2026-12-22"
+      }
+    }
+  ]
+}
