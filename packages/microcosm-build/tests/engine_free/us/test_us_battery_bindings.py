@@ -60,7 +60,7 @@ WIRED_PARTS = ("base", "pool", "release_check_preflight", "national", "local")
 #: Each part's pinned digests. They move only when the part's entries,
 #: parameters, stages or the manifest's policy line do. The policy line's
 #: shadow sentence moved every part's manifest digest and fingerprint
-#: (review of #1635, round 3). One check file per country (1.1 · 4) moved
+#: (review of #1635, round 3), and its removal moved them again (2.1 · 3). One check file per country (1.1 · 4) moved
 #: them all: a part's stages are named part.step, its entries' keys are
 #: check and stage, and its policy line names the part. The pool's
 #: immigration check and the national and local parts' humanitarian bands
@@ -74,14 +74,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "82a93d3db3502f89bc728432119b8ded9b72479d0388ae133c68a69dc5191393"
+            "a12b0a140ce89d83acec09d3ab804d3ea3aa439e24593295a8ae54fe2d05cf0f"
         ),
         "policy_sha256": (
             "01ce79f94d949bc7ed888b85125a55f52f5d18bb4e3e8beb34d460a0f0e106f6"
         ),
         "spec_fingerprint": (
-            "7da031fb23189caac85251f32ff3a917ef2b19997b6d0bae054a4dd9046007cd"
+            "df318ec715e2455ba916c5cb1136e65225967a41328cd2bd11834ff1dfeae8f0"
         ),
     },
     "pool": {
@@ -89,27 +91,31 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by the pool's own stages, the block-location entry's run
         # condition and the legacy two-spine agreement's entry (2.1 · 3).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "99df3d9ac2090a79c347355bdbfb9f93d3f95cdfdaf779f9739e062aca177f08"
+            "49494f61c7ea695ddd7890936067079e76bf4436b7360b7f252acdcf8d38229c"
         ),
         "policy_sha256": (
             "64e65a3fb804c198244bf659d4207ad501654b65c7746017fe9aaa2613b8ec16"
         ),
         "spec_fingerprint": (
-            "e5be629dc2c9e9f96e5b21ccf32736a113a957aec5baf152e7761e64cf683a6b"
+            "6323b7ac4fbd7e34de5af8f1cde4323c12765fe2dfaf5a48ef43004ee930c19b"
         ),
     },
     "release_check_preflight": {
         # Route A's release-check preflight, whose checks became entries
         # (2.1 · 3).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "2a064668e2784a389233ff87476b08ed251aff3455d5d32baf5de432740dcad6"
+            "7388a79c4a564e98e4b1ec6585f02a327d509c0ad61b4752027d66414e4f8e42"
         ),
         "policy_sha256": (
             "1a0743495c7f80a49bc9d18d30ea96f59b9089219710d5b583d510e587fdbfba"
         ),
         "spec_fingerprint": (
-            "d56a48a78e3c34f7f604d7dedf40e8dbc7d4a0332053b6fa002132f8613e5969"
+            "fba7a95e2ca1a038acf5ca7e34c4c265ca6ae02d4939e5c56a6eab1df2240a9a"
         ),
     },
     "national": {
@@ -137,14 +143,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
+            "9c8378e6a31614bd3ff9fccac04d3bfeae97e2e9998c2273abcb5acb89b08c20"
         ),
         "policy_sha256": (
             "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
         ),
         "spec_fingerprint": (
-            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
+            "ed6b67fdbec46a83c2fb43c71ae519c8bdfb038b1205c233ea7c0bcb4159c6f2"
         ),
     },
     "local": {
@@ -161,14 +169,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "d424e0377e0814eb5d562bfdbfebbc3f8bb1187a183a39f35faf597af9d79ec4"
+            "252b7295fdbf1f2470f11b2a3632dc166cd7b82becddd6628d36b9acc7a31b20"
         ),
         "policy_sha256": (
             "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
         ),
         "spec_fingerprint": (
-            "3f8ca6a29173d056a358c800f6e1c4e8c1960aaa9941331211f8c94151a0a779"
+            "f545c76bc94426294bdf60bbbd6c3b5c5dfa981a04caba1455b22f414128c4e7"
         ),
     },
 }
