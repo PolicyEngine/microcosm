@@ -548,6 +548,7 @@ class TestBelgianPackage:
             "spec/vintages.yaml",
             "source_stages.json",
             "geography_spine.json",
+            "additional_tax_rates.json",
             "axiom_input_closure.json",
             "axiom_rules_bindings.json",
             "chronicle_feed.json",
