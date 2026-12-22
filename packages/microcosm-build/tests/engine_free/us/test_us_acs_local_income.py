@@ -960,11 +960,14 @@ def test_neither_income_pass_leaves_a_child_drawn_income(monkeypatch, tmp_path):
     receipts = [records[column]["under_15_income"] for column in income]
     for column, receipt in zip(income, receipts, strict=True):
         assert acs.loc[young, column].eq(0.0).all(), column
-        assert (acs.loc[~young, column] > 0).any(), column
+        # The rule touched the children and nobody else.
         assert receipt["cells_cleared"] == children, column
         assert receipt["net_dollars_cleared"] >= receipt["people_cleared"], column
-    # Half of the donor's cells hold an amount, so the children drew some.
+    # Half of the donor's cells hold an amount, so the children drew some, and
+    # the adults still hold theirs. With 18 adults, one rare column can be all
+    # zero by chance, so this looks across the columns.
     assert sum(receipt["people_cleared"] for receipt in receipts) > 0
+    assert (acs.loc[~young, income] > 0).any(axis=None)
 
 
 def test_a_real_fit_refuses_a_plan_that_overlaps_the_shared_plan(monkeypatch, tmp_path):

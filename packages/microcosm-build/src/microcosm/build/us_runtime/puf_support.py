@@ -1646,7 +1646,7 @@ def puf_tax_unit_donor_from_arrays(
 
     An aggregate is the filer's and spouse's: the archived generator divides a
     return between the two and writes zero for every dependent's amounts
-    (policyengine-us-data ``datasets/puf/puf.py`` at 42ed5d45).
+    (``datasets/puf/puf.py`` of the retired US data package, at 42ed5d45).
     Adding up every person of a unit therefore gives the return's total.
 
     Args:
