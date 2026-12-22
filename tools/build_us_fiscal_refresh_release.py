@@ -13761,7 +13761,9 @@ def _qrf_tail_gate_lines(
 
 #: Schema of ``qrf_tail_concentration.json``. Version 2 (17 Nov 2026) decides
 #: at base weights and adds ``weight_basis`` and ``final_weight_report``.
-#: Version 3 adds single-record measurements and flags at final weights.
+#: Version 3 adds single-record measurements and flags at final weights. The
+#: report's own ``unmeasured`` entry now covers the top-k shares only; in
+#: version 2 it stood in for the whole report.
 US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 3
 US_QRF_SINGLE_RECORD_SHARE_FLAG = 0.05
 
@@ -13776,10 +13778,13 @@ def _qrf_tail_final_weight_report(
     Calibration moves weight onto few carriers by design, so the share at
     final weights decides no verdict and joins no register (ruled 17 Nov
     2026, root fix #481). The top-k report covers the gate's sparse columns.
-    The single-record report covers every column measured at base weights.
-    Its 0.05 threshold flags columns for inspection and has no effect on the
-    verdict. Each calculation records its own errors under ``unmeasured`` so
-    neither can suppress the other or fail the run.
+    The single-record report covers every numeric output the base surface
+    lists, including any it could not measure at base weights. Its 0.05
+    threshold flags columns for inspection and has no effect on the verdict.
+    Each calculation turns any ``Exception`` it raises into an ``unmeasured``
+    reason, so neither suppresses the other or fails the run. The report's own
+    ``unmeasured`` entry covers the top-k shares only; the
+    ``single_record_concentration`` block lists a reason for each column.
     """
     report: dict[str, object] = {
         "weight_basis": "calibrated",
@@ -13938,11 +13943,10 @@ def _record_qrf_tail_concentration_gate(
     )
     terminal_gate_failures.extend(gate_failures)
     terminal_gate_failures.extend(register_failures)
-    base_block = surface.get("single_record_concentration", {})
     final_weight_report = _qrf_tail_final_weight_report(
         export_frame,
         checked_columns=surface.get("checked_sparse_columns", ()),
-        single_record_columns=tuple(base_block.get("columns", ())),
+        single_record_columns=tuple(surface.get("nonzero_shares", ())),
     )
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
     qrf_tail_path.write_text(

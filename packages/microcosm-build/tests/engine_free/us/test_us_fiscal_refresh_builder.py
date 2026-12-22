@@ -22108,6 +22108,114 @@ def test_qrf_tail_final_weights_isolate_an_unreadable_column(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("fault", "reason", "lost"),
+    [
+        (
+            "person weights",
+            "RuntimeError: weight store offline",
+            {"casualty_loss", "estate_income", "taxable_interest_income"},
+        ),
+        ("missing column", "ValueError: Column 'casualty_loss'", {"casualty_loss"}),
+    ],
+)
+def test_qrf_tail_final_weights_outlast_a_top_k_report_that_stops_part_way(
+    tmp_path, fault, reason, lost
+) -> None:
+    """The top-k report loads the household's sparse column, then stops at
+    ``casualty_loss``. Each column it lost gives the error that stopped it,
+    and the single-record block still measures every other column."""
+    builder = _load_builder_module()
+    n = 40
+    person = {
+        "casualty_loss": np.r_[1, np.zeros(n - 1)],
+        "estate_income": np.r_[1, 1, np.zeros(n - 2)],
+        "taxable_interest_income": np.ones(n),
+    }
+    household = {
+        "auto_loan_balance": np.r_[3, 1, np.zeros(n - 2)],
+        "net_worth": np.ones(n),
+    }
+    base = _qrf_person_frame(builder, person, np.ones(n), household_columns=household)
+    if fault == "missing column":
+        del person["casualty_loss"]
+    export = _qrf_person_frame(
+        builder, person, np.r_[2, np.ones(n - 1)], household_columns=household
+    )
+    if fault == "person weights":
+        export = _WeightResolutionSpy(
+            export, "person", error=RuntimeError("weight store offline")
+        )
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    assert payload["surface"]["checked_sparse_columns"] == [
+        "auto_loan_balance",
+        "casualty_loss",
+        "estate_income",
+    ]
+    report = payload["final_weight_report"]
+    assert report["unmeasured"].startswith(reason)
+    assert "top_share" not in report
+    block = report["single_record_concentration"]
+    assert set(block["unmeasured"]) == lost
+    assert all(text.startswith(reason) for text in block["unmeasured"].values())
+    # The first record has weight 2 and every other record weight 1.
+    shares = {
+        "auto_loan_balance": 6 / 7,
+        "estate_income": 2 / 3,
+        "net_worth": 2 / 41,
+        "taxable_interest_income": 2 / 41,
+    }
+    assert {
+        column: measured["top_1_share"] for column, measured in block["columns"].items()
+    } == pytest.approx(
+        {column: share for column, share in shares.items() if column not in lost}
+    )
+    assert report["above_single_record_share"] == sorted(
+        {"auto_loan_balance", "estate_income"} - lost
+    )
+
+
+def test_qrf_tail_final_weights_measure_a_column_the_base_could_not(tmp_path) -> None:
+    """Weighted on two group entities, the base frame has no person weights,
+    so its block cannot measure the dense column. The export's block can."""
+    builder = _load_builder_module()
+    interest = {"taxable_interest_income": np.ones(4)}
+    base = _qrf_person_frame(builder, interest, np.ones(4), tax_unit_weights=np.ones(4))
+    export = _qrf_person_frame(builder, interest, np.array([5, 1, 1, 1]))
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    initial = payload["surface"]["single_record_concentration"]
+    assert initial["columns"] == {}
+    assert set(initial["unmeasured"]) == {"taxable_interest_income"}
+    report = payload["final_weight_report"]
+    block = report["single_record_concentration"]
+    assert block["unmeasured"] == {}
+    assert block["columns"]["taxable_interest_income"]["top_1_share"] == 5 / 8
+    assert report["above_single_record_share"] == ["taxable_interest_income"]
+
+
+def test_qrf_tail_single_records_keep_dense_arrays_out_of_the_cache() -> None:
+    builder = _load_builder_module()
+    frame = _qrf_person_frame(
+        builder, {"taxable_interest_income": np.ones(4)}, np.ones(4)
+    )
+    sparse_values: dict[str, np.ndarray] = {}
+    sparse_weights: dict[str, np.ndarray] = {}
+
+    columns, unmeasured = builder._qrf_single_record_measurements(
+        frame,
+        ["taxable_interest_income"],
+        sparse_values=sparse_values,
+        sparse_weights=sparse_weights,
+        entity_weights={},
+    )
+
+    assert unmeasured == {}
+    assert columns["taxable_interest_income"]["top_1_share"] == 1 / 4
+    assert sparse_values == sparse_weights == {}
+
+
+@pytest.mark.parametrize(
     "broken", ["tail_concentration_gate", "_qrf_single_record_measurements"]
 )
 def test_qrf_tail_final_weights_keep_the_other_measurement(
