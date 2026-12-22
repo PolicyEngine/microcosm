@@ -405,6 +405,12 @@ class CheckRun:
 
         return None if self._closed is None else self._closed.stopped_at
 
+    @property
+    def closed(self) -> bool:
+        """Whether the run has closed: finished, or stopped at a stage."""
+
+        return self._closed is not None
+
     def outcome(self, entry_id: str) -> GateOutcome | None:
         """The entry's outcome on this run, evaluated here or carried in."""
 
@@ -682,6 +688,24 @@ class CheckRun:
                 + "; ".join(self._missing)
             )
         return f"no outcome: the build did not call stage {stage!r}"
+
+    def blocking_results(self) -> tuple[StageResult, ...]:
+        """The results of the decided stages this run recorded, evaluated here
+        or carried in from earlier steps, whose outcomes block, in file order.
+
+        A ``report`` step goes on past them, so a later step finds the
+        failures of the steps before it here. None on a skipped run, which
+        records nothing.
+        """
+
+        with self._lock:
+            return tuple(
+                self._result(name)
+                for name in self._manifest.phases
+                if name in self._stages
+                and self._stages[name].decided
+                and self._blocking(name)
+            )
 
     def absent_evidence_lines(self, before: str) -> list[str]:
         """The entries of the stages before ``before`` that would block for

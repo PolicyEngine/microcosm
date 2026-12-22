@@ -4205,12 +4205,24 @@ def _recorded_verdict_taken(verdict: object, mode: CheckGroupMode) -> bool:
 def _blocker_a_relaxed_run_packages(name: object) -> bool:
     """Whether package takes a finalized summary that names ``name`` among
     its blockers, under ``--checks report`` or ``skip``: an entry of the
-    part, which the run recorded as failed, or the skip itself. Calibration,
+    part, which the run recorded as failed, by finalize's name for its gate
+    or, for an earlier step's, by its id, or the skip itself. Calibration,
     consumer readiness and the district ESS check under
     ``--district-ess-gate-blocking`` are checks this code decides, which stop
     finalize in every mode."""
 
-    return name in _FINALIZE_GATE_ENTRIES or name == CHECKS_SKIPPED_BLOCKER
+    return (
+        name in _FINALIZE_GATE_ENTRIES
+        or name in _local_entry_ids()
+        or name == CHECKS_SKIPPED_BLOCKER
+    )
+
+
+@functools.cache
+def _local_entry_ids() -> frozenset[str]:
+    """The ids of the part's entries in us/checks.json."""
+
+    return frozenset(entry.id for entry in us_part_manifest(US_LOCAL_PART).gates)
 
 
 def _local_gate_conditions(args) -> dict[str, bool]:
@@ -13255,6 +13267,17 @@ def do_finalize(args) -> None:
         for name in ESI_PREMIUM_GATE_NAMES
         if _FINALIZE_GATE_ENTRIES[name] in blocked
     ]
+    # A check an earlier step recorded as failed: a step under --checks
+    # report goes on past it, so it is a blocker here too and a failed result
+    # in the gate report, which the release contract refuses. An enforcing
+    # finalize stops on it.
+    own_stages = {result.stage for result in stage_results}
+    for result in current_check_run(US_LOCAL_PART).blocking_results():
+        if result.stage in own_stages:
+            continue
+        for entry_id in result.blocking:
+            gates[entry_id] = _gate_entry_mapping(result.verdicts[entry_id])
+            hard_failures.append(entry_id)
     if checks_mode == "skip":
         # No entry ran, so none blocks: the summary names the skip instead,
         # and never says the build is ready.

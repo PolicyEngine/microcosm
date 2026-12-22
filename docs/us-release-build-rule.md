@@ -96,8 +96,11 @@ A US national build and its certification are two steps (microcosm#1585 item
     H5 and record written).
   - `report` runs every stage and writes every file, records each failed
     check where an enforcing build would have stopped, and exits 3 when one
-    failed. The certified tier refuses such a build for those failures, as
-    for any recorded failure.
+    failed. A check that crashes where the build cannot go on stops it, as
+    under `enforce`, once its check results are written. The certified tier
+    refuses such a build for those failures, as for any recorded failure; the
+    evidence tier takes it only with an owner for each failure, those
+    included.
   - `skip` runs no check, writes every file, exits 0 and records
     `settings.checks: skip` in the build record. No tier certifies it.
 

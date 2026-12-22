@@ -13288,7 +13288,7 @@ def _record_export_input_mass_gate(
                 "export_input_mass_reviewed_exclusions": reviewed_exclusions,
             },
         ),
-        degraded=bool(terminal_gate_failures),
+        degraded=_failures_on_record(terminal_gate_failures),
     )
     if checked.error is not None:
         terminal_gate_failures.append(
@@ -13775,7 +13775,7 @@ def _record_qrf_tail_concentration_gate(
                     GATE_RETURN_VALUE: tail_value,
                 },
             ),
-            degraded=bool(terminal_gate_failures),
+            degraded=_failures_on_record(terminal_gate_failures),
         )
         if checked.error is not None:
             terminal_gate_failures.append(
@@ -13797,7 +13797,7 @@ def _record_qrf_tail_concentration_gate(
         # failed:" prefix (so evidence-tier ownership is unchanged) instead
         # of masking them. Only a register mismatch is refused outright; see
         # _qrf_tail_register_evidence_refusal.
-        if not terminal_gate_failures:
+        if not _failures_on_record(terminal_gate_failures):
             raise
         terminal_gate_failures.append(
             "QRF tail concentration failed: evaluation error under earlier "
@@ -21076,6 +21076,55 @@ def _reported_national_failures() -> list[str]:
     return list(_NATIONAL_REPORTED_FAILURES)
 
 
+def _failures_on_record(failures: Sequence[str]) -> bool:
+    """Whether the build has failures on record that a check which crashed
+    must not mask (microcosm#547): ``failures``, the place's list of the
+    build's failures, or a failure a ``--checks report`` run went on past
+    (:func:`_reported_national_failures`). A place that records its own
+    crash then records one more line instead of stopping the build."""
+
+    return bool(failures) or bool(_NATIONAL_REPORTED_FAILURES)
+
+
+def _record_a_report_run_that_ended_early() -> None:
+    """Write a ``--checks report`` run's check results when the build ends on
+    an error before its end, and print the failures it went on past.
+
+    An enforcing run that stops writes its results; a ``report`` run that
+    goes on past its failures writes them when it finishes. A check that
+    crashed where the build cannot go on, or any other error, ends the build
+    before that: the run finishes here, so its results record the failures
+    it went on past and the crash. Does nothing on any other run, or once the
+    run has closed. A failure to write is printed, so the build's own error
+    is the one it ends with.
+    """
+
+    check_run = _NATIONAL_CHECK_RUN
+    if (
+        check_run is None
+        or _NATIONAL_CHECK_RUN_IS_DRY_RUN
+        or check_run.mode != "report"
+        or check_run.closed
+    ):
+        return
+    try:
+        check_run.finish()
+    except Exception as error:
+        print(
+            "warning: could not write the --checks report run's check results: "
+            f"{type(error).__name__}: {error}",
+            file=sys.stderr,
+        )
+        return
+    if _NATIONAL_REPORTED_FAILURES:
+        print(
+            "--checks report: the build ended on an error after it went on "
+            f"past these failures (results: {check_run.results_path}):\n"
+            + "\n".join(f"  - {line}" for line in _NATIONAL_REPORTED_FAILURES),
+            file=sys.stderr,
+        )
+
+
 def _was_skipped(verdict: GateResult) -> bool:
     """Whether ``verdict`` is a ``--checks skip`` run's: its check never ran."""
 
@@ -21237,17 +21286,19 @@ def _national_stage(
     stops with the run's message, once the run has written its results,
     followed by ``hint`` and ``on_block``'s line. A dry run does not block, so
     it stops here with the block a build would raise (:func:`_dry_run_block`).
-    A ``--checks report`` run goes on: the stage's lines join the build's
-    failures at its end (:func:`_reported_national_failures`), and the run
-    names its block when it finishes. A ``--checks skip`` run gets each
-    entry's skipped verdict (:data:`SKIPPED_CHECK_LINE`) and goes on.
+    A ``--checks report`` run does the same but goes on, and prints the
+    stage's lines, ``hint`` and ``on_block``'s line: the stage's lines join
+    the build's failures at its end (:func:`_reported_national_failures`),
+    and the run names its block when it finishes. A ``--checks skip`` run gets
+    each entry's skipped verdict (:data:`SKIPPED_CHECK_LINE`) and goes on.
 
     ``degraded`` is for a place whose own code reports a crashed check. A
     check that raised is recorded failed by the run. With ``degraded`` false,
-    so with no earlier failure on record, the build stops on the crash; with
-    ``degraded`` true the place records its own line for it
-    (:attr:`StageResult.errors`) instead of masking the earlier failures
-    (microcosm#547). Left out, a crash blocks as any failure does.
+    so with no earlier failure on record (:func:`_failures_on_record`), the
+    build stops on the crash; with ``degraded`` true the place records its
+    own line for it (:attr:`StageResult.errors`) instead of masking the
+    earlier failures (microcosm#547). Left out, a crash blocks as any failure
+    does.
     """
 
     blocked: StageBlockedError | None = None
@@ -21261,6 +21312,25 @@ def _national_stage(
         crashed = next(iter(result.errors))
         lines = "; ".join(result.verdicts[crashed].failures)
         raise RuntimeError(f"[{crashed}] {lines}") from blocked
+
+    def failed_place_notes() -> list[str]:
+        """What the place writes on its stage's failure, and its notes."""
+
+        verdicts = tuple(result.verdicts.values())
+        notes = [] if hint is None else [hint]
+        if on_block is not None:
+            note = on_block(verdicts)
+            if note is not None:
+                notes.append(note)
+        if telemetry is not None and telemetry_stage is not None:
+            telemetry.stage(
+                telemetry_stage,
+                status="failed",
+                message=telemetry_message,
+                failures=[line for verdict in verdicts for line in verdict.failures],
+            )
+        return notes
+
     if blocked is None and _NATIONAL_CHECK_RUN_IS_DRY_RUN:
         blocked = _dry_run_block(result)
     elif (
@@ -21269,28 +21339,25 @@ def _national_stage(
         and stage != US_NATIONAL_END_STAGE
         and result.blocking
     ):
-        # A --checks report run: the build would have stopped here.
-        _NATIONAL_REPORTED_FAILURES.extend(
-            _blocking_lines([result.outcomes[entry_id] for entry_id in result.blocking])
+        # A --checks report run: the build would have stopped here. The place
+        # writes what it writes on the failure, and the build goes on.
+        lines = _blocking_lines(
+            [result.outcomes[entry_id] for entry_id in result.blocking]
         )
+        _NATIONAL_REPORTED_FAILURES.extend(lines)
+        notes = failed_place_notes()
+        print(
+            f"--checks report: stage {stage!r} failed; the build goes on:\n"
+            + "\n".join([*(f"  - {line}" for line in lines), *notes]),
+            flush=True,
+        )
+        return result
     if blocked is None:
         return result
     if not result.blocking:
         # Another stage blocks: this place has nothing of its own to write.
         raise blocked
-    verdicts = tuple(result.verdicts.values())
-    notes = [] if hint is None else [hint]
-    if on_block is not None:
-        note = on_block(verdicts)
-        if note is not None:
-            notes.append(note)
-    if telemetry is not None and telemetry_stage is not None:
-        telemetry.stage(
-            telemetry_stage,
-            status="failed",
-            message=telemetry_message,
-            failures=[line for verdict in verdicts for line in verdict.failures],
-        )
+    notes = failed_place_notes()
     if notes:
         raise RuntimeError("\n".join([str(blocked), *notes])) from blocked
     raise blocked
@@ -21556,6 +21623,7 @@ def _run_main_with_close_out(argv: Sequence[str] | None) -> None:
                     failure_class="dry_run_refusal",
                 )
             raise SystemExit(dry_run.refused(error)) from error
+        _record_a_report_run_that_ended_early()
         if _ACTIVE_PROGRESS is not None:
             try:
                 _ACTIVE_PROGRESS.fail(error)
@@ -24387,7 +24455,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     medicaid_take_up_diagnostics, medicaid_guard_failures = (
         _final_medicaid_diagnostics_or_quarantine(
             ssi_law_degraded=ssi_law_degraded,
-            degraded=bool(early_terminal_gate_failures),
+            degraded=_failures_on_record(early_terminal_gate_failures),
             evaluate=lambda record=medicaid_pass_record: dict(
                 _medicaid_diagnostics_for_existing_output(
                     export_frame,
@@ -24458,7 +24526,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     health_input_export = _national_waiting_check(
         "national.health_input_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     health_input_gate: GateResult | None = health_input_export.verdict
     if health_input_export.error is not None:
@@ -24473,7 +24542,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     reported_coverage_vintage_export = _national_waiting_check(
         "national.reported_coverage_vintage_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     reported_coverage_vintage_gate: GateResult | None = (
         reported_coverage_vintage_export.verdict
@@ -24503,7 +24573,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     immigration_composition_export = _national_waiting_check(
         "national.immigration_composition_export",
         EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
-        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     final_immigration_gate: GateResult | None = immigration_composition_export.verdict
     if immigration_composition_export.error is not None:
@@ -24523,7 +24594,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     other_health_insurance_export = _national_waiting_check(
         "national.other_health_insurance_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     if other_health_insurance_export.error is not None:
         early_terminal_gate_failures.append(
@@ -24541,7 +24613,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     esi_premiums_export = _national_waiting_check(
         "national.esi_premiums_export",
         EvidenceContext(frame=export_frame),
-        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     esi_premiums_export_gate: GateResult | None = esi_premiums_export.verdict
     if esi_premiums_export.error is not None:
@@ -24570,7 +24643,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "period": PERIOD,
             },
         ),
-        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     infant_support_gate: GateResult | None = infant_support.verdict
     if infant_support.error is not None:
@@ -24749,7 +24823,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 },
             }
         ),
-        degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     early_terminal_gate_failures.extend(release_gate_crashes)
     # The early terminal failures (SSI gates, other-health signal, degraded-
@@ -25003,7 +25078,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         EvidenceContext(
             frame=export_frame, artifacts={"release_engine": release_engine}
         ),
-        degraded=bool(terminal_gate_failures),
+        degraded=_failures_on_record(terminal_gate_failures),
     )
     input_coverage_gate: GateResult | None = input_coverage.verdict
     if input_coverage.error is not None:
@@ -25062,7 +25137,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     esi_premiums_anchor = _national_waiting_check(
         "national.esi_premiums_anchor",
         EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
-        degraded=bool(terminal_gate_failures),
+        degraded=_failures_on_record(terminal_gate_failures),
     )
     esi_premiums_anchor_gate: GateResult | None = esi_premiums_anchor.verdict
     if esi_premiums_anchor.error is not None:

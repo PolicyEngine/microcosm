@@ -603,7 +603,11 @@ measures with the thresholds `us/checks.json` declares. Under
 `--checks report` the build runs every stage and writes every file, a
 failure decided where it runs joins the failures reported at `national.end`,
 and the build exits 3 when any check failed, as one that stops there does,
-0 otherwise. Under `--checks skip` it runs no check, writes every file, exits
+0 otherwise. A failure it goes on past counts as a failure on record, so a
+place that records a crashed check as one more line (microcosm#547) does so
+after it. A check that crashes where the build cannot go on without it
+stops the build as under `enforce`; the run then finishes, so its results
+record the failures it went on past and the crash. Under `--checks skip` it runs no check, writes every file, exits
 0 and records `settings.checks: skip` in its build record; certification
 refuses such a build. A dry run (`--dry-run-gates-report`) records every
 stage without blocking and stops where a build would stop, and refuses
@@ -652,8 +656,9 @@ block-location check applies on
 rule the staging summary records). No entry of the part is `waivable`: a
 diagnostic build that should go on past a failed check runs with
 `--checks report`, which records every failure, stops no step, and leaves
-finalize's `gate_summary.json` saying `simulation_ready: false` and naming
-each failed entry among its blockers; `--checks skip` runs no check, and the
+finalize's summary saying `simulation_ready: false` and naming each failed
+entry among its blockers, an earlier step's included, each a failed result
+in `gate_summary.json`; `--checks skip` runs no check, and the
 summary names `checks_skipped` as its blocker. Package then writes the
 release folder, but the release contract refuses a build whose checks
 failed or did not run, so the folder stays without the record of its checks
