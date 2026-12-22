@@ -6,12 +6,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from calendar import monthrange
+from calendar import month_name, monthrange
 from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 
 from microcosm.build.calibration_columns import prepare_calibration_columns
 from microcosm.build.money_normalization import (
@@ -57,17 +58,6 @@ REGION = "belgium_family_benefits_region"
 FAMILY_BENEFITS = "be.family_benefits"
 TERMINAL = "be.terminal"
 COHORT_CITATION = "BE-MC10 adopted (Max, 2026-12-07, d3517)"
-# Cut-offs use completed years on 1 January 2026. The Flemish article 210 §1
-# condition is treated as met and the Flemish and Walloon older cohorts
-# are excluded. Brussels and DG retain their older cohorts at reform
-# amounts. At the pinned defaults their age/status gates reach age 24,
-# consistent with BE-MC7.
-SCHEMES = (
-    ("flanders_family_benefits", "BE2", "dutch", 7),
-    ("brussels_family_benefits", "BE1", "brussels_bilingual", 25),
-    ("wallonia_family_benefits", "BE3", "french", 6),
-    ("german_speaking_community_family_benefits", "BE3", "german", 25),
-)
 FAMILY_BENEFIT_BINDING_COUNT = 12
 FAMILY_BENEFIT_ENTRY_COUNT = 277
 NATIONAL_SELECTOR = "belgium_family_benefits_child_candidate"
@@ -80,6 +70,35 @@ OTHER_VARIABLE_READERS = {"takeup.compare@1"}
 
 def read(resource):
     return json.loads((BE / f"{resource}.json").read_text())
+
+
+def policy_year():
+    """Read the one year that sets every policy date in this graph."""
+    bundle = yaml.safe_load((BE / "spec/bundle.yaml").read_text())
+    year = bundle["dataset_run"]["target_period"]
+    if type(year) is not int:
+        raise ValueError(
+            "spec/bundle.yaml dataset_run.target_period must be an integer year, "
+            f"not {year!r}."
+        )
+    return year
+
+
+def schemes(year):
+    """Each regional scheme's program, region, community and age cut-off.
+
+    Cut-offs use completed years on 1 January of the policy year. The Flemish
+    article 210 §1 condition is treated as met and the Flemish and Walloon
+    older cohorts are excluded, so those two cut-offs move with the year.
+    Brussels and DG retain their older cohorts at reform amounts. At the pinned
+    defaults their age/status gates reach age 24, consistent with BE-MC7.
+    """
+    return (
+        ("flanders_family_benefits", "BE2", "dutch", year - 2019),
+        ("brussels_family_benefits", "BE1", "brussels_bilingual", 25),
+        ("wallonia_family_benefits", "BE3", "french", year - 2020),
+        ("german_speaking_community_family_benefits", "BE3", "german", 25),
+    )
 
 
 def select(resource, encoding="json", *path):
@@ -322,15 +341,16 @@ def integer_sum_node(id_, output, components):
     )
 
 
-def family_benefit_geography_nodes():
+def family_benefit_geography_nodes(year):
+    rows = schemes(year)
     domains = {
         "age": {"kind": "nonnegative_integer"},
-        "region_nuts1": {"values": sorted({region for _, region, _, _ in SCHEMES})},
-        "community_code": {"values": [community for _, _, community, _ in SCHEMES]},
+        "region_nuts1": {"values": sorted({region for _, region, _, _ in rows})},
+        "community_code": {"values": [community for _, _, community, _ in rows]},
     }
     regional = []
     selectors = []
-    for program, region, community, age_limit in SCHEMES:
+    for program, region, community, age_limit in rows:
         domicile = [
             predicate("region_nuts1", "eq", region),
             predicate("community_code", "eq", community),
@@ -346,7 +366,7 @@ def family_benefit_geography_nodes():
     # A sum of three cumulative indicators maps the four community labels
     # exactly after domain validation. The results depend on no amount column.
     region_components = []
-    for value in range(1, len(SCHEMES)):
+    for value in range(1, len(rows)):
         column = f"{REGION}_at_least_{value}"
         region_components.append((column, 1))
         regional.append(
@@ -569,7 +589,7 @@ def takeup_nodes(receipts):
     ]
 
 
-def terminal_nodes(population):
+def terminal_nodes(population, year):
     fit = [
         edge("problem", "targets.problem"),
         edge("solution", "calibrate"),
@@ -616,7 +636,7 @@ def terminal_nodes(population):
             "export.prepare@1",
             population="be.terminal",
             inputs=population,
-            params={**frame, "time_period": 2026},
+            params={**frame, "time_period": year},
             artifact_inputs=[gate_report],
         ),
         node(
@@ -793,7 +813,30 @@ def validate_rules(graph, assignment, money):
                 geographic_columns.add(column)
 
 
-def validate_family_benefits(graph, bindings, closure, receipts):
+def family_period(bindings, year):
+    """Return the label and bounds of the one month all family bindings name.
+
+    The bindings declare the month. The year only limits which months they may
+    name, because a scheme's rules can start partway through it.
+    """
+    family = family_benefit_bindings(bindings)
+    labels = sorted({str(row.get("period")) for row in family})
+    months = {f"{year}-{month:02}": month_name[month] for month in range(1, 13)}
+    if len(labels) != 1 or labels[0] not in months:
+        raise ValueError(
+            f"Family benefits must name one calendar month in {year}. Found {labels}."
+        )
+    (label,) = labels
+    period = calendar_period(label)
+    if bindings.get("periods", {}).get(label) != period:
+        raise ValueError(
+            f"Family benefits must use the {months[label]} {year} calendar month."
+        )
+    return label, period
+
+
+def validate_family_benefits(graph, bindings, closure, receipts, year=None):
+    year = policy_year() if year is None else year
     by_id = {row["id"]: row for row in graph["nodes"]}
     if (
         by_id[FAMILY_BENEFITS]["base"] != "be.calibrate"
@@ -802,9 +845,7 @@ def validate_family_benefits(graph, bindings, closure, receipts):
         raise ValueError(
             "All family-benefit rules must run after calibration and before the battery."
         )
-    period = {"kind": "calendar_month", "start": "2026-01-01", "end": "2026-01-31"}
-    if bindings.get("periods", {}).get("2026-01") != period:
-        raise ValueError("Family benefits must use the January 2026 calendar month.")
+    label, _ = family_period(bindings, year)
     family, paths, entries = family_benefit_scope(bindings, closure)
     ids = {row["id"] for row in family}
     rules = [
@@ -872,7 +913,7 @@ def validate_family_benefits(graph, bindings, closure, receipts):
         (view,) = binding["views"]
         expected = by_path[binding["rulespec_path"]] | {view["selector"]["column"]}
         if (
-            binding["period"] != "2026-01"
+            binding["period"] != label
             or row["population"] != FAMILY_BENEFITS
             or row["sources"] != [RULESPEC]
             or row["params"] != {"variables": binding["variables"]}
@@ -894,7 +935,8 @@ def validate_family_benefits(graph, bindings, closure, receipts):
             )
         ):
             raise ValueError(
-                f"{row['id']} must use its Child roots, selector and January binding."
+                f"{row['id']} must use its Child roots, selector and "
+                f"{month_name[int(label[-2:])]} binding."
             )
 
     takeup = by_id["be.takeup.assign"]
@@ -1108,19 +1150,17 @@ def validate_other_bindings(graph, bindings, closure):
                 raise ValueError(f"{row['id']} must not read {sorted(forbidden)}.")
 
 
-def check_family_benefit_geography(graph):
+def check_family_benefit_geography(graph, year=None):
     """Evaluate cohort boundaries and bridge codes over small assigned slices."""
-    examples = [
-        ("BE2", "dutch", 6, 0, "flanders"),
-        ("BE2", "dutch", 7, 0, None),
-        ("BE1", "brussels_bilingual", 24, 1, "brussels"),
-        ("BE1", "brussels_bilingual", 25, 1, None),
-        ("BE3", "french", 5, 2, "wallonia"),
-        ("BE3", "french", 6, 2, None),
-        ("BE3", "german", 24, 3, "german_speaking_community"),
-        ("BE3", "german", 25, 3, None),
-        ("BE3", "dutch", 6, 0, None),
-    ]
+    scheme_rows = schemes(policy_year() if year is None else year)
+    examples = []
+    for code, (program, region, community, age_limit) in enumerate(scheme_rows):
+        examples += [
+            (region, community, age_limit - 1, code, program),
+            (region, community, age_limit, code, None),
+        ]
+    # BE3 has no Dutch-language scheme, so it admits this child in no year.
+    examples.append(("BE3", "dutch", 6, 0, None))
     table = pd.DataFrame(
         [row[:3] for row in examples],
         columns=["region_nuts1", "community_code", "age"],
@@ -1140,15 +1180,14 @@ def check_family_benefit_geography(graph):
         raise ValueError(
             "The bridge must encode Flanders, Brussels, Wallonia and DG as 0–3."
         )
-    expected_schemes = [example[4] for example in examples]
-    for program, *_ in SCHEMES:
-        scheme = program.removesuffix("_family_benefits")
+    expected_programs = [example[4] for example in examples]
+    for program, *_ in scheme_rows:
         if table[f"{program}_child_candidate"].tolist() != [
-            item == scheme for item in expected_schemes
+            item == program for item in expected_programs
         ]:
             raise ValueError(f"Incorrect geography or cohort cut-off for {program}.")
     if table[LGAF_SELECTOR].any() or table[NATIONAL_SELECTOR].tolist() != [
-        item is not None for item in expected_schemes
+        item is not None for item in expected_programs
     ]:
         raise ValueError(
             "LGAF must admit nobody and the bridge must admit the regional union."
@@ -1156,6 +1195,7 @@ def check_family_benefit_geography(graph):
 
 
 def documents():
+    year = policy_year()
     assignment = read(ASSIGNMENT)
     bindings = read(RULES_BINDINGS)
     closure = read(CLOSURE)
@@ -1227,13 +1267,13 @@ def documents():
             boundary("central", "open"),
             *calibration_nodes(),
             boundary("family_benefits", "calibrate"),
-            *family_benefit_geography_nodes(),
+            *family_benefit_geography_nodes(year),
             *family_benefit_rule_nodes(bindings, closure, mapping),
             *takeup_nodes(receipts),
             # A boundary waits for all nodes on its base population, including
             # amount-only rules whose outputs the battery and export omit.
             boundary("terminal", "family_benefits"),
-            *terminal_nodes(population),
+            *terminal_nodes(population, year),
         ],
         "endpoints": {
             "geography": "be.geo.gate",
@@ -1251,7 +1291,7 @@ def documents():
     graph["nodes"][index:index] = evidence_nodes(graph, money, bindings, closure)
     validate_rules(graph, assignment, money)
     validate_closure(graph, bindings, closure, mapping)
-    validate_family_benefits(graph, bindings, closure, receipts)
+    validate_family_benefits(graph, bindings, closure, receipts, year)
     validate_other_bindings(graph, bindings, closure)
     return {
         "transport_graph.json": graph,

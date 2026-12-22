@@ -1,7 +1,10 @@
 """Composition contracts for Belgium's family-benefit transport graph."""
 
 import json
+import runpy
+import shutil
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +18,7 @@ from microcosm.build.transport.compose import (
 from microcosm.graph import Owned, compile_graph
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
+from tools import generate_be_target_references as generator
 
 _BE = paths_for("microcosm-build").package / "src/microcosm/build/be"
 
@@ -675,8 +679,209 @@ def test_family_bindings_run_once_under_their_own_names(toy_documents, mutate):
 def test_family_binding_requires_january_2026(toy_documents):
     _, bindings, _, _ = toy_documents
     bindings["bindings"][0]["period"] = "2025"
-    with pytest.raises(ValueError, match=_RULES_INPUTS):
+    with pytest.raises(
+        ValueError, match=r"must name one calendar month in 2026\. Found \['2025', "
+    ):
         builder.validate_family_benefits(*toy_documents)
+
+
+def _bundle_at(directory, value):
+    """Write a package folder that holds only a bundle with this target period."""
+    (directory / "spec").mkdir(parents=True)
+    (directory / "spec/bundle.yaml").write_text(
+        f"dataset_run:\n  target_period: {value}\n"
+    )
+    return directory
+
+
+def test_policy_year_is_the_bundle_target_period(tmp_path, monkeypatch):
+    assert builder.policy_year() == generator.POLICY_YEAR == 2026
+    monkeypatch.setattr(builder, "BE", _bundle_at(tmp_path / "be", 2031))
+    assert builder.policy_year() == 2031
+
+
+@pytest.mark.parametrize("value", ['"2026"', "true", "2026.0", "null", "[2026]"])
+def test_policy_year_refuses_anything_but_an_integer(tmp_path, monkeypatch, value):
+    monkeypatch.setattr(builder, "BE", _bundle_at(tmp_path / "be", value))
+    with pytest.raises(ValueError, match="target_period must be an integer year"):
+        builder.policy_year()
+
+
+def test_generator_reads_its_year_from_the_bundle(tmp_path):
+    # The generator finds the package from its own path, so a copy in another
+    # tree reads that tree's bundle.
+    tool = tmp_path / "tools" / Path(generator.__file__).name
+    tool.parent.mkdir()
+    shutil.copyfile(generator.__file__, tool)
+    _bundle_at(tmp_path / generator.SPEC.relative_to(builder.ROOT), 2031)
+    assert runpy.run_path(str(tool))["POLICY_YEAR"] == 2031
+
+
+@pytest.mark.parametrize(
+    ("year", "cutoffs"),
+    [(2025, [6, 25, 5, 25]), (2026, [7, 25, 6, 25]), (2027, [8, 25, 7, 25])],
+)
+def test_only_the_birth_year_cutoffs_move_with_the_year(year, cutoffs):
+    rows = builder.schemes(year)
+    assert [row[:3] for row in rows] == [
+        ("flanders_family_benefits", "BE2", "dutch"),
+        ("brussels_family_benefits", "BE1", "brussels_bilingual"),
+        ("wallonia_family_benefits", "BE3", "french"),
+        ("german_speaking_community_family_benefits", "BE3", "german"),
+    ]
+    assert [row[3] for row in rows] == cutoffs
+
+
+def _move_family(bindings, label):
+    """Declare this period under its own label and point every binding at it."""
+    bindings["periods"] = {label: builder.calendar_period(label)}
+    for row in bindings["bindings"]:
+        row["period"] = label
+
+
+def test_family_period_returns_the_one_declared_month(packaged_documents):
+    bindings = deepcopy(packaged_documents[1])
+    assert builder.family_period(bindings, 2026) == (
+        "2026-01",
+        {"kind": "calendar_month", "start": "2026-01-01", "end": "2026-01-31"},
+    )
+    _move_family(bindings, "2025-09")
+    assert builder.family_period(bindings, 2025) == (
+        "2025-09",
+        {"kind": "calendar_month", "start": "2025-09-01", "end": "2025-09-30"},
+    )
+
+
+def _relabel_month(bindings):
+    bindings["periods"] = {"january": bindings["periods"]["2026-01"]}
+    for row in bindings["bindings"]:
+        row["period"] = "january"
+
+
+_ONE_MONTH = "must name one calendar month in"
+_JANUARY = "must use the January 2026 calendar month"
+
+
+@pytest.mark.parametrize(
+    ("mutate", "year", "message"),
+    [
+        (lambda bindings: None, 2025, rf"{_ONE_MONTH} 2025\. Found \['2026-01'\]"),
+        (
+            lambda bindings: bindings["bindings"][3].update(period="2026-02"),
+            2026,
+            rf"{_ONE_MONTH} 2026\. Found \['2026-01', '2026-02'\]",
+        ),
+        (
+            lambda bindings: bindings["bindings"][3].pop("period"),
+            2026,
+            rf"{_ONE_MONTH} 2026\. Found \['2026-01', 'None'\]",
+        ),
+        (
+            lambda bindings: _move_family(bindings, "2026"),
+            2026,
+            rf"{_ONE_MONTH} 2026\. Found \['2026'\]",
+        ),
+        (_relabel_month, 2026, rf"{_ONE_MONTH} 2026\. Found \['january'\]"),
+        (
+            lambda bindings: bindings["bindings"].clear(),
+            2026,
+            rf"{_ONE_MONTH} 2026\. Found \[\]",
+        ),
+        (
+            lambda bindings: bindings["periods"]["2026-01"].update(start="2026-01-02"),
+            2026,
+            _JANUARY,
+        ),
+        (
+            lambda bindings: bindings["periods"]["2026-01"].update(kind="custom"),
+            2026,
+            _JANUARY,
+        ),
+        (
+            lambda bindings: bindings["periods"].update(
+                {"2026-01": builder.calendar_period("2026-02")}
+            ),
+            2026,
+            _JANUARY,
+        ),
+        (lambda bindings: bindings["periods"].clear(), 2026, _JANUARY),
+    ],
+    ids=[
+        "month-in-another-year",
+        "two-months",
+        "no-period",
+        "whole-year",
+        "key-is-not-a-month",
+        "no-family-binding",
+        "starts-on-the-second",
+        "wrong-kind",
+        "key-names-another-month",
+        "undeclared",
+    ],
+)
+def test_family_period_refuses(packaged_documents, mutate, year, message):
+    bindings = deepcopy(packaged_documents[1])
+    mutate(bindings)
+    with pytest.raises(ValueError, match=message):
+        builder.family_period(bindings, year)
+
+
+def test_family_messages_name_the_declared_month(packaged_documents):
+    graph, bindings, closure, receipts = deepcopy(packaged_documents)
+    _move_family(bindings, "2025-09")
+    builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
+    rules = _node(graph, _FLEMISH_RULES)
+    rules["population"] = "be.calibrate"
+    with pytest.raises(ValueError, match="selector and September binding"):
+        builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
+    bindings["periods"]["2025-09"]["end"] = "2025-12-31"
+    with pytest.raises(ValueError, match="use the September 2025 calendar month"):
+        builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
+
+
+def test_family_checks_default_to_the_policy_year(packaged_documents, monkeypatch):
+    graph = packaged_documents[0]
+    monkeypatch.setattr(builder, "policy_year", lambda: 2025)
+    with pytest.raises(ValueError, match=f"{_ONE_MONTH} 2025"):
+        builder.validate_family_benefits(*packaged_documents)
+    with pytest.raises(ValueError, match="Incorrect geography or cohort cut-off"):
+        builder.check_family_benefit_geography(graph)
+    builder.validate_family_benefits(*packaged_documents, 2026)
+    builder.check_family_benefit_geography(graph, 2026)
+
+
+@pytest.mark.parametrize("year", [2025, 2026, 2027])
+def test_selectors_pass_only_for_their_own_year(year):
+    graph = {"nodes": builder.family_benefit_geography_nodes(year)}
+    builder.check_family_benefit_geography(graph, year)
+    for other in {2025, 2026, 2027} - {year}:
+        with pytest.raises(
+            ValueError, match="cohort cut-off for flanders_family_benefits"
+        ):
+            builder.check_family_benefit_geography(graph, other)
+
+
+def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
+    packaged, bindings, _, _ = deepcopy(packaged_documents)
+    monkeypatch.setattr(builder, "policy_year", lambda: 2025)
+    with pytest.raises(ValueError, match=f"{_ONE_MONTH} 2025"):
+        builder.documents()
+    _move_family(bindings, "2025-09")
+    read = builder.read
+    monkeypatch.setattr(
+        builder,
+        "read",
+        lambda name: bindings if name == "axiom_rules_bindings" else read(name),
+    )
+    graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
+    changed = {
+        new["id"]
+        for new, old in zip(graph["nodes"], packaged["nodes"], strict=True)
+        if new != old
+    }
+    assert changed == {"be.family_benefits.selectors", "be.export.prepare"}
+    assert _node(graph, "be.export.prepare")["params"]["time_period"] == 2025
+    builder.check_family_benefit_geography(graph)
 
 
 @pytest.mark.parametrize(
@@ -1031,6 +1236,25 @@ def test_builder_refuses_incorrect_family_benefit_cutoff(scheme, cutoff):
     with pytest.raises(
         ValueError, match=f"Incorrect geography or cohort cut-off for {program}"
     ):
+        builder.check_family_benefit_geography(graph)
+
+
+@pytest.mark.parametrize("step", [-1, 1])
+@pytest.mark.parametrize("program", [row[0] for row in builder.schemes(2026)])
+def test_each_cutoff_is_checked_on_both_sides(program, step):
+    graph = _read("transport_graph")
+    params = _node(graph, "be.family_benefits.selectors")["params"]
+    bindings = json.loads(params["bindings"])
+    (age,) = (
+        condition
+        for column in bindings["columns"]
+        if column["name"] == f"{program}_child_candidate"
+        for condition in column["predicates"]
+        if condition["column"] == "age"
+    )
+    age["value"] += step
+    params["bindings"] = json.dumps(bindings)
+    with pytest.raises(ValueError, match=f"cohort cut-off for {program}"):
         builder.check_family_benefit_geography(graph)
 
 

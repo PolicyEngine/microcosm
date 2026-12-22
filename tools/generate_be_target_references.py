@@ -27,6 +27,8 @@ from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 
+import yaml
+
 from microcosm.build.ledger_artifact import (
     LexicalFloat,
     chronicle_feed_identity,
@@ -39,7 +41,11 @@ SPEC = (
     Path(__file__).resolve().parents[1]
     / "packages/microcosm-build/src/microcosm/build/be"
 )
-POLICY_YEAR = 2026
+# The bundle holds the one policy year. build_be_transport_graph.policy_year()
+# reads the same field and refuses anything but an integer.
+POLICY_YEAR = yaml.safe_load((SPEC / "spec/bundle.yaml").read_text())["dataset_run"][
+    "target_period"
+]
 METHOD_CARD_STATUS = "proposed_pending_d1902"
 REGIONS = {
     "BE1": "Brussels-Capital Region",
