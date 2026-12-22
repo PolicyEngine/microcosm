@@ -100,7 +100,6 @@
       "criticality": "release_blocking",
       "parameters": {
         "formula_owned_columns": [
-          "belgium_family_benefits_eligibility_gated_monthly_amount",
           "belgium_lgaf_selected_monthly_indexed_amount",
           "brussels_family_benefits_article_7_base_monthly_amount",
           "brussels_family_benefits_article_9_social_supplement_monthly_amount",

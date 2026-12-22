@@ -18,7 +18,6 @@ import gzip
 import json
 import tarfile
 from copy import deepcopy
-from functools import partial
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -78,7 +77,7 @@ def _donor_tables(tables):
                     chunk[column] = chunk[column].map(
                         lambda value, offset=index * 1000: f"{int(value) + offset:022d}"
                     )
-                chunk.loc[chunk["age"] < 18, "age"] = (5, 6, 7, 17, 20)[index % 5]
+                chunk.loc[chunk["age"] < 18, "age"] = (4, 5, 6, 17, 20)[index % 5]
                 if index % 2:
                     chunk.loc[original["age"] >= 18, "age"] = 70
             copies[entity].append(chunk)
@@ -100,10 +99,10 @@ def _fact_extracts(root, spec):
     facts += gzip.decompress(
         (_FIXTURES / "be_statbel_commune_population_2025.jsonl.gz").read_bytes()
     )
-    # Exact rows of statbel.population_structure.cy2026.people.by_nuts1_age_sex
+    # Exact rows of statbel.population_structure.cy2025.people.by_nuts1_age_sex
     # from the pinned Chronicle artifact.
     facts += gzip.decompress(
-        (_FIXTURES / "be_statbel_nuts1_age_sex_population_2026.jsonl.gz").read_bytes()
+        (_FIXTURES / "be_statbel_nuts1_age_sex_population_2025.jsonl.gz").read_bytes()
     )
     artifact = root / "chronicle"
     artifact.mkdir()
@@ -179,8 +178,8 @@ class _FakeDenseProgram:
 
     def execute(self, *, start, end, period_kind, inputs, outputs):
         assert (start, end, period_kind) == (
-            "2026-01-01",
-            "2026-01-31",
+            "2025-09-01",
+            "2025-09-30",
             "calendar_month",
         )
         rows = len(next(iter(inputs.values())))
@@ -246,7 +245,7 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
     if mutant == "drop_slice_column":
         evidence = next(node for node in graph["nodes"] if node["id"] == _CLOSURE_NODE)
         person = next(item for item in evidence["inputs"] if item["entity"] == "person")
-        person["columns"].remove("belgium_family_benefits_region")
+        person["columns"].remove("belgium_lgaf_child_age_years")
     _replace_resource(spec, "transport_graph", graph)
 
     prepared = prepare_transport_build(spec, sources=sources)
@@ -268,8 +267,8 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
         if row["id"] == "release_input_coverage"
     )
     modules = partition["modules"]
-    assert len(modules) == 12
-    assert sum(len(row["roots"]) for row in modules) == 277
+    assert len(modules) == 11
+    assert sum(len(row["roots"]) for row in modules) == 170
     for row in modules:
         assert sum(partition_counts(row).values()) == len(row["roots"])
         assert row["unmapped_entity"] == row["unexpected"] == []
@@ -280,7 +279,7 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
         assert gate["status"] == "failed"
         assert any(f"gap {root}" in message for message in gate["failures"])
     elif mutant == "drop_slice_column":
-        root = "Child.belgium_family_benefits_region"
+        root = "Child.belgium_lgaf_child_age_years"
         assert [name for row in modules for name in row["frame_missing"]] == [root]
         assert gate["status"] == "failed"
         assert any(
@@ -302,28 +301,21 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
         assert gate["failures"] == []
         people = manifest.populations["be.terminal"].table("person")
         schemes = {
-            "dutch": ("flanders_family_benefits", 0, 7),
-            "brussels_bilingual": ("brussels_family_benefits", 1, 25),
-            "french": ("wallonia_family_benefits", 2, 6),
-            "german": ("german_speaking_community_family_benefits", 3, 25),
+            "dutch": ("flanders_family_benefits", 6),
+            "brussels_bilingual": ("brussels_family_benefits", 25),
+            "french": ("wallonia_family_benefits", 5),
+            "german": ("german_speaking_community_family_benefits", 25),
         }
-        assert set(people["belgium_family_benefits_region"]) == {0, 1, 2, 3}
-        regional = []
-        for community, (program, code, age_limit) in schemes.items():
+        assert set(people["community_code"]) == set(schemes)
+        for community, (program, age_limit) in schemes.items():
             domicile = people["community_code"].eq(community)
-            np.testing.assert_array_equal(
-                people["belgium_family_benefits_region"].eq(code), domicile
-            )
             selected = domicile & people["age"].lt(age_limit)
             np.testing.assert_array_equal(
                 people[f"{program}_child_candidate"], selected
             )
             np.testing.assert_array_equal(people[f"receives_{program}"], selected)
-            regional.append(selected)
-        np.testing.assert_array_equal(
-            people["belgium_family_benefits_child_candidate"],
-            np.logical_or.reduce(regional),
-        )
+            # People on both sides of the cut-off, so neither side is empty.
+            assert selected.any() and (domicile & ~selected).any(), community
         assert not people["belgium_lgaf_child_candidate"].any()
         assert report["enforcement"]["artifact_permitted"] is False
         with pytest.raises(NodeRejectedError, match="blocking gate report"):
@@ -354,23 +346,17 @@ def _real_engine_rows(mapping, keys):
     return mapping.encode({"person": person, "household": household}).tables["person"]
 
 
-def _real_engine_run(engine, rulespec, closure, encoded, path, output, staged=()):
-    """One bound module's January 2026 output on encoded rows plus closure defaults.
-
-    ``staged`` names defaulted roots the graph produces itself; the rows carry
-    them, so their defaults are left out.
-    """
+def _real_engine_run(engine, rulespec, closure, encoded, path, output):
+    """One bound module's September 2025 output on encoded rows plus defaults."""
     program = engine.CompiledDenseProgram.from_file(
         rulespec / path, rulespec_roots=(rulespec,), entity="Child"
     )
     defaults = closure.defaults(path, "Child")
-    assert set(staged) <= set(defaults), path
-    defaults = {name: value for name, value in defaults.items() if name not in staged}
     inputs = _batch_from_table(apply_defaults(encoded, defaults), program.root_inputs)
     assert set(inputs) == set(program.root_inputs), path
     result = program.execute(
-        start="2026-01-01",
-        end="2026-01-31",
+        start="2025-09-01",
+        end="2025-09-30",
         period_kind="calendar_month",
         inputs=inputs,
         outputs=[output],
@@ -408,7 +394,7 @@ def real_engine(tmp_path):
     ],
 )
 def test_real_engine_family_benefits_eligibility(real_engine, path, output):
-    """Brussels and German-speaking entitlement in January 2026, locally."""
+    """Brussels and German-speaking entitlement in September 2025, locally."""
     expected = {(age, band): 1 for age in (5, 17) for band in ENROLLMENT_DOMAIN}
     expected.update(
         {
@@ -454,15 +440,15 @@ def test_real_engine_family_benefits_eligibility(real_engine, path, output):
 def test_real_engine_flanders_and_wallonia_eligibility(
     real_engine, path, output, any_enrolment_below
 ):
-    """Flemish and Walloon entitlement in January 2026, locally.
+    """Flemish and Walloon entitlement in September 2025, locally.
 
-    The graph selects Flemish children under 7 and Walloon children under 6 on
-    1 January 2026 (BE-MC10). The modules have no cohort cut, so ages 6 and 7
+    The graph selects Flemish children under 6 and Walloon children under 5 on
+    1 January 2025 (BE-MC10). The modules have no cohort cut, so ages 5 and 6
     sit inside their windows. The older ages pin the age and enrolment windows,
     so a flipped closure default changes a cell.
     """
     expected = {}
-    for age in (0, 3, 5, 6, 7, 17, 18, 20, 21, 24, 25):
+    for age in (0, 3, 4, 5, 6, 7, 17, 18, 20, 21, 24, 25):
         bands = _ADULT_BANDS if 18 <= age < 25 else ENROLLMENT_DOMAIN
         for band in bands:
             if age < any_enrolment_below:
@@ -479,54 +465,3 @@ def test_real_engine_flanders_and_wallonia_eligibility(
         output,
     )
     assert dict(zip(expected, actual.tolist(), strict=True)) == expected
-
-
-def test_real_engine_regional_bridge_routes_by_region_code(real_engine):
-    """The bridge returns the chosen scheme's eligible amount, and 0 for code 99.
-
-    The graph's region node gives each staged person a code from 0 to 3, which
-    replaces the closure's default of 99.
-    """
-    schemes = {
-        0: (
-            "be-vlg/statutes/family_benefits/eligibility.yaml",
-            "flanders_family_benefits_eligible_monthly_amount",
-        ),
-        1: (
-            "be-bru/statutes/family_benefits/eligibility.yaml",
-            "brussels_family_benefits_eligible_monthly_amount",
-        ),
-        2: (
-            "be-wal/statutes/family_benefits/eligibility.yaml",
-            "wallonia_family_benefits_eligible_monthly_amount",
-        ),
-        3: (
-            "be-dg/statutes/family_benefits/eligibility.yaml",
-            "german_speaking_community_family_benefits_eligible_monthly_amount",
-        ),
-    }
-    keys = [(age, "primary") for age in (0, 3, 5, 10)]
-    keys += [(age, band) for age in (17, 20, 24) for band in _ADULT_BANDS]
-    codes = np.array([0, 1, 2, 3, 99], dtype=np.int64)
-    encoded = _real_engine_rows(
-        real_engine.mapping, [key for key in keys for _ in codes]
-    )
-    region = np.tile(codes, len(keys))
-    run = partial(
-        _real_engine_run,
-        real_engine.engine,
-        real_engine.rulespec,
-        real_engine.closure,
-    )
-    bridge = run(
-        encoded.assign(belgium_family_benefits_region=region),
-        "be/statutes/family_benefits/regional_routing.yaml",
-        "belgium_family_benefits_eligibility_gated_monthly_amount",
-        staged=("belgium_family_benefits_region",),
-    )
-    for code, (path, output) in schemes.items():
-        chosen = region == code
-        scheme = run(encoded, path, output)[chosen]
-        np.testing.assert_allclose(bridge[chosen], scheme, err_msg=output)
-        assert (scheme > 0).any(), output
-    assert not bridge[region == 99].any()

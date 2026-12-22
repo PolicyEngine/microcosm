@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "kind": "be_statbel_nuts1_age_sex_population_fixture",
+  "use": "test_be_family_benefits_run.py compiles the 18 demographic calibration cells from these facts.",
+  "source": {
+    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), b4b-rebuild-20261116/artifact/consumer-artifact",
+    "path": "consumer_facts.jsonl",
+    "chronicle_source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
+    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
+  },
+  "record_set": "statbel.population_structure.cy2025.people.by_nuts1_age_sex",
+  "selection": "Copy consumer_facts.jsonl lines 83122 through 83139 byte for byte in artifact order and gzip the extract.",
+  "lines": [
+    {
+      "artifact_line": 83122,
+      "sha256": "051a2cb8faf7670ab339cb3ef60821566c70029828750fd6016ae8a163934c15"
+    },
+    {
+      "artifact_line": 83123,
+      "sha256": "539257ee64d5e94f1a91b05b8797bc46e756a3b1c70a4c5e3d7b36f32c142dc8"
+    },
+    {
+      "artifact_line": 83124,
+      "sha256": "a75be97de7686a512dfd23d64df7bc2fc474e6c60d96fe44ecfcea0ba222373d"
+    },
+    {
+      "artifact_line": 83125,
+      "sha256": "5ab75820c1e4cab905175b84d2b09575af1d64384b11a760a4ae51bb928e65a2"
+    },
+    {
+      "artifact_line": 83126,
+      "sha256": "66d2c7e439c5423b15644dc1e0e37a5dd96335ea71af0fbc5e81774eff4b34c6"
+    },
+    {
+      "artifact_line": 83127,
+      "sha256": "2217852e9c3aff202c904b9290f7d4433b11d2f7cb755161369f03dce9b87b37"
+    },
+    {
+      "artifact_line": 83128,
+      "sha256": "c83b8c20b411b977b921b5cd88d80c17e07d8d5640f91babd84311a39316fda7"
+    },
+    {
+      "artifact_line": 83129,
+      "sha256": "1f857f5723a07be60d55b02cda2db1505153c3c6dca248164130fcc02047df2e"
+    },
+    {
+      "artifact_line": 83130,
+      "sha256": "4a72fe227228c5b185a190c84522dbe4d6fc3146fc1c8ee257f6397d509811d0"
+    },
+    {
+      "artifact_line": 83131,
+      "sha256": "fc3abe072b6fe08ca196b61cefc15e635aee696fdff47dc7b40f340a49eb063c"
+    },
+    {
+      "artifact_line": 83132,
+      "sha256": "421290879cee5a89c1e8adc50c245557ee74041f9b19e090847f2ff510c0929d"
+    },
+    {
+      "artifact_line": 83133,
+      "sha256": "d56fb17d2a05a65cf67b485e9b2831a69c5924aa15b189acf5b79aff433b5f23"
+    },
+    {
+      "artifact_line": 83134,
+      "sha256": "18df89b4dfcc9346e129a199a2251f37f92c47907f51a3fd89e4425bb4341595"
+    },
+    {
+      "artifact_line": 83135,
+      "sha256": "ecf875d2554201504afe9c6d4b8d39ed1f3b2a67cb7d1a05792d076d643b22d0"
+    },
+    {
+      "artifact_line": 83136,
+      "sha256": "0ba577341050c0792c4e032f3b94ce53d7fb3329000fc9e7671a39ef2056ce0f"
+    },
+    {
+      "artifact_line": 83137,
+      "sha256": "7d838daca5706187b343a495baf5296fbab7ac28485bf1128e4bdaca2d0a70c2"
+    },
+    {
+      "artifact_line": 83138,
+      "sha256": "343d212f59af4d4ec67c67e2a0711fc49bda6e47a2190feb5331aa550743e60c"
+    },
+    {
+      "artifact_line": 83139,
+      "sha256": "8d5ba2cfab74686fd5154bf723a2303d59ab148731ace65eb19bac711f431769"
+    }
+  ],
+  "output_sha256": "19511990f213c2aa11bec66427c6219aa4e34c6798ffd72abb58ae6caa40e2f4",
+  "refresh": "Re-extract when be/chronicle_feed.json's pin moves. Run test_be_create_inputs.py with BE_CHRONICLE_ARTIFACT to audit the fixture against the artifact."
+}

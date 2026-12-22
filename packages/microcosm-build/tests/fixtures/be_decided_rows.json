@@ -6,7 +6,7 @@
       "status": "adopted_d3517",
       "card_row": "BE-MC6",
       "resource": "target_references",
-      "period": 2026,
+      "period": 2025,
       "purpose": {
         "contract_target_id": "statbel_population_by_region_sex_age",
         "reference_set": "calibration",
@@ -24,98 +24,106 @@
         "decided_on": "2026-12-07",
         "words": "Adopt as written",
         "scope": "BE-MC6",
-        "note": "BE-MC6 sets the gates and the 2% demography tolerance. The 2026 year comes from BE-MC0 (d1902). Under d4540 (2026-12-22) Max typed 'model year: your call', and the Belgium session chose 2025, which replaces that year. These rows still target 2026. The change that moves them to 2025 replaces this group."
+        "note": "d3517 set the method and the 2% tolerance. The year comes from policy_year_decision."
+      },
+      "policy_year_decision": {
+        "id": "d4540",
+        "decided_by": "Belgium session",
+        "decided_on": "2026-12-22",
+        "delegated_by": "Max",
+        "words": "model year: your call",
+        "policy_year": 2025
       },
       "review": null,
       "rows": [
         {
           "name": "statbel_population_by_region_sex_age__be1__male__a0_17",
-          "selector_sha256": "821261226de6a3ea0e29197fc92d0a1adb096aab81c573c0778f848074863c8a",
+          "selector_sha256": "cd5a2bb1087cad30a9b34047464815094fd01ee2a4b532b1f12521b665da2347",
           "filter": "population_region_be1_male_age_0_17_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be1__male__a18_64",
-          "selector_sha256": "c2d13444ec440426124fe6e5955f8f469b078ac9db0022fd793969672fdb8dce",
+          "selector_sha256": "e1e6f75e91b00629b1344356d0899132fe535dd8ecba2ff5729842f80efc05fa",
           "filter": "population_region_be1_male_age_18_64_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be1__male__a65_plus",
-          "selector_sha256": "a521119d0864fbef6b8a9bb5102cf7a6de54f9085c8f2d818f5c406acbf16bf9",
+          "selector_sha256": "62bc617d53df443604431aeb7400ba6996871a0117c0f826e9c21043c1bf7fbe",
           "filter": "population_region_be1_male_age_65_plus_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be1__female__a0_17",
-          "selector_sha256": "1008d50263a4df2fc1a881b222f45e111198aa69125ab0f0a325e7948f1c23af",
+          "selector_sha256": "6e8118891310fc7adeb2202d62b01402e26996d9bee84d647095da235079d434",
           "filter": "population_region_be1_female_age_0_17_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be1__female__a18_64",
-          "selector_sha256": "47529acc15ed6fd2c249499ebf7a998f8b44d8fb107a8e1a1a60b5bd9860d85c",
+          "selector_sha256": "a5b937a1ded82d3dba7c4911b15e8543760353c7dedad080938c3e363fba5f2c",
           "filter": "population_region_be1_female_age_18_64_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be1__female__a65_plus",
-          "selector_sha256": "f5e6151217a96b5d7c6f727da82894a4d1b5ce1d7a745291f4a7add8f715c423",
+          "selector_sha256": "a1232479804d75d9f3b061bfb2b208451d5198063b5f50e971997cfc0117a111",
           "filter": "population_region_be1_female_age_65_plus_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be2__male__a0_17",
-          "selector_sha256": "078ca4839f8c3c21ca389c8660346c4a89b0165917869b6cbb8afbba8666109e",
+          "selector_sha256": "d9c5e61996724d04702a3b1d1a792970562177860d0896e5cab47cc8dda66a44",
           "filter": "population_region_be2_male_age_0_17_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be2__male__a18_64",
-          "selector_sha256": "cc96c6f44a1225206a02b0841e90244046cbc2c8df7742630863da9999d157a6",
+          "selector_sha256": "f08df8ee8d71b43b38facf2b3f90f4bb86e21ed4b4b779bb44c3bcf5738f6012",
           "filter": "population_region_be2_male_age_18_64_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be2__male__a65_plus",
-          "selector_sha256": "67c906072bf0215c049414c7d1b265115d9031026d2ef3fff4e815c7386e2c40",
+          "selector_sha256": "c3a0a5d4b0b86b0342341f4379fbd8a0e3fa28eed7b8fc40b675e964de03c985",
           "filter": "population_region_be2_male_age_65_plus_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be2__female__a0_17",
-          "selector_sha256": "4b52f953e6a0ddc282ce3bfacf38b94fecf714cb0336cc27307b1f6fd0d48920",
+          "selector_sha256": "217a933aa9bb8620127c5f0c9c820e219f3dde1c6312c184fbca6da843e6f8ba",
           "filter": "population_region_be2_female_age_0_17_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be2__female__a18_64",
-          "selector_sha256": "d60fd9fa55d85af2e700059754d092bc03cb6b56cf040c45338a3b231182e7da",
+          "selector_sha256": "f1d720e69a06801c7d934f996984441c6a81d40296e2eb817c086a5e8d839f07",
           "filter": "population_region_be2_female_age_18_64_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be2__female__a65_plus",
-          "selector_sha256": "4250594e98142406a9df9585370ebc06fc411e241f83866178518577242ad94b",
+          "selector_sha256": "99ae650c2653637c9ba496e5dc6f3d1078951b81667e89c1eafccb0244cfd20f",
           "filter": "population_region_be2_female_age_65_plus_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be3__male__a0_17",
-          "selector_sha256": "31a1c0f9a4c9fd4302d8b822980ba2dd2f8cca222308844faece45acc870254c",
+          "selector_sha256": "0ea86c49e3e693873a9164eb6368a9ee9c9cf18b04c7869e138a785b49e8ca0c",
           "filter": "population_region_be3_male_age_0_17_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be3__male__a18_64",
-          "selector_sha256": "0e924a109b30c861486fb1dd03af61f5785f55a28d65123c8546ac1bd271bf16",
+          "selector_sha256": "d5ca36904a6a0960a808db154689653f22b4cf4711d5f74ed471d211e184d467",
           "filter": "population_region_be3_male_age_18_64_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be3__male__a65_plus",
-          "selector_sha256": "246cd62ddb7d8417382b6a8ddc5da2f3781066a97b8470ba6e01c02e9097eade",
+          "selector_sha256": "b12a40a832056b43c7b65040dadec5f65504912903a04d48bb52bcaf3f5dc6ae",
           "filter": "population_region_be3_male_age_65_plus_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be3__female__a0_17",
-          "selector_sha256": "40b2eb29af55cd14d09687692a1797408a5c6a300516c6b2489cc5673ca7881b",
+          "selector_sha256": "dcec9450a0d4aa5599dbd8c8b8f0ae897aa78ab921e3b38f4ddbf6c790ddabfa",
           "filter": "population_region_be3_female_age_0_17_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be3__female__a18_64",
-          "selector_sha256": "f5dd93339e6092a305c69770d73f34ae96e21a30831cb4371e7840346427630c",
+          "selector_sha256": "bc713c46a992b32abb5a039163ecdd618b57b74e92321d18b3cddd9cb3d61451",
           "filter": "population_region_be3_female_age_18_64_indicator"
         },
         {
           "name": "statbel_population_by_region_sex_age__be3__female__a65_plus",
-          "selector_sha256": "67f5e6f761452ffb804ab0dd2395100b1599cbc23b652081bb7b16ad9563ebc7",
+          "selector_sha256": "d29e369c1cde6fdac6734d349372b7f7b87e63f078def926b95fe7739263a154",
           "filter": "population_region_be3_female_age_65_plus_indicator"
         }
       ]

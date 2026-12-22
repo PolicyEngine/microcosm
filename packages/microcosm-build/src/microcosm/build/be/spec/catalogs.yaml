@@ -5,7 +5,7 @@ columns:
     dtype: int64
     unit: count
     definition_period: eternity
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: frame_identity
     public_stability: internal
@@ -18,7 +18,7 @@ columns:
     dtype: float64
     unit: count
     definition_period: year
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: frame_weight
     public_stability: internal
@@ -28,7 +28,7 @@ columns:
     dtype: int64
     unit: count
     definition_period: eternity
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: frame_identity
     public_stability: internal
@@ -38,7 +38,7 @@ columns:
     dtype: int64
     unit: count
     definition_period: eternity
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: frame_membership
     public_stability: internal
@@ -68,7 +68,7 @@ columns:
     dtype: int64
     unit: count
     definition_period: year
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: donor_demography
     public_stability: internal
@@ -78,7 +78,7 @@ columns:
     dtype: category
     unit: categorical
     definition_period: year
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: donor_demography
     public_stability: internal
@@ -168,12 +168,12 @@ columns:
     dtype: float64
     unit: eur
     definition_period: year
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: donor_transported_money
     public_stability: internal
   docs:
-    description: Donor wages and salaries in euros of the 2026 policy year, written by a
+    description: Donor wages and salaries in euros of the 2025 policy year, written by a
       transport quantile map onto RSZ/ONSS's daily-wage classes from raw donor values, never
       converted at the rate or aged (BE-MC3 with d1902 item 18, proposed pending d1902). No
       producer until a Belgian transport graph runs the map. The FPB gross-wage holdout in
@@ -184,14 +184,14 @@ columns:
     dtype: float64
     unit: eur
     definition_period: year
-    vintage: vintage:be_target_2026
+    vintage: vintage:be_target_2025
     nullable: false
     domain: donor_transported_money
     public_stability: internal
   docs:
-    description: Donor non-farm self-employment profit in euros, labelled at the 2026 policy
+    description: Donor non-farm self-employment profit in euros, labelled at the 2025 policy
       year, converted once at the donor-year rate and held at 2024 levels under an interim
-      identity until a shared factor operation admits FPB's projected net mixed income
+      identity until FPB's observed net mixed income factor is declared
       (BE-MC3, d1902 item 20, proposed pending d1902). No producer until a Belgian transport
       graph runs money normalization. The FPB net mixed income reference in
       target_references.json measures it.

@@ -200,9 +200,9 @@ def test_builder_requires_uniform_source_household_weights():
 
 _FLEMISH_RULES = "be.rules.flanders_family_benefits_amounts"
 _ENCODER = "be.family_benefits.closure"
-_RULES_INPUTS = "must use its Child roots, selector and January binding"
-_CLOSURE_COVERAGE = "encoder and evidence must cover all 277 roots"
-_SELECTOR_OWNERSHIP = "must own each family-benefit selector and region code once"
+_RULES_INPUTS = "must use its Child roots, selector and September binding"
+_CLOSURE_COVERAGE = "encoder and evidence must cover all 170 roots"
+_SELECTOR_OWNERSHIP = "must own each family-benefit selector once"
 _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
 
 
@@ -225,9 +225,9 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
         ),
         pytest.param(
             "bindings",
-            ("periods", "2026-01"),
-            lambda period: period.update(end="2026-12-31"),
-            "must use the January 2026 calendar month",
+            ("periods", "2025-09"),
+            lambda period: period.update(end="2025-12-31"),
+            "must use the September 2025 calendar month",
             id="binding-period-ends-in-december",
         ),
         pytest.param(
@@ -240,7 +240,7 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
                     if node["id"] == "be.rules.belgium_lgaf_amounts"
                 )
             ),
-            "must run all twelve family-benefit bindings once",
+            "must run all eleven family-benefit bindings once",
             id="missing-lgaf-rules-node",
         ),
         pytest.param(
@@ -300,7 +300,7 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
             id="missing-evidence-column",
         ),
         pytest.param(
-            "be.family_benefits.outside_regional_selectors",
+            "be.family_benefits.selectors",
             ("outputs",),
             lambda outputs: outputs.append(
                 builder.owned(
@@ -311,11 +311,11 @@ _TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
             id="duplicate-selector-output",
         ),
         pytest.param(
-            "be.family_benefits.region",
+            "be.family_benefits.selectors",
             ("outputs", 0),
             lambda output: output.update(dtype="int32"),
             _SELECTOR_OWNERSHIP,
-            id="wrong-region-output-dtype",
+            id="wrong-selector-output-dtype",
         ),
         pytest.param(
             "be.takeup.assign",
@@ -468,7 +468,7 @@ def _validate_bindings(graph, bindings, closure, receipts):
 
 def test_packaged_bindings_are_all_family_benefits(packaged_documents):
     _, bindings, _, _ = packaged_documents
-    assert len(builder.family_benefit_bindings(bindings)) == 12
+    assert len(builder.family_benefit_bindings(bindings)) == 11
     assert builder.other_bindings(bindings) == []
     _validate_bindings(*packaged_documents)
 
@@ -629,7 +629,7 @@ def test_family_binding_refuses_multiple_views(toy_documents, entity):
         builder.family_benefit_bindings(bindings)
 
 
-_FAMILY_COUNT = "must run all twelve family-benefit bindings once"
+_FAMILY_COUNT = "must run all eleven family-benefit bindings once"
 
 
 def test_extra_child_binding_still_fails_family_count(toy_documents, monkeypatch):
@@ -655,8 +655,8 @@ def test_extra_child_binding_still_fails_family_count(toy_documents, monkeypatch
     _node(graph, _ENCODER)["params"]["rulespec_paths"].append(extra["rulespec_path"])
     with pytest.raises(ValueError, match=_FAMILY_COUNT):
         builder.validate_family_benefits(*toy_documents)
-    # Only the count refuses it: the thirteenth binding is otherwise complete.
-    monkeypatch.setattr(builder, "FAMILY_BENEFIT_BINDING_COUNT", 13)
+    # Only the count refuses it: the twelfth binding is otherwise complete.
+    monkeypatch.setattr(builder, "FAMILY_BENEFIT_BINDING_COUNT", 12)
     builder.validate_family_benefits(*toy_documents)
 
 
@@ -676,11 +676,11 @@ def test_family_bindings_run_once_under_their_own_names(toy_documents, mutate):
         builder.validate_family_benefits(*toy_documents)
 
 
-def test_family_binding_requires_january_2026(toy_documents):
+def test_family_binding_requires_one_month_of_the_policy_year(toy_documents):
     _, bindings, _, _ = toy_documents
     bindings["bindings"][0]["period"] = "2025"
     with pytest.raises(
-        ValueError, match=r"must name one calendar month in 2026\. Found \['2025', "
+        ValueError, match=r"must name one calendar month in 2025\. Found \['2025', "
     ):
         builder.validate_family_benefits(*toy_documents)
 
@@ -695,12 +695,12 @@ def _bundle_at(directory, value):
 
 
 def test_policy_year_is_the_bundle_target_period(tmp_path, monkeypatch):
-    assert builder.policy_year() == generator.POLICY_YEAR == 2026
+    assert builder.policy_year() == generator.POLICY_YEAR == 2025
     monkeypatch.setattr(builder, "BE", _bundle_at(tmp_path / "be", 2031))
     assert builder.policy_year() == 2031
 
 
-@pytest.mark.parametrize("value", ['"2026"', "true", "2026.0", "null", "[2026]"])
+@pytest.mark.parametrize("value", ['"2025"', "true", "2025.0", "null", "[2025]"])
 def test_policy_year_refuses_anything_but_an_integer(tmp_path, monkeypatch, value):
     monkeypatch.setattr(builder, "BE", _bundle_at(tmp_path / "be", value))
     with pytest.raises(ValueError, match="target_period must be an integer year"):
@@ -741,70 +741,70 @@ def _move_family(bindings, label):
 
 def test_family_period_returns_the_one_declared_month(packaged_documents):
     bindings = deepcopy(packaged_documents[1])
-    assert builder.family_period(bindings, 2026) == (
-        "2026-01",
-        {"kind": "calendar_month", "start": "2026-01-01", "end": "2026-01-31"},
-    )
-    _move_family(bindings, "2025-09")
     assert builder.family_period(bindings, 2025) == (
         "2025-09",
         {"kind": "calendar_month", "start": "2025-09-01", "end": "2025-09-30"},
     )
+    _move_family(bindings, "2026-01")
+    assert builder.family_period(bindings, 2026) == (
+        "2026-01",
+        {"kind": "calendar_month", "start": "2026-01-01", "end": "2026-01-31"},
+    )
 
 
 def _relabel_month(bindings):
-    bindings["periods"] = {"january": bindings["periods"]["2026-01"]}
+    bindings["periods"] = {"september": bindings["periods"]["2025-09"]}
     for row in bindings["bindings"]:
-        row["period"] = "january"
+        row["period"] = "september"
 
 
 _ONE_MONTH = "must name one calendar month in"
-_JANUARY = "must use the January 2026 calendar month"
+_SEPTEMBER = "must use the September 2025 calendar month"
 
 
 @pytest.mark.parametrize(
     ("mutate", "year", "message"),
     [
-        (lambda bindings: None, 2025, rf"{_ONE_MONTH} 2025\. Found \['2026-01'\]"),
+        (lambda bindings: None, 2026, rf"{_ONE_MONTH} 2026\. Found \['2025-09'\]"),
         (
-            lambda bindings: bindings["bindings"][3].update(period="2026-02"),
-            2026,
-            rf"{_ONE_MONTH} 2026\. Found \['2026-01', '2026-02'\]",
+            lambda bindings: bindings["bindings"][3].update(period="2025-10"),
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \['2025-09', '2025-10'\]",
         ),
         (
             lambda bindings: bindings["bindings"][3].pop("period"),
-            2026,
-            rf"{_ONE_MONTH} 2026\. Found \['2026-01', 'None'\]",
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \['2025-09', 'None'\]",
         ),
         (
-            lambda bindings: _move_family(bindings, "2026"),
-            2026,
-            rf"{_ONE_MONTH} 2026\. Found \['2026'\]",
+            lambda bindings: _move_family(bindings, "2025"),
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \['2025'\]",
         ),
-        (_relabel_month, 2026, rf"{_ONE_MONTH} 2026\. Found \['january'\]"),
+        (_relabel_month, 2025, rf"{_ONE_MONTH} 2025\. Found \['september'\]"),
         (
             lambda bindings: bindings["bindings"].clear(),
-            2026,
-            rf"{_ONE_MONTH} 2026\. Found \[\]",
+            2025,
+            rf"{_ONE_MONTH} 2025\. Found \[\]",
         ),
         (
-            lambda bindings: bindings["periods"]["2026-01"].update(start="2026-01-02"),
-            2026,
-            _JANUARY,
+            lambda bindings: bindings["periods"]["2025-09"].update(start="2025-09-02"),
+            2025,
+            _SEPTEMBER,
         ),
         (
-            lambda bindings: bindings["periods"]["2026-01"].update(kind="custom"),
-            2026,
-            _JANUARY,
+            lambda bindings: bindings["periods"]["2025-09"].update(kind="custom"),
+            2025,
+            _SEPTEMBER,
         ),
         (
             lambda bindings: bindings["periods"].update(
-                {"2026-01": builder.calendar_period("2026-02")}
+                {"2025-09": builder.calendar_period("2025-10")}
             ),
-            2026,
-            _JANUARY,
+            2025,
+            _SEPTEMBER,
         ),
-        (lambda bindings: bindings["periods"].clear(), 2026, _JANUARY),
+        (lambda bindings: bindings["periods"].clear(), 2025, _SEPTEMBER),
     ],
     ids=[
         "month-in-another-year",
@@ -828,26 +828,26 @@ def test_family_period_refuses(packaged_documents, mutate, year, message):
 
 def test_family_messages_name_the_declared_month(packaged_documents):
     graph, bindings, closure, receipts = deepcopy(packaged_documents)
-    _move_family(bindings, "2025-09")
+    _move_family(bindings, "2025-11")
     builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
     rules = _node(graph, _FLEMISH_RULES)
     rules["population"] = "be.calibrate"
-    with pytest.raises(ValueError, match="selector and September binding"):
+    with pytest.raises(ValueError, match="selector and November binding"):
         builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
-    bindings["periods"]["2025-09"]["end"] = "2025-12-31"
-    with pytest.raises(ValueError, match="use the September 2025 calendar month"):
+    bindings["periods"]["2025-11"]["end"] = "2025-12-31"
+    with pytest.raises(ValueError, match="use the November 2025 calendar month"):
         builder.validate_family_benefits(graph, bindings, closure, receipts, 2025)
 
 
 def test_family_checks_default_to_the_policy_year(packaged_documents, monkeypatch):
     graph = packaged_documents[0]
-    monkeypatch.setattr(builder, "policy_year", lambda: 2025)
-    with pytest.raises(ValueError, match=f"{_ONE_MONTH} 2025"):
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    with pytest.raises(ValueError, match=f"{_ONE_MONTH} 2026"):
         builder.validate_family_benefits(*packaged_documents)
     with pytest.raises(ValueError, match="Incorrect geography or cohort cut-off"):
         builder.check_family_benefit_geography(graph)
-    builder.validate_family_benefits(*packaged_documents, 2026)
-    builder.check_family_benefit_geography(graph, 2026)
+    builder.validate_family_benefits(*packaged_documents, 2025)
+    builder.check_family_benefit_geography(graph, 2025)
 
 
 @pytest.mark.parametrize("year", [2025, 2026, 2027])
@@ -861,18 +861,44 @@ def test_selectors_pass_only_for_their_own_year(year):
             builder.check_family_benefit_geography(graph, other)
 
 
-def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
-    packaged, bindings, _, _ = deepcopy(packaged_documents)
-    monkeypatch.setattr(builder, "policy_year", lambda: 2025)
-    with pytest.raises(ValueError, match=f"{_ONE_MONTH} 2025"):
-        builder.documents()
-    _move_family(bindings, "2025-09")
+_YEAR_FILES = (
+    "money_normalization",
+    "target_references",
+    "axiom_rules_bindings",
+    "axiom_input_closure",
+)
+
+
+def _year_documents(year=2025, label="2025-09"):
+    """The four files that state the policy year, moved to this year and month."""
+    documents = {name: _read(name) for name in _YEAR_FILES}
+    documents["money_normalization"]["target_period"] = year
+    for row in documents["target_references"]["target_references"]:
+        row["period"] = year
+    _move_family(documents["axiom_rules_bindings"], label)
+    for entry in documents["axiom_input_closure"]["entries"]:
+        if entry["input"] == builder.BENEFIT_YEAR:
+            entry["value"] = year
+    return documents
+
+
+def _check_year(year, documents):
+    builder.check_policy_year(year, *(documents[name] for name in _YEAR_FILES))
+
+
+def _replace_documents(monkeypatch, documents):
     read = builder.read
     monkeypatch.setattr(
         builder,
         "read",
-        lambda name: bindings if name == "axiom_rules_bindings" else read(name),
+        lambda name: documents[name] if name in documents else read(name),
     )
+
+
+def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
+    packaged = packaged_documents[0]
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    _replace_documents(monkeypatch, _year_documents(2026, "2026-01"))
     graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
     changed = {
         new["id"]
@@ -880,8 +906,141 @@ def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
         if new != old
     }
     assert changed == {"be.family_benefits.selectors", "be.export.prepare"}
-    assert _node(graph, "be.export.prepare")["params"]["time_period"] == 2025
+    assert _node(graph, "be.export.prepare")["params"]["time_period"] == 2026
     builder.check_family_benefit_geography(graph)
+
+
+def test_a_new_year_names_every_file_that_states_the_old_one(monkeypatch):
+    _check_year(2025, {name: _read(name) for name in _YEAR_FILES})
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    with pytest.raises(ValueError, match="don't match the policy year 2026") as error:
+        builder.documents()
+    for name in _YEAR_FILES:
+        assert f"{name}.json" in str(error.value)
+    assert "has 18 active rows for another period" in str(error.value)
+    assert f"{_ONE_MONTH} 2026. Found ['2025-09']." in str(error.value)
+
+
+@pytest.mark.parametrize("name", _YEAR_FILES)
+def test_policy_year_check_names_only_the_file_that_differs(name):
+    documents = _year_documents(2026, "2026-01")
+    _check_year(2026, documents)
+    with pytest.raises(ValueError) as error:
+        _check_year(2026, {**documents, name: _read(name)})
+    assert [other for other in _YEAR_FILES if f"{other}.json" in str(error.value)] == [
+        name
+    ]
+
+
+def test_policy_year_check_reads_each_german_speaking_benefit_year():
+    documents = {name: _read(name) for name in _YEAR_FILES}
+    entries = documents["axiom_input_closure"]["entries"]
+    years = [entry for entry in entries if entry["input"] == builder.BENEFIT_YEAR]
+    assert [entry["value"] for entry in years] == [2025, 2025]
+    message = rf"year 2025: axiom_input_closure\.json has {builder.BENEFIT_YEAR} values"
+    for entry in years:
+        entry["value"] = 2026
+        with pytest.raises(ValueError, match=message):
+            _check_year(2025, documents)
+        entry["value"] = 2025
+    entries.remove(years[0])
+    with pytest.raises(ValueError, match=message):
+        _check_year(2025, documents)
+
+
+def test_policy_year_check_skips_parked_rows():
+    documents = {name: _read(name) for name in _YEAR_FILES}
+    rows = documents["target_references"]["target_references"]
+    parked = [row for row in rows if row["metadata"]["activation_status"] != "active"]
+    assert len(parked) == 42
+    for row in parked:
+        row["period"] = 2023
+    _check_year(2025, documents)
+    # Reference selection reads a row without a status as active.
+    del parked[0]["metadata"]["activation_status"]
+    with pytest.raises(ValueError, match=f"1 active rows.*{parked[0]['name']}"):
+        _check_year(2025, documents)
+
+
+def test_packaged_rule_dates_cover_the_declared_month(packaged_documents):
+    bindings = deepcopy(packaged_documents[1])
+    builder.check_rule_dates(bindings)
+    assert {
+        row["id"]
+        for row in bindings["bindings"]
+        if row["rule_dates"]["last_day"] is None
+    } == builder.RULES_WITHOUT_LAST_DAY
+    _move_family(bindings, "2025-01")
+    with pytest.raises(ValueError) as error:
+        builder.check_rule_dates(bindings)
+    ids = [row["id"] for row in bindings["bindings"]]
+    assert [name for name in ids if name in str(error.value)] == [
+        "brussels_family_benefits_eligibility"
+    ]
+    assert "runs 2025-01-01 to 2025-01-31" in str(error.value)
+    assert "give first_day 2025-09-01 and last_day None" in str(error.value)
+
+
+_HELD_FOR_2025 = {
+    "first_day": "2025-01-01",
+    "last_day": "2025-12-31",
+    "basis": "synthetic",
+}
+
+
+def _dated(label, rule_dates):
+    return {
+        "periods": {label: builder.calendar_period(label)},
+        "bindings": [{"id": _TOY, "period": label, "rule_dates": rule_dates}],
+    }
+
+
+def test_rule_dates_accept_the_year_they_cover():
+    builder.check_rule_dates(_dated("2025", _HELD_FOR_2025))
+
+
+@pytest.mark.parametrize(
+    ("label", "rule_dates"),
+    [
+        ("2026", _HELD_FOR_2025),
+        ("2024", _HELD_FOR_2025),
+        ("2025", {**_HELD_FOR_2025, "last_day": None}),
+        ("2025", {**_HELD_FOR_2025, "last_day": "2025-12-30"}),
+        ("2025", {**_HELD_FOR_2025, "first_day": "2025-01-02"}),
+        ("2025", {**_HELD_FOR_2025, "first_day": None}),
+        ("2025", {**_HELD_FOR_2025, "first_day": "January"}),
+        ("2025", {**_HELD_FOR_2025, "basis": ""}),
+        ("2025", None),
+    ],
+    ids=[
+        "year-after",
+        "year-before",
+        "no-last-day",
+        "ends-early",
+        "starts-late",
+        "no-first-day",
+        "not-a-date",
+        "no-basis",
+        "undeclared",
+    ],
+)
+def test_rule_dates_refuse(label, rule_dates):
+    with pytest.raises(ValueError, match=f"{_TOY} runs {label}-01-01 to {label}-12-31"):
+        builder.check_rule_dates(_dated(label, rule_dates))
+
+
+def test_one_rule_date_error_lists_every_binding(packaged_documents):
+    bindings = deepcopy(packaged_documents[1])
+    _move_family(bindings, "2019-01")
+    with pytest.raises(ValueError) as error:
+        builder.check_rule_dates(bindings)
+    assert {
+        row["id"] for row in bindings["bindings"] if row["id"] in str(error.value)
+    } == {
+        row["id"]
+        for row in bindings["bindings"]
+        if row["rule_dates"]["first_day"] > "2019-01-01"
+    }
 
 
 @pytest.mark.parametrize(
@@ -1178,10 +1337,10 @@ def _add_other_binding_without_node(bindings, closure, toy):
     ("mutate", "message"),
     [
         (
-            lambda bindings, closure, toy: bindings["periods"]["2026-01"].update(
-                end="2026-12-31"
+            lambda bindings, closure, toy: bindings["periods"]["2025-09"].update(
+                end="2025-12-31"
             ),
-            "must use the January 2026 calendar month",
+            "must use the September 2025 calendar month",
         ),
         (_add_other_binding_without_node, f"{_TOY} must run exactly once"),
         (
@@ -1190,8 +1349,14 @@ def _add_other_binding_without_node(bindings, closure, toy):
             ),
             _CLOSURE_PATHS,
         ),
+        (
+            lambda bindings, closure, toy: bindings["bindings"][0]["rule_dates"].update(
+                last_day="2025-08-31"
+            ),
+            "Each binding must run within rule dates",
+        ),
     ],
-    ids=["family", "other", "closure"],
+    ids=["family", "other", "closure", "rule-dates"],
 )
 def test_generator_runs_every_binding_check(
     packaged_documents, toy_documents, monkeypatch, mutate, message
@@ -1199,12 +1364,7 @@ def test_generator_runs_every_binding_check(
     _, bindings, closure, _ = deepcopy(packaged_documents)
     mutate(bindings, closure, toy_documents)
     changed = {"axiom_rules_bindings": bindings, "axiom_input_closure": closure}
-    read = builder.read
-    monkeypatch.setattr(
-        builder,
-        "read",
-        lambda name: changed[name] if name in changed else read(name),
-    )
+    _replace_documents(monkeypatch, changed)
     with pytest.raises(ValueError, match=message):
         builder.documents()
 
@@ -1240,7 +1400,7 @@ def test_builder_refuses_incorrect_family_benefit_cutoff(scheme, cutoff):
 
 
 @pytest.mark.parametrize("step", [-1, 1])
-@pytest.mark.parametrize("program", [row[0] for row in builder.schemes(2026)])
+@pytest.mark.parametrize("program", [row[0] for row in builder.schemes(2025)])
 def test_each_cutoff_is_checked_on_both_sides(program, step):
     graph = _read("transport_graph")
     params = _node(graph, "be.family_benefits.selectors")["params"]
@@ -1277,21 +1437,6 @@ def test_flemish_selector_needs_its_region_in_every_year(year):
         match="Incorrect geography or cohort cut-off for flanders_family_benefits",
     ):
         builder.check_family_benefit_geography(graph, year)
-
-
-def test_builder_refuses_missing_family_benefit_region_component():
-    graph = _read("transport_graph")
-    node = next(
-        row for row in graph["nodes"] if row["id"] == "be.family_benefits.region"
-    )
-    params = node["params"]
-    measure = json.loads(params["measure"])
-    measure["components"].pop()
-    params["measure"] = json.dumps(measure)
-    with pytest.raises(
-        ValueError, match="The bridge must encode Flanders, Brussels, Wallonia and DG"
-    ):
-        builder.check_family_benefit_geography(graph)
 
 
 def test_target_problem_reads_prepared_outputs_on_their_entities(monkeypatch):
@@ -1368,7 +1513,7 @@ def test_composes_through_export_with_test_receipt():
     for binding in bindings:
         rules = graph.node(f"be.rules.{binding['id']}")
         assert rules.kernel == "simulate.rules_by_ref@1"
-        assert rules.params["period"] == "2026-01"
+        assert rules.params["period"] == "2025-09"
         assert rules.params["engine_ref"] == config.engine_refs[binding["id"]]
         assert {output.column for output in rules.outputs} == set(binding["variables"])
         assert "be.family_benefits.closure" in compiled.predecessors[rules.id]
@@ -1399,7 +1544,7 @@ def test_composes_through_export_with_test_receipt():
     assert graph.node("be.export.prepare").params == {
         "entities": ("person", "household", "family_benefit_unit"),
         "weight_entity": "household",
-        "time_period": 2026,
+        "time_period": 2025,
     }
     assert graph.node("be.export.readback").sources == ("be_exported_dataset",)
     assert [

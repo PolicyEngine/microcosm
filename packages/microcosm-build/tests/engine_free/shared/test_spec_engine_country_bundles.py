@@ -42,7 +42,7 @@ _TEST_PATHS = paths_for("microcosm-build")
         ),
         (
             "be",
-            2026,
+            2025,
             {
                 "household.commune_nis",
                 "household.community_code",

@@ -5,9 +5,10 @@ only: observations stay in Chronicle. The separate inventory resource records th
 diagnostics the method card asks to publish (ageing ratios, stand-in gaps, the
 B.1 checks, the counts behind the quantile surfaces) and every exclusion,
 quantile_surfaces.json holds BE-MC3's band documents, and money_normalization.json
-holds BE-MC3's donor money declaration. Max adopted BE-MC0 (the 2026 policy
-year, with facts rolled forward by FPB ratio pairs) and BE-MC12 (the commune
-geography) under d1902. BE-MC6 was adopted (Max, 2026-12-07, d3517).
+holds BE-MC3's donor money declaration. The policy year is 2025. The Belgium
+session decided it on Max's delegation (d4540, 2026-12-22), replacing the 2026 of
+BE-MC0. Max adopted BE-MC0's method (facts rolled forward by FPB ratio pairs) and
+BE-MC12 (the commune geography) under d1902, and BE-MC6 (2026-12-07, d3517).
 BE-MC3 to BE-MC5 are still proposals awaiting his ruling.
 
 ``--pin-feed SOURCE_COMMIT`` rewrites ``chronicle_feed.json`` from the loaded
@@ -46,6 +47,9 @@ SPEC = (
 POLICY_YEAR = yaml.safe_load((SPEC / "spec/bundle.yaml").read_text())["dataset_run"][
     "target_period"
 ]
+# FPB's June 2026 outlook marks every level up to this year as observed.
+FPB_LAST_OBSERVED_YEAR = 2025
+POLICY_YEAR_DECISION = "d4540"
 METHOD_CARD_STATUS = "proposed_pending_d1902"
 REGIONS = {
     "BE1": "Brussels-Capital Region",
@@ -115,11 +119,11 @@ STANDIN_REASON = (
     "(rule-computed net professional income per declaration on the S2-d "
     "tax_unit) has no producer, and legal pensions, part of professional "
     "income, are not modelled until d1902. The band cuts are income-year-2023 "
-    "euros: ageing them to 2026 needs a shared operation that scales interval "
+    "euros: ageing them to 2025 needs a shared operation that scales interval "
     "cuts by a declared annual ratio pair. scale_money_and_intervals needs a "
     "G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs "
-    "dated observations through the target period; neither fits FPB's annual "
-    "2026 projections or summed bands, so reference_profile:aging_index stays "
+    "dated observations through the target period; neither fits summed bands, "
+    "so reference_profile:aging_index stays "
     "deferred. The stand-in is never described as reproducing official "
     "taxable income."
 )
@@ -151,7 +155,7 @@ RULES_REASON = (
 )
 
 # Declared ratio pairs from the FPB June 2026 outlook. Each pair is one
-# published annex row at two periods; its numerator is FPB's 2026 projection
+# published annex row at two periods; its numerator is FPB's observed 2025 level
 # and its denominator the observed value at the base fact's own period, so
 # rolled_forward_by_ratio applies base * numerator / denominator. The reviewed
 # lexical tokens are assertions of the feed, never arithmetic inputs. The
@@ -159,95 +163,53 @@ RULES_REASON = (
 AGEING_PAIRS = {
     "fpb_t07_total_population": {
         "row": "labour_market.levels.total_population",
-        "operands": {2023: "11730600", 2026: "11896000"},
+        "operands": {2023: "11730600", 2025: "11850400"},
         "use": "calibration",
         "reason": "Declaration counts follow resident population (August's alignment); A.1 band counts and B.4 type counts share this pair so the bands still sum to B.4's joint plus individual total.",
     },
     "fpb_t11_total_resources": {
         "row": "household_account.total_resources",
-        "operands": {2023: "518286000000", 2026: "571010000000"},
+        "operands": {2023: "518286000000", 2025: "554117000000"},
         "use": "calibration",
         "reason": "Net professional income mixes wages, replacement incomes, pensions and profits; the household account's total resources is the one FPB row spanning them (August's resource alignment).",
     },
     "fpb_t11_actual_social_contributions": {
         "row": "household_account.actual_social_contributions",
-        "operands": {2024: "94613000000", 2026: "101300000000"},
+        "operands": {2024: "94613000000", 2025: "98402000000"},
         "use": "calibration",
         "reason": "Employee personal contributions follow FPB's actual social contributions; gross wages stay free for the wage-headline holdout.",
     },
-    "fpb_t24_social_security_cash_unemployment": {
-        "row": "social_benefits_detail.social_security_cash_unemployment",
-        "operands": {2025: "5602000000", 2026: "4255000000"},
-        "use": "calibration",
-        "reason": "The target's own series, FPB T24 line a., rolled by its 2026/2025 step. unemployment_series_choice in the inventory compares it with the larger line 4.",
-    },
-    "fpb_t24_federal_cash_income_guarantee_for_older_people": {
-        "row": "social_benefits_detail.federal_government_cash_income_guarantee_for_older_people",
-        "operands": {2025: "1025000000", 2026: "1034000000"},
-        "use": "calibration",
-        "reason": "The target's own series (GRAPA).",
-    },
-    "fpb_t11_net_mixed_income": {
-        "row": "household_account.net_mixed_income",
-        "operands": {2025: "39834000000", 2026: "41044000000"},
-        "use": "calibration",
-        "reason": "The target's own series (BE-MC3 self-employment aggregate).",
-    },
-    "fpb_t17_direct_taxes_households": {
-        "row": "general_government_account.direct_taxes_households",
-        "operands": {2025: "77771000000", 2026: "81561000000"},
-        "use": "holdout",
-        "reason": "Government direct taxes on households, the FPB counterpart of D51A_C1.",
-    },
     "fpb_t06_net_national_disposable_income": {
         "row": "national_income_account.net_national_disposable_income",
-        "operands": {2024: "500699000000", 2026: "534156000000"},
+        "operands": {2024: "500699000000", 2025: "519140000000"},
         "use": "holdout",
         "reason": "FPB publishes no household disposable income; national net disposable income is the nearest disposable-income row (a proxy).",
     },
     "fpb_t11_social_benefits": {
         "row": "household_account.social_benefits",
-        "operands": {2024: "124608000000", 2026: "132674000000"},
+        "operands": {2024: "124608000000", 2025: "128659000000"},
         "use": "holdout",
         "reason": "The household account row matching Eurostat D62 received.",
     },
     "fpb_t11_social_contributions": {
         "row": "household_account.social_contributions",
-        "operands": {2024: "112346000000", 2026: "120094000000"},
+        "operands": {2024: "112346000000", 2025: "116379000000"},
         "use": "holdout",
         "reason": "The household account row matching Eurostat D61 paid.",
     },
     "fpb_t11_current_taxes_on_income_and_wealth": {
         "row": "household_account.current_taxes_on_income_and_wealth",
-        "operands": {2024: "77033000000", 2026: "83113000000"},
+        "operands": {2024: "77033000000", 2025: "79273000000"},
         "use": "holdout",
         "reason": "The household account row matching Eurostat D5 paid.",
     },
-    "fpb_t11_gross_wages_and_salaries": {
-        "row": "household_account.gross_wages_and_salaries",
-        "operands": {2025: "240536000000", 2026: "247221000000"},
-        "use": "holdout",
-        "reason": "The card's wage-headline comparator (FPB salaires bruts), rolled by its own 2026/2025 step.",
-    },
-}
-# Observed FPB levels the inventory splits each pair at (2025 is the last
-# observed year); reviewed like the pair operands.
-FPB_OBSERVED_2025 = {
-    "fpb_t07_total_population": "11850400",
-    "fpb_t11_total_resources": "554117000000",
-    "fpb_t11_actual_social_contributions": "98402000000",
-    "fpb_t06_net_national_disposable_income": "519140000000",
-    "fpb_t11_social_benefits": "128659000000",
-    "fpb_t11_social_contributions": "116379000000",
-    "fpb_t11_current_taxes_on_income_and_wealth": "79273000000",
 }
 # G8-r2 factors need operands with dated period coverage. money_normalization.json
-# reads Eurostat's dated 2024 rate (MONEY_RATE); FPB's 2026 levels are source
-# projections, which projected_period_average_ratio@1 refuses as target operands,
-# so no FPB money factor exists yet. The only operands resolve_reference_factor
-# authenticates here are still RSZ's annual wage totals: diagnostic cross-checks
-# of the observed segment of the wage-driven pairs, never profile or
-# money-normalization inputs.
+# reads Eurostat's dated 2024 rate (MONEY_RATE). FPB's 2024 and 2025 levels are
+# both observations, so a factor can be declared, but none is reviewed yet. The
+# only operands resolve_reference_factor authenticates here are still RSZ's
+# annual wage totals: diagnostic cross-checks of the observed segment of the
+# wage-driven pairs, never profile or money-normalization inputs.
 # FPB T24 prints unemployment twice. The pair takes line a.; these reviewed 2025
 # levels keep the inventory's comparison with line 4 tied to the feed.
 T24_UNEMPLOYMENT_2025 = {
@@ -364,13 +326,13 @@ GEOGRAPHY_VINTAGES = {
 }
 TRANSPORTED_INPUTS = {"employment_income", "nonfarm_self_employment_income"}
 # BE-MC3's quantile surfaces (B4a). RSZ T17 counts employees at the end of
-# 2026-Q1 by daily-wage class, age and sex; each class spans one record set per
+# 2025-Q1 by daily-wage class, age and sex; each class spans one record set per
 # sex, so a class's row sums its 24 age and sex cells. T17 prints its classes as
 # bare labels, so their edges are reviewed here, in EUR a day: each class runs
 # from its printed lower bound up to the next class's lower bound.
 WAGE_SPEC = "rsz.t17.daily_wage_class.v1"
 WAGE_CROSS_CHECK_SPEC = "rsz.t7.daily_wage_class.v1"
-WAGE_PERIOD = "2026-Q1"
+WAGE_PERIOD = "2025-Q1"
 WAGE_MEASURE = "employed_workers"
 WAGE_CLASS = "rsz.daily_wage_class"
 WAGE_UNKNOWN_CLASS = "Onbekend-Inconnu"
@@ -422,13 +384,12 @@ HOLD_FIXED = (
 OTHER_FAMILY = (
     "d1902 item 20 says a money family without its own index needs one or an "
     "explicit hold-fixed rule, and this declaration proposes holding this family "
-    "fixed until a buildable index replaces it. No FPB index can be declared yet: "
-    "FPB's 2026 levels are source projections, and the shared factor operation "
-    "reads only observed target levels. "
+    "fixed until a reviewed index replaces it. FPB's 2024 and 2025 levels are "
+    "both observations, so an index can be declared; none is declared yet. "
 )
 HOLD_FIXED_LIMIT = (
-    " Held fixed, the family's amounts stay at 2024 levels in the 2026 policy "
-    "year (BE-MC0)."
+    " Held fixed, the family's amounts stay at 2024 levels in the 2025 policy "
+    "year (d4540)."
 )
 MONEY_COLUMNS = {
     "person": [
@@ -454,14 +415,13 @@ MONEY_FAMILIES = {
         + "BE-MC3 converts every monetary donor column and d1902 item 18 converts "
         "and ages every unmapped column, so both self-employment columns, signed, "
         "convert once at the rate. d1902 item 20 proposes FPB's household-account "
-        "net mixed income, 2024 to 2026, as their index, but FPB's 2026 level is a "
-        "source projection and the shared factor operation reads only observed "
-        "target levels, so that factor cannot be declared. This identity is forced "
-        "by that gap, and item 20's factor replaces it once a shared operation "
-        "admits projected targets. BE-MC3's calibration target for this income "
-        "sits at FPB's 2026 level, so until then the held amounts lack the growth "
-        "the factor would supply, besides any difference in level from that "
-        "total." + HOLD_FIXED_LIMIT,
+        "net mixed income as their index. FPB's 2024 and 2025 levels are both "
+        "observations, so that factor can be declared, but none is declared yet: "
+        "this identity holds the columns, and item 20's factor replaces it once "
+        "declared. The self-employment row this income is compared with sits at "
+        "FPB's observed 2025 level, so until a factor is declared the held amounts "
+        "lack the growth it would supply, besides any difference in level from "
+        "that total." + HOLD_FIXED_LIMIT,
     },
     "capital_income": {
         "identity": True,
@@ -469,7 +429,7 @@ MONEY_FAMILIES = {
         + OTHER_FAMILY
         + "Interest, dividends, rental income and realized capital gains convert "
         "once at the rate and keep factor one. FPB's household-account "
-        "property-income rows move apart over 2024 to 2026, and capital gains "
+        "property-income rows move apart over 2024 to 2025, and capital gains "
         "have no national-accounts row, so no single feed index is proposed for "
         "the family." + HOLD_FIXED_LIMIT,
     },
@@ -519,7 +479,7 @@ MONEY_QUANTILE_MAPPED = {
             "awaits": [
                 "BE-MC3 wage surface: precal_references rows "
                 f"{WAGE_CONTRACT}__* (RSZ/ONSS T17 employed workers by "
-                "daily-wage class, 2026-Q1, euros a day), mapped by a transport "
+                "daily-wage class, 2025-Q1, euros a day), mapped by a transport "
                 "quantile map once d1902 items 21 to 24 settle the cohort, unknown "
                 "pay, the annual-to-daily conversion and the open top band"
             ],
@@ -554,22 +514,22 @@ MONEY_PENDING = {
 DONOR_MONEY_EVIDENCE = [
     "tools/build_us_fiscal_refresh_release.py declares the module constant PERIOD = 2024, and its _dataset_from_frame passes PERIOD as time_period to USSingleYearDataset.",
     "microcosm.frame.adapters.policyengine_us.PolicyEngineUSEngine._write_and_verify writes the supplied model period as a one-row integer _time_period table. This is model-period lineage evidence, not authentication of the monetary basis of donor amounts.",
-    "Belgium's source_stages.json pins the populace-us donor artifact with SHA-256 e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864 and 2,594,251,268 bytes, the artifact for which New Zealand's money_normalization.json declared the calendar-2024 convention (BE-MC2).",
+    "Belgium's source_stages.json pins the populace-us donor artifact with SHA-256 e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864 and 2,594,251,268 bytes, the same artifact that New Zealand's source_stages.json pins. New Zealand's money_normalization.json keeps its calendar-2024 convention (BE-MC2).",
 ]
 MONEY_TEXT = {
     "description": "Proposed normalization of the donor's unmapped money "
     "columns, proposed_pending_d1902: each is converted to euros exactly and "
-    "labelled at the 2026 policy year (BE-MC0, BE-MC3), but every family is held "
+    "labelled at the 2025 policy year (d4540, BE-MC3), but every family is held "
     "at 2024 levels. Each normalized column converts once at Eurostat's 2024 "
     "annual average US dollars per euro, read from the pinned Chronicle feed and "
     "inverted exactly (d1902 item 19). Every family, self-employment included, "
     "then keeps factor one under an interim hold-fixed rule that this declaration "
-    "proposes as a new d1902 item: no index can be declared yet, because FPB's "
-    "2026 levels are source projections. Mapped wages rank from raw donor values "
+    "proposes as a new d1902 item: no index is declared yet. Mapped wages rank "
+    "from raw donor values "
     "and are never converted (d1902 item 18). Mortgage principal is pending, "
     "because CREATE cannot define it from this donor.",
-    "status": "proposed_pending_d1902: the 2026 target period is BE-MC0's "
-    "policy year, which Max adopted under d1902, but every normalization choice "
+    "status": "proposed_pending_d1902: the 2025 target period is the policy year "
+    "the Belgium session decided on Max's delegation (d4540), but every normalization choice "
     "here is a proposal of Belgium's method card (BE-MC3) awaiting Max's "
     "ruling on d1902 items 18 to 20 "
     "and on the new d1902 items this declaration proposes, its interim hold-fixed "
@@ -580,14 +540,14 @@ MONEY_TEXT = {
     "coverage, replayed from the pinned Chronicle feed; quote from_per_to "
     "divides each donor amount by it exactly (d1902 item 19). Calendar-2024 "
     "money is a declared convention covering flows and asset stocks, the one "
-    "New Zealand's money_normalization.json declared for the donor artifact "
-    "Belgium pins (BE-MC2); the donor monetary basis has not been "
+    "New Zealand's money_normalization.json keeps while New Zealand pins the "
+    "same donor artifact (BE-MC2); the donor monetary basis has not been "
     "authenticated against a producing manifest. Money "
     "normalization refuses a donor whose recorded _time_period differs from "
     "calendar 2024; this runtime check is a consistency check, not "
     "authentication. No donor file is opened to establish this declaration. "
-    "The target period 2026 is BE-MC0's policy year, adopted by Max under "
-    "d1902. "
+    "The target period 2025 is the policy year, decided by the Belgium session on "
+    "Max's delegation (d4540). "
     "public_pension_income is dropped at CREATE and is not declared; BE-MC3's "
     "legal-pension route waits for shared rank-only support (d1902 item 25).",
 }
@@ -760,6 +720,12 @@ def _fpb(inventory, row, period):
     return fact
 
 
+def _fpb_assertion(period):
+    """What FPB's outlook asserts for a year: observed to 2025, projected after."""
+
+    return "observation" if period <= FPB_LAST_OBSERVED_YEAR else "source_projection"
+
+
 def _pair(inventory, pair_id, base_period):
     """Return the reviewed numerator/denominator facts of one declared pair."""
 
@@ -768,14 +734,10 @@ def _pair(inventory, pair_id, base_period):
         raise ValueError(f"{pair_id} is declared for {sorted(pair['operands'])}")
     numerator = _fpb(inventory, pair["row"], POLICY_YEAR)
     denominator = _fpb(inventory, pair["row"], base_period)
-    for fact, period, assertion in (
-        (numerator, POLICY_YEAR, "source_projection"),
-        (denominator, base_period, "observation"),
-    ):
-        if (
-            _token(fact["value"]) != pair["operands"][period]
-            or fact["assertion"] != assertion
-        ):
+    for fact, period in ((numerator, POLICY_YEAR), (denominator, base_period)):
+        if _token(fact["value"]) != pair["operands"][period] or fact[
+            "assertion"
+        ] != _fpb_assertion(period):
             raise ValueError(f"Reviewed FPB operand {pair_id} {period} changed")
     if (
         numerator["layout"]["record_set_spec_id"]
@@ -814,16 +776,27 @@ def _roll(reference, pair_id, numerator, denominator, *, base_fact=None, members
             ],
             "period": POLICY_YEAR,
             "period_match_policy": "latest_not_after",
-            "assertion_policy": "allow_source_projection",
+            "assertion_policy": "allow_source_projection"
+            if numerator["assertion"] == "source_projection"
+            else "observed_only",
         }
     )
     if base_fact is not None and _value(base_fact) == _value(denominator):
-        # A base equal to the denominator makes the target FPB's 2026
-        # projection of the row: declared, not hidden.
+        # A base equal to the denominator makes the target FPB's own level of
+        # the row at the policy year: declared, not hidden.
+        level = (
+            "projection"
+            if numerator["assertion"] == "source_projection"
+            else "observed level"
+        )
+        own = base_fact["aggregate_fact_key"] == denominator["aggregate_fact_key"]
         reference["metadata"]["ageing_target_equals"] = (
-            "FPB's 2026 projection of the base's own row"
-            if base_fact["aggregate_fact_key"] == denominator["aggregate_fact_key"]
-            else "FPB's 2026 projection of the pair's row: the base equals its denominator"
+            f"FPB's {POLICY_YEAR} {level} of "
+            + (
+                "the base's own row"
+                if own
+                else "the pair's row: the base equals its denominator"
+            )
         )
     reference["metadata"].update(
         {
@@ -833,6 +806,22 @@ def _roll(reference, pair_id, numerator, denominator, *, base_fact=None, members
             "source_period": str(denominator["period"]["value"]),
             "target_period": str(POLICY_YEAR),
         }
+    )
+
+
+def _observed(reference):
+    """Mark a row whose base is already the policy year's own observation."""
+
+    if (
+        reference["period"] != POLICY_YEAR
+        or reference["assertion_policy"] != "observed_only"
+    ):
+        raise ValueError(f"{reference['name']} is not a {POLICY_YEAR} observation")
+    reference["period_match_policy"] = "exact"
+    reference["metadata"].update(
+        ageing="none: observation for the target year",
+        source_period=str(POLICY_YEAR),
+        target_period=str(POLICY_YEAR),
     )
 
 
@@ -1034,12 +1023,13 @@ def calibration_references(inventory, pairs, members):
                 rows[-1]["metadata"].update(
                     {
                         "ageing": "none: observation for the target year",
-                        "source_snapshot": "1 January 2026 resident population",
+                        "source_snapshot": f"1 January {POLICY_YEAR} resident population",
                         "target_period": str(POLICY_YEAR),
+                        "policy_year_decision": POLICY_YEAR_DECISION,
                     }
                 )
     labels["statbel_population_by_region_sex_age"] = (
-        "Statbel resident population on 1 January 2026 by region, sex and age band"
+        f"Statbel resident population on 1 January {POLICY_YEAR} by region, sex and age band"
     )
     count_num, count_den = pairs["fpb_t07_total_population"]
     money_num, money_den = pairs["fpb_t11_total_resources"]
@@ -1119,11 +1109,11 @@ def calibration_references(inventory, pairs, members):
             rows.append(row)
     labels["statbel_a1_standin_declarations_by_band"] = (
         "Stand-in income (d1952): Statbel A.1 declarations by broad band of total "
-        "net taxable income, rolled to 2026 (parked)"
+        "net taxable income, rolled to 2025 (parked)"
     )
     labels["statbel_a1_standin_taxable_income_by_band"] = (
         "Stand-in income (d1952): Statbel A.1 total net taxable income by broad "
-        "band, rolled to 2026 (parked)"
+        "band, rolled to 2025 (parked)"
     )
     for declaration_type in ("joint", "individual"):
         fact = inventory.one(
@@ -1165,7 +1155,7 @@ def calibration_references(inventory, pairs, members):
         rows.append(row)
     labels["statbel_b4_declarations_by_type"] = (
         "Statbel B.4 joint and individual declarations (all ages, deciles 1-10 "
-        "summed), rolled to 2026 (parked)"
+        "summed), rolled to 2025 (parked)"
     )
     for group in B1_GROUPS:
         fact = inventory.one(
@@ -1237,7 +1227,7 @@ def calibration_references(inventory, pairs, members):
     )
     rows.append(row)
     labels["onss_worker_personal_contributions"] = (
-        "ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2026 (parked)"
+        "ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2025 (parked)"
     )
     onem = inventory.one(
         spec="onem_rva.unemployment.complete_unemployment.country.v1", geography="BE"
@@ -1257,11 +1247,10 @@ def calibration_references(inventory, pairs, members):
             measure_kind="receipt_flag",
             method_card_status=METHOD_CARD_STATUS,
             reason=(
-                "No declared ageing pair: FPB publishes jobseeker levels (BFP "
-                "unemployment, +0.6% 2026/2025), not benefit recipients, and its "
-                "unemployment benefit spending falls 24% in 2026, so the two "
-                "series point opposite ways and neither ages a recipient count. "
-                "Kept unaged at its 2024 source period. Also needs W3's receipt "
+                "No declared ageing pair: FPB publishes jobseeker levels, not "
+                "benefit recipients. The policy year has its own ONEM/RVA count, "
+                "which Chronicle doesn't hold yet, so this 2024 count is never "
+                "fitted. Kept unaged at its 2024 source period. Also needs W3's receipt "
                 "contract for unemployment."
             ),
             tolerance="0.05",
@@ -1275,7 +1264,7 @@ def calibration_references(inventory, pairs, members):
     )
     for (
         name,
-        pair_id,
+        fpb_row,
         category,
         entity,
         measure,
@@ -1287,7 +1276,7 @@ def calibration_references(inventory, pairs, members):
     ) in (
         (
             "fpb_unemployment_benefit_expenditure",
-            "fpb_t24_social_security_cash_unemployment",
+            "social_benefits_detail.social_security_cash_unemployment",
             "fpb.benefit_expenditure",
             "household",
             "belgium_unemployment_ordinary_annual_payable_amount",
@@ -1298,11 +1287,11 @@ def calibration_references(inventory, pairs, members):
                 module="be/regulations/unemployment/pilot_oracle_pipeline.yaml"
             )
             + " Unemployment history inputs and W3's receipt contract are also missing.",
-            "FPB social-security unemployment benefits, 2025, rolled to 2026 (parked)",
+            "FPB social-security unemployment benefits, 2025 (parked)",
         ),
         (
             "fpb_grapa_expenditure",
-            "fpb_t24_federal_cash_income_guarantee_for_older_people",
+            "social_benefits_detail.federal_government_cash_income_guarantee_for_older_people",
             "fpb.benefit_expenditure",
             "person",
             "belgium_grapa_income_guarantee_for_elderly_annual_amount",
@@ -1314,11 +1303,11 @@ def calibration_references(inventory, pairs, members):
             + RULES_REASON.format(
                 module="be/statutes/income_guarantee_for_elderly/payable_amount.yaml"
             ),
-            "FPB income guarantee for older people (GRAPA), 2025, rolled to 2026 (parked)",
+            "FPB income guarantee for older people (GRAPA), 2025 (parked)",
         ),
         (
             "fpb_net_mixed_income",
-            "fpb_t11_net_mixed_income",
+            "household_account.net_mixed_income",
             "fpb.self_employment",
             "person",
             "nonfarm_self_employment_income",
@@ -1327,21 +1316,18 @@ def calibration_references(inventory, pairs, members):
             "BE-MC3",
             "B4: BE-MC3 gives self-employment income FX and uprating only, then "
             "calibrates its aggregate. money_normalization.json converts the euro "
-            "column once at the donor-year rate and, while FPB's projected 2026 "
-            "level cannot be a money factor's target, holds it at 2024 levels "
+            "column once at the donor-year rate and holds it at 2024 levels "
             "under an interim identity (proposed pending d1902). The row waits "
             "for a Belgian transport graph that runs that normalization, the "
             "column's producer, and for d1902 item 20's net mixed income factor, "
-            "without which held 2024 amounts would be calibrated to a 2026 total. "
+            "without which held 2024 amounts would be compared with a 2025 total. "
             "FPB's net mixed income also covers farm income, which the donor "
             "carries separately.",
-            "FPB household net mixed income, 2025, rolled to 2026 (parked)",
+            "FPB household net mixed income, 2025 (parked)",
         ),
     ):
-        numerator, denominator = pairs[pair_id]
-        fact = denominator
         row = _reference(
-            fact,
+            _fpb(inventory, fpb_row, POLICY_YEAR),
             name=name,
             contract=name,
             category=category,
@@ -1356,7 +1342,7 @@ def calibration_references(inventory, pairs, members):
             reason=reason,
             tolerance="0.05",
         )
-        _roll(row, pair_id, numerator, denominator, base_fact=fact)
+        _observed(row)
         rows.append(row)
         labels[name] = label
     return rows, labels
@@ -1518,14 +1504,14 @@ def wage_surface_references(inventory):
                 "daily_wage_class": label,
                 "daily_wage_lower_eur": str(lower),
                 "daily_wage_upper_eur": "open" if upper is None else str(upper),
-                "ageing": "none: quarter-end stock on 31 March 2026",
-                "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1",
+                "ageing": "none: quarter-end stock on 31 March 2025",
+                "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1",
             }
         )
         rows.append(row)
     labels = {
         WAGE_CONTRACT: (
-            "RSZ/ONSS employees on 31 March 2026 by daily-wage class, summed over "
+            "RSZ/ONSS employees on 31 March 2025 by daily-wage class, summed over "
             "age and sex (wage quantile surface)"
         )
     }
@@ -1716,7 +1702,7 @@ def _surface_document(wage_rows, pension_rows, pensions):
             ),
             "cohort": (
                 "Employees registered with RSZ/ONSS at the end of the first "
-                "quarter of 2026, a quarter-end stock on 31 March 2026. "
+                "quarter of 2025, a quarter-end stock on 31 March 2025. "
                 "Chronicle's coverage note: it counts inbound cross-border "
                 "workers and leaves out posted workers and the self-employed. "
                 "BE-MC3 records that the classes rank normalized daily pay of the "
@@ -1946,7 +1932,7 @@ def holdout_references(inventory, pairs):
         spec="nbb.national_accounts.household_disposable_income.country.v1",
         geography="BE",
     )
-    wages = pairs["fpb_t11_gross_wages_and_salaries"][1]
+    wages = _fpb(inventory, "household_account.gross_wages_and_salaries", POLICY_YEAR)
 
     def nasa(item, direction):
         return _eurostat(
@@ -1962,12 +1948,12 @@ def holdout_references(inventory, pairs):
         (
             d51,
             "eurostat_d51a_c1_individual_income_tax",
-            "fpb_t17_direct_taxes_households",
+            None,
             "eurostat.income_tax",
             "person",
             "belgium_pit_federal_and_local_tax_before_withholding",
             "income_tax",
-            "Eurostat D51A_C1 taxes on individual or household income, 2025, rolled to 2026",
+            "Eurostat D51A_C1 taxes on individual or household income, 2025",
             "Accrual national-accounts revenue held out against assessed tax (BE-MC5). "
             + RULES_REASON.format(
                 module="be/statutes/income_tax/individual/final_tax.yaml"
@@ -1981,7 +1967,7 @@ def holdout_references(inventory, pairs):
             "household",
             "household_gross_disposable_income_eur",
             "national_accounts",
-            "NBB household gross disposable income (B6G), 2024, rolled to 2026",
+            "NBB household gross disposable income (B6G), 2024, rolled to 2025",
             "No producer: rulespec-be's disposable-income policy is a narrow worker bridge, not integrated disposable income.",
         ),
         (
@@ -1992,7 +1978,7 @@ def holdout_references(inventory, pairs):
             "household",
             "household_gross_disposable_income_eur",
             "household_accounts",
-            "Eurostat household and NPISH gross disposable income (B6G), 2024, rolled to 2026",
+            "Eurostat household and NPISH gross disposable income (B6G), 2024, rolled to 2025",
             "No producer, as for NBB's B6G. Eurostat's S14_S15 sector adds non-profit institutions to NBB's household figure.",
         ),
         (
@@ -2003,7 +1989,7 @@ def holdout_references(inventory, pairs):
             "household",
             "household_social_benefits_received_eur",
             "household_accounts",
-            "Eurostat household social benefits received (D62), 2024, rolled to 2026",
+            "Eurostat household social benefits received (D62), 2024, rolled to 2025",
             "No producer: pensions (d1902), child benefits (not modelled at level) and unemployment receipts (W3) are missing.",
         ),
         (
@@ -2014,7 +2000,7 @@ def holdout_references(inventory, pairs):
             "household",
             "household_social_contributions_paid_eur",
             "household_accounts",
-            "Eurostat household social contributions paid (D61), 2024, rolled to 2026",
+            "Eurostat household social contributions paid (D61), 2024, rolled to 2025",
             "No producer: employer and self-employed contributions are not bound (W3).",
         ),
         (
@@ -2025,18 +2011,18 @@ def holdout_references(inventory, pairs):
             "household",
             "household_current_taxes_on_income_paid_eur",
             "household_accounts",
-            "Eurostat household current taxes on income and wealth paid (D5), 2024, rolled to 2026",
+            "Eurostat household current taxes on income and wealth paid (D5), 2024, rolled to 2025",
             "No producer: needs the PIT binding (W3) aggregated to households.",
         ),
         (
             wages,
             "fpb_gross_wages_and_salaries",
-            "fpb_t11_gross_wages_and_salaries",
+            None,
             "fpb.household_account",
             "person",
             "employment_income",
             "household_accounts",
-            "FPB gross wages and salaries (salaires bruts), 2025, rolled to 2026",
+            "FPB gross wages and salaries (salaires bruts), 2025",
             "The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer until a transport quantile map writes it from RSZ/ONSS's daily-wage classes; d1902 item 18 proposes mapping wages from raw donor values, never converted at the rate.",
         ),
     )
@@ -2065,7 +2051,10 @@ def holdout_references(inventory, pairs):
             measure_kind=_measure_kind(measure),
             reason="Held out of calibration; compared, never fitted. " + reason,
         )
-        _roll(row, pair_id, *pairs[pair_id], base_fact=fact)
+        if pair_id is None:
+            _observed(row)
+        else:
+            _roll(row, pair_id, *pairs[pair_id], base_fact=fact)
         row["metadata"]["holdout_use"] = "validation_comparator"
         rows.append(row)
         labels[name] = label
@@ -2152,7 +2141,7 @@ def _reference_profiles():
                         "deferred": True,
                         "notes": (
                             "Declared but not executable: ageing the A.1 stand-in "
-                            "band cuts to 2026 needs a shared operation that scales "
+                            "band cuts to 2025 needs a shared operation that scales "
                             "interval cuts by a declared annual ratio pair, and "
                             "reference_aging.json holds no profile_input factor for "
                             "it. The profile is deferred, so the resolver applies "
@@ -2245,7 +2234,7 @@ def build_aging_declarations(inventory, feed_identity):
                     "normalization input",
                 ],
                 "decision_references": [
-                    "BE-MC0 (adopted by Max under d1902): targets rolled to 2026 by FPB June 2026 ratio pairs",
+                    "BE-MC0 (method adopted by Max under d1902): targets rolled to the policy year, 2025 (d4540), by FPB June 2026 ratio pairs",
                     "G8-r2 factor resolver: projected_period_average_ratio@1",
                 ],
             }
@@ -2566,8 +2555,8 @@ def _b1_checks(inventory):
             },
             "passed": [],
             "missing": [
-                "B.1 is assessed under income-year-2023 law; the model applies 2026 law (BE-MC0). rulespec-be defines its PIT outputs from 2025-01-01 (its article 134 module states income year 2025 parameters), so B.1's own year cannot be reproduced, and no document bridges 2023 to 2026 tax law: ageing a 2023 tax mass by an FPB ratio would mix growth with law changes.",
-                "Deciles 1 and 2 are negative (refundable credits) and rolled_forward_by_ratio refuses a negative base, so the declared ageing route cannot carry them to 2026.",
+                "B.1 is assessed under income-year-2023 law; the model applies 2025 law (d4540). rulespec-be defines its PIT outputs from 2025-01-01 (its article 134 module states income year 2025 parameters), so B.1's own year cannot be reproduced, and no document bridges 2023 to 2025 tax law: ageing a 2023 tax mass by an FPB ratio would mix growth with law changes.",
+                "Deciles 1 and 2 are negative (refundable credits) and rolled_forward_by_ratio refuses a negative base, so the declared ageing route cannot carry them to 2025.",
             ],
         },
     }
@@ -2784,12 +2773,6 @@ def _ageing_receipts(pairs, documents):
             "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
             "used_by": sorted(used.get(pair_id, [])),
         }
-        if pair_id in FPB_OBSERVED_2025:
-            observed = Fraction(FPB_OBSERVED_2025[pair_id])
-            receipt.update(
-                observed_segment_to_2025=float(observed / den),
-                projected_step_2025_to_2026=float(num / observed),
-            )
         receipts.append(receipt)
     return receipts
 
@@ -2806,12 +2789,6 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
     for pair_id, pair in AGEING_PAIRS.items():
         base = min(pair["operands"])
         pairs[pair_id] = _pair(inventory, pair_id, base)
-    for pair_id, token in FPB_OBSERVED_2025.items():
-        if (
-            _token(_fpb(inventory, AGEING_PAIRS[pair_id]["row"], 2025)["value"])
-            != token
-        ):
-            raise ValueError(f"Reviewed FPB 2025 level {pair_id} changed")
     classes = _a1_classes(inventory)
     members = _band_members(classes)
     communes = {
@@ -2834,18 +2811,19 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "Belgian calibration references (reference set calibration), generated "
             "by tools/generate_be_target_references.py from the pinned Chronicle be "
             "feed. Selectors only: no observation is carried. The 18 BE-MC6 demography "
-            "rows target Statbel's 1 January 2026 population directly. BE-MC6 was "
-            "adopted (Max, 2026-12-07, d3517). Every other row rolls a 2023-2025 "
-            "fact to 2026 by a "
-            "declared FPB June 2026 ratio pair or stays parked with a named reason. "
-            "The roll-forward to the 2026 policy year is BE-MC0, adopted by Max under "
+            "rows target Statbel's 1 January 2025 population directly. BE-MC6 was "
+            "adopted (Max, 2026-12-07, d3517). Every other row is parked with a named "
+            "reason. It reads a 2025 observation, rolls a 2023 or 2024 fact to 2025 "
+            "by a declared FPB June 2026 ratio pair of two observations, or stays at "
+            "its source period. The policy year is 2025: the Belgium session decided it on Max's "
+            "delegation (d4540). The roll-forward method is BE-MC0's, adopted by Max under "
             "d1902. BE-MC6 also sets the 5% tolerance of four parked administrative "
             "rows, whose selection, ageing and measures (d1902-choices items 2, 3, "
             "5, 8 and 15) are open under d3846; those four rows keep the proposed "
             "pending d1902 label. So do the rows of BE-MC3 to BE-MC5, which stay "
             "open under d3846 with the 26 money and reference choices."
         ),
-        "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2026-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
+        "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
         "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. Every row is parked until its measure has a producer; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
     }
     for reference_set, rows, labels, filename, operations in (
@@ -2868,7 +2846,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             holdouts,
             holdout_labels,
             "holdout_references.json",
-            ["rolled_forward_by_ratio"],
+            ["identity", "rolled_forward_by_ratio"],
         ),
     ):
         documents[filename] = {
@@ -2919,7 +2897,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             ),
             Fraction(),
         )
-        for year in (2025, POLICY_YEAR)
+        for year in (POLICY_YEAR,)
     }
     commune_total = sum((_value(fact) for fact in communes.values()), Fraction())
     b4 = {
@@ -2987,7 +2965,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "rsz_wage_classes",
-            "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2026-Q1 as precal rows parked until a wage quantile map reads them. Earlier quarters, the jobs and FTE measures, the unknown-pay class and T7 (a diagnostic in quantile_surfaces) are not read.",
+            "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as precal rows parked until a wage quantile map reads them. Other quarters, the jobs and FTE measures, the unknown-pay class and T7 (a diagnostic in quantile_surfaces) are not read.",
         ),
         (
             "usd_eur_rate",
@@ -3030,8 +3008,8 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             "Communal surcharge rates are W3 rule inputs, not references.",
         ),
         (
-            "statbel_population_2025_nuts1",
-            "Statbel's 1 January 2026 cells are the target-year observation; the 2025 cells would duplicate them.",
+            "statbel_population_2026_nuts1",
+            "Statbel's 1 January 2025 cells are the target-year observation; the 1 January 2026 cells belong to a later year and no reference reads them.",
         ),
         (
             "movable_income",
@@ -3051,7 +3029,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "fpb_projections_as_direct_targets",
-            "No reference takes an FPB projection as its base: every base is an observation. Seven rolled rows still equal FPB's 2026 projection, because each base equals its pair's denominator: unemployment benefits, GRAPA and net mixed income in calibration, and gross wages and the Eurostat D61, D62 and D5 rows in the holdouts. Those rows say so in ageing_target_equals.",
+            "No reference reads an FPB projection, as a base or as an operand: FPB's levels to 2025 are observations. Three rolled rows equal FPB's observed 2025 level, because each base equals its pair's denominator: the Eurostat D61, D62 and D5 rows. Those rows say so in ageing_target_equals.",
         ),
         (
             "german_and_french_rows",
@@ -3064,7 +3042,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "generated_by": "tools/generate_be_target_references.py",
         "feed_identity": feed_pin,
         "policy_year": POLICY_YEAR,
-        "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
+        "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
         "reference_counts": counts,
         "regions": list(REGIONS),
         "age_bands": list(AGE_BANDS),
@@ -3105,7 +3083,6 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "destination_mass": {
             "commune_sum_2025": float(commune_total),
             "nuts1_sum_2025": float(nuts[2025]),
-            "nuts1_sum_2026": float(nuts[POLICY_YEAR]),
             "commune_minus_nuts1_2025": float(commune_total - nuts[2025]),
             "create_mass_reference": "Not in B3. CREATE needs exactly one unfiltered person count, and Belgium's mass row selects the national total. METHOD-CARD-BE row BE-MC11 adopts FPB's 2025 annual-average population in mass_references.json (Max, d1902). The suite has no national Statbel population fact, and a correctly labelled Statbel national row summed from the communes or regions needs a Belgian entry in the shared composed-geography label path, which labels only UK areas today.",
         },
@@ -3134,7 +3111,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             "Eurostat D61 social contributions paid contain the calibrated ONSS worker contributions.",
             "Eurostat D51A_C1 and D5 measure the same personal income tax that B.1 would calibrate once active.",
             "The A.1 stand-in is 98% net professional income, and its amount pair, FPB T11 total resources, contains gross wages, the wage holdout's own series.",
-            "RSZ T7's daily-wage cells at 2026-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information.",
+            "RSZ T7's daily-wage cells at 2025-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information.",
         ],
         "grammar_gaps": [
             "A national row composed from commune facts refuses for Belgium: the composed-geography path labels only UK areas (ledger_targets._geography_fallback_label), so CREATE's single national mass reference cannot be the commune sum.",
@@ -3147,7 +3124,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             "A selector cannot pair a record set with a dimension value, and T17 holds each daily-wage class in one record set per sex. Each wage row lists both record sets beside an age and a sex roster, so the package tests' cell check expands their product: 24 cells that exist and 24 that cannot. A list of the members' aggregate keys would bind each member without the artifact, but the package scan admits fact keys only as single strings, so the rosters stay key-free and the feed audit proves their members.",
             "No shared code reads a rank-only input. Transport drops the donor's public_pension_income (TransportRule.DROP), and transport.quantile_map@1 ranks one column and overwrites that same column with the mapped amounts. The SFPD surface rows are kept non-executable by activation_status and must stay outside executable selections.",
             "Uniform interpolation refuses an open top band, and both surfaces' top bands are open; Pareto interpolation needs a declared alpha, and no shared mode scales the donor's own tail.",
-            "projected_period_average_ratio@1 reads only observed target levels, and FPB's outlook asserts every 2026 level as a source projection, so no FPB factor can age 2024 donor money to 2026; money_normalization.json holds every family fixed at 2024 levels, self-employment included, as an interim rule proposed for d1902.",
+            "projected_period_average_ratio@1 reads only observed target levels. FPB's outlook asserts its 2025 levels as observations, so an FPB factor can age 2024 donor money to 2025, but none is declared yet; money_normalization.json holds every family fixed at 2024 levels, self-employment included, as an interim rule proposed for d1902.",
             "The shared US concept mapping binds household.mortgage_principal only into mortgage_payments, as a sum with mortgage interest, which the decoder cannot invert, and the pinned donor holds no mortgage_payments column; CREATE therefore never defines mortgage principal, and money_normalization.json leaves it pending.",
         ],
         "quantile_surfaces": surfaces,
