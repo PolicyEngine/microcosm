@@ -911,6 +911,14 @@ def test_preflight_does_not_infer_tenure_success_from_ladder_uprating(tmp_path):
     assert not any("A15" in failure for failure in failures)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "The build writes and lists its four part files only once task 2.1 · 1's "
+        "stage-end functions are in main (microcosm#2287, Do not merge)."
+    ),
+)
 def test_graph_built_manifest_passes_the_candidate_preflight(
     tmp_path: Path, monkeypatch
 ) -> None:
