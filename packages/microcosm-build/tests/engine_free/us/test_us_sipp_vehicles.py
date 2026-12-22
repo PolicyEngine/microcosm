@@ -10,8 +10,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 from sklearn.ensemble import RandomForestClassifier
 
+import microcosm.build.us_runtime.sipp_vehicles as vehicles
+from microcosm.build.us_runtime.h5_io import (
+    load_legacy_calibrated_us_h5,
+    write_nullable_us_h5,
+)
 from microcosm.build.us_runtime.sipp_december_person_rows import (
     read_sipp_december_person_rows,
 )
@@ -294,6 +301,54 @@ def _recipient_frame(n_households: int = 90) -> Frame:
     )
 
 
+def _frame_from_people(
+    people: list[dict[str, object]], *, spm_unit_tenure: dict[int, int] | None = None
+) -> Frame:
+    """A frame of ``people``, each in units of their own except the household."""
+
+    person = pd.DataFrame(
+        [
+            {
+                "person_id": number,
+                "person_tax_unit_id": number,
+                "person_spm_unit_id": number,
+                "person_family_id": number,
+                "person_marital_unit_id": number,
+                "is_married": False,
+                "is_female": False,
+                "employment_income_before_lsr": 0.0,
+                "interest_income": 0.0,
+                "dividend_income": 0.0,
+                "rental_income": 0.0,
+                **({} if spm_unit_tenure else {"SPM_TENMORTSTATUS": 3}),
+                **row,
+            }
+            for number, row in enumerate(people, start=1)
+        ]
+    )
+    tables = {
+        "person": person,
+        **{
+            entity: pd.DataFrame(
+                {f"{entity}_id": np.unique(person[f"person_{entity}_id"])}
+            )
+            for entity in (
+                "household",
+                "tax_unit",
+                "spm_unit",
+                "family",
+                "marital_unit",
+            )
+        },
+    }
+    if spm_unit_tenure:
+        tables["spm_unit"]["SPM_TENMORTSTATUS"] = (
+            tables["spm_unit"]["spm_unit_id"].map(spm_unit_tenure).to_numpy()
+        )
+    weights = np.full(len(tables["household"]), 1_000.0)
+    return Frame(tables, US_SCHEMA, {"household": Weights(weights, WeightKind.DESIGN)})
+
+
 def _replace_household(frame: Frame, **columns: np.ndarray) -> Frame:
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}
     for column, values in columns.items():
@@ -546,7 +601,7 @@ def test_fetch_failure_removes_partial_without_replacing_existing(
     assert not (tmp_path / "pu2023.csv.part").exists()
 
 
-def test_receiver_uses_line_one_head_household_sums_and_raw_tenure() -> None:
+def test_receiver_without_a_declared_head_uses_line_one_sums_and_raw_tenure() -> None:
     frame = _recipient_frame(6)
     receiver = _recipient_household_predictor_table(frame)
     assert receiver.index.tolist() == [1, 2, 3, 4, 5, 6]
@@ -559,6 +614,137 @@ def test_receiver_uses_line_one_head_household_sums_and_raw_tenure() -> None:
     assert receiver.loc[1, "household_size"] == pytest.approx(2.0)
     assert receiver.loc[1, "is_homeowner"] == pytest.approx(1.0)
     assert receiver.loc[3, "is_homeowner"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("tenure_on", ["person", "spm_unit"])
+def test_receiver_describes_the_declared_head_beside_a_roommate(tenure_on) -> None:
+    roommate = {
+        "person_household_id": 1,
+        "A_LINENO": 1,
+        "is_household_head": False,
+        "age": 61.0,
+        "is_female": True,
+        "employment_income_before_lsr": 90_000.0,
+    }
+    head = {
+        "person_household_id": 1,
+        "A_LINENO": 2,
+        "is_household_head": True,
+        "age": 34.0,
+        "is_married": True,
+        "employment_income_before_lsr": 40_000.0,
+    }
+    if tenure_on == "person":
+        frame = _frame_from_people(
+            [{**roommate, "SPM_TENMORTSTATUS": 3}, {**head, "SPM_TENMORTSTATUS": 1}]
+        )
+    else:
+        frame = _frame_from_people([roommate, head], spm_unit_tenure={1: 3, 2: 1})
+    receiver = _recipient_household_predictor_table(frame).loc[1]
+
+    assert receiver["reference_age"] == 34.0
+    assert receiver["reference_is_female"] == 0.0
+    assert receiver["reference_is_married"] == 1.0
+    assert receiver["is_homeowner"] == 1.0
+    # Household sums and counts still cover everyone.
+    assert receiver["household_employment_income"] == 130_000.0
+    assert receiver["household_size"] == 2.0
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        None,
+        [False, False, False],
+        [True, False, True],
+        pd.array([pd.NA, pd.NA, False], dtype="boolean"),
+    ],
+    ids=["no-flag-column", "nobody-flagged", "two-flagged", "missing-flags"],
+)
+def test_receiver_uses_the_lowest_line_without_one_declared_head(flags) -> None:
+    people = [
+        {"person_household_id": 1, "A_LINENO": line, "age": age}
+        for line, age in ((3, 60.0), (1, 25.0), (2, 45.0))
+    ]
+    if flags is not None:
+        for row, flag in zip(people, flags, strict=True):
+            row["is_household_head"] = flag
+    receiver = _recipient_household_predictor_table(_frame_from_people(people))
+    assert receiver["reference_age"].tolist() == [25.0]
+
+
+def test_string_household_ids_keep_the_same_vehicle_predictors() -> None:
+    def receiver(first, second):
+        people = [
+            {"person_household_id": first, "A_LINENO": 1, "age": 60.0},
+            {"person_household_id": second, "A_LINENO": 2, "age": 45.0},
+            {
+                "person_household_id": first,
+                "A_LINENO": 2,
+                "age": 35.0,
+                "is_household_head": True,
+            },
+            {"person_household_id": second, "A_LINENO": 1, "age": 25.0},
+        ]
+        return _recipient_household_predictor_table(_frame_from_people(people))
+
+    numeric = receiver(1, 2)
+    assert numeric["reference_age"].tolist() == [35.0, 25.0]
+    labeled = receiver("h01", "h02")
+    assert labeled.index.tolist() == ["h01", "h02"]
+    pd.testing.assert_frame_equal(
+        labeled.reset_index(drop=True), numeric.reset_index(drop=True), check_exact=True
+    )
+
+
+def test_a_person_without_a_household_id_cannot_reach_the_receiver() -> None:
+    people = [
+        {"person_household_id": household_id, "A_LINENO": 1, "age": 40.0}
+        for household_id in (1.0, np.nan)
+    ]
+    with pytest.raises(ValueError, match="'person_household_id' contains missing"):
+        _frame_from_people(people)
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    households=st.lists(
+        st.lists(
+            st.tuples(st.integers(0, 85), st.booleans(), st.booleans()),
+            min_size=1,
+            max_size=5,
+        ),
+        min_size=1,
+        max_size=4,
+    ),
+    shuffler=st.randoms(use_true_random=False),
+)
+@example(households=[[(61, True, False), (34, False, True)]], shuffler=None)
+def test_receiver_takes_the_reference_person_from_any_row_order(
+    households, shuffler
+) -> None:
+    """Each household is its members' (age, is_female, is_household_head)."""
+
+    people, expected = [], []
+    for household_id, members in enumerate(households, start=1):
+        people.extend(
+            {
+                "person_household_id": household_id,
+                "A_LINENO": line,
+                "age": float(age),
+                "is_female": female,
+                "is_household_head": flagged,
+            }
+            for line, (age, female, flagged) in enumerate(members, start=1)
+        )
+        heads = [member for member in members if member[2]]
+        age, female, _ = heads[0] if len(heads) == 1 else members[0]
+        expected.append([float(age), float(female), float(len(members))])
+    if shuffler is not None:
+        shuffler.shuffle(people)
+    receiver = _recipient_household_predictor_table(_frame_from_people(people))
+    columns = ["reference_age", "reference_is_female", "household_size"]
+    assert receiver[columns].to_numpy().tolist() == expected
 
 
 def test_count_is_weighted_deterministic_classifier_and_value_chains_on_dummies(
@@ -635,6 +821,39 @@ def test_frame_application_is_household_grain_idempotent_and_preserves_net_worth
         n_estimators=4,
     )
     assert passed_through is restored
+
+
+def test_vehicles_redraw_legacy_values_and_reuse_the_rule_after_h5(tmp_path) -> None:
+    donor = _ready_donor()
+
+    def draw(frame):
+        return with_us_sipp_vehicle_inputs(
+            frame, seed=42, time_period=TIME_PERIOD, sipp_donor=donor, n_estimators=16
+        )
+
+    frame = _recipient_frame()
+    legacy = frame.with_columns(
+        "household",
+        household_vehicles_owned=np.arange(frame.n("household")) % 3,
+        household_vehicles_value=np.arange(frame.n("household")) * 100.0,
+    )
+    current = draw(legacy)
+    assert current is not legacy
+    pd.testing.assert_frame_equal(
+        current.table("household"), draw(frame).table("household"), check_exact=True
+    )
+    path = tmp_path / "vehicles.h5"
+    write_nullable_us_h5(current, path, period=TIME_PERIOD, artifact_kind="test")
+    loaded = load_legacy_calibrated_us_h5(path)
+    assert draw(loaded) is loaded
+    stale = loaded.table("household")
+    key = vehicles.SIPP_VEHICLE_RULE_ATTR
+    assert stale.attrs[key] == current.table("household").attrs[key]
+    stale.attrs[key] = "old"
+    previous = loaded.replace_tables(household=stale)
+    assert draw(previous) is not previous
+    constant = loaded.with_columns("household", household_vehicles_value=0.0)
+    assert draw(constant) is not constant
 
 
 def test_summary_and_gate_require_broad_real_signal() -> None:

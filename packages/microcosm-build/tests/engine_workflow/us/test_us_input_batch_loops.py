@@ -499,9 +499,8 @@ def test_input_loop_refuses_a_frame_that_household_batches_would_split(
 
 
 def test_other_health_insurance_stage_writes_mains_tables(builder, monkeypatch) -> None:
-    """The whole stage, in two batches of five households, writes the same
-    tables as with main's premium loop: the modeled premiums on each tax
-    unit's first person, the ASEC residual and the PUF-support imputation."""
+    """With one person per tax unit, both premium loops give the same stage
+    tables across two batches of five households."""
 
     import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
     from test_support.microcosm_build import (

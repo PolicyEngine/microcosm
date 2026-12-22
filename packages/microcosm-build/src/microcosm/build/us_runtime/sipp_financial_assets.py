@@ -582,16 +582,23 @@ def _recipient_is_married(person: pd.DataFrame) -> np.ndarray:
 
 
 def household_head_carrier_mask(person: pd.DataFrame) -> np.ndarray:
-    """Select one carrier per frame household for both financial-asset draws.
+    """Select one head per frame household, as a mask over ``person``'s rows.
 
-    Use the stage's declared ``is_household_head`` when exactly one member
-    is flagged. Otherwise keep the lowest A_LINENO, breaking ties by row
+    Both financial-asset draws land on this person. The student debt and
+    vehicle stages start from the same person.
+
+    Use the declared ``is_household_head`` when exactly one member is
+    flagged. Otherwise keep the lowest A_LINENO, breaking ties by row
     order. Row order alone suffices when line numbers are absent.
     """
 
     if person.empty:
         return np.zeros(0, dtype=bool)
-    household = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
+    # Sort by group codes so distinct labels stay distinct, including string IDs.
+    household, labels = pd.factorize(person[_HOUSEHOLD_ID_COLUMN])
+    # A missing ID forms a group of its own.
+    missing = household == -1
+    household[missing] = len(labels) + np.arange(missing.sum())
     if "A_LINENO" in person.columns:
         line = (
             pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(9_999).to_numpy()
@@ -616,11 +623,8 @@ def household_head_carrier_mask(person: pd.DataFrame) -> np.ndarray:
         )
         != 0
     )
-    # Use the fallback's groups so each missing household id stays separate.
-    group = np.empty(len(person), dtype=np.intp)
-    group[order] = np.cumsum(first) - 1
-    counts = np.bincount(group, weights=flag)
-    return np.where(counts[group] == 1, flag, lowest_line)
+    counts = np.bincount(household, weights=flag)
+    return np.where(counts[household] == 1, flag, lowest_line)
 
 
 def recipient_household_snap_reported(person: pd.DataFrame) -> np.ndarray:
