@@ -1403,9 +1403,12 @@ def test_a_spine_request_is_checked_on_the_packaged_roster_it_runs():
 def test_a_dense_build_on_a_spine_without_areas_fails_before_any_graph_runs(
     tmp_path, monkeypatch, capsys
 ):
-    """Through ``main``, the refusal closes the attempt failed, with the
-    refusal as its message and no graph composed or run; a dry run raises
-    it."""
+    """Through ``main``, stage ``calibration.household_base`` stops the build
+    once the household base is pinned and authenticated (2.1 · 1): the
+    attempt closes failed, with the stop as its message, naming the roster
+    entry and the posture check's own refusal, and no graph composed or run;
+    a dry run raises the stop and writes nothing under its ``--out``."""
+    from microcosm.build.check_run import StageBlockedError
     from microcosm.build.logbook import load_spool_rows
     from microcosm.build.uk_runtime import hmrc_uprating
 
@@ -1413,32 +1416,35 @@ def test_a_dense_build_on_a_spine_without_areas_fails_before_any_graph_runs(
     monkeypatch.setattr(
         hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
     )
-    for name in (
-        "run_graph",
-        "compile_graph",
-        "uk_full_graph",
-        "load_uk_national_frame",
-    ):
+    roster = _packaged_sidecar_roster()
+    calls, _ = _bound_household_base_preparation(tmp_path, monkeypatch, roster)
+    for name in ("run_graph", "compile_graph", "uk_full_graph"):
         monkeypatch.setattr(
             cli,
             name,
             lambda *a, _name=name, **k: pytest.fail(f"{_name} ran before the refusal"),
         )
-    _write_sidecar(tmp_path, _packaged_sidecar_roster())
-    refusal = _posture_refusal(_packaged_sidecar_roster())
+    refusal = _posture_refusal(roster)
+    stopped_line = f"  - [uk_household_base_roster] {refusal}"
     args = arguments(tmp_path)
     monkeypatch.setattr(cli, "parse_args", lambda argv: args)
     assert cli.main([]) == 1
-    assert refusal in capsys.readouterr().err
+    assert stopped_line in capsys.readouterr().err
     failure = json.loads((args.out / "failure.json").read_text())
-    assert (failure["error_type"], failure["message"]) == ("ValueError", refusal)
+    assert failure["error_type"] == "StageBlockedError"
+    assert failure["message"].startswith(
+        "Checks stopped the build at stage 'calibration.household_base'"
+    )
+    assert stopped_line in failure["message"]
     rows = load_spool_rows(args.out / "logbook-spool")
     assert len(rows) == 1 and rows[0].disposition == "failed"
+    assert calls == []
     dry = arguments(tmp_path, "--dry-run", "--out", str(tmp_path / "dry"))
     monkeypatch.setattr(cli, "parse_args", lambda argv: dry)
-    with pytest.raises(ValueError) as refused:
+    with pytest.raises(StageBlockedError) as stopped:
         cli.main([])
-    assert str(refused.value) == refusal
+    assert stopped.value.stopped_at == "calibration.household_base"
+    assert stopped_line in str(stopped.value)
     assert not (tmp_path / "dry").exists()
 
 
