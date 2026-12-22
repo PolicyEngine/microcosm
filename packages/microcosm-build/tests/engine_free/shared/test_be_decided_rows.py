@@ -17,8 +17,11 @@ Invariants:
   listed row has one. The compiler merges a row's metadata over what it read
   from the fact, so a new field could misstate the fact, its place or the
   profile it needs.
-- The packaged graph takes reference rows only from the whole files pinned in
-  ``_GRAPH_READS``. A node that carries its own copy of a row is refused.
+- The packaged graph takes reference rows, and the filters that say whom each
+  target counts, only from the whole files pinned in ``_GRAPH_READS``. A node
+  that carries its own copy of a row is refused.
+- The package has no entitlement graph. Composition would add that file's nodes
+  to the packaged graph, and nobody has reviewed what rows they may hold.
 - A resource may go by its file name or its stem, as in shared code.
 - An unrelated activation gap doesn't silence the guard.
 - Each group's record names the decision its status cites, and its decider.
@@ -51,7 +54,9 @@ from microcosm.build.transport.compose import (
     reference_profile_views,
     validate_transport_activation,
 )
+from microcosm.build.transport.entitlement import ENTITLEMENT_RESOURCE
 from microcosm.build.transport.reference_selection import selection_resources
+from microcosm.graph.canonical import canonical_json
 from test_support.paths import paths_for
 from tools import generate_be_target_references as generator
 
@@ -115,8 +120,11 @@ _KNOWN_METADATA = {
     *_PURPOSE_METADATA,
     *_LABEL_METADATA,
 }
-# The only graph parameters that may hold reference rows, and the file of each.
+# The graph parameters that hold reference rows or target filters, and the file
+# each must read whole. No other parameter may hold a row.
+_FILTERS = "be.targets.prepare.bindings"
 _GRAPH_READS = {
+    _FILTERS: "calibration_bindings",
     "be.create.mass_reference": "mass_references",
     "be.facts.precal.references": "precal_references",
     "be.targets.prepare.references": "target_references",
@@ -128,6 +136,10 @@ COMMUNE = "statbel_population_by_commune__nis11001"
 MASS = "fpb_national_population_annual_average_2025"
 PENSION = "sfpd_legal_pension_recipients_by_monthly_amount_band__0_01_to_125"
 PAY = "rsz_employed_workers_by_daily_wage_class__lt100"
+NEXT_YEAR_RECORD_SET = (
+    "fpb.economic_outlook_2026_2031.cy2026.labour_market.levels.total_population"
+)
+NEXT_YEAR_KEY = "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
 STANDIN = "statbel_a1_standin_declarations__under_10k"
 
 
@@ -171,29 +183,43 @@ def _by_stem(spec):
     }
 
 
-def _holds_rows(spec, value):
-    """Whether a graph parameter carries reference rows, copied or selected."""
+def _has_rows(data):
+    """Whether data holds reference rows at any depth, JSON text included."""
 
-    if isinstance(value, str):
+    if isinstance(data, str):
         try:
-            parsed = json.loads(value)
+            parsed = json.loads(data)
         except ValueError:
             return False
-        return isinstance(parsed, dict | list) and _holds_rows(spec, parsed)
+        return isinstance(parsed, dict | list) and _has_rows(parsed)
+    if isinstance(data, list | tuple):
+        return any(map(_has_rows, data))
+    return isinstance(data, dict) and (
+        bool(data.get("target_references")) or any(map(_has_rows, data.values()))
+    )
+
+
+def _holds_rows(spec, value):
+    """Whether a graph parameter carries reference rows, copied or selected.
+
+    Only the graph itself can select a resource. Text that decodes to an object
+    with a ``resource`` field is data, and so is what a selection returns.
+    """
+
+    if _has_rows(value):
+        return True
     if isinstance(value, list | tuple):
         return any(_holds_rows(spec, item) for item in value)
     if not isinstance(value, dict):
         return False
-    if "resource" in value:
-        if value.get("encoding") == "sha256":
-            return False
-        selected = spec["resources"].get(_stem(value["resource"]))
-        for component in value.get("path", ()):
-            selected = selected.get(component) if isinstance(selected, dict) else None
-        return _holds_rows(spec, selected)
-    return bool(value.get("target_references")) or any(
-        _holds_rows(spec, item) for item in value.values()
-    )
+    if "resource" not in value:
+        return any(_holds_rows(spec, item) for item in value.values())
+    if value.get("encoding") == "sha256":
+        return False
+    selected = spec["resources"].get(_stem(value["resource"]))
+    for component in value.get("path", ()):
+        selected = selected.get(component) if isinstance(selected, dict) else None
+    return _has_rows(selected)
 
 
 def _graph_problems(spec):
@@ -208,11 +234,15 @@ def _graph_problems(spec):
         whole = {"resource": resource, "path": []}
         if params.get(place) != {**whole, "encoding": "json"}:
             yield place
-        if params.get(f"{place}_sha256") != {**whole, "encoding": "sha256"}:
+        digest = params.get(f"{place}_sha256")
+        # The filters' node takes no digest of its file.
+        if place != _FILTERS and digest != {**whole, "encoding": "sha256"}:
             yield f"{place}_sha256"
     for place, value in params.items():
         if place not in _GRAPH_READS and _holds_rows(spec, value):
             yield place
+    if ENTITLEMENT_RESOURCE in spec["resources"]:
+        yield ENTITLEMENT_RESOURCE
 
 
 def _documents(spec):
@@ -303,7 +333,7 @@ def undecided(spec, decided):
             listed[key] = (group, entry)
     resources = spec["resources"]
     exempt = {
-        (_stem(resource), row["name"])
+        (resource, row["name"])
         for resource, declaration in (
             selection_resources(resources["reference_selection"])
             if "reference_selection" in resources
@@ -757,6 +787,12 @@ def test_extra_metadata_must_equal_the_list(spec, decided):
     assert undecided(spec, decided) == [("metadata", f"target_references.{POPULATION}")]
 
 
+def _text_of(document):
+    """The document as a graph parameter carries it."""
+
+    return canonical_json(document).decode()
+
+
 def _node_params(spec, node_id):
     nodes = spec["resources"]["transport_graph"]["nodes"]
     (node,) = (node for node in nodes if node["id"] == node_id)
@@ -764,16 +800,52 @@ def _node_params(spec, node_id):
 
 
 def _next_year_mass(spec):
+    """The mass row for 2026, as CREATE accepts it (``test_be_create_inputs.py``)."""
+
     document = copy.deepcopy(spec["resources"]["mass_references"])
     (row,) = document["target_references"]
     row["period"] = row["ledger_selector"]["period_value"] = 2026
+    row["ledger_selector"].update(
+        record_set_id=NEXT_YEAR_RECORD_SET, aggregate_fact_key=NEXT_YEAR_KEY
+    )
+    row["assertion_policy"] = "allow_source_projection"
     return document
 
 
 def test_node_cannot_carry_its_own_mass_row(spec, decided):
     params = _node_params(spec, "be.create")
-    params["mass_reference"] = json.dumps(_next_year_mass(spec))
+    params["mass_reference"] = _text_of(_next_year_mass(spec))
     assert undecided(spec, decided) == [("graph", "be.create.mass_reference")]
+
+
+def test_node_cannot_carry_its_own_filters(spec, decided):
+    """Swapping two filters gives each target the other's people."""
+
+    bindings = copy.deepcopy(spec["resources"]["calibration_bindings"])
+    first, second = [row for row in bindings["columns"] if "predicates" in row][:2]
+    assert first["predicates"] != second["predicates"]
+    first["predicates"], second["predicates"] = (
+        second["predicates"],
+        first["predicates"],
+    )
+    _node_params(spec, "be.targets.prepare")["bindings"] = _text_of(bindings)
+    assert undecided(spec, decided) == [("graph", _FILTERS)]
+
+
+def test_entitlement_graph_is_refused_until_reviewed(spec, decided):
+    spec["resources"][ENTITLEMENT_RESOURCE] = {"schema_version": 1, "nodes": []}
+    assert undecided(spec, decided) == [("graph", ENTITLEMENT_RESOURCE)]
+    _use_file_name(spec, ENTITLEMENT_RESOURCE)
+    assert undecided(spec, decided) == [("graph", ENTITLEMENT_RESOURCE)]
+
+
+def test_exemption_under_a_doubled_suffix_does_not_count(spec, decided):
+    selection = spec["resources"]["reference_selection"]["resources"]
+    exempt = selection["precal_references"]["exempt"]
+    (moved,) = (row for row in exempt if row["name"] == PAY)
+    exempt.remove(moved)
+    selection["precal_references.json.json"] = {"exempt": [moved]}
+    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PAY}")]
 
 
 def test_node_cannot_select_rows_nested_in_another_file(spec, decided):
@@ -804,6 +876,12 @@ def test_node_cannot_select_another_listed_file(spec, decided):
         pytest.param(
             lambda _: {"resource": "mass_references.json", "encoding": "json"},
             id="selection",
+        ),
+        pytest.param(
+            lambda document: _text_of(
+                {**document, "resource": "calibration_bindings", "encoding": "sha256"}
+            ),
+            id="text_with_a_resource_field",
         ),
     ],
 )
