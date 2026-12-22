@@ -280,7 +280,7 @@ def test_a_rerun_finalize_is_the_one_package_finishes_on(
 ) -> None:
     # Run 1's finalize waived the ESI failures; run 2's finalize measured no
     # failure. Package records run 2's stages.
-    stand_in_gates(monkeypatch, "local", acs, failing={"esi_premiums_signal"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"us_local_esi_premiums_signal"})
     allowed = _args(tmp_path, allow_esi_premium_gaps=True)
     for step in ("materialize", "calibrate", "finalize"):
         run_step(acs, allowed, step)

@@ -471,7 +471,7 @@ def test_a_stage_an_earlier_waiting_failure_stops_writes_nothing_of_its_own(
         monkeypatch,
         NATIONAL_PART,
         release,
-        failing={"retirement_distributions_signal", "pregnancy_signal"},
+        failing={"us_retirement_distributions_signal", "us_pregnancy_signal"},
     )
     args = _args(tmp_path)
     written = []
@@ -924,7 +924,7 @@ def test_an_allow_flag_waives_a_failure_its_gate_measured(
 def test_a_waived_failure_at_a_waiting_place_joins_no_release_line(
     tmp_path, monkeypatch, release
 ) -> None:
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"ecps_parity"})
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_ecps_parity"})
     for allowed in (False, True):
         _open(release, _args(tmp_path, allow_ecps_parity_gaps=allowed))
         checked = release._national_waiting_check(
@@ -1253,7 +1253,7 @@ def test_a_dry_run_stops_where_a_build_would_with_the_builds_block(
     assert str(stopped.value).startswith(
         f"Checks stopped the build at stage {_PREGNANCY_STAGE!r}"
     )
-    assert f"[{_PREGNANCY}] pregnancy_signal: stand-in." in str(stopped.value)
+    assert f"[{_PREGNANCY}] us_pregnancy_signal: stand-in." in str(stopped.value)
     # Its check run recorded the failure without blocking.
     assert release._finish_national_checks() is None
     part = _results(release, args)

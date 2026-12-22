@@ -495,13 +495,13 @@ def test_models_and_schema_accept_each_valid_form(
                 (*NATIONAL_LET_THROUGH, "reduced_build_record", "classification"),
                 "size_independent",
             ),
-            "$.parts[2].stages[1].outcomes[0].reduced_build_record.classification",
+            "$.parts[2].stages[2].outcomes[0].reduced_build_record.classification",
             id="unknown-size-dependence-class",
         ),
         pytest.param(
             US_NATIONAL,
             delete_value((*NATIONAL_LET_THROUGH, "reduced_build_record", "reason")),
-            "$.parts[2].stages[1].outcomes[0].reduced_build_record",
+            "$.parts[2].stages[2].outcomes[0].reduced_build_record",
             id="record-without-reason",
         ),
         pytest.param(

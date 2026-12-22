@@ -124,7 +124,7 @@ def stage_evidence(stage: str) -> EvidenceContext:
     entries = [entry for entry in us_base_entries().values() if entry.phase == stage]
     if {entry.id for entry in entries} == {US_BASE_LOCATION, US_BASE_LADDER}:
         return US_BASE_LOCATION_EVIDENCE
-    if [entry.gate for entry in entries] == ["weights_audit"]:
+    if [entry.gate for entry in entries] == ["us_weights_audit"]:
         records = [FitWeightRecord("us_puf_tax_detail_support", "design")]
         return EvidenceContext(artifacts={"fit_weight_records": records})
     needs_frame = False
