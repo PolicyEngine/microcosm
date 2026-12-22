@@ -897,7 +897,7 @@ candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
-| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint folder a resumed build reads |
+| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json`, `.spine.check_results.json` (its own check results) and `.hmrc_replay.json` side files, and the checkpoint folder a resumed build reads |
 | `cuts/<label>-<sha9>/dense-spine/.uk_frs_spine_2024_25.checkpoints/stage-resource-use/<build ID>.json` | each step's peak memory footprint of the build's processes and its CPU and wall-clock time, written as each step ends, with the running step's figures so far every minute; each build attempt has its own file, in which a step loaded from the checkpoints shows only the cost of loading it |
 | `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the step figures, as `uk_frs_spine_2024_25.stage_resource_use.json` |
 
