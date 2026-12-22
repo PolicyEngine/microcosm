@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.spec_engine import load_yaml12_file
 from microcosm.build.transport.cli import through
 from microcosm.build.transport.compose import (
     TransportGraphConfig,
@@ -700,21 +701,43 @@ def test_policy_year_is_the_bundle_target_period(tmp_path, monkeypatch):
     assert builder.policy_year() == 2031
 
 
-@pytest.mark.parametrize("value", ['"2026"', "true", "2026.0", "null", "[2026]"])
+def _generator_year(root, value):
+    """Run a copy of the generator beside a bundle that holds this year.
+
+    The generator finds the package from its own path, so a copy in another
+    tree reads that tree's bundle.
+    """
+    tool = root / "tools" / Path(generator.__file__).name
+    tool.parent.mkdir()
+    shutil.copyfile(generator.__file__, tool)
+    _bundle_at(root / generator.SPEC.relative_to(builder.ROOT), value)
+    return runpy.run_path(str(tool))["POLICY_YEAR"]
+
+
+# YAML 1.1 reads 33:46 as the base-60 integer 2026. The bundle compiler reads
+# YAML 1.2, where it is text.
+@pytest.mark.parametrize(
+    "value", ['"2026"', "true", "2026.0", "null", "[2026]", "33:46"]
+)
 def test_policy_year_refuses_anything_but_an_integer(tmp_path, monkeypatch, value):
     monkeypatch.setattr(builder, "BE", _bundle_at(tmp_path / "be", value))
     with pytest.raises(ValueError, match="target_period must be an integer year"):
         builder.policy_year()
+    with pytest.raises(ValueError, match="target_period must be an integer year"):
+        _generator_year(tmp_path, value)
 
 
-def test_generator_reads_its_year_from_the_bundle(tmp_path):
-    # The generator finds the package from its own path, so a copy in another
-    # tree reads that tree's bundle.
-    tool = tmp_path / "tools" / Path(generator.__file__).name
-    tool.parent.mkdir()
-    shutil.copyfile(generator.__file__, tool)
-    _bundle_at(tmp_path / generator.SPEC.relative_to(builder.ROOT), 2031)
-    assert runpy.run_path(str(tool))["POLICY_YEAR"] == 2031
+# YAML 1.1 reads 02025 as octal, which is 1045.
+@pytest.mark.parametrize("value", [2031, "02025"])
+def test_both_tools_read_the_year_the_bundle_compiler_reads(
+    tmp_path, monkeypatch, value
+):
+    bundle = _bundle_at(tmp_path / "be", value)
+    compiled = load_yaml12_file(bundle / "spec/bundle.yaml")
+    expected = compiled["dataset_run"]["target_period"]
+    assert expected == int(value)
+    monkeypatch.setattr(builder, "BE", bundle)
+    assert builder.policy_year() == _generator_year(tmp_path, value) == expected
 
 
 @pytest.mark.parametrize(
@@ -859,6 +882,21 @@ def test_selectors_pass_only_for_their_own_year(year):
             ValueError, match="cohort cut-off for flanders_family_benefits"
         ):
             builder.check_family_benefit_geography(graph, other)
+
+
+def test_documents_refuse_a_package_without_family_bindings(
+    packaged_documents, monkeypatch
+):
+    bindings = deepcopy(packaged_documents[1])
+    bindings["bindings"].clear()
+    read = builder.read
+    monkeypatch.setattr(
+        builder,
+        "read",
+        lambda name: bindings if name == "axiom_rules_bindings" else read(name),
+    )
+    with pytest.raises(ValueError, match=rf"{_ONE_MONTH} 2026\. Found \[\]"):
+        builder.documents()
 
 
 def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
