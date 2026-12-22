@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "plan_id": "us_puf_tax_detail_donor_aging.v1",
-  "description": "How each output of the processed IRS PUF donor reaches the build year before any step reads donor levels (microcosm#1248; rulings R1 to R17 of 16 December 2026). A group's leg takes a published anchor (the TY2023 SOI amount per carrier, aged to the build year by the targets' own factor), a residual of a published parent line, or the AGI per return index from the level that the donor's file carries. Other dollar columns follow their bases. Flags and years are not aged. The two contribution columns are replaced by the retirement contributions stage. The donor build refuses a donor whose outputs this file does not cover exactly.",
+  "description": "How each output of the processed IRS PUF donor reaches the build year before any step reads donor levels (microcosm#1248; rulings R1 to R17 of 16 December 2026). A group's leg takes a published anchor (the TY2023 SOI amount per carrier, aged to the build year by the targets' own factor), a residual of a published parent line, or the AGI per return index from the level that the donor's file carries. Other dollar columns follow their bases. Flags and years are not aged. The tax-file copies keep both retirement deductions at their aged levels. The donor build refuses a donor whose outputs this file does not cover exactly.",
   "source_year": 2015,
   "anchor_year": 2023,
   "record_sets": {
@@ -296,6 +296,20 @@
       ]
     },
     {
+      "name": "self_employed_pension",
+      "members": ["self_employed_pension_contributions_desired"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "note": "The pinned IRS file gives the 2023 deduction total but no count of returns. It cannot anchor the amount per return claiming the deduction.", "gate": [{"columns": ["self_employed_pension_contributions_desired"], "field": "E03300"}]}
+      ]
+    },
+    {
+      "name": "traditional_ira",
+      "members": ["traditional_ira_contributions_desired"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "note": "The pinned IRS file has no 2023 IRA deduction line. It cannot anchor the amount per return claiming the deduction.", "gate": [{"columns": ["traditional_ira_contributions_desired"], "field": "E03150"}]}
+      ]
+    },
+    {
       "name": "health_savings_account",
       "members": ["health_savings_account_ald"],
       "legs": [
@@ -338,8 +352,6 @@
     "self_employment_qualified": "Self-employment income would be qualified, before the archived SSTB split: either split flag."
   },
   "unaged": {
-    "traditional_ira_contributions_desired": {"kind": "replaced", "stage": "retirement_contributions", "reason": "The retirement contributions stage writes this column on the PUF arm, so the donor's level never reaches the frame (ruling R17)."},
-    "self_employed_pension_contributions_desired": {"kind": "replaced", "stage": "retirement_contributions", "reason": "As the traditional IRA contributions (ruling R17)."},
     "estate_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
     "farm_operations_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
     "farm_rent_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},

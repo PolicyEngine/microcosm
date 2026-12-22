@@ -3,14 +3,10 @@
 The support role identifies copies, including the capital-gains tail. The
 physical source identifies ACS children on either half (microcosm#2105).
 
-Two later steps write columns this check reads, and neither is a fault. The
-retirement contributions step predicts its columns again for everyone on the
-copies of CPS records, so a dependent's amount there is reported beside the
-survey's and doesn't fail: few dependents contribute, and the step learns from a
-sample. It skips ACS records, whose copied dependents must still hold zero. The
-QBI reconciliation gives everyone on the survey half the engine's qualification
-flags, children included, so an ACS child's flags are read on the copies only. A
-flag alone carries no income.
+Tax-file retirement deductions belong to filers on both spines. The survey
+split can give a dependent a contribution on the survey half. The QBI step
+also gives everyone on the survey half the engine's qualification flags,
+children included, so the check reads an ACS child's flags on copies only.
 
 A copied dependent keeps their own answer in every compared column, so the ratio
 is near 1 in a sound file. It starts a little higher for taxable interest,
@@ -27,13 +23,9 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import acs_income_universe, puf_support
-from microcosm.build.us_runtime.retirement_contributions import (
-    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
-)
 from microcosm.build.us_runtime.support_provenance import (
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     has_support_role_metadata,
-    support_gate_source_channel_series,
     support_role_series,
 )
 from microcosm.build.us_runtime.unit_placement import (
@@ -115,12 +107,6 @@ def us_dependent_drawn_income_summary(
     dependent = ranks == TAX_UNIT_ROLES.index("DEPENDENT")
     survey = dependent & ~tax_file
     copies = dependent & tax_file
-    acs = (
-        support_gate_source_channel_series(person, entity="person")
-        .astype(str)
-        .eq(acs_income_universe._ACS_SUPPORT_CHANNEL)
-        .to_numpy(dtype=bool)
-    )
     age = pd.to_numeric(person["age"], errors="coerce").to_numpy(
         dtype=np.float64, na_value=np.nan
     )
@@ -147,7 +133,6 @@ def us_dependent_drawn_income_summary(
     unit_income = {}
 
     filer_only = puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
-    predicted_again = filer_only & set(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
     survey_held = puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
     census = set(acs_income_universe.ACS_INCOME_UNIVERSE_INPUTS)
     flags = set(acs_income_universe.ACS_INCOME_UNIVERSE_FLAG_INPUTS)
@@ -158,7 +143,7 @@ def us_dependent_drawn_income_summary(
     # child there is nobody to judge in them.
     required = filer_only | survey_held | (census if children.any() else set())
     filer_totals, levels, child_totals = {}, {}, {}
-    contributions, survey_filer_only = {}, {}
+    survey_filer_only = {}
     errors = []
     for column in sorted(filer_only | survey_held | census):
         if column not in person:
@@ -179,15 +164,10 @@ def us_dependent_drawn_income_summary(
         amounts = np.where(blanks, 0.0, amounts)
         flag = column in flags
         if column in filer_only:
-            rows = copies & acs if column in predicted_again else copies
-            filer_totals[column] = _totals(amounts, weights, rows, flag=flag)
+            filer_totals[column] = _totals(amounts, weights, copies, flag=flag)
             own = _totals(amounts, weights, survey, flag=flag)
-            if own["records"] and column not in predicted_again:
+            if own["records"]:
                 survey_filer_only[column] = own
-        if column in predicted_again:
-            contributions[column] = _dependent_levels(
-                amounts, weights, survey & ~acs, copies & ~acs, min_tax_file_rows
-            )
         if column in survey_held:
             levels[column] = _dependent_levels(
                 amounts, weights, survey, copies, min_tax_file_rows
@@ -215,7 +195,8 @@ def us_dependent_drawn_income_summary(
         "survey_held": levels,
         "acs_under_age": child_totals,
         "minimum_age": minimum_age,
-        "predicted_contributions": contributions,
+        # Keep the receipt field. No filer-only contribution is predicted again.
+        "predicted_contributions": {},
         "filer_only_on_survey_dependents": survey_filer_only,
         # Some amounts are components of others. Report dollars by column.
         "copied_child_headed_units": {

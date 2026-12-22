@@ -92,6 +92,7 @@ from microcosm.build.us_runtime.relationship_inputs import (
     with_us_relationship_inputs,
 )
 from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_WORKPLACE_REMOVALS_ATTR,
     with_us_retirement_contribution_inputs,
 )
 from microcosm.build.us_runtime.retirement_distributions import (
@@ -123,7 +124,7 @@ from microcosm.build.us_runtime.take_up_contract import (
 from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_EDUCATION_NOOP_TARGETS,
-    US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS,
+    US_LATE_RETIREMENT_PUF_TARGETS,
     us_late_overlap_ownership_receipt,
 )
 from microcosm.build.us_runtime.weeks_unemployed import with_us_weeks_unemployed
@@ -628,7 +629,7 @@ POOL_OPERATOR_CONTRACTS: Mapping[str, SourceOperatorContract] = {
     "with_us_retirement_contribution_inputs": SourceOperatorContract(
         "retirement_contributions",
         (_POST_CLONE_PHASE,),
-        "role-aware QRF replacement uses remapped structural IDs",
+        "copies keep tax deductions and use remapped units for workplace plans",
     ),
     "with_us_retirement_distribution_inputs": SourceOperatorContract(
         "retirement_distributions",
@@ -2442,7 +2443,7 @@ def _run_source_operator_chain(
         overlap_targets = (
             set(US_LATE_EDUCATION_NOOP_TARGETS)
             if operator_name == "with_us_education_inputs"
-            else set(US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS)
+            else set(US_LATE_RETIREMENT_PUF_TARGETS)
             if operator_name == "with_us_retirement_contribution_inputs"
             else set()
         )
@@ -2463,10 +2464,12 @@ def _run_source_operator_chain(
                 outcome.table(outcome.schema.person_entity),
                 operator_name=operator_name,
             )
-            if overlap_ownership is not None:
-                outcome = outcome.replace_tables(
-                    **{outcome.schema.person_entity: finalized_person}
+            if operator_name == "with_us_retirement_contribution_inputs":
+                removals = finalized_person.attrs.get(
+                    US_RETIREMENT_WORKPLACE_REMOVALS_ATTR
                 )
+                if removals is not None:
+                    kernel_receipt = {**kernel_receipt, "workplace_removals": removals}
         _assert_source_operator_structure(
             available,
             outcome,
@@ -2802,96 +2805,60 @@ def _finalize_source_overlap_output(
             "person_id values."
         )
 
-    result = after.copy(deep=True)
-    targets_receipt: dict[str, object] = {}
-    if operator_name == education_operator:
-        for target in US_LATE_EDUCATION_NOOP_TARGETS:
-            if target not in before or target not in result:
-                raise ValueError(
-                    f"US education overlap target person.{target} is absent."
-                )
-            before_values = before.set_index(person_id)[target]
-            after_values = result.set_index(person_id).loc[before_values.index, target]
-            before_receipt = _numeric_series_byte_receipt(
-                before_values,
-                boundary=f"US education overlap input person.{target}",
-            )
-            after_receipt = _numeric_series_byte_receipt(
-                after_values,
-                boundary=f"US education overlap output person.{target}",
-            )
-            if before_receipt != after_receipt:
-                raise ValueError(
-                    f"US education overlap target person.{target} violated byte "
-                    "identity; its callback is consume-only."
-                )
-            targets_receipt[f"person.{target}"] = {
-                "action": "consume_only_byte_exact_noop",
-                "verified_rows": int(len(after_values)),
-                "byte_identity": after_receipt,
-            }
-    else:
+    retirement = operator_name == retirement_operator
+    family = "retirement" if retirement else "education"
+    targets = (
+        US_LATE_RETIREMENT_PUF_TARGETS if retirement else US_LATE_EDUCATION_NOOP_TARGETS
+    )
+    for target in targets:
+        if target not in before or target not in after:
+            raise ValueError(f"US {family} overlap target person.{target} is absent.")
+    protected = before[[person_id, *targets]]
+    observed = after[[person_id, *targets]].set_index(person_id)
+    if retirement:
         clone_column = support_clone_index_column("person")
         source_id = support_source_id_column("person")
-        clone_index = pd.to_numeric(result[clone_column], errors="raise")
-        clone_values = clone_index.to_numpy(dtype=np.float64)
-        if not np.equal(clone_values, np.floor(clone_values)).all():
+        clone = pd.to_numeric(before[clone_column], errors="raise")
+        if not ((clone >= 0) & (clone == np.floor(clone))).all():
             raise ValueError(
                 "US retirement overlap ownership requires integral clone roles."
             )
-        clone_one = clone_index.eq(1)
-        clone_two = clone_index.eq(2)
-        parents = result.loc[clone_one]
-        tails = result.loc[clone_two]
-        if parents[source_id].duplicated().any() or tails[source_id].duplicated().any():
+        protected = protected.loc[clone > 0]
+        if before.loc[clone > 0, [source_id, clone_column]].duplicated().any():
             raise ValueError(
                 "US retirement overlap ownership requires unique source IDs "
-                "within clone roles 1 and 2."
+                "within each clone role."
             )
-        missing_parents = sorted(set(tails[source_id]) - set(parents[source_id]))
-        if missing_parents:
-            raise ValueError(
-                "US retirement overlap ownership found clone-2 rows without "
-                f"clone-1 parents: {missing_parents}."
-            )
-        parent_by_source = parents.set_index(source_id)
-        tail_source_ids = tails[source_id]
-        clone_one_before = result.loc[clone_one].copy(deep=True)
-        for target in US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS:
-            if target not in result:
-                raise ValueError(
-                    f"US retirement overlap target person.{target} is absent."
-                )
-            expected = parent_by_source.loc[tail_source_ids, target]
-            expected.index = tails.index
-            result.loc[clone_two, target] = expected.to_numpy(copy=True)
-            actual = result.loc[clone_two, target]
-            expected_receipt = _numeric_series_byte_receipt(
-                expected,
-                boundary=f"US retirement overlap parent person.{target}",
-            )
-            actual_receipt = _numeric_series_byte_receipt(
-                actual,
-                boundary=f"US retirement overlap tail person.{target}",
-            )
-            if expected_receipt != actual_receipt:
-                raise ValueError(
-                    f"US retirement overlap target person.{target} failed its "
-                    "byte-exact clone-1 mirror."
-                )
-            targets_receipt[f"person.{target}"] = {
-                "action": "byte_exact_clone_1_mirror",
-                "mirrored_clone_2_rows": int(clone_two.sum()),
-                "byte_identity": actual_receipt,
-            }
-        if not result.loc[clone_one].equals(clone_one_before):
-            raise ValueError(
-                "US retirement overlap finalization changed source-owned clone-1 "
-                "rows while mirroring clone 2."
-            )
+        parents = before.loc[clone == 1, [source_id, *targets]].set_index(source_id)
+        tails = before.loc[clone > 1, [source_id, *targets]]
+        if not tails[source_id].isin(parents.index).all():
+            raise ValueError("US retirement copies require clone-1 parents.")
+
+    targets_receipt: dict[str, object] = {}
+    for target in targets:
+        boundary = f"US {family} overlap target person.{target}"
+        before_values = protected[target]
+        after_values = observed.loc[protected[person_id], target]
+        before_receipt = _numeric_series_byte_receipt(before_values, boundary=boundary)
+        after_receipt = _numeric_series_byte_receipt(after_values, boundary=boundary)
+        if before_receipt != after_receipt:
+            raise ValueError(f"{boundary} violated byte identity on protected rows.")
+        if retirement:
+            # The tax step already copied these bytes. Repairing a mismatch
+            # here would hide a broken inheritance or a second write.
+            expected = parents.loc[tails[source_id], target]
+            if _numeric_series_byte_receipt(
+                expected, boundary=boundary
+            ) != _numeric_series_byte_receipt(tails[target], boundary=boundary):
+                raise ValueError(f"{boundary} failed byte-exact clone-1 inheritance.")
+        targets_receipt[f"person.{target}"] = {
+            "action": "consume_only_byte_exact_noop",
+            "verified_rows": int(len(after_values)),
+            "byte_identity": after_receipt,
+        }
 
     ownership_receipt = us_late_overlap_ownership_receipt()
-    return result, {
+    return after, {
         "passed": True,
         "operator": operator_name,
         "ownership_sha256": ownership_receipt["sha256"],

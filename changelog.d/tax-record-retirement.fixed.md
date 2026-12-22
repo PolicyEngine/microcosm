@@ -1,0 +1,1 @@
+US tax-file copies now keep the traditional IRA and self-employed pension deductions drawn from tax records. When a return has an IRA deduction, the build clears predicted workplace contributions for both filers to preserve that deduction.

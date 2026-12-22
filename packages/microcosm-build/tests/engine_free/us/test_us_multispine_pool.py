@@ -4,33 +4,39 @@
 from test_support.microcosm_build.us_multispine_pool import *
 
 
-def test_source_overlap_finalizer_mirrors_retirement_tail_bytes() -> None:
+@pytest.mark.parametrize("tail_index", [2, 3])
+def test_source_overlap_finalizer_checks_retirement_copies(tail_index) -> None:
     before = _overlap_person_table()
-    after = before.copy(deep=True)
-
-    finalized, receipt = multispine_pool_module._finalize_source_overlap_output(
-        before,
-        after,
-        operator_name="with_us_retirement_contribution_inputs",
-    )
-
-    clone_index = finalized["person_support_clone_index"]
-    for target in (
+    targets = [
         "traditional_ira_contributions_desired",
         "self_employed_pension_contributions_desired",
-    ):
-        parent = finalized.loc[clone_index.eq(1)].set_index("person_source_id")[target]
-        tail = finalized.loc[clone_index.eq(2)].set_index("person_source_id")[target]
-        expected = parent.loc[tail.index].to_numpy()
-        actual = tail.to_numpy()
-        assert actual.dtype == expected.dtype
-        assert actual.tobytes() == expected.tobytes()
-        assert receipt["targets"][f"person.{target}"]["action"] == (
-            "byte_exact_clone_1_mirror"
+    ]
+    before.loc[2, "person_support_clone_index"] = tail_index
+    before.loc[2, targets] = before.loc[1, targets]
+    after = before.copy()
+    after.loc[0, targets] = 42.0
+    operator = "with_us_retirement_contribution_inputs"
+    finalize = multispine_pool_module._finalize_source_overlap_output
+    finalized, receipt = finalize(before, after, operator_name=operator)
+    pd.testing.assert_frame_equal(finalized, after, check_exact=True)
+    assert receipt["passed"]
+    for target in targets:
+        assert (
+            finalized.loc[[2], target].to_numpy().tobytes()
+            == before.loc[[1], target].to_numpy().tobytes()
         )
-        assert receipt["targets"][f"person.{target}"]["mirrored_clone_2_rows"] == 1
-    assert finalized.loc[clone_index.eq(1)].equals(after.loc[clone_index.eq(1)])
-    assert receipt["passed"] is True
+        detail = receipt["targets"][f"person.{target}"]
+        assert detail["action"] == "consume_only_byte_exact_noop"
+        assert detail["verified_rows"] == 3
+        for index in (1, 2):
+            changed = after.copy()
+            changed.loc[index, target] += 1
+            with pytest.raises(ValueError, match=f"{target}.*byte identity"):
+                finalize(before, changed, operator_name=operator)
+        broken = before.copy()
+        broken.loc[2, target] += 1
+        with pytest.raises(ValueError, match=f"{target}.*clone-1 inheritance"):
+            finalize(broken, broken, operator_name=operator)
 
 
 @pytest.mark.parametrize("mutation", ["value", "dtype"])

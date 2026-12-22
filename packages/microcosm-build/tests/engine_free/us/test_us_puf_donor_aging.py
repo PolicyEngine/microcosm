@@ -8,8 +8,8 @@ that keep that true as columns are added:
    and a donor output it does not name refuses the donor (R5).
 2. One series per concept: a group's anchor line and the related lines that
    bind the same column take one projection series (R6).
-3. Replaced columns: a column left unaged because a later stage replaces it
-   names that stage, and the stage writes it (R17).
+3. The tax copies keep both retirement deductions. Each has its own
+   source check and moves by AGI per return.
 4. Anchors and index: after aging, each anchored leg's weighted level per
    carrier equals its published level times the targets' factor, and each
    index leg moves by AGI per return growth over the factor the column
@@ -62,10 +62,6 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
 )
-from microcosm.build.us_runtime.retirement_contributions import (
-    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
-    US_RETIREMENT_CONTRIBUTION_STAGE_NAME,
-)
 from microcosm.build.us_runtime.target_aging import (
     TargetProjectionFactors,
     soi_measure_income_source,
@@ -101,13 +97,42 @@ def test_declaration_names_every_default_donor_output_once() -> None:
     assert set(declared) == set(_DEFAULT_OUTPUTS)
 
 
-def test_replaced_columns_are_outputs_of_their_stage() -> None:
-    replaced = _declaration().replaced_columns()
+@pytest.mark.parametrize(
+    ("group_name", "column", "field"),
+    [
+        ("traditional_ira", "traditional_ira_contributions_desired", "E03150"),
+        (
+            "self_employed_pension",
+            "self_employed_pension_contributions_desired",
+            "E03300",
+        ),
+    ],
+)
+def test_retirement_deduction_ages_from_its_own_source(
+    synthetic, group_name, column, field
+) -> None:
+    declaration, source, _, table, aging = synthetic
+    group = _group(declaration.payload, group_name)
+    assert group["members"] == [column]
+    (leg,) = group["legs"]
+    assert (leg["leg"], leg["basis"], leg["carried"]) == (
+        "signed",
+        "index",
+        "agi_per_return",
+    )
+    assert leg["gate"] == [{"columns": [column], "field": field}]
+    assert column not in declaration.unaged
 
-    assert replaced
-    for column, stage in replaced.items():
-        assert stage == US_RETIREMENT_CONTRIBUTION_STAGE_NAME
-        assert column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    growth = (15e12 / 155e6 * 108 / 100) / (_AGI_2015 / _RETURNS_2015)
+    factor = growth / 1.3559989182295513
+    np.testing.assert_allclose(aged[column], table[column] * factor, rtol=1e-12)
+    np.testing.assert_allclose(
+        aged[column].iloc[:_REGULAR], source[field].iloc[:_REGULAR] * growth, rtol=1e-12
+    )
+    table.loc[0, column] += 100
+    with pytest.raises(ValueError, match=column):
+        aging.apply(table, columns=_DEFAULT_OUTPUTS)
 
 
 def test_related_measures_take_the_anchor_series() -> None:
@@ -163,7 +188,9 @@ def _group(payload: dict, name: str) -> dict:
             "unknown carried factor",
         ),
         (
-            lambda p: p["unaged"]["traditional_ira_contributions_desired"].pop("stage"),
+            lambda p: p["unaged"].update(
+                other={"kind": "replaced", "reason": "A later step replaces it."}
+            ),
             "must name its stage",
         ),
         (

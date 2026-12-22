@@ -17,7 +17,7 @@ from types import MappingProxyType
 __all__ = [
     "US_LATE_EDUCATION_NOOP_TARGETS",
     "US_LATE_OVERLAP_OWNERSHIP_TARGETS",
-    "US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS",
+    "US_LATE_RETIREMENT_PUF_TARGETS",
     "US_LATE_SOURCE_CALLBACK_PASSTHROUGH_OUTPUTS",
     "us_late_overlap_ownership_receipt",
     "validate_us_late_overlap_ownership_receipt",
@@ -37,7 +37,7 @@ _TRADITIONAL_IRA = "traditional_ira_contributions_desired"
 _SELF_EMPLOYED_PENSION = "self_employed_pension_contributions_desired"
 
 US_LATE_EDUCATION_NOOP_TARGETS = (_QUALIFIED_TUITION,)
-US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS = (
+US_LATE_RETIREMENT_PUF_TARGETS = (
     _TRADITIONAL_IRA,
     _SELF_EMPLOYED_PENSION,
 )
@@ -69,14 +69,14 @@ _TARGET_SPECS = (
         "entity": "person",
         "target": _TRADITIONAL_IRA,
         "source_producer": _RETIREMENT_SOURCE_PRODUCER,
-        "source_touch": "persisted_owner_last_write",
+        "source_touch": "source_direct_split",
         "transfer_producer": _TRADITIONAL_IRA_TRANSFER_PRODUCER,
     },
     {
         "entity": "person",
         "target": _SELF_EMPLOYED_PENSION,
         "source_producer": _RETIREMENT_SOURCE_PRODUCER,
-        "source_touch": "persisted_owner_last_write",
+        "source_touch": "source_direct_split",
         "transfer_producer": _SELF_EMPLOYED_PENSION_TRANSFER_PRODUCER,
     },
 )
@@ -103,57 +103,29 @@ def _ownership_row(
 ) -> dict[str, object]:
     source = spec["source_producer"]
     transfer = spec["transfer_producer"]
-    tuition = spec["target"] == _QUALIFIED_TUITION
-
-    if tuition:
-        source_action = (
-            "consume_only_byte_exact_noop"
-            if origin == "asec"
-            else "origin_projection_masked_noop"
-        )
-        if clone_index == 0:
-            owner = transfer
-            finalization = "late_transfer_owner_last"
-            primary_action = "scope_masked_noop"
-            transfer_action = "final_write"
-        else:
-            owner = _PRIMARY_PUF_PRODUCER
-            finalization = (
-                "primary_write"
-                if clone_index == 1
-                else "byte_exact_clone_1_inheritance"
-            )
-            primary_action = finalization
-            transfer_action = "producer_masked_byte_exact_noop"
-    elif origin == "asec":
-        owner = source
-        transfer_action = "producer_masked_byte_exact_noop"
-        if clone_index == 0:
-            finalization = "source_direct_split"
-            primary_action = "scope_masked_noop"
-            source_action = "final_write"
-        elif clone_index == 1:
-            finalization = "source_owner_last_overwrite"
-            primary_action = "interim_write_overwritten_by_owner_last"
-            source_action = "final_write"
-        else:
-            finalization = "byte_exact_clone_1_mirror"
-            primary_action = "interim_clone_1_inheritance_overwritten_by_owner_last"
-            source_action = "byte_exact_clone_1_mirror"
-    elif clone_index == 0:
-        owner = transfer
-        finalization = "late_transfer_owner_last"
-        primary_action = "scope_masked_noop"
-        source_action = "origin_projection_masked_noop"
-        transfer_action = "final_write"
-    else:
+    source_action = (
+        "consume_only_byte_exact_noop"
+        if origin == "asec"
+        else "origin_projection_masked_noop"
+    )
+    if clone_index > 0:
         owner = _PRIMARY_PUF_PRODUCER
         finalization = (
             "primary_write" if clone_index == 1 else "byte_exact_clone_1_inheritance"
         )
         primary_action = finalization
-        source_action = "origin_projection_masked_noop"
         transfer_action = "producer_masked_byte_exact_noop"
+    elif origin == "asec" and spec["target"] in US_LATE_RETIREMENT_PUF_TARGETS:
+        owner = source
+        finalization = "source_direct_split"
+        primary_action = "scope_masked_noop"
+        source_action = "final_write"
+        transfer_action = "producer_masked_byte_exact_noop"
+    else:
+        owner = transfer
+        finalization = "late_transfer_owner_last"
+        primary_action = "scope_masked_noop"
+        transfer_action = "final_write"
 
     actions = [
         _producer_action(
@@ -188,10 +160,8 @@ def _ownership_payload() -> dict[str, object]:
         "doctrine": {
             "owner_cardinality": "exactly_one_per_target_origin_clone_role",
             "non_owner_write_policy": "masked_or_verified_byte_exact_noop",
-            "retirement_legacy_order": (
-                "primary_then_postclone_source_owner_then_late_transfer"
-            ),
-            "clone_2_policy": "inherit_or_mirror_clone_1_final_owner_bytes",
+            "retirement_legacy_order": "primary_then_asec_clone_0_split_then_late_transfer",
+            "clone_2_policy": "inherit_clone_1_final_owner_bytes",
             "tail_preservation_guard": "unchanged_fail_closed",
         },
         "targets": [dict(spec) for spec in _TARGET_SPECS],

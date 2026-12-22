@@ -11,10 +11,10 @@ allocation is pinned to the final archived implementation at
 * ``datasets/cps/imputation_parameters.yaml`` lines 24-55 records the
   administrative sources and the four allocation shares.
 
-The outputs are the five ``*_desired`` input leaves.  PolicyEngine-US 2.2.1
-applies the statutory combined elective-deferral and IRA limits and the
-self-employed-plan cap, so this stage preserves the uncapped measured desired
-amounts.
+Survey rows use this split for all five accounts. Copies keep the tax
+record's traditional IRA and self-employed pension deductions. The survey
+model supplies both workplace plans and the Roth IRA on those rows.
+PolicyEngine-US applies the contribution limits.
 """
 
 from __future__ import annotations
@@ -38,10 +38,19 @@ from microcosm.build.source_runtime import (
     run_source_stage,
 )
 from microcosm.build.us_runtime.support_provenance import (
+    BASE_ASEC_SUPPORT_CHANNEL,
+    PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     has_assembled_support_metadata,
     has_support_role_metadata,
     support_gate_source_channel_series,
     support_role_series,
+)
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    tax_unit_filer_mask,
+)
+from microcosm.build.us_runtime.us_late_overlap_ownership import (
+    US_LATE_RETIREMENT_PUF_TARGETS,
 )
 from microcosm.frame import (
     Frame,
@@ -55,6 +64,7 @@ __all__ = [
     "US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS",
     "US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS",
     "US_RETIREMENT_CONTRIBUTION_STAGE_NAME",
+    "US_RETIREMENT_WORKPLACE_REMOVALS_ATTR",
     "derive_us_retirement_contributions_from_manifest",
     "impute_us_retirement_contributions_to_puf_support_from_manifest",
     "postprocess_us_retirement_contribution_predictions",
@@ -85,8 +95,12 @@ US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
 )
 
 _PERSON_WEIGHT_COLUMN = "person_weight"
-_BASE_ASEC_SUPPORT_CHANNEL = "asec"
-_PUF_TAX_DETAIL_SUPPORT_CHANNEL = "puf_tax_detail"
+_PUF_PREDICTED_COLUMNS = tuple(
+    column
+    for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+    if column not in US_LATE_RETIREMENT_PUF_TARGETS
+)
+US_RETIREMENT_WORKPLACE_REMOVALS_ATTR = "retirement_workplace_removals"
 _PUF_PREDICTORS: tuple[str, ...] = (
     "age",
     "is_male",
@@ -109,6 +123,7 @@ _SHARE_PARAMETER_KEYS = frozenset(
 _PUF_IMPUTATION_PARAMETER_KEYS = frozenset(
     {
         "predictors",
+        "puf_owned_columns",
         "max_train_samples",
         "n_estimators",
         "seed_from_build_config",
@@ -180,7 +195,7 @@ def _asec_source_mask(frame: pd.DataFrame) -> np.ndarray:
     if not has_assembled_support_metadata(frame, entity="person"):
         return np.ones(len(frame), dtype=bool)
     source_channels = support_gate_source_channel_series(frame, entity="person")
-    mask = source_channels.eq(_BASE_ASEC_SUPPORT_CHANNEL).to_numpy()
+    mask = source_channels.eq(BASE_ASEC_SUPPORT_CHANNEL).to_numpy()
     if not mask.any():
         raise SourceRuntimeError(
             "US retirement-contribution support has no physical ASEC source rows."
@@ -195,7 +210,7 @@ def _source_reconciliation_mask(frame: pd.DataFrame) -> np.ndarray:
     if not has_assembled_support_metadata(frame, entity="person"):
         return source_mask
     roles = support_role_series(frame, entity="person").to_numpy()
-    return source_mask & (roles == _BASE_ASEC_SUPPORT_CHANNEL)
+    return source_mask & (roles == BASE_ASEC_SUPPORT_CHANNEL)
 
 
 def derive_us_retirement_contributions_from_manifest(
@@ -203,7 +218,7 @@ def derive_us_retirement_contributions_from_manifest(
     operation: SourceOperationSpec,
     _context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """Split measured ``RETCB_VAL`` across the five desired input leaves."""
+    """Split survey contributions without overwriting either tax deduction."""
 
     if operation.kind != "derive_retirement_contributions":
         raise SourceRuntimeError(
@@ -256,13 +271,36 @@ def derive_us_retirement_contributions_from_manifest(
         1.0 - shares["roth_dc_share"]
     )
     result["roth_401k_contributions_desired"] = dc_pool * shares["roth_dc_share"]
-    result["traditional_ira_contributions_desired"] = (
-        ira_pool * shares["traditional_ira_share"]
-    )
     result["roth_ira_contributions_desired"] = ira_pool * (
         1.0 - shares["traditional_ira_share"]
     )
-    result["self_employed_pension_contributions_desired"] = self_employed
+    # This split also runs after the tax draw. Keep its physical values on
+    # every copy, including zeroes and pensions without Schedule C income.
+    copies = np.zeros(len(frame), dtype=bool)
+    if has_support_role_metadata(frame, entity="person"):
+        roles = support_role_series(frame, entity="person")
+        copies = roles.eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL).to_numpy()
+    for column, amounts in (
+        (
+            "traditional_ira_contributions_desired",
+            ira_pool * shares["traditional_ira_share"],
+        ),
+        ("self_employed_pension_contributions_desired", self_employed),
+    ):
+        if not copies.any():
+            result[column] = amounts
+        elif column not in frame:
+            raise SourceRuntimeError(f"Missing PUF retirement deduction {column!r}.")
+        else:
+            dtype = frame[column].dtype
+            survey = amounts[~copies]
+            if pd.api.types.is_float_dtype(dtype):
+                survey = pd.array(survey, dtype=dtype)
+            result.loc[~copies, column] = survey
+            if result[column].dtype != dtype:
+                raise SourceRuntimeError(
+                    f"The survey split changed the dtype of PUF deduction {column!r}."
+                )
     return result
 
 
@@ -271,18 +309,11 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """QRF-impute all five contributions onto the PUF support channel.
+    """Predict workplace plans and Roth IRAs on copies after the tax draw.
 
-    This is the retired second-stage treatment: train on the measured ASEC
-    rows after their direct split, condition on the clone's PUF-imputed income,
-    replace all five PUF-half values, clip nonnegative, and zero employer-plan
-    contributions without wages and self-employed-plan contributions without
-    self-employment income.
-
-    A non-expanded ASEC frame has no support-channel column; in that first pass
-    this operation is intentionally a no-op.  The base builder runs the same
-    manifest again after PUF tax-detail imputation, when both support channels
-    exist and this operation becomes active.
+    Before cloning there is nothing to impute. Afterwards both deductions
+    must carry valid tax amounts. A unit with an IRA deduction cannot lose
+    it to a workplace plan drawn here for either filer.
     """
 
     if operation.kind != "impute_retirement_contributions_to_puf_support":
@@ -302,11 +333,27 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
     if unexpected or missing_parameters:
         raise SourceRuntimeError(
             "US retirement-contribution PUF imputation parameters must match "
-            f"the archived method; missing={missing_parameters}, "
+            f"the manifest contract. Missing={missing_parameters}, "
             f"unexpected={unexpected}."
+        )
+    kept = operation.parameters["puf_owned_columns"]
+    if (
+        not isinstance(kept, (list, tuple))
+        or tuple(kept) != US_LATE_RETIREMENT_PUF_TARGETS
+    ):
+        raise SourceRuntimeError(
+            "US retirement-contribution puf_owned_columns must be "
+            f"{list(US_LATE_RETIREMENT_PUF_TARGETS)}."
         )
     if not has_support_role_metadata(frame, entity="person"):
         return copy_for_pandas_writes(frame)
+    roles = support_role_series(frame, entity="person")
+    asec_mask = roles == BASE_ASEC_SUPPORT_CHANNEL
+    puf_mask = roles == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    if not puf_mask.any():
+        return copy_for_pandas_writes(frame)
+    if not asec_mask.any():
+        raise SourceRuntimeError("PUF retirement imputation requires survey rows.")
 
     predictors = tuple(str(value) for value in operation.parameters["predictors"])
     if predictors != _PUF_PREDICTORS:
@@ -335,6 +382,8 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
 
     required = [
         _PERSON_WEIGHT_COLUMN,
+        "person_tax_unit_id",
+        TAX_UNIT_ROLE_COLUMN,
         *(_PUF_PREDICTOR_PREFIX + predictor for predictor in predictors),
         *US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
     ]
@@ -345,14 +394,19 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
             f"column(s): {missing}."
         )
 
-    roles = support_role_series(frame, entity="person")
-    asec_mask = roles == _BASE_ASEC_SUPPORT_CHANNEL
-    puf_mask = roles == _PUF_TAX_DETAIL_SUPPORT_CHANNEL
-    if not asec_mask.any() or not puf_mask.any():
-        raise SourceRuntimeError(
-            "US retirement-contribution PUF imputation requires nonempty ASEC "
-            "and PUF-tax-detail support channels."
+    for column in kept:
+        values = pd.to_numeric(frame.loc[puf_mask, column], errors="coerce").to_numpy(
+            dtype=np.float64, na_value=np.nan
         )
+        if (
+            not np.isfinite(values).all()
+            or (values < 0).any()
+            or not (values > 0).any()
+        ):
+            raise SourceRuntimeError(
+                f"PUF retirement deduction {column!r} must be finite and "
+                "nonnegative on copies with at least one positive amount."
+            )
 
     predictor_columns = [_PUF_PREDICTOR_PREFIX + predictor for predictor in predictors]
     training_columns = [
@@ -405,16 +459,29 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
         list(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS),
         weights=weights.to_numpy(dtype=np.float64),
     )
+    # Keep the fitted chain in its original order. The Roth IRA draw uses
+    # earlier draws in the chain, including the model's traditional IRA.
     predictions = postprocess_us_retirement_contribution_predictions(
-        fitted.predict(test),
+        fitted.predict(test)[list(_PUF_PREDICTED_COLUMNS)],
         employment_income=test["employment_income"].to_numpy(dtype=np.float64),
-        self_employment_income=test["self_employment_income"].to_numpy(
-            dtype=np.float64
-        ),
     )
 
     result = copy_for_pandas_writes(frame)
-    for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS:
+    result.attrs[US_RETIREMENT_WORKPLACE_REMOVALS_ATTR] = (
+        _clear_workplace_plans_for_ira_units(
+            predictions,
+            frame.loc[
+                puf_mask,
+                [
+                    "person_tax_unit_id",
+                    TAX_UNIT_ROLE_COLUMN,
+                    _PERSON_WEIGHT_COLUMN,
+                    "traditional_ira_contributions_desired",
+                ],
+            ],
+        )
+    )
+    for column in _PUF_PREDICTED_COLUMNS:
         result.loc[puf_mask, column] = predictions[column].to_numpy(dtype=np.float64)
     return result
 
@@ -430,20 +497,38 @@ _SELF_EMPLOYMENT_GATED_CONTRIBUTIONS: tuple[str, ...] = (
 )
 
 
+def _clear_workplace_plans_for_ira_units(
+    predictions: pd.DataFrame, copies: pd.DataFrame
+) -> dict[str, int | float]:
+    """Clear both filers' workplace draws and count each affected person once."""
+
+    units = copies["person_tax_unit_id"]
+    has_ira = copies["traditional_ira_contributions_desired"].gt(0)
+    clear = units.isin(units[has_ira]).to_numpy() & tax_unit_filer_mask(
+        copies[TAX_UNIT_ROLE_COLUMN]
+    )
+    plans = list(_WAGE_GATED_CONTRIBUTIONS)
+    removed = predictions.loc[clear, plans].to_numpy(dtype=np.float64).sum(axis=1)
+    weights = copies.loc[clear, _PERSON_WEIGHT_COLUMN].to_numpy(dtype=np.float64)
+    predictions.loc[clear, plans] = 0.0
+    return {
+        "people": int(np.count_nonzero(removed > 0)),
+        "weighted_dollars": float(np.sum(removed * weights)),
+    }
+
+
 def postprocess_us_retirement_contribution_predictions(
     predictions: pd.DataFrame,
     *,
     employment_income: np.ndarray,
     self_employment_income: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """The archived post-processing of QRF contributions.
+    """Clip predictions at zero and require wages for workplace deferrals.
 
-    Every prediction is clipped at 0; the 401(k) deferrals are 0 where
-    ``employment_income`` is 0, and the self-employed pension where
-    ``self_employment_income`` is 0. Only the columns ``predictions`` carries
-    are touched. One rule for every spine: the PUF support half calls it on
-    all five leaves, and the ACS local lane on the three it draws
-    (microcosm#1720).
+    A predicted self-employed pension requires self-employment income.
+    The national copies and ACS local lane pass only the two workplace
+    plans and Roth IRA. Partners and farmers can deduct a pension without
+    Schedule C income, so the engine caps the kept amount at net earnings.
 
     Raises:
         ValueError: If the self-employed pension is predicted without
@@ -464,9 +549,7 @@ def postprocess_us_retirement_contribution_predictions(
                 "The self-employed pension's earnings gate needs "
                 "self_employment_income."
             )
-        no_self_employment = (
-            np.asarray(self_employment_income, dtype=np.float64) == 0
-        )
+        no_self_employment = np.asarray(self_employment_income, dtype=np.float64) == 0
         result.loc[no_self_employment, self_employment_gated] = 0.0
     return result
 
@@ -585,18 +668,23 @@ def with_us_retirement_contribution_inputs(
     seed: int,
     time_period: int,
 ) -> Frame:
-    """Materialize the five retirement-contribution inputs on a US frame."""
+    """Split survey totals and fill three inputs beside the two tax deductions."""
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US retirement contributions require the US schema.")
     person = frame.table("person")
     has_support_roles = has_support_role_metadata(person, entity="person")
-    if _retirement_contribution_surface_carries_signal(frame) and not has_support_roles:
+    if not has_support_roles and _retirement_contribution_surface_carries_signal(frame):
         return frame
 
     stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
-    if has_support_roles:
+    if (
+        has_support_roles
+        and support_role_series(person, entity="person")
+        .eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+        .any()
+    ):
         predictors = _person_retirement_predictors(frame)
         for column in _PUF_PREDICTORS:
             stage_person[_PUF_PREDICTOR_PREFIX + column] = predictors[column].to_numpy()
@@ -620,18 +708,20 @@ def with_us_retirement_contribution_inputs(
                 "US retirement-contribution stage output does not cover every "
                 f"person for {column!r}."
             )
-
-    return frame.with_columns(
-        "person",
-        **{
-            column: aligned[column].to_numpy(dtype=np.float64)
-            for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
-        },
-    )
+        person[column] = aligned[column].array
+    if US_RETIREMENT_WORKPLACE_REMOVALS_ATTR in output.attrs:
+        person.attrs[US_RETIREMENT_WORKPLACE_REMOVALS_ATTR] = output.attrs[
+            US_RETIREMENT_WORKPLACE_REMOVALS_ATTR
+        ]
+    return frame.replace_tables(person=person)
 
 
 def us_retirement_contributions_summary(frame: Frame) -> dict[str, object]:
-    """Return weighted signal and source-allocation diagnostics."""
+    """Report contribution levels, survey allocation and removed workplace draws.
+
+    The imputation receipt uses the weights at the time of the draw.
+    It is unavailable before cloning or after a reload without table attributes.
+    """
 
     person = frame.table("person")
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
@@ -676,6 +766,7 @@ def us_retirement_contributions_summary(frame: Frame) -> dict[str, object]:
         atol=1e-6,
     )
     return {
+        "workplace_removals": person.attrs.get(US_RETIREMENT_WORKPLACE_REMOVALS_ATTR),
         "nonzero_shares": {
             column: _share(values) for column, values in contributions.items()
         },

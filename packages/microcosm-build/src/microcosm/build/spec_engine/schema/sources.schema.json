@@ -4703,6 +4703,12 @@
         "type": "string"
        }
       },
+      "puf_owned_columns": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
       "seed_from_build_config": {
        "type": "boolean"
       },
@@ -4715,6 +4721,7 @@
       "max_train_samples",
       "n_estimators",
       "predictors",
+      "puf_owned_columns",
       "seed_from_build_config",
       "weight"
      ]

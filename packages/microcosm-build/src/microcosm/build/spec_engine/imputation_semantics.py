@@ -1465,7 +1465,9 @@ def _project_overlap_ownership(
             for action in actions
             if str(action["producer"]) in source_producers
         }
-        if "consume_only_byte_exact_noop" in source_actions:
+        if {"final_write", "consume_only_byte_exact_noop"} <= source_actions:
+            source_touch = "source_direct_split"
+        elif "consume_only_byte_exact_noop" in source_actions:
             source_touch = "consume_only_byte_exact_noop"
         elif "final_write" in source_actions:
             source_touch = "persisted_owner_last_write"

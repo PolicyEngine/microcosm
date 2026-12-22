@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -18,6 +20,14 @@ from microcosm.build.us_runtime.retirement_contributions import (
     with_us_retirement_contribution_inputs,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+IRA = "traditional_ira_contributions_desired"
+PENSION = "self_employed_pension_contributions_desired"
+WORKPLACE = [
+    "traditional_401k_contributions_desired",
+    "roth_401k_contributions_desired",
+]
+ROTH_IRA = "roth_ira_contributions_desired"
 
 
 def _person_source() -> pd.DataFrame:
@@ -47,36 +57,27 @@ def _person_source() -> pd.DataFrame:
     )
 
 
-def _frame() -> Frame:
+def _frame(*, joint: bool = False) -> Frame:
     person = _person_source()
-    ids = {
-        "household": [10, 20, 30, 40],
-        "tax_unit": [100, 200, 300, 400],
-        "spm_unit": [1_000, 2_000, 3_000, 4_000],
-        "family": [10_000, 20_000, 30_000, 40_000],
-        "marital_unit": [100_000, 200_000, 300_000, 400_000],
-    }
+    if joint:
+        # The first household files jointly and has one dependent.
+        person["tax_unit_role_input"] = ["HEAD", "SPOUSE", "DEPENDENT", "HEAD"]
+        for group in US_SCHEMA.group_entities:
+            link = US_SCHEMA.membership_column(group)
+            end = 1 if group == "marital_unit" else 2
+            person.loc[:end, link] = person.loc[0, link]
     tables = {
-        entity: pd.DataFrame({f"{entity}_id": np.asarray(values, dtype="int64")})
-        for entity, values in ids.items()
+        entity: pd.DataFrame(
+            {f"{entity}_id": person[US_SCHEMA.membership_column(entity)].unique()}
+        )
+        for entity in US_SCHEMA.group_entities
     }
     tables["person"] = person
-    tables["tax_unit"]["filing_status_input"] = [
-        "SINGLE",
-        "SINGLE",
-        "SINGLE",
-        "SINGLE",
-    ]
-    return Frame(
-        tables,
-        US_SCHEMA,
-        {
-            "household": Weights(
-                np.asarray([1.0, 1.0, 1.0, 1.0]),
-                WeightKind.DESIGN,
-            )
-        },
+    tables["tax_unit"]["filing_status_input"] = (
+        ["JOINT", "SINGLE"] if joint else ["SINGLE"] * 4
     )
+    weights = np.array([4.0, 10.0]) if joint else np.ones(4)
+    return Frame(tables, US_SCHEMA, {"household": Weights(weights, WeightKind.DESIGN)})
 
 
 def _derive(frame: pd.DataFrame) -> pd.DataFrame:
@@ -119,6 +120,7 @@ def test_stage_manifest_pins_sources_operations_and_five_desired_leaves() -> Non
         "derive_retirement_contributions",
         "impute_retirement_contributions_to_puf_support",
     ]
+    assert spec.operations[2].parameters["puf_owned_columns"] == [IRA, PENSION]
     derive = spec.operations[1]
     assert derive.parameters == {
         "se_pension_share": 0.046,
@@ -201,15 +203,56 @@ def test_stacked_gate_validates_physical_source_and_reconciles_direct_role() -> 
         us_retirement_contributions_summary(stacked)
 
 
-def test_puf_half_uses_qrf_predictions_and_applies_income_constraints(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _tax_draw(*, joint: bool = False) -> Frame:
     direct = with_us_retirement_contribution_inputs(
-        _frame(),
-        seed=0,
-        time_period=2024,
+        _frame(joint=joint), seed=7, time_period=2024
     )
     expanded = clone_us_frame_for_puf_support(direct)
+    person = expanded.table("person")
+    copies = person["person_support_clone_index"].gt(0)
+    person.loc[copies, IRA] = [0.0, 50.25, 0.0, -0.0]
+    person.loc[copies, PENSION] = [20.5, 22.0, -0.0, 0.0]
+    return expanded.replace_tables(person=person)
+
+
+def test_imputation_waits_for_copies_and_refuses_unknown_ownership() -> None:
+    operation = us_retirement_contributions_stage_spec().operations[2]
+    impute = module.impute_us_retirement_contributions_to_puf_support_from_manifest
+    person = _person_source()
+    pd.testing.assert_frame_equal(impute(person, operation, None), person)
+    parameters = dict(operation.parameters)
+    del parameters["puf_owned_columns"]
+    for invalid, message in (
+        (parameters, "puf_owned_columns"),
+        ({**parameters, "puf_owned_columns": [IRA, ROTH_IRA]}, "puf_owned_columns"),
+        ({**operation.parameters, "unknown": []}, "unknown"),
+    ):
+        bad = replace(operation, parameters=invalid)
+        with pytest.raises(SourceRuntimeError, match=message):
+            impute(person, bad, None)
+
+
+@pytest.mark.parametrize("column", [IRA, PENSION])
+@pytest.mark.parametrize("bad", ["absent", np.nan, np.inf, -1.0, "all zero"])
+def test_invalid_tax_draw_stops_before_prediction(column, bad, monkeypatch) -> None:
+    frame = _tax_draw()
+    person = frame.table("person")
+    copies = person["person_support_clone_index"].gt(0)
+    if bad == "absent":
+        person = person.drop(columns=column)
+    elif bad == "all zero":
+        person.loc[copies, column] = 0.0
+    else:
+        person.loc[person.index[copies][-1], column] = bad
+    monkeypatch.setattr(module, "QRF", lambda **kwargs: pytest.fail("fit started"))
+    with pytest.raises(SourceRuntimeError, match=column):
+        with_us_retirement_contribution_inputs(
+            frame.replace_tables(person=person), seed=7, time_period=2024
+        )
+
+
+@pytest.fixture
+def qrf(monkeypatch: pytest.MonkeyPatch):
     calls: dict[str, object] = {}
 
     class FakeFitted:
@@ -244,31 +287,91 @@ def test_puf_half_uses_qrf_predictions_and_applies_income_constraints(
             return FakeFitted()
 
     monkeypatch.setattr(module, "QRF", FakeQRF)
+    return calls
 
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_copies_keep_deduction_bytes_and_survey_keeps_its_split(qrf, dtype) -> None:
+    frame = _tax_draw()
+    before = frame.table("person").astype({IRA: dtype, PENSION: dtype})
+    frame = frame.replace_tables(person=before)
+    result = with_us_retirement_contribution_inputs(frame, seed=7, time_period=2024)
+    assert qrf["init"] == {"n_estimators": 100, "seed": 7}
+    assert len(qrf["training"]) == len(qrf["test"]) == 4
+    assert qrf["targets"] == list(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
+
+    after = result.table("person")
+    copies = before["person_support_clone_index"].gt(0)
+    pd.testing.assert_frame_equal(
+        after.loc[~copies], before.loc[~copies], check_exact=True
+    )
+    for column in (IRA, PENSION):
+        original = before.loc[copies, column].to_numpy()
+        kept = after.loc[copies, column].to_numpy()
+        assert kept.dtype == original.dtype
+        assert kept.tobytes() == original.tobytes()
+    # The first copy has a pension despite zero Schedule C income. Only
+    # the two wage earners without an IRA deduction keep workplace draws.
+    assert after.loc[copies, PENSION].iloc[0] == 20.5
+    np.testing.assert_array_equal(
+        after.loc[copies, [*WORKPLACE, ROTH_IRA]].to_numpy(),
+        [[1, 2, 4], [0, 0, 4], [1, 2, 4], [0, 0, 4]],
+    )
+    assert us_retirement_contributions_summary(result)["workplace_removals"] == {
+        "people": 0,
+        "weighted_dollars": 0.0,
+    }
+
+
+@pytest.mark.parametrize("holder", [0, 1])
+def test_ira_clears_both_filers_workplace_draws_and_counts_removed_dollars(
+    qrf, holder
+) -> None:
+    frame = _tax_draw(joint=True)
+    person = frame.table("person")
+    copies = person["person_support_clone_index"].gt(0)
+    person.loc[copies, "employment_income_before_lsr"] = 1.0
+    person.loc[copies, IRA] = 0.0
+    person.loc[person.index[copies][holder], IRA] = 50.0
+    person.loc[copies, PENSION] = [30.0, 20.0, 0.0, 1.0]
     result = with_us_retirement_contribution_inputs(
-        expanded,
-        seed=7,
-        time_period=2024,
+        frame.replace_tables(person=person), seed=7, time_period=2024
     )
+    after = result.table("person")
+    np.testing.assert_array_equal(
+        after.loc[copies, [*WORKPLACE, ROTH_IRA]].to_numpy(),
+        [[0, 0, 4], [0, 0, 4], [1, 2, 4], [1, 2, 4]],
+    )
+    pd.testing.assert_frame_equal(
+        after.loc[copies, [IRA, PENSION]],
+        person.loc[copies, [IRA, PENSION]],
+        check_exact=True,
+    )
+    # Each copy has half the original weight. Each filer loses both plans.
+    assert us_retirement_contributions_signal_gate(result).details[
+        "workplace_removals"
+    ] == {
+        "people": 2,
+        "weighted_dollars": 2 * (1 + 2) * (4 / 2),
+    }
 
-    assert calls["init"] == {"n_estimators": 100, "seed": 7}
-    assert len(calls["training"]) == 4
-    assert len(calls["test"]) == 4
-    person = result.table("person")
-    puf = person[person["person_support_channel"] == "puf_tax_detail"]
-    # Fake predictions are 1,2,3,4,5. The no-wage rows lose both 401(k)
-    # values, and the no-self-employment rows lose the SE-pension value.
-    np.testing.assert_allclose(
-        puf[list(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)].to_numpy(),
-        np.asarray(
-            [
-                [1.0, 2.0, 3.0, 4.0, 0.0],
-                [0.0, 0.0, 3.0, 4.0, 5.0],
-                [1.0, 2.0, 3.0, 4.0, 5.0],
-                [0.0, 0.0, 3.0, 4.0, 0.0],
-            ]
-        ),
-    )
+
+def test_later_copies_keep_the_primary_tax_draw(qrf) -> None:
+    frame = _tax_draw()
+    person = frame.table("person")
+    person["person_spine_source_id"] = person["person_source_id"]
+    person["person_support_channel"] = "asec"
+    person.loc[[6, 7], "person_support_clone_index"] = [2, 3]
+    for column in ("person_source_id", "person_spine_source_id", IRA, PENSION):
+        person.loc[[6, 7], column] = person.loc[5, column]
+    result = with_us_retirement_contribution_inputs(
+        frame.replace_tables(person=person), seed=7, time_period=2024
+    ).table("person")
+    for column in (IRA, PENSION):
+        assert result.loc[[5, 6, 7], column].to_numpy().tobytes() == (
+            person.loc[[5], column].to_numpy().tobytes() * 3
+        )
+    assert (result.loc[[6, 7], WORKPLACE] == 0).all().all()
 
 
 def test_signal_gate_rejects_a_default_leaf() -> None:

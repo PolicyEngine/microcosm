@@ -345,6 +345,10 @@ def test_both_entries_cover_every_survey_to_support_prediction():
     # output even on one of these stages requires review.
     other_outputs = {
         "prior_year_income": {"previous_year_income_available"},  # linkage flag
+        "retirement_contributions": {
+            "traditional_ira_contributions_desired",
+            "self_employed_pension_contributions_desired",
+        },
         "retirement_distributions": {  # direct ASEC copy and tax-file amount
             "tax_exempt_ira_distributions",
             "taxable_ira_distributions",
@@ -374,4 +378,8 @@ def test_both_entries_cover_every_survey_to_support_prediction():
         assert check["stage"] == f"{part}.support_half_levels"
         assert check["criticality"] == "release_blocking"
         assert check["check"] == "us_support_half_levels"
-        assert set(us_declared_thresholds(entry)["columns"]) == predicted
+        parameters = us_declared_thresholds(entry)
+        assert len(parameters["columns"]) == len(predicted) == 20
+        assert set(parameters["columns"]) == predicted
+        assert parameters["max_ratio"] == 5
+        assert parameters["min_tax_file_rows"] == FLOOR

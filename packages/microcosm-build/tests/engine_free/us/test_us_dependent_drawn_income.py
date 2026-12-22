@@ -12,9 +12,6 @@ from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.dependent_drawn_income import (
     us_dependent_drawn_income_gate,
 )
-from microcosm.build.us_runtime.retirement_contributions import (
-    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
-)
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -37,7 +34,7 @@ RENT = "rental_income"
 TAX = "real_estate_taxes"
 FLAG = "business_is_sstb"
 TUITION = "qualified_tuition_expenses"
-PREDICTED_AGAIN = {
+RETIREMENT_DEDUCTIONS = {
     "traditional_ira_contributions_desired",
     "self_employed_pension_contributions_desired",
 }
@@ -189,53 +186,19 @@ def test_ratio_limit(entry, amount, passed):
         assert "200100 weighted dollars" in message and "ratio 2.001" in message
 
 
-@pytest.mark.parametrize("column", sorted(PREDICTED_AGAIN))
-@pytest.mark.parametrize("amount", [75, 1000])
-def test_contributions_a_later_step_predicts_are_reported(column, amount):
-    """The contributions step runs after placement and predicts these columns
-    on the copies of CPS records, so a dependent there may hold them."""
-
-    assert column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
-    amounts = [0, 0, 100] + [0, 0, amount] * 100
-    result = _gate(_frame(copies=100, **{column: amounts}))
-    assert result.passed
-    assert result.details["filer_only"][column]["records"] == 0
-    assert column not in result.details["survey_held"]
-    assert column not in result.details["filer_only_on_survey_dependents"]
-    levels = result.details["predicted_contributions"][column]
-    assert levels["ratio"] == amount / 100
-    assert levels["tax_file"]["records"] == 100
-
-
-@pytest.mark.parametrize("column", sorted(PREDICTED_AGAIN))
+@pytest.mark.parametrize("column", sorted(RETIREMENT_DEDUCTIONS))
+@pytest.mark.parametrize("acs", [False, True])
 @pytest.mark.parametrize("holder", [5, 8], ids=["copy", "tail"])
-def test_contribution_on_a_copied_acs_dependent_fails(column, holder):
-    """The contributions step skips ACS records, so nothing writes one there."""
-
-    result = _gate(_frame(1, 2, acs=True, **{column: 500 * (np.arange(9) == holder)}))
+def test_retirement_deduction_on_a_copied_dependent_fails(column, acs, holder):
+    amounts = np.zeros(9)
+    amounts[2] = 10
+    amounts[holder] = 500
+    result = _gate(_frame(1, 2, acs=acs, **{column: amounts}))
     assert not result.passed
     (message,) = result.failures
     assert column in message and "1 record," in message
-
-
-@pytest.mark.parametrize("column", sorted(PREDICTED_AGAIN))
-def test_acs_records_stay_out_of_the_contributions_ratio(column):
-    # Households: CPS survey, ACS survey, CPS copy, ACS copy. Together the
-    # copies' dependents hold 1.25 times the survey's.
-    person_columns = {
-        support_channel_column("person"): np.repeat(["asec", "acs"] * 2, 3),
-        spine_source_id_column("person"): np.tile([10, 11, 12, 20, 21, 22], 2),
-        support_source_id_column("person"): np.tile([1, 2, 3, 4, 5, 6], 2),
-    }
-    frame = _frame(
-        2, 2, acs=True, **{column: [0, 0, 100, 0, 0, 100, 0, 0, 250, 0, 0, 0]}
-    )
-    frame = frame.with_columns("person", **person_columns)
-    result = _gate(frame)
-    assert result.passed
-    levels = result.details["predicted_contributions"][column]
-    assert levels["ratio"] == 2.5
-    assert levels["survey"]["dependents"] == levels["tax_file"]["dependents"] == 1
+    assert result.details["filer_only"][column]["records"] == 1
+    assert result.details["filer_only_on_survey_dependents"][column]["records"] == 1
 
 
 def test_filer_only_amounts_on_survey_dependents_are_reported():
@@ -371,7 +334,7 @@ def test_acs_head_and_copied_child_flag_are_checked_even_when_part_one_fails():
         set(result.details["survey_held"])
         == puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
     )
-    assert set(result.details["predicted_contributions"]) == PREDICTED_AGAIN
+    assert result.details["predicted_contributions"] == {}
 
 
 def test_copied_survey_child_headed_units_are_reported_once():
@@ -393,7 +356,7 @@ def test_copied_survey_child_headed_units_are_reported_once():
 
 @pytest.mark.parametrize(
     "column",
-    [TAX_UNIT_ROLE_COLUMN, "age", TAX, WAGES, *sorted(PREDICTED_AGAIN)],
+    [TAX_UNIT_ROLE_COLUMN, "age", TAX, WAGES, *sorted(RETIREMENT_DEDUCTIONS)],
 )
 def test_missing_column_fails_by_name(column):
     result = _gate(_frame(missing=[column]))
