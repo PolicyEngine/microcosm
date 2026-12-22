@@ -1,0 +1,2440 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "decisions": [
+    {
+      "status": "adopted_d3517",
+      "card_row": "BE-MC6",
+      "resource": "target_references",
+      "period": 2026,
+      "purpose": {
+        "contract_target_id": "statbel_population_by_region_sex_age",
+        "reference_set": "calibration",
+        "target_role": "calibration",
+        "entity": "person",
+        "measure": "people",
+        "period_match_policy": "exact",
+        "assertion_policy": "observed_only",
+        "fit_tolerance": "0.02"
+      },
+      "decision": {
+        "id": "d3517",
+        "decided_by": "Max",
+        "decided_on": "2026-12-07",
+        "words": "Adopt as written",
+        "scope": "BE-MC6",
+        "note": "BE-MC6 sets the method and the 2% tolerance, for ages at 1 January 2026. Under d4540 (2026-12-22) Max typed 'model year: your call', and the Belgium session chose 2025. These rows still target 2026. The change that moves them to 2025 replaces this group."
+      },
+      "review": null,
+      "rows": [
+        {
+          "name": "statbel_population_by_region_sex_age__be1__male__a0_17",
+          "selector_sha256": "821261226de6a3ea0e29197fc92d0a1adb096aab81c573c0778f848074863c8a",
+          "filter": "population_region_be1_male_age_0_17_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be1__male__a18_64",
+          "selector_sha256": "c2d13444ec440426124fe6e5955f8f469b078ac9db0022fd793969672fdb8dce",
+          "filter": "population_region_be1_male_age_18_64_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be1__male__a65_plus",
+          "selector_sha256": "a521119d0864fbef6b8a9bb5102cf7a6de54f9085c8f2d818f5c406acbf16bf9",
+          "filter": "population_region_be1_male_age_65_plus_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be1__female__a0_17",
+          "selector_sha256": "1008d50263a4df2fc1a881b222f45e111198aa69125ab0f0a325e7948f1c23af",
+          "filter": "population_region_be1_female_age_0_17_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be1__female__a18_64",
+          "selector_sha256": "47529acc15ed6fd2c249499ebf7a998f8b44d8fb107a8e1a1a60b5bd9860d85c",
+          "filter": "population_region_be1_female_age_18_64_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be1__female__a65_plus",
+          "selector_sha256": "f5e6151217a96b5d7c6f727da82894a4d1b5ce1d7a745291f4a7add8f715c423",
+          "filter": "population_region_be1_female_age_65_plus_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be2__male__a0_17",
+          "selector_sha256": "078ca4839f8c3c21ca389c8660346c4a89b0165917869b6cbb8afbba8666109e",
+          "filter": "population_region_be2_male_age_0_17_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be2__male__a18_64",
+          "selector_sha256": "cc96c6f44a1225206a02b0841e90244046cbc2c8df7742630863da9999d157a6",
+          "filter": "population_region_be2_male_age_18_64_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be2__male__a65_plus",
+          "selector_sha256": "67c906072bf0215c049414c7d1b265115d9031026d2ef3fff4e815c7386e2c40",
+          "filter": "population_region_be2_male_age_65_plus_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be2__female__a0_17",
+          "selector_sha256": "4b52f953e6a0ddc282ce3bfacf38b94fecf714cb0336cc27307b1f6fd0d48920",
+          "filter": "population_region_be2_female_age_0_17_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be2__female__a18_64",
+          "selector_sha256": "d60fd9fa55d85af2e700059754d092bc03cb6b56cf040c45338a3b231182e7da",
+          "filter": "population_region_be2_female_age_18_64_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be2__female__a65_plus",
+          "selector_sha256": "4250594e98142406a9df9585370ebc06fc411e241f83866178518577242ad94b",
+          "filter": "population_region_be2_female_age_65_plus_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be3__male__a0_17",
+          "selector_sha256": "31a1c0f9a4c9fd4302d8b822980ba2dd2f8cca222308844faece45acc870254c",
+          "filter": "population_region_be3_male_age_0_17_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be3__male__a18_64",
+          "selector_sha256": "0e924a109b30c861486fb1dd03af61f5785f55a28d65123c8546ac1bd271bf16",
+          "filter": "population_region_be3_male_age_18_64_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be3__male__a65_plus",
+          "selector_sha256": "246cd62ddb7d8417382b6a8ddc5da2f3781066a97b8470ba6e01c02e9097eade",
+          "filter": "population_region_be3_male_age_65_plus_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be3__female__a0_17",
+          "selector_sha256": "40b2eb29af55cd14d09687692a1797408a5c6a300516c6b2489cc5673ca7881b",
+          "filter": "population_region_be3_female_age_0_17_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be3__female__a18_64",
+          "selector_sha256": "f5dd93339e6092a305c69770d73f34ae96e21a30831cb4371e7840346427630c",
+          "filter": "population_region_be3_female_age_18_64_indicator"
+        },
+        {
+          "name": "statbel_population_by_region_sex_age__be3__female__a65_plus",
+          "selector_sha256": "67f5e6f761452ffb804ab0dd2395100b1599cbc23b652081bb7b16ad9563ebc7",
+          "filter": "population_region_be3_female_age_65_plus_indicator"
+        }
+      ]
+    },
+    {
+      "status": "adopted_d1902",
+      "card_row": "BE-MC12",
+      "resource": "precal_references",
+      "period": 2025,
+      "purpose": {
+        "contract_target_id": "statbel_population_by_commune",
+        "reference_set": "precal",
+        "target_role": "pre_calibration",
+        "entity": "person",
+        "measure": "people",
+        "assertion_policy": "observed_only",
+        "precal_use": "atomic_geography_support"
+      },
+      "decision": {
+        "id": "d1902",
+        "decided_by": "Max",
+        "decided_on": "2026-11-28",
+        "words": "yes, in part: adopt BE-MC0, BE-MC7, BE-MC8, BE-MC11 (FPB 2025 with a 0.025 mass-change limit) and BE-MC12, with the National Geographic Institute's 2025 mun_off_language file pinned as BE-MC12's language-region source (values unchanged; read its licence terms first). BE-MC3 to BE-MC6, BE-MC9, BE-MC10, the 26 side-file choices and the FPB-projection ageing question stay open, to be folded into one revised card and filed as a new call.",
+        "scope": "BE-MC12",
+        "note": "Max adopted d1902 in part. This group rests on BE-MC12 only: the 2025 commune populations that support household geography."
+      },
+      "review": null,
+      "rows": [
+        {
+          "name": "statbel_population_by_commune__nis11001",
+          "selector_sha256": "f5737a23c6f7db0bb5fc0c306403e61efdc19cc8344f270d9c9cb74060b0c4d3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11002",
+          "selector_sha256": "3ecf576a2ea632bbbb56ad597697931b8b4fb983d908ba0920a414a94c028895"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11004",
+          "selector_sha256": "0ff4ae86c2c465e316d969876868b7522c88d7c788d54aa2adad94354cd22282"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11005",
+          "selector_sha256": "fdc2cbde3345ddaebca7f904bd8dd4e505765abbdd1ad6c2e6e8dcb6693f4d68"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11008",
+          "selector_sha256": "bebe6b464e4ccc3929277625b41f800ec9fd16a573204f145de208511db5468a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11009",
+          "selector_sha256": "6bdc2bc1acd51dc519590ceb4e876b39466edb664fb22bf779e5a8c65d91486f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11013",
+          "selector_sha256": "73cba3af6a35522f3a3d7152e391cbe111dafcdf952b53255052b2d226ee25a1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11016",
+          "selector_sha256": "00b5babb9d902e0cdf10777dfe600a86035d4c0b7bafbf894c2919861c3d3cd1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11018",
+          "selector_sha256": "69502f010b8992eb19aa724d9a17db9e5b0c3d0f4988e247c4d6549b8b2f85ea"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11021",
+          "selector_sha256": "a334ad3738e7a5307702ce9cdbee9b9bb8baa138380ae71fb6bb0646f1e698c7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11022",
+          "selector_sha256": "e70f1026344b53adef89d8001b1e5a6a4a28f57e7382ec582c12f82416d6d9b0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11023",
+          "selector_sha256": "3c975a9db6e525b9a9e067bce9b68a634c523923b143294ff541ab2d95104d67"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11024",
+          "selector_sha256": "ac4ab2790ed05154da26c9b6c946245665cd36de67f3a39b479f8ee615aa0de3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11025",
+          "selector_sha256": "3c92fedbb8bb0b95786b835d2a59b754ef9113f1e32b7b91b2c3ba2f68e8ffd9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11029",
+          "selector_sha256": "1182638b88f3ef25e1b0a9e85e5ce5a2c827f0b99818cebbd59418fe21f5d605"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11030",
+          "selector_sha256": "1416d60b8f83988e6e9989050b613551c049fe29d0b7377697b25ce3327a29db"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11035",
+          "selector_sha256": "37998009f8421a0a11850cc4b19bb901abaa6e970310dc254fa7a002268f824c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11037",
+          "selector_sha256": "a11aea844974f499d07191ab592c4c45dc8193c77b077d17025453f037446948"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11038",
+          "selector_sha256": "c1284a6bf94eaf6cd4a4080ae4d08858694a2f1e1b9e42f4e30491447d81ac5b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11039",
+          "selector_sha256": "df5c1ebfe1ded360dbb639d0a204ef72664d65d9d4a0fc3e8a25712ea1c922c8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11040",
+          "selector_sha256": "7b2ccdb45ffd46fa5392991808911830f106a7a476faff2c46f628dd08768ee5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11044",
+          "selector_sha256": "68a3dcccaf4046e5a13a3040c2c2cd44574424e2652309c2ef588df97e95fbac"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11050",
+          "selector_sha256": "42fe474ab75a5fbdb47af549cd1a14f6030d8c90aa0b1a5c320d12f14b9887ad"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11052",
+          "selector_sha256": "78cfc299a837e15fc67ca1a2bb98d20b002196ede52fd9cc40079941eaa8cee1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11053",
+          "selector_sha256": "fe2c075cb156d85a827e7fc27aa9dfa26ea91793e95d86647764a4c629a04268"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11054",
+          "selector_sha256": "7a055590897355ca266851df7a525f08447eba55a707bd5419195071969d89d3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11055",
+          "selector_sha256": "ceda18e5d4aa1993703041046807ba00cf281ca07d6cf34831e18ce51f3a7b0a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis11057",
+          "selector_sha256": "495806b282ccffbeae70ab8558d3c2cc9c8cbc80e0b6959af50cad5e47c300bb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12002",
+          "selector_sha256": "938dcdfa122acbaa5a7b90244de037eb1dc14eef54ec17844ca59342330ffae9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12005",
+          "selector_sha256": "79647c1bc3c9c7d53b49410bcb438092e548a3aec3f30e5eee43fc0e3d5ecd42"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12007",
+          "selector_sha256": "f863542f9e787e0fd00e84bccebe20e41ee9c2c540d1027df45c7b7831e983cb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12009",
+          "selector_sha256": "451c40ffa2ef5b9c668da83d3174662183771f8885b45ac21d747cb382ec2c5c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12014",
+          "selector_sha256": "06260014497c47c43e92e704587a6885ad957bbb5ffdddfcf11736af16aa7aa0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12021",
+          "selector_sha256": "fa3851725c457e0b5fc7d3622b88a5a6af86a55854a0113c61fb12227a9dd8df"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12025",
+          "selector_sha256": "71e2af9c2982a158d19bc0051a4c64b7f038049e51f02cccb3cc15f473b8c49c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12026",
+          "selector_sha256": "6f454a5e02f40b30a672def131d59fb4a1af6b5849ef33775cc96a910624fc45"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12029",
+          "selector_sha256": "d19dc9a395e006c808ee920c0dd134cb2d95496d9875821dccd0ff4cb5f7fc41"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12035",
+          "selector_sha256": "62be3570d4278996f91165565b17fbd8430e2e4c4f3321e694121ad0f3411e88"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12040",
+          "selector_sha256": "3caa78777155ea60e4c2f2604da7c771511cbc23edd84cc7d109ba1a0de55dff"
+        },
+        {
+          "name": "statbel_population_by_commune__nis12041",
+          "selector_sha256": "c229dc2574bee9f321b6201a321d9d929d16a270247a0961112c55ace0b90743"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13001",
+          "selector_sha256": "5304718611286159441609d08aea641623e2a643f559867ab609df792eb25037"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13002",
+          "selector_sha256": "1ad0bb2a00a9c30203b31e2465116250e62e334f441b3455c9a574000244ccd3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13003",
+          "selector_sha256": "eacc5a5fab26298b035b1b292563d24edc168e99e3e26ef45e414a4f432d20b9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13004",
+          "selector_sha256": "52ee3a0359713a0184baf4ae944610f7fa1e495e9898284b8c978ebfc92213e7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13006",
+          "selector_sha256": "78bce2dffec8d9bc5ad81194f2211eae290c24b2edc6088e0618a9593fc39f54"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13008",
+          "selector_sha256": "765f12fccd3363c006304ed03b3fec907481bc5375cd94cabccf13a86c12b71b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13010",
+          "selector_sha256": "7c183664e717a86de87e35214537c1d46548e1ab5b1613cac7cd3435c2746a97"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13011",
+          "selector_sha256": "27758f78b2954db7e09d2e767d719d9b5c6bfa61ec43c90f5f0e5761fe0cbd52"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13012",
+          "selector_sha256": "e58e07b6cc58a69de6fc9524b137c2a63ef7c4a70ad8488536cf614ffe68cb8e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13013",
+          "selector_sha256": "0e9a80294878669a2ff06205ed14663b48652c35ca89549187c05a788d5d5c50"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13014",
+          "selector_sha256": "13b6ad484653c228e4a9a11f82a34dbfc82cfd76618a6ba3dfd8d3c0397634d2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13016",
+          "selector_sha256": "b4d74e0e8e74d46379c737faf7491b8b13bb25ebadea48399355746a61dfc851"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13017",
+          "selector_sha256": "bb95da21b8fa445812d0be5df97523081ed7784f07b4a766a152346196487c1f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13019",
+          "selector_sha256": "bfb7f0f2a4bbfe0c5dfcda9ebfd3952c87ed25fcdb702136b9e06588bb72f8b9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13021",
+          "selector_sha256": "77e4ea18ba8c4cc49d3c55b7684bfbf93eaa868a0c8943838b624b2d4c3fc286"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13023",
+          "selector_sha256": "514e81505d0b5e94f15087a5052680da5060170df32fb50dbc94cb32f32d7d46"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13025",
+          "selector_sha256": "fbcc5a5b9f1ff79917ecdae9e82c035fc410cea9a766361dc236a09cef55ab8e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13029",
+          "selector_sha256": "57b8f9823a6aba002ed417077d427334cacfa656d72bb1c1b90cbe0259ac98c4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13031",
+          "selector_sha256": "2d0da4a75ef728c002f0bd0526d5acf02d827eb22f4ea6ea0fb77be4b8b1dc4f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13035",
+          "selector_sha256": "c731871cbf5206228b09e34c010d2ba9186cf38e6e126eaae781da1745166424"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13036",
+          "selector_sha256": "068470b49a8ed74d41133d349020126355ace88842cbc6e2d21376f40f83e12f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13037",
+          "selector_sha256": "d0e22aebb36fb1ae47337c6b3efe79d9e1cacabd3caf742c49197691684392fa"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13040",
+          "selector_sha256": "fff9a7ed60c6daf14d795e851a07548c2d70d1e5f3b8fbb394dc28138f29df56"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13044",
+          "selector_sha256": "e571c5700e4cb15b906d22eb16202d279bb6f875193e9402c865f7d02d7a1fb9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13046",
+          "selector_sha256": "f1466b6225835949c1f3ca78b5de10564b3a292fff0451ed83807a5c3f1a7552"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13049",
+          "selector_sha256": "99b26eece101a37f48c9cb63e1ae1a15e524907f7840474d38e0e34899ea3418"
+        },
+        {
+          "name": "statbel_population_by_commune__nis13053",
+          "selector_sha256": "52de71d4e240b9de925d8f7ec663ec554d1a92215c897ee33ff9fb881f8649ff"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21001",
+          "selector_sha256": "47d8e62afa838e3419d51fedc05f20b4e60d317d67ef4ee43cb2a4e680f3e08b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21002",
+          "selector_sha256": "bb62337aaf2860082a28630c4b830e22c6b3471a57bd9380389509fe95b161fc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21003",
+          "selector_sha256": "c794e88a1fdf740fd313fa1efa67dce3a7b16e66032b04f8cbc8b2aaa7615754"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21004",
+          "selector_sha256": "fdee38f2a4a82d79dae377d5fe0a107f2d7f514fb3254de0c929e34b8ab73a97"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21005",
+          "selector_sha256": "9ca3a51791acd444f8522633c32c0a5bb6a759124c8b8d11059702eb265fc361"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21006",
+          "selector_sha256": "adf5ba82df01e7c48d92ad44ac5a107e04d964057ffebdc5376a52c2b690db4b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21007",
+          "selector_sha256": "c43914f241555336a798e8a979e5918dbff3e1fffa618eebc0a58f1bd671b401"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21008",
+          "selector_sha256": "1d9d40b132bc956b0b922323e3e6f85b726e6658f931496e8d4706108067e153"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21009",
+          "selector_sha256": "cf46de5c230861cb8b2548af77d3e9ea003587e667090abbc2c77665532efc89"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21010",
+          "selector_sha256": "9f19d9aaf904b0e0e4751b2522fe12fae9c8c64536ae68a426f3f75fefa95c50"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21011",
+          "selector_sha256": "fcdec48a1b10b42633dd18318463278203965a95a9ba0632cdf510584b07c676"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21012",
+          "selector_sha256": "3898a6f0b0a18572c8f153ddf7b3c333bb72b74f8cc2699b445e60310a627b0e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21013",
+          "selector_sha256": "9abeed7fe460e773d0ea22b764618d87efee3905972bba3dc672592b0bdc00f8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21014",
+          "selector_sha256": "d60fb5c8e51b0f48c2f265fa37f9d753e71b04428e0105e8e1576274c43fcd7d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21015",
+          "selector_sha256": "b4c2192a20bc59346c3112811680bff6aba03b3248283a82a2274c5e97a648da"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21016",
+          "selector_sha256": "e2d7d4030dc035766853fb3303bb8b03e34fc7c72a37141040b688522b39d882"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21017",
+          "selector_sha256": "f4296d8e4c7a050c1bff4f41cc37e32a219684a3d132548721a3d29cb3385740"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21018",
+          "selector_sha256": "b7b1939a462da0bd6fe9a86476ea34ed0310e9b420ee93ab7cfd1299a5849d08"
+        },
+        {
+          "name": "statbel_population_by_commune__nis21019",
+          "selector_sha256": "449c8f39513ad481154aa6f20e2301a7e2f05841e82a54766bebaa175e50aa2d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23002",
+          "selector_sha256": "1db102e118425fce6b227d4e18d7153336f47900e6914450640923bc103f456a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23003",
+          "selector_sha256": "e465195fa21ccecb9c766d908a831f18e56ad7ddef1202d484a29bcc721f7549"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23009",
+          "selector_sha256": "f5804e195032c5ad8ce2fb50b83bd8beedaa1b48e6e76de14ffcac6547298a53"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23016",
+          "selector_sha256": "a7d7890aef601dd5a6987b2ae1d5b29e3f386e618b2a2dafd8092002ef013dbb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23025",
+          "selector_sha256": "286848aea88fa1578004c0f111184a9187e7180c1d1e93ecc88a5664b80c3a48"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23027",
+          "selector_sha256": "2b3d568fdd7ee588b8ca66e78829acc43124aaf26754ce84b4c02ba311cbdf02"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23033",
+          "selector_sha256": "e770e080c66e5a4747c372db8a0e777b253f442f0baf8abb0082f0ca8cce7ee0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23038",
+          "selector_sha256": "4f632da96d4bf9ce49c9ccfa926ef59f1798c5f52728455419d11cfa33f9276c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23039",
+          "selector_sha256": "792c76d9250194295ba87c42ef23670d38c5bbd91a261afb123aab3eba4202dd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23044",
+          "selector_sha256": "fdc87fad38f4864b0bf8b847beae11e5e3d00364d468e5264fe2b0d1fe25dc3a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23045",
+          "selector_sha256": "d50c67b7ecf5aa066a7f1775029ef0061c2c1e0adee6affeb4064b99ff11b990"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23047",
+          "selector_sha256": "417bc68c129ac9a69751f40864b4e588f0ef760b8895e25f8d255e433cd3a7b8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23050",
+          "selector_sha256": "ff0a2d5f7ee16a632b89b842007f49c155cde26eb1dc6caec22ab6e7aa500d7d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23052",
+          "selector_sha256": "31935e5e1453455643b0114343498b696e0b1bbf7a269868cfcd2c3cee77feaa"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23060",
+          "selector_sha256": "985288fd9e89cd708c9c667d44508d5f9c48170f81adfafa8b79b2c1b8e839ad"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23062",
+          "selector_sha256": "16fba6fb365d7530f21d8682c8cc8f00bfa553312a46bc4ba8d5095e43c04135"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23064",
+          "selector_sha256": "6da5567a012688d0fdc6d7dc92157819a9ad1ac2b562cc0b3baf17bda1b60729"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23077",
+          "selector_sha256": "2982ffef6b0f73667b5f65ec43369843ce8623f77d1a381341f3236acf22da14"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23081",
+          "selector_sha256": "da62330f93c5cc2e049d56bab9df6850d307ab4d8aa30d97d21f63f7c1d4d26b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23086",
+          "selector_sha256": "4a2223c6d1e00f605d17862c7e4258520e8f7270f10e66477162cc5e12b53952"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23088",
+          "selector_sha256": "f91df689598dec3706290de4cb3de24f56b6f084f1b922de53d1e3203dd978d4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23094",
+          "selector_sha256": "17aa3e85014691c19f03ab28a1285d43a6cc4b5cfc409997cc0a1cccc9f0baf4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23096",
+          "selector_sha256": "0bf8093c989e78696e3213f1f1a6d49e30ffe90f56aa7c515dc246bd4f124720"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23097",
+          "selector_sha256": "ce8ce84f4c7d68ea008fec3134ebc7ce96789c5271d919f551bf56a7e0998ca5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23098",
+          "selector_sha256": "69862e0403941c898149546831278d0180d36950fe5916b4524f8d34a744b172"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23099",
+          "selector_sha256": "a23909833413502d7107a017a2395135b27c202c426fcaa29989ba4622f4b8d1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23100",
+          "selector_sha256": "8191c5ce7c37ba758bac403c89eb2b66deb04623bf0a29ff88e475b02b6e7bc8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23101",
+          "selector_sha256": "caa53fbd0b0fd14c4d3f2724d91a9356c95c9efc1bf194d5a0318ef2cf05573b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23102",
+          "selector_sha256": "390b7752553f97f4cae028571511057e66f63e9e8ff32497d1b690cc75f5174b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23103",
+          "selector_sha256": "65f9c7be2ba2679b228e1adc2c22da4e2bf34080d077824ee48c10a25ad87193"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23104",
+          "selector_sha256": "313641f58823c67bb5a6b48039ff48cd2e7dfeb53ca1a479b08ac311ee77f38d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23105",
+          "selector_sha256": "d2596994776873f208bfcc40b6ea0a9cc41e13b0646703ddc6d77bdb58323b7c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis23106",
+          "selector_sha256": "264c40a8ebe8f82706c249185fbdfbd5edb0ac3d7ddecc6d9b56fe5e0c840cfe"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24001",
+          "selector_sha256": "7977af90d6a30a19a4c0d565ad28851a6a26fe20c9ea9868d4ddc609bc4722cb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24007",
+          "selector_sha256": "88710a2a7552b08ac20def8a3cccbabeb91f0e600a09cec4237384d6a37b69c6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24008",
+          "selector_sha256": "4f2adcc4d2463506d01e71dae3ab892aa592b8828e19527759eb836ea41db484"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24009",
+          "selector_sha256": "569db6fbfa55782bb8e7efc614cbcdeae9413209b5b292bd141827d0f985c63a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24011",
+          "selector_sha256": "b749c616fbec5e2ab26ecfeaeff7611d4bb1cc052e39db0cdfde8fa438dc63f2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24014",
+          "selector_sha256": "6d048006590441854d2be3b349b06c47e9c0be1bcf41d923bef93ced48a55604"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24016",
+          "selector_sha256": "d0de7986d9c378d2aaeef8c707b9f64bca8e174163afe60c42d2bd81740969d2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24020",
+          "selector_sha256": "07dd2a60c6d456a862ec2c1e195652e552a339f373e08c5e2486fab184e2e3f1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24028",
+          "selector_sha256": "f124a7f986c8e5ff20d6f0752cc4c99c48699f61c86d7740c6f93fad5f06d07f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24033",
+          "selector_sha256": "ff9f151267e1a718098d2d1fac6873ec4b35f523b1ac824b5157e01ad57064e4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24038",
+          "selector_sha256": "df1b56a8696b30fa94cfc5266d510b6d86b3f9589ceb5c56dbd954480ad2e084"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24041",
+          "selector_sha256": "1aa93a51ef1d20d9df77b5f5c70c17dba93e2f684e6edb10c6b93c027ac423ad"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24043",
+          "selector_sha256": "7710028986fb58553f5a3757976643d1c5d15ff45b032d1168bf35db807e9cff"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24045",
+          "selector_sha256": "c122b49e5b8f087bbd8dbda861e65170bd1f8ce888640610f910767a90db1bfd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24048",
+          "selector_sha256": "9df3ca3b2923e5fc8a61aa15bc02af9f0390edcd35017ff99f0d8a9bcd3a0567"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24054",
+          "selector_sha256": "73495bca2021c9963375f30673dce0d59e5b17d03b4825fa2f4bd7ce0f94c41b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24055",
+          "selector_sha256": "6eb055d53ec717dfc4895e8c9bdf1b55b38953dcb7d02b1d1a9b01cfb9af2433"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24059",
+          "selector_sha256": "be742ecd4a3be8addb659726f213b7fe9d0b21b06ae309512790164938d68cfc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24062",
+          "selector_sha256": "ec5ee364ab2b14454a1b703800c8524da9dd44a261474013b7842a38c60d813b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24066",
+          "selector_sha256": "7d9e53a3012cc7ea5b9acd593fe0831958f35f8e164aa6802a01ca135af91353"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24086",
+          "selector_sha256": "242b8a047ff26e2d6a4bc20c7104349638e84b8d90547ea1df34413f40f117b2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24094",
+          "selector_sha256": "98a7a94b443b7631de5c23b5c1f235b332c92afc2e8f307c253878efc2643593"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24104",
+          "selector_sha256": "af9ce266d5355ae2260027dff0c75bcc53bdcc7ba74cff8f08e43fedeba54604"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24107",
+          "selector_sha256": "160d20c8c31681fd5c09e360fcb2bb39c8ab72212cdf08eeebd2dd75ba1e26ee"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24109",
+          "selector_sha256": "2f1f9cb922f618c6643bee3e37364acd4897032efb9bbf55f415824a8263e99f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24130",
+          "selector_sha256": "096d47bbaec0456aeee03d95ce0788e278b2b30122a0c351e5d13741d9e14193"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24133",
+          "selector_sha256": "baebba6b252a49cdd28805bb02bbc2b15da8b4b8112fd7b53890124d0a32fab9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24134",
+          "selector_sha256": "90a4b056468edba37d50f445b4a7d462435d06bff6f2246b6b83e4b2414ac89a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24135",
+          "selector_sha256": "38ca65bbe381e85a02d658f3b7226089b0000d0a130edc9e1a1a893468936d1e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis24137",
+          "selector_sha256": "6c84aa82a4a0ed6184e739aa868150fc4400acf8bd9854320b3e4099e709eb87"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25005",
+          "selector_sha256": "8ad2e593ec27d4eeb43eb21f44488c19d4372ef06978e75d58e1664d687144c8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25014",
+          "selector_sha256": "05af2334134ee4ce49012f13d27e74a8639e489b1622a6c2cf70c6b19caf56d5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25015",
+          "selector_sha256": "0700a0f414cbea2bffb2268697aa31c9df6bdd4f2298791ff19226fbebbf1216"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25018",
+          "selector_sha256": "e87495438d98d69976d499ef2cca2d8efbb42ae0ca69826e80a326ab462c6cdc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25023",
+          "selector_sha256": "bf1ef77ced25e88944fe081bd78979400beb82b0b0913d5cb951ae16213827f9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25031",
+          "selector_sha256": "00ba5a06ced0f396045ad0e286fe0422add4640820544de4ef1bc19d96b491bd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25037",
+          "selector_sha256": "be78ac452a525b99819be081d55cac80f832ed28bc46f46891c59671c7bdabf5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25043",
+          "selector_sha256": "fdf8b33b2fa5c70033be33fa3e255599217ef465786a9e74602f6fc53343a601"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25044",
+          "selector_sha256": "4df50bca478365eabd4378d6397c439b36317192da57956d8df2ff8e949f955e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25048",
+          "selector_sha256": "bb8eace76e7be78ffdfde7bf801f591ddf031266620336063ded505fefaee454"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25050",
+          "selector_sha256": "9f9bd7742ae80367417cab17b22a993da6c64884c2eafcd0837a6071ac96ced3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25068",
+          "selector_sha256": "02c3cc69138b4559450d6a4eef7f621721473745a69ca5363267380a040bbd8b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25072",
+          "selector_sha256": "634f1744e22d60350e90a86b4aeefeb8dcac49d45378a20ad01f95c6fc9909ff"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25084",
+          "selector_sha256": "3617b249dfcfee2f4890944584f6b3f538f4ccd572b3ecbd0bbaaace65cb5fc6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25091",
+          "selector_sha256": "758db8d028d3d39e6e5f3ad743098d8b0616aeb87a2fa305ca31fa4bb0f55cec"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25105",
+          "selector_sha256": "cd54943d1abb57b827810c7f89998193d3819833445b01765ed36ef67de4ccff"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25107",
+          "selector_sha256": "636db55b1dc68dcd30ff4c9df15fb679407e038ef5943f77e83ea3f483fab70b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25110",
+          "selector_sha256": "38ed16fee6c8ee638bebc2dd60e8ce16a5254939e414a0db05b66184f14e37da"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25112",
+          "selector_sha256": "ed4648c3d2397d89bd4f670510fd80a607c2812c9ef35dc8d67d8c0aa8a57411"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25117",
+          "selector_sha256": "2fc157b886aacd0dbd1b401df671e1a5227798bc64cf7b115d805508f163c52b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25118",
+          "selector_sha256": "7d2ff663cd6e957d8e512c73e5f957ebcbe3e541512199ff7ab8fadaf8f7d9fd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25119",
+          "selector_sha256": "d21b25f9bac747abedc4f404b2e9a3509524546dfb6a40de6ba9593b9e135469"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25120",
+          "selector_sha256": "9d2c75d7d89001c7c9d6b36cf30a128624145dbf9e3056edf038b20ac26f0b0d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25121",
+          "selector_sha256": "92043d64205a8e058bfcef718ec8e45754a5b115a0f29c76dd3c5078cb239380"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25122",
+          "selector_sha256": "8aeb844baeb808e92ccc4c46eefff24fa8e2ebcb45ec4119fe4cedad03b13d82"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25123",
+          "selector_sha256": "08f0272805cd11b2229e5b2fe1e063cc5c5ab6898ce522342bbf2a9396ab84c3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis25124",
+          "selector_sha256": "ddb394621f9ed750f9b82b15426cf80aa7e9fe4a1ee24e62c2c7d42419d246a8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31003",
+          "selector_sha256": "81a301247a0817b9259664ddae0fb0051d59ea70af2bb5927fdc5ef0d89241d0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31004",
+          "selector_sha256": "56ec21a40235f6c646b3b0ca5c06eea945b14dd2d192c8e1070452b76d0467ba"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31005",
+          "selector_sha256": "1183097b2cbce97f5ad1ca4d4f0fa92bab89f1720d2034d37660b82fa50a74e3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31006",
+          "selector_sha256": "41ab6b34a921c5cea3763a74163b44cbd877ff1b7d2d7afe02f4156bc10c196f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31012",
+          "selector_sha256": "8eb861580ada1aeb72ce415b66127f9cb60bdbe67ffd2a18ceb253d67d1f4063"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31022",
+          "selector_sha256": "3a3f2546279f0f2a6d21db7224981ff232221321ffb585909df3f96e24652d01"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31033",
+          "selector_sha256": "91f249ae296642ed10d537c6db9eb84de3735529d93b5f26e5d242a241529d22"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31040",
+          "selector_sha256": "858a4a5cd96194208837c2161de697fb4a48f539160b2bb4466d190ab7154626"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31042",
+          "selector_sha256": "863e49e013e6b871c79de03501e2fec0380d46b67ab2ab06a4b1a987213f999e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis31043",
+          "selector_sha256": "49258110e3a6f968f5999c4d02aa171bbac6d9ac1d59aac3eb6e2f313098c615"
+        },
+        {
+          "name": "statbel_population_by_commune__nis32003",
+          "selector_sha256": "149be4dc7cfd7034c8aefbfe886ef8adeec75508d9aad7b29d49025e4a19f0fd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis32006",
+          "selector_sha256": "e0d5da08d028d504652e08fa9496f94869ce9e18c8dc69446f169e24aa9ae52b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis32010",
+          "selector_sha256": "e9ac5ffcf36d93088382f21f05b5362ad6bc06eef75b3ec74bac769eccf7232d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis32011",
+          "selector_sha256": "88b3da1e5bb035df8adc2e689da680f83853f210918ce059316afd179e934f9e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis32030",
+          "selector_sha256": "d643e33ec7b953037c54098e8eb4c374af2f2ac57855bf77aab1f44df135ec6c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33011",
+          "selector_sha256": "ee7046b4f332c7754f0b7a93b262e9f32f5f6d414df9f10358eaeb90859c7c8a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33016",
+          "selector_sha256": "942bc4120093bdfb04bc4f5bf6a357e9d3e7f6899e4233cc91d865c826100652"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33021",
+          "selector_sha256": "3cecaebad774e73572b8a67faabb3d8a9ee0254d6b9a207f053b6876703e2c9a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33029",
+          "selector_sha256": "49ac02a1f75be3a072cbbe76a519f5bbc05df7ab96f95ae203e15777b42e73ea"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33037",
+          "selector_sha256": "780880f57f0eea25f29e751ac876a023d6fcf7cc5ae81dc5e0229c42b8ddac9c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33039",
+          "selector_sha256": "cc4aa93c22cf30cc1c88241d1e95ebecb4d87c723c1880e8a1bb494f2989e999"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33040",
+          "selector_sha256": "a4ba0c12a92081a937ccf5ec5abeb9d00194d05b976363a1721bb8474a31d0a8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis33041",
+          "selector_sha256": "f278029e98c93b303e9b3e1ad3ad6bdf62bb5f748e3b050d3664229d6b977718"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34002",
+          "selector_sha256": "15500271da0ad00742074c8e42f0b7eeb7391cbac84f89b5c74061b6b6d54e83"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34003",
+          "selector_sha256": "13cb70408bdda6d647a60bc648b34f093f35d97ee0f727c2d1ba1a03627ff5da"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34009",
+          "selector_sha256": "54b5ac136516d178cfe13ddd71a72882be3742d2768f729ed0acaad22b18e607"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34013",
+          "selector_sha256": "86e463ef7022392bd5a0b4d69184e2d1816e366852f892bf7561c4cb47a5ff3a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34022",
+          "selector_sha256": "745db556b550951c9cd794f19eb31b3a045197a5ec9714c7af2023c60981c80b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34023",
+          "selector_sha256": "eaadf1ad47920b31fa8f98fd718bd63885c8ce55e20c7a43af4f7ab7d714ef8a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34025",
+          "selector_sha256": "47782a4b52417d6074b47408cb6b678a800676af9e2d28888dd7de129bf90590"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34027",
+          "selector_sha256": "c3ff70ef5642a745ee1814f7737ad9ac8b4184f666b943c9d64844ee4075ca79"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34040",
+          "selector_sha256": "ff30ac54e0fbdfb10ad683a1acf32052d6c421be6cfd87a2a8bd09e1cd9f683b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34041",
+          "selector_sha256": "ec852a11dc54a8a0edadd83664bd5c91694016370081d515fd1077238682bab5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34042",
+          "selector_sha256": "10256fdbd869c966f3102bd13988b699c7d4f8936935da9bee31f703fda6425e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis34043",
+          "selector_sha256": "30936beefec1f4f82b3ae60eb2a7f5a1f2ab6dc9253d22fa98121d4ace7132c6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis35002",
+          "selector_sha256": "e1aecf33b307432a450357eeb044f6e9dcc4de62f236f5d4eff9796728dc919f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis35005",
+          "selector_sha256": "470630e54e40e6990aae929c80a9863d39004fca133169f2d07ba24cf3003b8f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis35006",
+          "selector_sha256": "883e975f307d330bc6b922077d3eb2613015f62148f7bb25499011ac0e775cbe"
+        },
+        {
+          "name": "statbel_population_by_commune__nis35011",
+          "selector_sha256": "dce446094ccf876b3e9e03a9a8545cc6d92409c80a457ad8ec7f3f0d0ecb71b8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis35013",
+          "selector_sha256": "415074441b9bd00add570f7f34252a006accf2b1bbe1d8dad20ace4ff4925f05"
+        },
+        {
+          "name": "statbel_population_by_commune__nis35014",
+          "selector_sha256": "3922a033ceabe5c6ea68875e259ab1e92d73c1d54c921539092a58fd70279cfe"
+        },
+        {
+          "name": "statbel_population_by_commune__nis35029",
+          "selector_sha256": "16c2fdd4d124de23f3f7ab2d4002e0e3b5793351b173c3c0643c16aef5b098f6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36006",
+          "selector_sha256": "16669fc7bd7f6c456e60e1417a9fc0e6fe8e50ffbe96e701cfc9641d43100f81"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36007",
+          "selector_sha256": "3380139d02ad261e2b771f089cb8bfb9abda5f66d1122a0292dea6112b22a6e3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36008",
+          "selector_sha256": "e4bd0ca59b507f18566a3a40315f6beaa1d392b636d6ac4642cf983c750d13ad"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36010",
+          "selector_sha256": "db3b84fa706ccd2459528347196c081ce84e5a9dd39737bfb567957664081611"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36011",
+          "selector_sha256": "7cae2d1a1259f2340947ade8013b8061226b1c5331b8c731e0e5fa7429b9fd9f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36012",
+          "selector_sha256": "a05ea5a9751803462a8dd1c0b63c7b6f2d3b99fcbec778c3e01b50066f3f74d8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36015",
+          "selector_sha256": "6b7fa27b57927adadef068d7ed6e3693039cd743f06766231b123857b6256569"
+        },
+        {
+          "name": "statbel_population_by_commune__nis36019",
+          "selector_sha256": "369537c9d236d0d8b5af32b17bafdc53f5628296a3eba136557ccf6caeb284b2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis37002",
+          "selector_sha256": "5dd97e72cf965c4b675d4f39d82bd517e87c45bbb78726a21edf2ef4354208eb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis37010",
+          "selector_sha256": "4048b32625bf621c3b1d59c2e2d8a8ce5e544dbb9a49ff23bcb2ad31cff9b8e8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis37011",
+          "selector_sha256": "a59c4be30fba3d0c0656bccfa1ba0b7914654fa4766367582688628d60ab7b1e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis37017",
+          "selector_sha256": "3b5231f03c7dc98c47cd709733e3cbff53b55841b66bcbb0b0bb6e6316c1dfc3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis37020",
+          "selector_sha256": "e1dcb8d8a2d0800ea1f5bb38574bcfc37da5045ede9d0928fd62f87676f976ce"
+        },
+        {
+          "name": "statbel_population_by_commune__nis37021",
+          "selector_sha256": "5457e6ba336c795610c51ab6c83c2f6f7edff11323031b95e63a76bb9a038374"
+        },
+        {
+          "name": "statbel_population_by_commune__nis37022",
+          "selector_sha256": "07a19d9e493f0e7b2b9dd3349fda2b63d5192e8eee225859d68e843a91ba136f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis38002",
+          "selector_sha256": "65e7ea3e858dfd9b0f767519ba406ae2f447b09376aa7430ac2b76f8755f52e4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis38008",
+          "selector_sha256": "72650855d265e631d37e17ca253799a6c737d232a7c439b2c130a68a5776b4f1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis38014",
+          "selector_sha256": "330c440b5c70d6d0620ef10410c2de46ebb93ed41e760ee1a41933fd67c6f3c1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis38016",
+          "selector_sha256": "26a1048061ac02c6a0d0b2ef08fa9cc4edd217fee0cc73d200f712badbb9c579"
+        },
+        {
+          "name": "statbel_population_by_commune__nis38025",
+          "selector_sha256": "2b352980e5235caeabea9cdac698f655a96b14f35a0f6568c8032d5ebf1e7fa8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41002",
+          "selector_sha256": "7a2b3d64bb53a8e29adfdd23a95d9d4237d899ff1c67383ea5b9f6f9e73c2df2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41011",
+          "selector_sha256": "e4cc71635855a46ef6df7947e5e115a89f3a9082351a3aa726087d07f750b377"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41018",
+          "selector_sha256": "97b2dc565dee5f84f5bdf684756b2b5cd64fd411a51bacb74b7084153eb714bb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41024",
+          "selector_sha256": "1f02349862c206fd65d163628c41d497c59a2d1ae55cfcd7184e7e51d0f693f4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41027",
+          "selector_sha256": "8159451a48da801746cb14d4b925cc2b97665bca8588a3ceeb224ff9e7c19b8e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41034",
+          "selector_sha256": "7e90c855e31a77498047782a20ff8a51a80ab89ba32c6be41035a8519d8ff5fe"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41048",
+          "selector_sha256": "a166ce10f44b6eb98d2aaa3e188a422841aa0df2a977d13d49bf7ebc9271220e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41063",
+          "selector_sha256": "68ee63ad73589696b1f4bcc2c16f9122427024360ff62cc524420343ff61df1c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41081",
+          "selector_sha256": "61e9a773b9ebf33c046c64061196cee946d375cd85066b9bd32e0c098c196f07"
+        },
+        {
+          "name": "statbel_population_by_commune__nis41082",
+          "selector_sha256": "295d208a1968eee0a04e340718574a4805176462461bfc9c0d5684e763aa4172"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42003",
+          "selector_sha256": "f08080d77491e1b937caa16289d23798460c5ed4adc9320571e5b1882610a65f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42004",
+          "selector_sha256": "0c160e84ed556a01f327a1ddec9286743b4cf86123669a75c2ce0397a132039c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42006",
+          "selector_sha256": "a317b8bf74083bae49c402d3044169a73f3dcaa47399166eb01dc19cec5d545b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42008",
+          "selector_sha256": "649aaf912ea7c98cd6508ea6be446084a19d2c22bd6ad89b2ad295192cf6a7e0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42010",
+          "selector_sha256": "5c0281afb8b762cad3f8c85294731452b68b65452ec8e8858aef040aa82c8941"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42011",
+          "selector_sha256": "0b4c62099d9e2c7b4cccf57dce01486d31152e8f47846b29ff24dff709cdc8ae"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42023",
+          "selector_sha256": "3eab9239e3d5278ad93e7dfce62f2ab5118e75d835b8bb56537b958c95cf965c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42025",
+          "selector_sha256": "2a0c75ec40cd23b6f1bbda63cb39892b3595394b245a248f20619c58be324d5a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42026",
+          "selector_sha256": "f7d035882a3590b018b7bc979058f53aa150b0a01be39a06317136a4e6eeea4c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis42028",
+          "selector_sha256": "bd47033677da1430c22531ffae9bcd45275f1a8324ba3e58f52b6645c2f361f4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis43002",
+          "selector_sha256": "70e4db9966c0e40ac39084b6e11e8271514b2ff734e4f2152fe5bec420bdbef9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis43005",
+          "selector_sha256": "691de7aba180715c704ef656379cf9cabad38b62921e7e9d5d06ace774609ddb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis43007",
+          "selector_sha256": "e30416cc8af054c8f952f313d6f1119169263372499ffe47c0cfd034a3533e9e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis43010",
+          "selector_sha256": "7538e010286e98a1ab8fe4a35a6163103018fc1ad5f053d9c1a809fce373878d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis43014",
+          "selector_sha256": "6b750a351833972feb860ff59613cbfb62e1f521a1a69620a2d2b08f7f6a8023"
+        },
+        {
+          "name": "statbel_population_by_commune__nis43018",
+          "selector_sha256": "68690ea954cba7ecc8ca17c310fd96ce9d5b5dbfdf42f813af5d2ed04241fb65"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44013",
+          "selector_sha256": "5e87ae11b5eb8e7e98e77ea9bfcc4685c221d12b38d1a151a042865cc9168d86"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44019",
+          "selector_sha256": "8a072c623935b83e69dc6b40b72e1981831ed5189ae9a0894d1deeff48d3cd98"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44020",
+          "selector_sha256": "9eac93dc3538335bccf9353c943a317005fbcc6235717002cf31966178bba0ec"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44021",
+          "selector_sha256": "082a2a2bdd5df3fe28e2fe383dd93aac728bb6edb067d1d6ed2b0cb1d30d29d4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44052",
+          "selector_sha256": "30369127b143dbf84e489a51c004a3bdd411e0418e01530dcced66c8cd21d911"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44064",
+          "selector_sha256": "b63c38b8521b14a527be53088b03d544ea9ff999f95d3e3ae1fd33e77b1d5338"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44081",
+          "selector_sha256": "62d1d06ea29073e81032153a826b74ad2139dc3256793547210095aa16ee05b2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44083",
+          "selector_sha256": "2d649db92a36b2d2782bc48cfe0db7109d6230be2a418d0a036b07e8365c8416"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44084",
+          "selector_sha256": "5170724be91c335898dee51ef2efb5d984d7622d331895ed764ccf21495d109b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44085",
+          "selector_sha256": "4c317ead400a80afbbeb202f46a7bb39908e63fc497d6008511e0bfe1e9f60f0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44086",
+          "selector_sha256": "cfaa6194cdb2fa8ecda2df0e043300dab830e80213782f196180ebf33fd9429c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44087",
+          "selector_sha256": "664f608f374d23bb03dcc67347eff39fb5ae22600496bed589fa53135af20d05"
+        },
+        {
+          "name": "statbel_population_by_commune__nis44088",
+          "selector_sha256": "8ded7893550cac5c8fee884e17a7c15edbd07420bf55c5240508e4ba6e10fa6c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45035",
+          "selector_sha256": "3ffbfc5bde3108480148e191e8127948bf248c117c3a93cc2e6e9b79991aed46"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45041",
+          "selector_sha256": "410f3adecfa47d110063e891229e0430c2fc5639e208f2bc63d1c5cc1ce02f58"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45059",
+          "selector_sha256": "fae5d8bc0c127c98df15ad0947e8bd72a5e4b1f38fa5e23bae0cc5b44e60d2a1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45060",
+          "selector_sha256": "d60727985e71ce193861bde3d9a2501e1a75dc39476a1a566adc5358f4353e64"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45061",
+          "selector_sha256": "18b9c36d0ee460821eacddc26185dedf74063496f7ddd7d74531d516d8c50ecd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45062",
+          "selector_sha256": "fbfc0d10019814fbba444a15af7cdbe07af0a38629652d5ba38babe39088e4fb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45063",
+          "selector_sha256": "686d67633e02b47b5c0207b0eb3a3098ae32230eb36547177a35b8344cc95054"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45064",
+          "selector_sha256": "48851982f0a98e4d70bc502044d07d4c32a8526a36a8bd0017446c5a02535277"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45065",
+          "selector_sha256": "51e4da8df3be3e81644292fe6bed5c04ddf5a738e02b1949b9125a7e50ce60a6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis45068",
+          "selector_sha256": "21457e7d898e8565834d02cd9ac877e7ee22d9442a971874ca07add8e4f35539"
+        },
+        {
+          "name": "statbel_population_by_commune__nis46020",
+          "selector_sha256": "4170fe2da1d86c97b82bfa4823844894cb5d30a0089f50a17759aeacfad2e136"
+        },
+        {
+          "name": "statbel_population_by_commune__nis46021",
+          "selector_sha256": "b519b86fa6bd050050a20b98044eab438500831027a912e13b2aab7be70b6398"
+        },
+        {
+          "name": "statbel_population_by_commune__nis46024",
+          "selector_sha256": "aba61697a854a6e545dae9de0cda2b9cd37fe80d73e71bc26c31e033d8600400"
+        },
+        {
+          "name": "statbel_population_by_commune__nis46025",
+          "selector_sha256": "9dd4d44a6fe0ae50c443bba96a887499bb0b10383f95dd3c0428a4c54f8f7b0e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis46029",
+          "selector_sha256": "83139659e0ec80311ddf0f5b5ec8e4042c990b063459276d464b5eae871a31f1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis46030",
+          "selector_sha256": "6c0356a5329973a2170920073b06e116694d5b572e16ce589e1c91b5f8a0430f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51004",
+          "selector_sha256": "e87596a26c195955c4ca6e02f18e5923b3c8d3c1606fa6bcfa2914a646e57cfe"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51008",
+          "selector_sha256": "809fb8c209973b725e48728e5798ef07f63978a2f26d43ead512770ca4261fd8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51009",
+          "selector_sha256": "de7f95d7c6928bdafd6e2d357de7869a61cc9d666b7cf407c8fc930bde3cfabc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51012",
+          "selector_sha256": "ee3f43a77b42f948ab8bdd5fb8f6d1284ab8b767228fc798e2dce480fc2085ac"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51014",
+          "selector_sha256": "cc306a02ad896203b5601ccf8a0a659d68123f202702240a9da9de26e68b44b6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51017",
+          "selector_sha256": "088816a10676f7b21254bf0c06c1c6189d46bf2f313418857f4b69e0cfe7a766"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51019",
+          "selector_sha256": "21ea02dedde3896d905a75e989a061573b4f394362e1f6c0a21aede21b3a3d4b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51065",
+          "selector_sha256": "f8db5a8e68981e45639554c9c7d8e24549de4d5e90e29213c02f7a62c5d2114c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51067",
+          "selector_sha256": "d401ffa48917dfbb4582401036b1675cabb68b3e427f32c039df3eef8eac52d0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51068",
+          "selector_sha256": "43420ebd642f39a33c65c89d92f79f6dca9912317a70e75b8a61e81c87749e08"
+        },
+        {
+          "name": "statbel_population_by_commune__nis51069",
+          "selector_sha256": "b334af5e4870a770c0fb9c41c6f7d98d67bb56271011a8bd5d6e21207858d33b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52010",
+          "selector_sha256": "473eb13ff2740430d0e252303abe1cb6a217a0587b13113206cae1cd3bb7ed76"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52011",
+          "selector_sha256": "81fefcecf1e0219b1fab7a287f2679a3af618dceaae8cd9a00026515cb58254c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52012",
+          "selector_sha256": "96b1bbc5879cabf9804952e3a8cc03b609a2bd254d75ba42f23c99419b947c1b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52015",
+          "selector_sha256": "afa495c3dd8d84d7f816aeafbed8ba87033e17208470ff81205a64e814f8f163"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52018",
+          "selector_sha256": "c6338b3231d7f1696340d472e10cf5a62fa5eae6a15b6b1d97b086510e0f9302"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52021",
+          "selector_sha256": "e817f60cf7050f1b821c16c2ea440a1b706381c9f0a043db35f9ec32ad6b154c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52022",
+          "selector_sha256": "7f3e8ddbc99604b643d3fceebcd64857e438a9f784c272e1644b7610af851a69"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52025",
+          "selector_sha256": "e8910abdd76ef347e70d840fdd4aebe2b84b34eea499cb2c82b7f6046c9b7ace"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52048",
+          "selector_sha256": "41c09b840f04228f6d91711e9d5d2cd852c21c36c1746bbbd734a7a5a7a48b3b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52055",
+          "selector_sha256": "c5c34efb6a9b3c6b80e5d6165956b2a894622c892a5347d80e02f83276e303f6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52074",
+          "selector_sha256": "1c438e729917ce8950dcbee973caa666a01dbd7b8adbfc247ff6b4589e52537c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis52075",
+          "selector_sha256": "10996de4493ff4e9c3c0c248ddcd9cc59de4be54d3adce689cab85a8aed19abc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53014",
+          "selector_sha256": "f9b19b84d9988ddc9edc002aa92e594ec9851b951071582f6e380314c2849af9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53020",
+          "selector_sha256": "89fcdf85bae4bc0e3d4c43a70bc60e114543269233ef02a51260e5c0ddf4d5ba"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53028",
+          "selector_sha256": "213e1e1c7931335bbeb6a623daf7c6ac8ab1c27e8ce234baff19ac62ab6a9007"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53039",
+          "selector_sha256": "3a718d4a3984f89f458533d48287260eb474d0a4214c3e4fcc613ff6f015e20a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53044",
+          "selector_sha256": "97297be1ae074d1c655bc38cad3d2e9e0efef4cba685c2230871e7ee9477d982"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53046",
+          "selector_sha256": "447168f5ef562084f4d588dc1d859ab8513bdb5bb6747c0cdb1f896e1f79f11a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53053",
+          "selector_sha256": "855bf95a932b9e395043952a5e9c498c08635f60db9b0e082fbbf4da5a460a7d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53065",
+          "selector_sha256": "9c7c328d686941c0434850bb055959c31fdf1d916681a9b30d111bb51eae371e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53068",
+          "selector_sha256": "0d03475b888a2c929aa6c0e5b1e71b36a967eee9989c86d0ec84a94d3aefc35a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53070",
+          "selector_sha256": "a496c9277fa68cc21ac93937ff3887a94941d2350ec4d28bfd32937002f27310"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53082",
+          "selector_sha256": "e99bfb80f01657a3658f4c868de76f638c80c9518367faa541939a0baee51569"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53083",
+          "selector_sha256": "8231d73d4ca1df57b461fc388833cc76e831527c4cd686df3b68d6b597a6d2fd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis53084",
+          "selector_sha256": "5048960592d51e43220b0c8a56fcf512d48060509db810e56bff4d28eeb1975f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis55004",
+          "selector_sha256": "cb0d3010a43f05009670017cbfb68f56bd38a35601b2e1cf2425c6eaa2f6c12d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis55035",
+          "selector_sha256": "b7b1f12788818de3ab326d59ce8ec04aac46eccb93438f817e0b2a4463476d2d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis55040",
+          "selector_sha256": "8486412374b7e27622f4dc87dff378c2c53f45c0909f89e7e245da55f2e5395f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis55050",
+          "selector_sha256": "8be07f54c323bf9c72861f6a1a186721eaff593d67e7cc8410835e71be15ab2d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis55085",
+          "selector_sha256": "cffe626acd11e51347d9060bd3cf239ce6af3b5b88dd146012dbe67c6f31c02e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis55086",
+          "selector_sha256": "ac5533ee99a48c56d1818888f5509346fa5584a1e8c1de6f6ec7cc8966defc8d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56001",
+          "selector_sha256": "2c2469d1861606c58cbb316dcf89f0110961a7e669d8d74f1a97e7a31eade4f2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56005",
+          "selector_sha256": "de63ab34af6192395fa5375bda428d4e6fe6d25ceb3431060f1f5a4e37d97bab"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56016",
+          "selector_sha256": "585a763f8f868f63e4e764d78006c020ec587b2b6521cb581e5fa1765a932264"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56022",
+          "selector_sha256": "41a428fb0575e12cad5cd6b3a68b225c1dee5e7ec8dc794b7c6af5a50c58e8df"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56029",
+          "selector_sha256": "18435b69b3e43da4e35fc4ced9eaf0ac448f58ca2840e964092b92ae1347ad32"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56044",
+          "selector_sha256": "96670e6cdd15d32c4ae9e2ee3a7bb9a9899006290bcf40843d9345dfe1e7bacb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56049",
+          "selector_sha256": "af0015e6d07f707511bf79bd98e55608d079f3685c051db5cbc3b845b7bacc51"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56051",
+          "selector_sha256": "26311a2c916e4ecfacaf75a0c961ab1a3e54c5a7bb6007575033b4efc38f17b9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56078",
+          "selector_sha256": "430b2634ca779e0650643590c2600c9d03d57ff2c673a2c4fc7e513bfd7a9889"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56086",
+          "selector_sha256": "78e9d1676d438a5375b8589ac422634f9409e9eb7dce34fc4c6c5e07de333777"
+        },
+        {
+          "name": "statbel_population_by_commune__nis56088",
+          "selector_sha256": "28589765319de1103b85dc873fa0f355f6331108b6425852bfcf3effb42e9635"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57003",
+          "selector_sha256": "58a079100f0768cf15a9a0ca045db6d8eb6f636418fcf3e58790ae0cc03508d5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57018",
+          "selector_sha256": "bb2c9f2647ce0eb27e40eb4c83c815ce52cfb70f7c4c07b96e7189aff20d025d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57027",
+          "selector_sha256": "09debac07bad529e5ca74927c730c57eb29285952e96aa3fc736fe49ca1f2c03"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57062",
+          "selector_sha256": "0afd41f103cd31709abd4f341e64c51f4fc7e42b5f31cd4390f42e57d08cccff"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57064",
+          "selector_sha256": "3263de9ab37ac941555362c6f64f09b44522721122364addf024681be560f59c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57072",
+          "selector_sha256": "ddcb383cce7848eee6f817524efed4d989302e8794fd5a8337ba34bbc39caadd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57081",
+          "selector_sha256": "5106ac93b529197709aaa7b5418d540f65b0775b9398b7be7e96da5c2db0fcf3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57093",
+          "selector_sha256": "16f9bcefcf857c6635ded7948d0fef3b2cb74310651aa4bf5b75eb1847132c17"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57094",
+          "selector_sha256": "18f37c70a1c1824a484733c4fc8386611cf8399517942c3d90d0ba3da86ed1f7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57095",
+          "selector_sha256": "d13551729e9f23bbd50757a72c04b018927455155afbdebb758acc9a74a78f2e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57096",
+          "selector_sha256": "d7f28c6e5c1933842dce9d6d6a5426a61da4553b5d9510ed305d27da8e641b08"
+        },
+        {
+          "name": "statbel_population_by_commune__nis57097",
+          "selector_sha256": "fae3a27b83b904f360077c394d5b0c88cc87f28174a1d89914befd8a3f4260cc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis58001",
+          "selector_sha256": "a17a9b8e3e0e2d20bfd5ac257b987ec836d482695fc45ea14aed44e51e6896d7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis58002",
+          "selector_sha256": "2c466c4df92927dd1029d512ccc6eeb9e61a541bbc040e80047410cec563cdce"
+        },
+        {
+          "name": "statbel_population_by_commune__nis58003",
+          "selector_sha256": "53db9e7fb6fa9a7a155839636335f63dcb2db634fcec51b2cf6dbfebc7bdf339"
+        },
+        {
+          "name": "statbel_population_by_commune__nis58004",
+          "selector_sha256": "e5d3175676e83b44e046f0c20710051c5aef4b9e4ee266635156cbcca95c3a03"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61003",
+          "selector_sha256": "0d09ad29cb7c445a46e0e4ceb4b447008741ead56db432a03e5775d1d779e83b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61010",
+          "selector_sha256": "fde1068e94fed1b9790c53b2f036b825ae3cdd50e9d6045f8ca7e836275f0fb7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61012",
+          "selector_sha256": "a5024230dcfa1e672db59ee3b9a7c79636aaf7d4bb1e6d2389c8aaa42e909efd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61019",
+          "selector_sha256": "53fb530c19f59ab44cfd4ff6afb304b4dfcbb3f2295b70deeb4e20e5797ec7a5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61024",
+          "selector_sha256": "6e788bdecbaad1d7d75dcc9e45267023285bbb47987fba6cb5ec1cba3d18aeb5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61028",
+          "selector_sha256": "72fa5ee0ef475dfec5b5724595c0df6eb12ae229c2df49cde6353cc267620947"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61031",
+          "selector_sha256": "86d68085848aafe65515726dd5053b995442e80ea8217e98bf93dac0631a60b4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61039",
+          "selector_sha256": "8bf6ad5d156c2e97a7306ec10c198edf713debee44a5bb42a37c8613adb617bb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61041",
+          "selector_sha256": "0586cd9a6975b0c4a949089617a24253c87dfe46be4da8d40225529118a10d1f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61043",
+          "selector_sha256": "4929a9ed142a5ffe03aef676da9ffd9306ab00a6b491dfc07cfbadf811577a43"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61048",
+          "selector_sha256": "717c8256ef6c7ee4db17b01095f20d5cf489cb2af6ad6834ef8af0e7514316f4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61063",
+          "selector_sha256": "bdba7fce732c7d5d49c00ba4781ed464b8c31c881979342c51bf7cf63c1f8c9d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61068",
+          "selector_sha256": "6f023d4e099a30b068d2e749e4d9ef21263450301ac1211755520a79ed67e46f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61072",
+          "selector_sha256": "b3d7c8a7198764d9f8d40a1f976933c4f76d4d03950d8d28255ad832e55a2499"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61079",
+          "selector_sha256": "1d30afa31db5f89788bd5218bfd59ac266c374026cf9fd7c111d789cf1f3dc87"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61080",
+          "selector_sha256": "11dcf483221778b069966b7fc878bdbb1231786a0fa0321db9ad2ec22d626fbe"
+        },
+        {
+          "name": "statbel_population_by_commune__nis61081",
+          "selector_sha256": "bf3b230ce3c4b6862828c55c38d938ceea4977da6f0f4ba66d55e29ceeee2685"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62003",
+          "selector_sha256": "928e48ec4bd4f49cd19dacfe4b1586422e7fd68ab4fbfa6c9afcdea8e5af5bde"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62006",
+          "selector_sha256": "9293097387c6cb7ebbaac6ef03b4bacb6685910526e05c0943179fb5d05e6046"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62009",
+          "selector_sha256": "2db84dd411b77eabaa73707e64811ad7d91820a1c3081f8d53cac679fd6062e5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62011",
+          "selector_sha256": "c791527e13c759c157fce6b3b818626b23bca183f125a7067a0d8f436d4f9000"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62015",
+          "selector_sha256": "96922215493954270eef64a33632ce601283eacf334018f20db715a277037382"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62022",
+          "selector_sha256": "3bacd90e41a3e47ef680b2b7b9da06694f2ce6ad782736e12ba9110fa71eb9d3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62026",
+          "selector_sha256": "bcb3fab3bc0d63ac78a1e4cc1afc0f1de0777cb2c7cd93a4a8028a9dd6d5a840"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62027",
+          "selector_sha256": "4a42f96fcc9102d1f63fed47f61f0efa5c4133cd4d1ce389babd881b183231ac"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62032",
+          "selector_sha256": "6b77deb4c0bac9603456fee4bd2cdfe32c67c79a224e8378eff445813b1d44be"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62038",
+          "selector_sha256": "fa42c4ea7e9c761ca1fb90059d6864eef869df6a96f2e047746ea1c3ff40edd7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62051",
+          "selector_sha256": "f0256b68cebfcb2ecb3cbe4f3b67ea89cd5e5b069d63e2edbc0f5daad0d395dc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62060",
+          "selector_sha256": "cf48708631a04939c6ef95c272f2228f4e1eeadddfb529e1307b71631c6eee2d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62063",
+          "selector_sha256": "4caaf04404269d0b142ef82884dce529d399dbe5008e6f75e3e09d84bdb85a4d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62079",
+          "selector_sha256": "8babaa9aa1f1580fe66da5808f48e8e6568e1ead20944b7b0dae990fde54cf0d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62093",
+          "selector_sha256": "4fea941bf95defac3d97ed0769ba6070c7b807faaeb568f472910dfe93dd571a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62096",
+          "selector_sha256": "47daf03fc4a1739b9d91e39bca8e685477c0c29e4ca4a124f2eff6e7a7a0bf34"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62099",
+          "selector_sha256": "7d22dbf489617b2e77a279a087cbce01ce83c23d80a440a7a52d724136cbfda4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62100",
+          "selector_sha256": "0b5352ab9ac494ca7ef5a82088e76700db1f68c45ef3f80edc661e4c73f17c41"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62108",
+          "selector_sha256": "975f7663ff9c752e177ad9519e9187c9027afe6b250ccf974426e120eb94b233"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62118",
+          "selector_sha256": "26a863e55f2af8e4fbb24672a6172013f13b78b419f0b9c57874b5a423b7a277"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62119",
+          "selector_sha256": "06fd4ce0390faa4fe159237c12e7a7cb9d928ac20773355906655968b1db8ea5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62120",
+          "selector_sha256": "ae91e9eba4022312a52ae00ada30293fcbf9c7a759aea746e54a94aed0814d5f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62121",
+          "selector_sha256": "70b3b21fe89f1c028d3b64af9133489b441e0df928bf4d7e7d9d1d354e0c3cfe"
+        },
+        {
+          "name": "statbel_population_by_commune__nis62122",
+          "selector_sha256": "c6dd08053d36d1e6e08e2bf273bc8d06908bcfb8f953d855a12028b679245501"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63001",
+          "selector_sha256": "e3e8cfb1d7c3a054c384ed4b0117bd63a7bbaeca36b99bbf547db236022dad39"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63003",
+          "selector_sha256": "2dd72678c4328fd727dafae4b30f6dc8ec036f7292102ac56fd11f7d4434ded0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63004",
+          "selector_sha256": "1bc6149177902cb4eccba0634e9ac873e928dbcdca0aa4c63c3b6772fe09c704"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63012",
+          "selector_sha256": "0b140aedeac0e1c95b6b978d442a0251e0253b05ea962a44938c2af64786d085"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63013",
+          "selector_sha256": "607700a82339cf2c0f9095bbc70e6feebd92bd5ed56ccc4e813f28e7d0446fe2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63020",
+          "selector_sha256": "b401d659645b87c12f39b612d8865af3777f53693213c3c76e92030392ebcc1f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63023",
+          "selector_sha256": "b05f962ad10bc932f697061bb649c4f6d647170e78728480fba65785e7278736"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63035",
+          "selector_sha256": "40906f52c57337a5e1d8ae59683173506e015129bec7e8596efab50b4f067d1b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63038",
+          "selector_sha256": "94d32c6cdd2f03e887f631c5a41c47923c1ab5c01a2604de19644d2d50254830"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63040",
+          "selector_sha256": "dbe082ce6ce3117f970efb2a067e51861afb2ec01a20a1035e63332a396caa63"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63045",
+          "selector_sha256": "37f2376f0810360cd471eb23ce8acc93852fb60561ad59cfc8905b3c94ad54b6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63046",
+          "selector_sha256": "d0cbdc640c5990f5b0c50546a665a0b8dcb7de89860720664e18954e1d3284a0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63048",
+          "selector_sha256": "29bae55efe6c27d4429bc2081b1fa00009e25b2df2015cfced6eb1d5844380ef"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63049",
+          "selector_sha256": "147ef8578a1ba0844606609fe3fd9eff207f4a3068bc1ad1d07c061d51445bde"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63057",
+          "selector_sha256": "86ac060e23a5bd8dabf251c3ad7b8a4da1c0ac9a90f6d7b795c9ed5aa51f5c20"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63058",
+          "selector_sha256": "a5d9eecf88c9d11c51c18538210f649b78e2d14d4eed40809db4246528f2967d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63061",
+          "selector_sha256": "b2fa9616828d3a901a817ab987d04751359ae863ee79821d3d38dbd977a6ec90"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63067",
+          "selector_sha256": "8428533cc4ba90a2a80b83127a023e9355bb5e322e2f0b1b329c22ba09386e5b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63072",
+          "selector_sha256": "a08f75e726f12da2ed2197d7fac327f038d04b70f1eee49da7672c5434f4264d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63073",
+          "selector_sha256": "0375aac22d0acf991a56e26c5c52cef678fec7a163a5f43e8c1ce887aa7d8b59"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63075",
+          "selector_sha256": "c403bba5e748a2a1d10076f6d4c3fccf0859b50f0d4d5a9e0fe44b82dd071307"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63076",
+          "selector_sha256": "9f0a61aa0f90c5a5351dd6377ecbb7bc3774ae6383593f5cdf7401cd3bdda8e9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63079",
+          "selector_sha256": "3a6be23c4b93642f8e59a0f325c037939670ba0f041982405fb83bc7428e19ee"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63080",
+          "selector_sha256": "6551689c74acec4beab90841534ac5537bfb24315be9c11729009277cb350389"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63084",
+          "selector_sha256": "3f175bf33c650101ad1d3fea6e2a6eecb36f66aa9ac2f3f095ebaf1826f75bd6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63086",
+          "selector_sha256": "5afda0304cd2991fd133d62660fb23c9e55c04e1981c58bf3a240a600ba3f537"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63087",
+          "selector_sha256": "2125cae162423a2d0d7b7607238ee3996e3a82ed59151f952dc4e76c2ea6c3db"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63088",
+          "selector_sha256": "8771757b5f60577a42e1ceb4fd370350b1e14815b9581e8a9db14dc60fdbbbb0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis63089",
+          "selector_sha256": "0ab395a58d34b364b2b64cb0b9a2e59932a692a40d4fdbc812fa0cb09a8cbbda"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64008",
+          "selector_sha256": "982c013f86a1ff11b6601a81f96f75453ba24182b59caa5fd92422e8cfedd7b6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64015",
+          "selector_sha256": "8ace3b350c999fcda30a4273422e5f88d7fd6407298b21d48117f69c6fe36b9a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64021",
+          "selector_sha256": "ff8121997392b5c98c7327433ca80c15d108bf37dc0578d2e2cb27cb6e799cfc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64023",
+          "selector_sha256": "1a9cb5261e3bd590172d4d9c6d894f2cd001458979ac8f8962be1120a13cfe8d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64025",
+          "selector_sha256": "a10270e4ed393d93646c6d65cd71da71c6077cb28f2564980bffa6ea01668e82"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64029",
+          "selector_sha256": "8bb799479b7314e68dcd3b43eb0cb0dafe1ff49b44491f11779d8181a4ac105d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64034",
+          "selector_sha256": "460de892129cc4da5821325a50ec60efcf73b839dba39bb609787e527d7b4951"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64047",
+          "selector_sha256": "e9617a2ce88e76107996cc16e21d22ce1329b51561ec19cc97d42b8bde5e358c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64056",
+          "selector_sha256": "e290acfa6b987028b79e7d6f36631080bd54e5142a9cf648008dc28f0a7905a9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64063",
+          "selector_sha256": "028c776f513c8f6e1862b1cd9eacf1c1f1a7e6139ed5583927ebd96b7d64b4f2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64065",
+          "selector_sha256": "3c85de0e0b4c5a5436b8a5d75118b621ea14b77f06aabd9dd2b6d377af26c1c9"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64074",
+          "selector_sha256": "a6fca97497e0bdf34ac3790a90dbbf23f0e5c27c670caf8ae183d508b5e403f5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64075",
+          "selector_sha256": "335afbffb929caaa82f7c48ab3f0276c5e6d56396c187202dfb01447361439ea"
+        },
+        {
+          "name": "statbel_population_by_commune__nis64076",
+          "selector_sha256": "782355a731b8f36fb375043d97c4ef4169435fef8508444697babfc6c4e68df1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71002",
+          "selector_sha256": "c0ab323011fe543ec9d7a320aeaab5a2dcd28f82107759c2589d2b0fe8b1cec4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71004",
+          "selector_sha256": "03a1cd70c2a97380f7b96e4c258459fc33b1e50aed72f16bb882143b760271db"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71011",
+          "selector_sha256": "8ad1fe2c3029393d1c4fce2f8138dd47f3079aab3eb9afc51b66279babb46d53"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71016",
+          "selector_sha256": "0ae11654631ec6afb412856793d1a035b6a942a0137d080cb7d3f98ea4f6c1fc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71017",
+          "selector_sha256": "8a5f45082173e1203b1dcfa5c542c0118155a5d500ebcbdad08602d59ecd0b04"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71020",
+          "selector_sha256": "02ba259c90af64206395434f8cdb36c3c054c131012000ad655c4f8216875d42"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71024",
+          "selector_sha256": "2e909d492149b77035e55d26a75734498d40f16af50f05485901b88c938cb8cf"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71034",
+          "selector_sha256": "e645631b96177772b7d3885f3f1f7fdf4f9cfefbceea2e8c9988456befe79376"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71037",
+          "selector_sha256": "9cb2e4cb03fc2a8d5648b2e2efd4a34cf20dc1714105b8b5a60ce4127c827ae4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71045",
+          "selector_sha256": "6929012debaeb91ce6c3542fd8cb28f9f3f4720c385dbed1980f918d89d22cc5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71053",
+          "selector_sha256": "2e228c0ba46abd87fb4e489673bd7ed3abd325ba385fc37ec3a511094c7d78b5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71066",
+          "selector_sha256": "5b283a80933c4cfc42fad991fabcd43dbd194e95c2695efad08a41ea73692f49"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71067",
+          "selector_sha256": "306d741f8950dc5ed408a4769c89c935d70fc94acda5d25601b6acbd7875c39b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71070",
+          "selector_sha256": "94e7a9b0aef34c1b73535e62d37a6b7ff2439d06d16863e52b292019208c478d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71071",
+          "selector_sha256": "2811bdff41daf08ccf9e4e1e55672771a04676f3429d291f4b5088ac5e810c0a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis71072",
+          "selector_sha256": "33aee8120d72605c941efa40eb404dda6b0e0c874898e90591e295cb5743c79c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72003",
+          "selector_sha256": "330cc80a9b8908812707b887327cfb5e38bb58f34703e93378567f8b92325b6a"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72004",
+          "selector_sha256": "cf71a740e750acf98af8b2e5c415778d481782e17d0a6a488f4c34af7539c121"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72018",
+          "selector_sha256": "bf4ab8abc4dfce7f27da092239224ec7687e420b706cd740e81e13506170779f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72020",
+          "selector_sha256": "f6cc25c2fd1b7f9e3f464d8112fa31314136b639022574e82c2df4fbcdc34ff6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72021",
+          "selector_sha256": "cad3c63e25762e6d223d720df795fc9d482020f00bf59e305a07f86d188e36a6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72030",
+          "selector_sha256": "7d9e5c9debfe5c166773bed216ea36349e6d6f9b6e6f7295049e06dfe67d1484"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72037",
+          "selector_sha256": "2c4a962661d9e193e4464fe7b6f6ac2018411b2208144bbeae6070f21c41caca"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72038",
+          "selector_sha256": "e668e0eb0b334f6354e2e11750a282f66fb792c7122b9222272530336557a1a2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72039",
+          "selector_sha256": "ae95f212463f6e2d58dc495529fc7822be9e905c88dce2494139a4404248bef1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72041",
+          "selector_sha256": "0f2f91ce1668eec32b416d4d010ee155cbe5503447a6e4d1bcc20069fcd6d60d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72042",
+          "selector_sha256": "422a941753467d0d77f9457a1fcf3170b6441312338dc16762bcffb98d0d4b12"
+        },
+        {
+          "name": "statbel_population_by_commune__nis72043",
+          "selector_sha256": "9ffd3130cc88919ab79cb2771e3ab92ec8421a8dbcc3bea80770799b06157e83"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73001",
+          "selector_sha256": "37095e0755efe109dc8d68d074d27f8aa22bdfbf98e393192803ad55ba5d0218"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73022",
+          "selector_sha256": "3e1776a1148d72c1b6381a625f3348b850a289a2a43c14fdd117e6aedebf19e2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73028",
+          "selector_sha256": "7a8691e67a550c67b2fad5953e4684fc15648cb76402a17fe9e1eaf4f8326cc1"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73042",
+          "selector_sha256": "ed7efa74ab8ad626fa8ccedff3b44fa166ded070f0a07f6145370db9de39816c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73066",
+          "selector_sha256": "f1af6882a968385cfd8e601d416c11e73b3412093d39ffaeb0a042f2abc5cf13"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73098",
+          "selector_sha256": "ccee513d15c1138ae76493ba606cd182e4410a5296023e769a1526decc1371ca"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73107",
+          "selector_sha256": "20e6277846e58a9d214a51937d09e1c0c94107b573e5a1a9a80d73ba4dbe5eb5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73109",
+          "selector_sha256": "659d6c3b543d114adafd69be7b3ae76379d9c002991ad4b30e7aef05ccc29737"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73110",
+          "selector_sha256": "7dea54cb53dab8ae1394baac5a15994e2444a873588d81bc34e22f23c2a04bfd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis73111",
+          "selector_sha256": "ad84aa030fbdadfeaa79df95c80047418e1bccf2d45af442f91e26b44a703ba6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis81001",
+          "selector_sha256": "da3f836f418146d1676144e0c3f5ff415d83283dbc5cfdbc80b72083be600122"
+        },
+        {
+          "name": "statbel_population_by_commune__nis81003",
+          "selector_sha256": "b9fb79e1f1584ff76da3c0be74ff278683fc13c1cc16c9ba9897170894d3fcda"
+        },
+        {
+          "name": "statbel_population_by_commune__nis81004",
+          "selector_sha256": "07bbdcf39b9d735888adf9bfc3a0c03a663b6a8fdc822f607a78fc532aae99dd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis81013",
+          "selector_sha256": "e3474037f463c71548ec2c510e3be0dbbee4a5099a8f324b03555397833b01d3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis81015",
+          "selector_sha256": "51a55567f92537db08f8434616d42ce1b7a19b82928a5215bdda26e4dee1f209"
+        },
+        {
+          "name": "statbel_population_by_commune__nis82009",
+          "selector_sha256": "d0efe3d946caf0ba85c2f9b92ef770f47dab47de242b9a17d4d59c50265af377"
+        },
+        {
+          "name": "statbel_population_by_commune__nis82014",
+          "selector_sha256": "ed11f5658f0997060926089665bcf8a14ed096b2fca74719211d1f40a97bb12d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis82032",
+          "selector_sha256": "03ebe656a3ed23dee4b905a79795145098b18e65e2d2072160f1148b047131ee"
+        },
+        {
+          "name": "statbel_population_by_commune__nis82036",
+          "selector_sha256": "2195c149c678efc3071de3ee1884dfbadc7dd02d790bfc5a1eb48e2dd7d0a7db"
+        },
+        {
+          "name": "statbel_population_by_commune__nis82037",
+          "selector_sha256": "1bd1ebd5298ca2080d39c1850067e104e963fc79ed54e854815f2f68fde65485"
+        },
+        {
+          "name": "statbel_population_by_commune__nis82038",
+          "selector_sha256": "be717d90848cf3843ac8e09e3295e0388d7ddec7e1923e0d55cb55f2870cc12c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis82039",
+          "selector_sha256": "22b7c1f7a5e1d5148a2b77e74b104aa89d7ed4caaede211658ff33c4c7ee03eb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83012",
+          "selector_sha256": "04d25c51591c75348d379c27c9c6b6fd66d9cfc53de35a749d7819d18ad78f0e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83013",
+          "selector_sha256": "663bdb2e68d4735f458d3b3ad5418ab629dcd4b3b8b6345d2de3252e79685fcd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83028",
+          "selector_sha256": "c6d1c2405889a199791095bf29f05b60b85f4945482f7fec8c85ff0bf6db6551"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83031",
+          "selector_sha256": "386668c14e32c8bc6592a82d32bc56add81b1ebe7caac917d3fce5646ea62320"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83034",
+          "selector_sha256": "814c07534a2d6e4a1490e4ddbee8318d2e61ce14baf5b46645281f6b41c0d4cd"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83040",
+          "selector_sha256": "7e9bb60f786bda835d95d9b887f85cbb439eabffd98c0eafeb038c7668ddb1be"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83044",
+          "selector_sha256": "2badefa1af848195592857821c4ba70b8baaadd3e050c8e6d3ba0f367da3081d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83049",
+          "selector_sha256": "fd83c242128d06080bc822e0a445b9ae3bbde868359d929d30edb712af6af7e0"
+        },
+        {
+          "name": "statbel_population_by_commune__nis83055",
+          "selector_sha256": "bdc24ddc866467a473b2e549d068f267be9d1b5f01d8300e9cec4e48db9a4ae2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84009",
+          "selector_sha256": "76a39888b3cc15738c086cab7dc580c6fbd898cb9c738df5733aeb1717a90053"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84010",
+          "selector_sha256": "70a292313b29c11974c4bb408321b1e95c61fc9eab1e6cd6c2865b108394fcb3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84016",
+          "selector_sha256": "44f4d1afe522d1dfce5a14bc6745b11b3dadb14f8168e63cc0501ffd82892614"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84029",
+          "selector_sha256": "85f18f29d8ffdb2b2c2fa8c7a5ff2c9fd0b148d35dede7df51ae4120a8639f20"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84033",
+          "selector_sha256": "9faf35694be8401be4c39653963b6fa2c794bf52951450a94a1706d71fdbaa72"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84035",
+          "selector_sha256": "192b3cc5f222b16987cc07b25ebca70afd88eddc7b63e2c91a944100f2f50de2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84043",
+          "selector_sha256": "115357cf823f5b83b99bb325a945cc01d5493038f68f85f8a03b9d878fc22e6b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84050",
+          "selector_sha256": "d75ac4c5f8586586f181e1e2b904a22be468a17560ab4d1d8803bbd517844914"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84059",
+          "selector_sha256": "db46f5d9c256e241a2c40c0841f5189cd1986ed8677a48cc751f80c8f04b19df"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84068",
+          "selector_sha256": "1ade7fe366c60488c4867aa931fb45b0eb33c279599ec543d99545c8a8b8b31b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84075",
+          "selector_sha256": "40bfd99d99016bca7253d9c0208dce4fe2dbb6d6f1c00afd62152d6254635e7b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis84077",
+          "selector_sha256": "14ada41895acb52947b3e5490a8d04b452cab2508ae872d9c31b6edb59412ed4"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85007",
+          "selector_sha256": "a640b2efee5540ac0e970685f0cf091bdaef26ecd83e22491fcd96f4ce95020f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85009",
+          "selector_sha256": "0d4b78a1aef51b517bed1b8e2c38c2d6a141aed9d4f66d93be5cc71616627092"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85011",
+          "selector_sha256": "689da7a6476ec2885bdef0c7b81f8ea90957694d0ae779531d8e2f699a32a650"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85024",
+          "selector_sha256": "5ad86195ddcccd680807519245b37d91ba144ba2300402f2fd2c05e14960da19"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85026",
+          "selector_sha256": "32d3d8d1bdfb1b247473a68881c144abd9c031b1ce46668dcf2245a3d4a45d7f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85034",
+          "selector_sha256": "2036c97c25fc4d1e51b658aa030bf0bfaf006ce5d38a93e8e27da935f3e76f74"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85039",
+          "selector_sha256": "1f1af8a4d543ab3a9d84793d16a534f7e1e604be0434e8595ae78107bb0f93e8"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85045",
+          "selector_sha256": "0a63adc056a3cac35011e32914ebc25bb2a022d100cd091dd51c1ed8874277eb"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85046",
+          "selector_sha256": "f0a6b3beda2c6c9a69f31a7cbd994c089f83c6f685502db42710662582279bd7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis85047",
+          "selector_sha256": "b511c416919807ba0d7d17b173b4bce330438421ff5abb6cffaa8ef8b46d5ba2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91005",
+          "selector_sha256": "726a57a79ebb457c56dc735565c6ef95fb6580ed08f80b2cf0d08248a60dde2b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91013",
+          "selector_sha256": "4bcf31fb46ab2368284a2a97a9eaddf397e21c21b6651129295cc8b21ba42144"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91015",
+          "selector_sha256": "bfa5f15f155d4fae273cf551de76abea586ea1d1ee9a8bbbaa1323200bfcbe29"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91030",
+          "selector_sha256": "36c41c401142392004fca9516939b924c629506de0c533b507b3989622a5b995"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91034",
+          "selector_sha256": "cb33a79b518d4e46b02ab7cb3cfd2119723fa9a3368a6b9a228818becda93128"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91054",
+          "selector_sha256": "94f68f434d0af8f44ddd86fd29d9340c21acfa113898c62a230ff3bc67f8962e"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91059",
+          "selector_sha256": "1e6a28dfecffcb0055df88ace73aa37d0b961c13fac0e178ff2c057d3889c849"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91064",
+          "selector_sha256": "162a928691fbabcf5ac532d198d5b0767136217053e8ec4e6fe2effdecdbb656"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91072",
+          "selector_sha256": "2a4a79a18f5f9cd804daa01d996cd4fe7de3effe9725f743403e0d6895208e3d"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91103",
+          "selector_sha256": "ee1e194942af5ceb72e4add8215f728f0f1bcbaa6872c385697322bb42b9c1ec"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91114",
+          "selector_sha256": "a12e28216d276e28671eade764173d6aaf03ce22a460347a0d33c7c2f6f119a5"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91120",
+          "selector_sha256": "451f5be1fafc4c4a0eb1f97eaf16ec3ee2fc7f72bc162953e48c06272e3c2077"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91141",
+          "selector_sha256": "24c333f5d77f82c6f5417ad148cfe645fe6567f099785487e293b49373e8553b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91142",
+          "selector_sha256": "df984d870adef8024d669e7c497a9eccb363088071feec77ef78163d6a270ca6"
+        },
+        {
+          "name": "statbel_population_by_commune__nis91143",
+          "selector_sha256": "74415573a39cabb16ab26ff84a607015ae33414958cf1c50db59aca017c3c93c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92003",
+          "selector_sha256": "9f16e608d745e811adf2d90c22c49695b91473a2b51e28c6fb6229aaf22db30f"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92006",
+          "selector_sha256": "eae2ef9c5545411765d0f269d6519f3ab8dc8e989a605088bd679124f12e0bde"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92035",
+          "selector_sha256": "043ecc3d3c7b6b9a82f9e0b2ba1f3a73b1bf9e859aaf2f17c90df4932951c5dc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92045",
+          "selector_sha256": "4cb6e28f6c8eb1caf6075766e0253733e44cb6cd81274b304504a0dc989a0623"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92048",
+          "selector_sha256": "8cd2dae24780c61bc054e8f7611a89ca17595328a784b5367a6252c15859fe89"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92054",
+          "selector_sha256": "c93ed5b6780e14309d68c782e511019dacf54198b4d0b4f4c702c86e810c6ea3"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92087",
+          "selector_sha256": "887e7bcca7c3470971b84ae5fa9c99158d5129c3e0856f3117d6f524e8020419"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92094",
+          "selector_sha256": "4e4730e80d2137c154b65cec275d6d0ef00185f256be47724b839a99ea08b977"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92097",
+          "selector_sha256": "c771a2a4d31636b8ecbe4b48f019b5987f3161e2b0d8c0e995054f7c8e8eab28"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92101",
+          "selector_sha256": "9a0bd06b3aad23b211aabd441d2fa08573341d78d035a414a86d8d675cc09a71"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92114",
+          "selector_sha256": "37b4671a8604ab56440ef5579be8f36c08d660e0424d3fa90674d4fb973629dc"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92137",
+          "selector_sha256": "2da18a247fbeff6df681f0b9cf14d05f75f8d6d6148488eb8b4bdee1e8d7f704"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92138",
+          "selector_sha256": "4e6b0e3edd4ea1c039c0e0f4b050d938227347b717b5354f15ab5d950b771504"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92140",
+          "selector_sha256": "3ebb9ab05396c4062ee35296ae6c298f701dcd2d6295ba3d65dfa2a860ebf51b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92141",
+          "selector_sha256": "e78429c8dd1ebbeadb50dae3e330754d865ec1c611f9b1bca5f390d45a459044"
+        },
+        {
+          "name": "statbel_population_by_commune__nis92142",
+          "selector_sha256": "b2d232a0b9c53cf4615f8aeac98e3739737c9ebd50b4e93d2491f19545dbd0e7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis93010",
+          "selector_sha256": "69bd1cd73ad2f52d8833392dc51aaa4f4531cac783d984358a257602a82ebf3b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis93014",
+          "selector_sha256": "717ebfb0d5d2e2fc80800069c6be51df2099ba9416f623708059c2821d2eb9f7"
+        },
+        {
+          "name": "statbel_population_by_commune__nis93018",
+          "selector_sha256": "708e0aae26c63a0e1fd71a43314d7e384172a4a4a0540b8ffe940398796bc39b"
+        },
+        {
+          "name": "statbel_population_by_commune__nis93022",
+          "selector_sha256": "425dd22f8c293a8b91f6137043c1f73c3716c1423f7929701f988f8d53e37bea"
+        },
+        {
+          "name": "statbel_population_by_commune__nis93056",
+          "selector_sha256": "20f7a549c789264b6c18179d412da5c9e6212719bd2cf3a0afeae1ac55f72ec2"
+        },
+        {
+          "name": "statbel_population_by_commune__nis93088",
+          "selector_sha256": "17bec0c890c9d34068e624dd968937f343278cb30d05fbc071c0385f5b626d0c"
+        },
+        {
+          "name": "statbel_population_by_commune__nis93090",
+          "selector_sha256": "911f1ebf9b54f7ad087ef10d8d31469f2c7dbb64ad07f8eae92b0c6f40a67beb"
+        }
+      ]
+    },
+    {
+      "status": "adopted_d1902",
+      "card_row": "BE-MC11",
+      "resource": "mass_references",
+      "period": 2025,
+      "purpose": {
+        "contract_target_id": "national_population",
+        "reference_set": "mass",
+        "target_role": "pre_calibration",
+        "entity": "person",
+        "measure": "people",
+        "period_match_policy": "exact",
+        "assertion_policy": "observed_only",
+        "fact_aggregation": "time_mean"
+      },
+      "decision": {
+        "id": "d1902",
+        "decided_by": "Max",
+        "decided_on": "2026-11-28",
+        "words": "yes, in part: adopt BE-MC0, BE-MC7, BE-MC8, BE-MC11 (FPB 2025 with a 0.025 mass-change limit) and BE-MC12, with the National Geographic Institute's 2025 mun_off_language file pinned as BE-MC12's language-region source (values unchanged; read its licence terms first). BE-MC3 to BE-MC6, BE-MC9, BE-MC10, the 26 side-file choices and the FPB-projection ageing question stay open, to be folded into one revised card and filed as a new call.",
+        "scope": "BE-MC11",
+        "note": "Max adopted d1902 in part. This group rests on BE-MC11 only: FPB's 2025 population as CREATE's mass."
+      },
+      "review": null,
+      "rows": [
+        {
+          "name": "fpb_national_population_annual_average_2025",
+          "selector_sha256": "f9f0b644be42e951f5dc63dd0a6dde9de12bea0be7af9e3baa9aa3f4c5aba011"
+        }
+      ]
+    }
+  ]
+}
