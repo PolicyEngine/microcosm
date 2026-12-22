@@ -43,7 +43,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import (
@@ -932,9 +931,11 @@ def encode_uk_national_problem(
             f"{item.target.key}: {item.reason}" for item in problem.skipped
         )
         raise ValueError("National constraints failed to compile: " + failures)
-    clean = restore(prepared)
-    for entity in frame.entities:
-        pd.testing.assert_frame_equal(clean.table(entity), frame.table(entity))
+    # The restored frame holds the frame's own tables, which share their
+    # columns with the adapter's working tables, and restore refuses a raw
+    # write into any of them. Comparing the tables with the frame's would
+    # compare each column with itself.
+    restore(prepared)
     if len(problem.targets) != len(compiled.specs):
         raise ValueError(
             "UK national calibration matrix did not contain every activated "

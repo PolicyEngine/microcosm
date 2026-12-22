@@ -101,7 +101,6 @@ class UKHMRCIncomeCalibration:
     worst_target: str
 
 
-@fragmentation_warnings_silenced()
 def materialize_uk_hmrc_calibration_frame(
     frame: Frame,
     source_targets: HMRCIncomeTargetSet,
@@ -138,8 +137,11 @@ def materialize_uk_hmrc_calibration_frame(
 
     simulated_by_id = simulated.set_index("person_id")
     person_ids = person["person_id"]
-    person["income_tax"] = person_ids.map(simulated_by_id["income_tax"]).to_numpy()
-    person[HMRC_TAXPAYER_COLUMN] = person["income_tax"] > 0.0
+    # The person table shares the frame's columns until
+    # derive_hmrc_income_auxiliaries returns a copy of it.
+    with fragmentation_warnings_silenced():
+        person["income_tax"] = person_ids.map(simulated_by_id["income_tax"]).to_numpy()
+        person[HMRC_TAXPAYER_COLUMN] = person["income_tax"] > 0.0
     # Recompute every HMRC aggregate from normalized leaves at the target
     # boundary. A caller cannot smuggle a channel-specific precomputed proxy
     # into Table 3.6 or the band assignment auxiliary.

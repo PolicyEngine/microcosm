@@ -87,10 +87,6 @@ class CalibrationFrameAdapter(UKFrameTargetAdapter):
     only the prepared frame copies them, once.
     """
 
-    def __init__(self, frame: Frame) -> None:
-        super().__init__(frame)
-        self._source_frame = frame
-
     def prepared_frame(self) -> Frame:
         """The frame with the working tables, its measures included.
 
@@ -101,7 +97,7 @@ class CalibrationFrameAdapter(UKFrameTargetAdapter):
         """
 
         tables = {**self.tables, **self.link_tables}
-        return self._source_frame.replace_tables(
+        return self.frame.replace_tables(
             **{name: copy_table(table) for name, table in tables.items()}
         )
 
@@ -113,14 +109,15 @@ class CalibrationFrameAdapter(UKFrameTargetAdapter):
         strata are the given frame's, which ``calibrated`` got them from. The
         restored tables share their columns with the adapter's working tables,
         so a raw write into one would reach the other: the shared columns are
-        compared before the frame is returned.
+        compared with the digests recorded when the adapter was built before
+        the frame is returned.
 
         Raises:
             SharedColumnChangedError: If a raw write changed a column the
                 restored frame shares.
         """
 
-        restored = self._source_frame.replace_tables(
+        restored = self.frame.replace_tables(
             weights={
                 entity: Weights(
                     calibrated.weights_for(entity).values,

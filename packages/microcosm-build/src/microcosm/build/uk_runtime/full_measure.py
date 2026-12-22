@@ -1016,14 +1016,11 @@ def _materialize_national_problem(
             raise ValueError(
                 "Selected national constraints failed to compile: " + failures
             )
-    # The materialization is scratch state: restoring the prepared frame must
-    # give the block's own tables back, column for column.
-    clean = adapter.restore(prepared)
-    for entity in block_frame.entities:
-        if not clean.table(entity).equals(block_frame.table(entity)):
-            raise RuntimeError(
-                f"national target materialization altered the {entity} table."
-            )
+    # The materialization is scratch state: the restored frame holds the
+    # block's own tables, which share their columns with the adapter's working
+    # tables, and restore refuses a raw write into any of them. Comparing the
+    # tables with the block's would compare each column with itself.
+    adapter.restore(prepared)
     return problem, materialized.report()
 
 

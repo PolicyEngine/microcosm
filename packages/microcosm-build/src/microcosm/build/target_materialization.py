@@ -132,7 +132,7 @@ def measure_input_column(adapter: Any, entity: str, variable: str) -> str:
 def inject_measure_inputs(
     adapter: Any, measure_inputs: Mapping[tuple[str, str], np.ndarray]
 ) -> None:
-    """Write resolved measure inputs into an adapter's table copies."""
+    """Write resolved measure inputs into an adapter's working tables."""
 
     for (entity, variable), values in measure_inputs.items():
         adapter.tables[entity][measure_input_column(adapter, entity, variable)] = values
@@ -238,11 +238,15 @@ def resolve_target_measures(
 
     ``adapter_factory`` must return a fresh adapter over the same frame each
     round. Previously resolved values are injected into those probe adapters'
-    table copies only, then the shared target-binding interpreter is retried.
+    working tables only, then the shared target-binding interpreter is retried.
 
-    The source frame is never mutated — the guarantee rests on the adapter
-    copying each entity table at construction (``UKFrameTargetAdapter``
-    does), not on the later ``restore``. Any adapter passed here must copy;
+    The source frame is never mutated. The guarantee rests on the adapter's
+    working tables taking every write through pandas, not on the later
+    ``restore``: ``UKFrameTargetAdapter``'s working tables are shallow copies
+    of the frame's tables under pandas copy-on-write, so a pandas write moves
+    the written column to new memory and leaves the frame's alone. Any
+    adapter passed here must hold working tables that no pandas write reaches
+    the frame through: shallow copies under copy-on-write, or deep copies.
     ``test_uk_national_calibration.py`` holds that property directly, on the
     source frame rather than on the restored output.
     """
@@ -276,7 +280,7 @@ def resolve_target_measures(
             route_stored_values=True,
         )
         skipped = tuple(result.skipped)
-        # The probe holds a copy of every entity table; free it before the
+        # The probe holds this round's measure columns; free them before the
         # provider computes this round's missing measures.
         del probe, result
         round_receipt = {
