@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from microcosm.diagnostics import check_constants
 from microcosm.graph import (
     ArtifactInput,
     ArtifactOutput,
@@ -27,7 +28,7 @@ from microcosm.graph import (
     source_hash,
 )
 
-from .. import gate_battery
+from .. import check_registry, gate_battery
 from ..country_spec import CountrySpec, GatesManifest
 from ..gate_battery import (
     BlockingMode,
@@ -481,10 +482,11 @@ class UKSpineGateKernel(KernelBase):
         # national_frame, and the one copy of each table it makes,
         # frame_table_copies, microcosm#1746) and the evidence it decodes
         # (stage_evidence); the
-        # battery and the gate registry (gate_battery, battery_bindings,
-        # gates, with the structural columns the shared input-mass check
-        # skips on both sides, input_mass; microcosm#931, microcosm#2088);
-        # the stage-health checks (stage_health, the independent
+        # battery, the check registry and the UK bindings it hands a UK run
+        # (gate_battery, check_registry, battery_bindings, gates, with the
+        # structural columns the shared input-mass check skips on both
+        # sides, input_mass; microcosm#931, microcosm#2088); the
+        # stage-health checks (stage_health, the independent
         # review of microcosm#1420, finding 5), with the receipt bands of the
         # take-up checks both phases declare (receipt_counts); the enum
         # gate's nation partition (council_tax_constants, the region tier);
@@ -518,6 +520,8 @@ class UKSpineGateKernel(KernelBase):
                     "code": source_hash(
                         type(self),
                         gate_battery,
+                        check_registry,
+                        check_constants,
                         battery_bindings,
                         stage_health,
                         gates,
@@ -633,7 +637,7 @@ class UKSpineGateKernel(KernelBase):
                     **uk_spine_geography_artifacts(context),
                 },
             ),
-            registry=battery_bindings.UK_GATE_REGISTRY,
+            registry=check_registry.check_bindings("uk"),
         )
         blocked = report.blocking_outcomes(
             release_candidate=release_candidate,

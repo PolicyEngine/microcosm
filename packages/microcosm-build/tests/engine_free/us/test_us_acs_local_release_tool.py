@@ -39,10 +39,10 @@ from microcosm.data import stored_inputs
 from microcosm.data.build_folder_manifests import publication_commands
 from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
     load_staging_builder_module,
     load_tool_module,
-    save_passing_local_gate_outcomes,
+    open_local_check_run,
+    save_passing_local_check_results,
 )
 from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
@@ -2495,8 +2495,8 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
         (module._checked_staging_rung, "materialize"),
         (module._write_calibrated_artifact, "calibrate"),
     ):
-        # Each check is its stage's gate battery entry (microcosm#1585 item
-        # 11), evaluated on the frame just loaded: the hours entry, then the
+        # Each check is its own stage of us/checks.json (microcosm#2172),
+        # run on the frame just loaded: the hours check, then the
         # self-employment one. The statements may sit in a nested block (the
         # calibrated write runs them inside the try that closes the staging
         # H5), so every block of the function is searched.
@@ -2510,12 +2510,13 @@ def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
                 for index, statement in enumerate(block):
                     text = ast.unparse(statement)
                     if isinstance(statement, simple_statements) and (
-                        f"_battery_gate('us_local_hours_{step}'" in text
+                        f"_local_check('local.hours_{step}'" in text
                     ):
                         assert "EvidenceContext(frame=frame" in text
                         assert (
-                            "_battery_frame_gate("
-                            f"'us_local_self_employment_identity_{step}', frame)"
+                            "_local_check("
+                            f"'local.self_employment_identity_{step}', "
+                            "EvidenceContext(frame=frame))"
                         ) in ast.unparse(block[index + 1])
                         checked += 1
         assert checked == 1, stage.__name__
@@ -4264,8 +4265,8 @@ def test_aca_consumers_accept_a_checkpoint_whose_report_only_grade_failed(
 def test_the_aca_stage_records_a_failed_grade_and_goes_on(
     tmp_path, monkeypatch
 ) -> None:
-    """microcosm#1720: materialize never stops on the ACA grade, whose gate
-    battery entry is diagnostic, not even in a full build."""
+    """microcosm#1720: materialize never stops on the ACA grade, whose entry
+    in us/checks.json is diagnostic, not even in a full build."""
 
     from microcosm.build.gate_battery import GateStatus
 
@@ -4306,11 +4307,11 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
         ),
     )
     targets = {"target_tables": {}}
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True) as battery:
+    with open_local_check_run(module, tmp_path, release_candidate=True) as check_run:
         frame, recorded = module._with_local_aca_take_up(
             "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
-        outcome = battery.outcome("us_local_aca_take_up_materialize")
+        outcome = check_run.outcome("us_local_aca_take_up_materialize")
     assert outcome.status is GateStatus.FAILED
     assert frame == "frame"
     assert recorded["gate"] == {
@@ -4325,8 +4326,8 @@ def test_the_aca_stage_records_a_failed_grade_and_goes_on(
         raise KeyError("tables")
 
     monkeypatch.setattr(module, "acs_local_aca_take_up_signal_gate", broken)
-    # A battery evaluates each entry once, so the second call arms its own.
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+    # A check run runs each stage once, so the second call opens its own.
+    with open_local_check_run(module, tmp_path, release_candidate=True):
         _frame, recorded = module._with_local_aca_take_up(
             "frame", seed=1, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
@@ -4624,7 +4625,7 @@ def _snap_stage_receipt(share: float = 0.8) -> dict:
 def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     tmp_path, monkeypatch, capsys
 ) -> None:
-    """The gate is release-blocking: the gate battery stops materialize on a
+    """The gate is release-blocking: the check run stops materialize on a
     failure before the engine pass. The share of ACS units taking up is
     logged; finalize reports it without a band."""
 
@@ -4648,7 +4649,7 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+    with open_local_check_run(module, tmp_path, release_candidate=True):
         frame, recorded = module._with_local_snap_take_up(
             "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
@@ -4684,7 +4685,7 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     )
     # A sample build stops on it too: the entry is release-blocking.
     with (
-        armed_local_gate_battery(module, tmp_path),
+        open_local_check_run(module, tmp_path),
         pytest.raises(SystemExit, match=r"\[us_local_snap_take_up_materialize\]"),
     ):
         module._with_local_snap_take_up(
@@ -4742,7 +4743,7 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    with armed_local_gate_battery(module, tmp_path):
+    with open_local_check_run(module, tmp_path):
         module._with_local_snap_take_up(
             frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
@@ -5813,7 +5814,7 @@ def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
     calls: list = []
     _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls)
     summary = tmp_path / "staging.summary.json"
-    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+    with open_local_check_run(module, tmp_path, release_candidate=True):
         result, receipt = module._with_local_ssi_medicaid_take_up(
             frame,
             seed=5,
@@ -5938,7 +5939,7 @@ def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> 
         eligible=lambda values: np.zeros(len(values), dtype=bool),
     )
     with (
-        armed_local_gate_battery(module, tmp_path),
+        open_local_check_run(module, tmp_path),
         pytest.raises(
             SystemExit, match=r"\[us_local_ssi_medicaid_take_up_materialize\]"
         ),
@@ -6159,9 +6160,9 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
 
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
-    # The gate outcomes materialize, calibrate and finalize saved, which the
-    # package stage's gate battery records (microcosm#1585 item 11).
-    save_passing_local_gate_outcomes(ckpt)
+    # The check results materialize, calibrate and finalize saved, which the
+    # package step's check run carries (microcosm#2172).
+    save_passing_local_check_results(ckpt)
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
     (tmp_path / "staging.summary.json").write_text(
@@ -6811,7 +6812,7 @@ def _package_args_before_evidence(
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir()
     # The gate outcomes the earlier stages saved (microcosm#1585 item 11).
-    save_passing_local_gate_outcomes(ckpt)
+    save_passing_local_check_results(ckpt)
     if soi_mode is not _UNSET:
         (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": soi_mode}))
     staging = tmp_path / "staging.h5"
@@ -7435,9 +7436,9 @@ def _finalize_args(module, tmp_path: Path):
     (tmp_path / "out.h5").write_bytes(b"invented-finalize-artifact")
     ckpt = tmp_path / "ckpt"
     ckpt.mkdir(exist_ok=True)
-    # The gate outcomes materialize and calibrate saved, which finalize's gate
-    # battery records with its own when it blocks (microcosm#1585 item 11).
-    save_passing_local_gate_outcomes(ckpt, ("materialize", "calibrate"))
+    # The check results materialize and calibrate saved, which finalize's
+    # check run records with its own when it stops (microcosm#2172).
+    save_passing_local_check_results(ckpt, ("materialize", "calibrate"))
     (ckpt / "calibration_summary.json").write_text(
         json.dumps(
             {
@@ -8976,7 +8977,7 @@ def _package_args_with_hours(
 
     _stub_local_hours_gate(module, monkeypatch)
     args = _finalize_args(module, tmp_path)
-    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",))
+    save_passing_local_check_results(args.checkpoint_dir, ("finalize",))
     args.out = tmp_path / "release"
     args.allow_dirty = True
     _write_frame_h5(args.out_h5, _plausible_hours_frame())
@@ -9763,7 +9764,9 @@ def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'local.end'")
+    assert message.startswith(
+        "Checks stopped the build at stage 'local.spm_measurement'"
+    )
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -9802,7 +9805,9 @@ def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkey
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'local.end'")
+    assert message.startswith(
+        "Checks stopped the build at stage 'local.spm_measurement'"
+    )
     assert (
         "[us_local_spm_measurement] Refusing to package: the SPM measurement gate "
         "failed"
@@ -10029,7 +10034,7 @@ def test_package_refuses_a_stale_stored_input_before_any_release_dir(
         module.do_package(args)
 
     message = str(refusal.value)
-    assert message.startswith("Gate battery blocked at phase 'local.end'")
+    assert message.startswith("Checks stopped the build at stage 'local.stored_inputs'")
     assert (
         "[us_local_stored_inputs] Refusing to package: stored-input contract "
         "refused the release: stored column 'would_claim_wic' (person table)"
@@ -11793,7 +11798,7 @@ def _write_calibrated(
         code = module._repo_code_identity(allow_dirty=True)
     # The run identity materialize records for this staging H5.
     identity = {"staging_sha256": module._sha256(args.staging_h5)}
-    with armed_local_gate_battery(module, tmp_path):
+    with open_local_check_run(module, tmp_path):
         module._write_calibrated_artifact(
             args, frame.weights_for("household").values.copy(), identity, {}, code=code
         )
@@ -11887,8 +11892,9 @@ def test_package_of_a_block_v1_staging_run_records_its_location_rule(
     )
     ladder_path, _ = _block_located_hours_frame(tmp_path)
     _mark_staging_block_v1(module, args, ladder_path)
-    # On block_v1 staging finalize also evaluated the block location.
-    save_passing_local_gate_outcomes(args.checkpoint_dir, ("finalize",), block_v1=True)
+    # On block_v1 staging finalize also evaluated the block location, and every
+    # step states that location rule.
+    save_passing_local_check_results(args.checkpoint_dir, block_v1=True)
     result = module.do_package(args)
     build_manifest = json.loads(
         (Path(result["release_dir"]) / "build_manifest.json").read_text()
@@ -12125,7 +12131,7 @@ def test_finalize_hard_fails_on_a_red_esi_premium_gate(
 def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     tmp_path, monkeypatch, esi_lane_frame
 ) -> None:
-    from microcosm.build.gate_battery import GateBatteryBlockedError
+    from microcosm.build.check_run import StageBlockedError
 
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path)
@@ -12138,20 +12144,30 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     report = json.loads(args.gate_report.read_text())
 
     # Finalize still fails here on the fixture's other evidence, not on this:
-    # the gate battery records the waived failure, beside the flag, and stops
-    # on the others. Its message lists every failure line of the phase.
+    # the check run records the waived failure, beside the flag, and stops on
+    # the others. Its message lists every failure line of the stages that block.
     blocked = exc.value.__cause__
-    assert isinstance(blocked, GateBatteryBlockedError)
+    assert isinstance(blocked, StageBlockedError)
     esi_entries = {f"us_local_{name}" for name in module.ESI_PREMIUM_GATE_NAMES}
     assert "us_local_hours_worked" in blocked.blocking_gate_ids
     assert not esi_entries & set(blocked.blocking_gate_ids)
     assert "esi_premiums" not in str(exc.value).splitlines()[-1]
-    battery = json.loads(module._local_gate_battery_report_path(args).read_text())
-    assert battery["blocked_at_phase"] == "local.end"
-    assert battery["waivers"] == {
+    (part,) = json.loads(module._local_check_results_path(args).read_text())["parts"]
+    assert part["stopped_at"] == blocked.stopped_at
+    assert part["run"]["waivers"] == {
         entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
     }
-    assert battery["gates"]["us_local_esi_premiums_anchor"]["status"] == "failed"
+    (anchor_row,) = [
+        outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+        if outcome["entry"] == "us_local_esi_premiums_anchor"
+    ]
+    assert (anchor_row["status"], anchor_row["waived"], anchor_row["blocking"]) == (
+        "failed",
+        True,
+        False,
+    )
     anchor = report["gates"]["esi_premiums_anchor"]
     assert anchor["passed"] is False
     assert anchor["enforced"] is False
@@ -12161,29 +12177,67 @@ def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
     assert report["gates"]["input_coverage"]["passed"] is False
 
 
+_SUMMARIES_BEFORE = (
+    Path(__file__).parents[2]
+    / "fixtures"
+    / "us_local_gate_summaries_before_stage_by_stage.json"
+)
+
+
+@pytest.mark.parametrize("step", ["finalize", "package"])
+def test_the_gate_summary_keeps_its_keys_and_values(
+    tmp_path, monkeypatch, step
+) -> None:
+    """Running the checks stage by stage (microcosm#2172) changes nothing in
+    ``gate_summary.json``: finalize's, on a failed take-up check, and
+    package's, on checks that all pass, equal the ones the tool wrote for the
+    same inputs when its old runner decided them, key order included.
+    ``generated_at`` differs on every run."""
+
+    module = _load_tool_module()
+    if step == "finalize":
+        args = _finalize_args(module, tmp_path)
+        _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+        _stub_local_take_up_gate(module, monkeypatch, passed=False)
+        with pytest.raises(SystemExit):
+            module.do_finalize(args)
+        summary = json.loads(args.gate_report.read_text())
+    else:
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+        )
+        release = Path(module.do_package(args)["release_dir"])
+        summary = json.loads((release / "gate_summary.json").read_text())
+    summary.pop("generated_at", None)
+    before = json.loads(_SUMMARIES_BEFORE.read_text())["summaries"][step]
+    assert json.dumps(summary) == json.dumps(before)
+
+
 @pytest.mark.parametrize("factor", [1.0, 0.0, 1.4])
-def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
+def test_the_esi_entries_grade_the_premium_as_finalize_does(
     esi_lane_frame, factor
 ) -> None:
     """The us_local ESI entries bind the lane's own gates, which grade by row
-    kind, so the shadow's verdict (microcosm#1585 item 11) is finalize's on a
+    kind, so an entry's verdict (microcosm#1585 item 11) is finalize's on a
     lane frame: green on the fixture and red on the same lines when the ACS
     premium is zeroed or scaled. The shared ESI checks, at their default,
     refuse the lane frame, so binding them would be a verdict difference on
     every local build."""
 
+    from microcosm.build.check_registry import check_bindings
     from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.us_runtime.battery_bindings import us_gate_registry
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
     from microcosm.build.us_runtime.esi_premiums import (
         us_esi_premiums_anchor_gate,
         us_esi_premiums_signal_gate,
     )
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     module = _load_tool_module()
     frame = _with_acs_premium_scaled(esi_lane_frame, factor)
-    binding = us_gate_registry("local", tool=vars(module))["stage_health"]
     entries = {entry.id: entry for entry in us_part_manifest("local").gates}
+    registry = check_bindings(
+        "us", checks={entry.gate for entry in entries.values()}, tool=vars(module)
+    )
     today = {
         "us_local_esi_premiums_signal": module.acs_local_esi_premium_signal_gate(frame),
         "us_local_esi_premiums_anchor": module.acs_local_esi_premium_anchor_gate(
@@ -12192,9 +12246,10 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
     }
     context = EvidenceContext(frame=frame, artifacts={"time_period": module.PERIOD})
     for entry_id, legacy in today.items():
-        battery = binding.evaluate(context, entries[entry_id].parameters)
-        assert battery.passed is legacy.passed, (entry_id, battery.failures)
-        assert tuple(battery.failures) == tuple(legacy.failures), entry_id
+        entry = entries[entry_id]
+        verdict = registry[entry.gate].evaluate(context, entry.parameters)
+        assert verdict.passed is legacy.passed, (entry_id, verdict.failures)
+        assert tuple(verdict.failures) == tuple(legacy.failures), entry_id
     if factor != 1.0:
         red = "signal" if factor == 0.0 else "anchor"
         assert today[f"us_local_esi_premiums_{red}"].passed is False
@@ -12205,13 +12260,13 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
 
 
 @pytest.mark.parametrize("factor", [1.0, 0.0, 1.4])
-def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
+def test_finalize_reports_each_esi_verdict_as_its_check_run_graded_it(
     tmp_path, monkeypatch, esi_lane_frame, factor
 ) -> None:
-    """Finalize evaluates each ESI premium entry through the gate battery
-    (microcosm#1585 item 11), and its gate report records the battery's
-    verdict line for line. A red verdict stops finalize with the battery's
-    message, after the report is written."""
+    """Finalize runs each ESI premium entry's stage through its check run
+    (microcosm#2172), and its gate report records the run's verdict line for
+    line. A red verdict stops finalize with the run's message, after the
+    report is written."""
 
     from microcosm.build.gate_battery import GateStatus
 
@@ -12221,11 +12276,11 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         module, monkeypatch, args, _with_acs_premium_scaled(esi_lane_frame, factor)
     )
 
-    with armed_local_gate_battery(module, tmp_path) as battery:
+    with open_local_check_run(module, tmp_path) as check_run:
         with pytest.raises(SystemExit) as exc:
             module.do_finalize.__wrapped__(args)
         outcomes = {
-            name: battery.outcome("us_local_" + name)
+            name: check_run.outcome("us_local_" + name)
             for name in module.ESI_PREMIUM_GATE_NAMES
         }
 
@@ -12241,7 +12296,7 @@ def test_finalize_reports_each_esi_verdict_as_the_gate_battery_graded_it(
         assert all(gates[name]["passed"] for name in module.ESI_PREMIUM_GATE_NAMES)
     else:
         red = "esi_premiums_signal" if factor == 0.0 else "esi_premiums_anchor"
-        assert message.startswith("Gate battery blocked at phase 'local.end'")
+        assert message.startswith("Checks stopped the build at stage 'local.")
         assert f"[us_local_{red}]" in message
         assert gates[red]["passed"] is False
         assert gates["input_coverage"]["passed"] is False

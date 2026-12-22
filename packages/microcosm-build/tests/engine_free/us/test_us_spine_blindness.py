@@ -71,6 +71,8 @@ _TEST_PATHS = paths_for("microcosm-build")
 _REPOSITORY_ROOT = _TEST_PATHS.repository
 _US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
 _US_RUNTIME_IMPORT_PREFIX = "microcosm.build.us_runtime"
+_CHECK_REGISTRY = _US_RUNTIME.parent / "check_registry.py"
+_CHECK_REGISTRY_IMPORT = "microcosm.build.check_registry"
 _SPINE_BLIND_BUILD_TOOLS = (_REPOSITORY_ROOT / "tools" / "build_us_multispine_pool.py",)
 _REQUIRED_POOL_RUNTIME_MODULES = frozenset(
     {
@@ -478,11 +480,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
-        # The gate battery deciding a US tool's gates (#1585 item 11): holds
-        # one part's battery run, stops the build where its rule blocks and
-        # carries outcomes between stage processes; no population treatment.
-        # Remains subject to the all-runtime source-identity scan.
-        "gate_enforcement.py",
         # The gate battery in shadow beside today's US gates (#1585 item 11):
         # compares verdicts and writes shadow files; no population treatment.
         # Remains subject to the all-runtime source-identity scan.
@@ -3579,12 +3576,40 @@ def _imported_us_runtime_modules(source: str) -> tuple[str, ...]:
     return tuple(sorted(imported))
 
 
+def _reached_us_runtime_modules(source: str) -> tuple[str, ...]:
+    """The US runtime modules a source reaches by its own imports.
+
+    ``microcosm.build.check_registry`` lies outside ``us_runtime`` and imports
+    the US check bindings when it is asked for them, so a source that imports
+    it reaches what the registry imports too.
+    """
+
+    reached = set(_imported_us_runtime_modules(source))
+    if _imports_check_registry(source):
+        reached.update(_imported_us_runtime_modules(_CHECK_REGISTRY.read_text()))
+    return tuple(sorted(reached))
+
+
+def _imports_check_registry(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            if any(alias.name == _CHECK_REGISTRY_IMPORT for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            if node.module == _CHECK_REGISTRY_IMPORT or any(
+                f"{node.module}.{alias.name}" == _CHECK_REGISTRY_IMPORT
+                for alias in node.names
+            ):
+                return True
+    return False
+
+
 def _us_runtime_import_graph(
     root: Path,
 ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
     """Resolve the runtime portion of one tool's static import graph."""
 
-    pending = list(_imported_us_runtime_modules(root.read_text()))
+    pending = list(_reached_us_runtime_modules(root.read_text()))
     visited: set[str] = set()
     missing: set[str] = set()
     while pending:
@@ -3598,7 +3623,7 @@ def _us_runtime_import_graph(
             continue
         pending.extend(
             imported
-            for imported in _imported_us_runtime_modules(path.read_text())
+            for imported in _reached_us_runtime_modules(path.read_text())
             if imported not in visited
         )
     return (
@@ -4267,7 +4292,8 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # block_location.py and cps_source_geography.py, which the
         # --location-rule block_v1 household location reaches (#696). 86 adds
         # battery_bindings.py, gate_scopes.py and gate_shadow.py, the gate
-        # battery the pool runs in shadow beside its gates (#1585 item 11).
+        # battery the pool runs in shadow beside its gates (#1585 item 11);
+        # battery_bindings.py is reached through check_registry (#2177).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
         # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
@@ -4277,11 +4303,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # 91 adds puf_donor_aging.py, which ages the PUF donor
         # (microcosm#1248), and target_aging.py, whose projection factors the
         # donor shares with the targets.
-        # Still 91: gate_scopes.py went when each tool selected its part of
-        # us/checks.json, which the pool tool does through
-        # gate_enforcement.py (1.1 · 4).
-        assert len(runtime_graph) == 91, (
-            f"{tool.name} must reach the pinned 91-module runtime graph; "
+        # 90: gate_scopes.py went when each tool selected its part of
+        # us/checks.json, and the US runtime's own enforcement module went when
+        # the tools' checks ran one stage at a time (microcosm#2172).
+        assert len(runtime_graph) == 90, (
+            f"{tool.name} must reach the pinned 90-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (
@@ -4327,6 +4353,22 @@ from microcosm.build.us_runtime import puf_support
         "multispine_pool.py",
         "puf_support.py",
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from microcosm.build.check_registry import check_bindings",
+        "from microcosm.build import check_registry",
+        "import microcosm.build.check_registry as registry",
+    ],
+)
+def test_pool_build_import_graph_follows_the_check_registry(source) -> None:
+    """A tool that looks its checks up in the registry reaches their bindings."""
+
+    assert _imported_us_runtime_modules(source) == ()
+    assert _reached_us_runtime_modules(source) == ("battery_bindings.py",)
+    assert _reached_us_runtime_modules("from microcosm.build import gates") == ()
 
 
 def test_puf_clone_operators_resolve_clone_index_metadata() -> None:

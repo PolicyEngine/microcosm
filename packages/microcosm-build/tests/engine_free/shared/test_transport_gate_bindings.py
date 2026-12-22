@@ -46,9 +46,9 @@ import pytest
 from hypothesis import HealthCheck, assume, example, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.country_spec import GatesManifest, load_country_spec
 from microcosm.build.gate_battery import (
-    DEFAULT_REGISTRY,
     BlockingMode,
     EvidenceContext,
     FunctionBinding,
@@ -66,8 +66,8 @@ from microcosm.build.transport.evidence_contract import GRAPH_EVIDENCE
 from microcosm.build.transport.gate_bindings import (
     DIAGNOSTICS,
     PROBLEM,
+    SHARED_CHECK_BINDINGS,
     SURFACE,
-    TRANSPORT_GATE_REGISTRY,
     required_gate_parameters,
     validate_required_gate_parameters,
     weight_ess_gate,
@@ -113,13 +113,16 @@ from test_support.microcosm_build.transport_graph import (
 )
 from test_support.paths import paths_for
 
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
+
 _BUILD = paths_for("microcosm-build")
 MODULE_PATH = _BUILD.package / "src/microcosm/build/transport/gate_bindings.py"
 NZ_ROOT = _BUILD.package / "src/microcosm/build/nz"
 COUNTRY = "xx"
 
 #: The ten implemented comparisons; pending bindings never pass.
-#: ``weights_audit`` overrides its ``DEFAULT_REGISTRY`` binding (H30).
+#: ``weights_audit`` reads the graph's evidence beside the fit records (H30).
 BOUND = (
     "weights_audit",
     "aggregate_admin",
@@ -194,7 +197,7 @@ def _outcome(entry: dict, *, frame: Frame | None = None, **artifacts):
         _manifest(entry),
         "build.end",
         EvidenceContext(frame=frame, artifacts=artifacts),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
     (outcome,) = report.outcomes
     return outcome
@@ -573,7 +576,7 @@ FAILING = {
 
 
 def _evidence_keys(gate: str) -> tuple[str, ...]:
-    binding = TRANSPORT_GATE_REGISTRY[gate]
+    binding = SHARED_BINDINGS[gate]
     keys = sorted(binding.required_artifacts({}))
     return (*(("frame",) if binding.requires_frame({}) else ()), *keys)
 
@@ -594,20 +597,20 @@ def _evaluate(gate: str, parameters: dict, evidence: dict, *, drop=()):
 
 
 class TestRegistry:
-    def test_extends_the_default_registry_with_the_bound_gates(self) -> None:
-        assert set(TRANSPORT_GATE_REGISTRY) == (
-            set(DEFAULT_REGISTRY)
+    def test_holds_the_bound_gates_and_the_three_checks_the_runner_defaulted_to(
+        self,
+    ) -> None:
+        assert set(SHARED_BINDINGS) == (
+            {"column_implication", "input_mass_parity", "tail_concentration"}
             | set(BOUND)
             | set(PENDING)
             | set(EVIDENCE)
             | {"cell_support", "cell_support_target", "measurement_prefit"}
         )
-        for name in DEFAULT_REGISTRY:
-            if name not in BOUND:
-                assert TRANSPORT_GATE_REGISTRY[name] is DEFAULT_REGISTRY[name]
-        for name, binding in TRANSPORT_GATE_REGISTRY.items():
+        assert len(SHARED_CHECK_BINDINGS) == len(SHARED_BINDINGS) == 18
+        for name, binding in SHARED_BINDINGS.items():
             assert binding.name == name
-        assert set(UNBOUND).isdisjoint(TRANSPORT_GATE_REGISTRY)
+        assert set(UNBOUND).isdisjoint(SHARED_BINDINGS)
 
     def test_no_registered_binding_is_a_pending_stub(self) -> None:
         # Every pending stub has been replaced by an evidence-checked binding.
@@ -616,11 +619,11 @@ class TestRegistry:
         assert PENDING == () and PENDING_ARTIFACTS == {}
         assert not [name for name in vars(module) if name.startswith("_pending_")]
         for gate in EVIDENCE:
-            assert GRAPH_EVIDENCE in TRANSPORT_GATE_REGISTRY[gate].artifact_arguments
+            assert GRAPH_EVIDENCE in SHARED_BINDINGS[gate].artifact_arguments
 
     @pytest.mark.parametrize("gate", EVIDENCE)
     def test_evidence_bindings_route_their_artifacts_and_parameters(self, gate) -> None:
-        binding = TRANSPORT_GATE_REGISTRY[gate]
+        binding = SHARED_BINDINGS[gate]
         assert isinstance(binding, FunctionBinding)
         assert binding.__dataclass_params__.frozen
         assert binding.required_artifacts({}) == {
@@ -637,8 +640,8 @@ class TestRegistry:
         )
 
     def test_the_gate_kernel_accepts_and_describes_the_registry(self) -> None:
-        kernel = GateBatteryKernel(TRANSPORT_GATE_REGISTRY)
-        assert set(kernel.registry) == set(TRANSPORT_GATE_REGISTRY)
+        kernel = GateBatteryKernel(SHARED_BINDINGS)
+        assert set(kernel.registry) == set(SHARED_BINDINGS)
         assert len(kernel.implementation_hash()) == 64
 
     @pytest.mark.parametrize("gate", BOUND)
@@ -681,15 +684,14 @@ class TestNewZealandManifest:
 
     def test_every_gate_is_bound_or_declared_not_applicable(self, gates) -> None:
         for entry in gates.gates:
-            assert (
-                entry.not_applicable is not None
-                or entry.gate in TRANSPORT_GATE_REGISTRY
-            ), entry.id
+            assert entry.not_applicable is not None or entry.gate in SHARED_BINDINGS, (
+                entry.id
+            )
 
     def test_no_gate_resolves_to_an_unregistered_gap(self, gates) -> None:
         for phase in gates.phases:
             report = evaluate_phase(
-                gates, phase, EvidenceContext(), registry=TRANSPORT_GATE_REGISTRY
+                gates, phase, EvidenceContext(), registry=SHARED_BINDINGS
             )
             for outcome in report.outcomes:
                 if outcome.status is GateStatus.NOT_APPLICABLE:
@@ -699,8 +701,8 @@ class TestNewZealandManifest:
                 assert outcome.reason.startswith("missing evidence: "), outcome.reason
 
     def test_parameters_are_routed_and_complete(self, gates) -> None:
-        validate_gate_parameters(gates, TRANSPORT_GATE_REGISTRY)
-        validate_required_gate_parameters(gates)
+        validate_gate_parameters(gates, SHARED_BINDINGS)
+        validate_required_gate_parameters(gates, SHARED_BINDINGS)
 
     def test_pending_gates_remain_applicable_and_fail_closed(self, gates) -> None:
         for entry in gates.gates:
@@ -738,7 +740,7 @@ class TestNewZealandManifest:
             gates,
             "build.end",
             EvidenceContext(artifacts=artifacts if supplied else {}),
-            registry=TRANSPORT_GATE_REGISTRY,
+            registry=SHARED_BINDINGS,
         )
         report = GatePhaseReport(
             phase="build.end",
@@ -760,7 +762,7 @@ class TestNewZealandManifest:
             release_id="pending-candidate",
             report_path=tmp_path / "battery.json",
             release_candidate=True,
-            registry=TRANSPORT_GATE_REGISTRY,
+            registry=SHARED_BINDINGS,
         )
         run.record_phase(report)
         blocked = run.enforce("build.end", mode=BlockingMode.MARKS_ARTIFACT)
@@ -795,7 +797,7 @@ class TestNewZealandManifest:
         for entry in gates.gates:
             if entry.not_applicable is not None:
                 continue
-            binding = TRANSPORT_GATE_REGISTRY[entry.gate]
+            binding = SHARED_BINDINGS[entry.gate]
             assert isinstance(binding, FunctionBinding)
             defaulted = {
                 name: parameter.default
@@ -863,7 +865,7 @@ class TestModuleBoundaries:
 
     @pytest.mark.parametrize("gate", (*BOUND, *PENDING, *EVIDENCE))
     def test_bound_evaluators_default_nothing_but_none(self, gate) -> None:
-        binding = TRANSPORT_GATE_REGISTRY[gate]
+        binding = SHARED_BINDINGS[gate]
         defaults = [
             parameter.default
             for parameter in inspect.signature(binding.gate).parameters.values()
@@ -874,13 +876,13 @@ class TestModuleBoundaries:
     def test_a_manifest_missing_a_threshold_is_refused_and_fails_closed(self) -> None:
         entry = _entry("weight_ess", {})
         with pytest.raises(ValueError, match="minimum_ess_fraction"):
-            validate_required_gate_parameters(_manifest(entry))
+            validate_required_gate_parameters(_manifest(entry), SHARED_BINDINGS)
         outcome = _outcome(entry, frame=toy_frame())
         assert outcome.status is GateStatus.FAILED
         assert "minimum_ess_fraction" in outcome.result.failures[0]
 
     def test_required_parameters_are_the_undefaulted_thresholds(self) -> None:
-        assert required_gate_parameters(TRANSPORT_GATE_REGISTRY["per_family_fit"]) == {
+        assert required_gate_parameters(SHARED_BINDINGS["per_family_fit"]) == {
             "within",
             "min_family_share",
             "hard_within",
@@ -888,12 +890,10 @@ class TestModuleBoundaries:
             "min_family_size",
         }
         assert (
-            required_gate_parameters(
-                TRANSPORT_GATE_REGISTRY["calibration_reference_coverage"]
-            )
+            required_gate_parameters(SHARED_BINDINGS["calibration_reference_coverage"])
             == set()
         )
-        assert required_gate_parameters(TRANSPORT_GATE_REGISTRY["weights_audit"]) == {
+        assert required_gate_parameters(SHARED_BINDINGS["weights_audit"]) == {
             "maximum_relative_mass_change"
         }
 
@@ -2006,7 +2006,7 @@ def toy_runs(tmp_path_factory):
     root = tmp_path_factory.mktemp("transport-gate-bindings")
     sources = write_toy_sources(root / "sources")
     store = ContentStore(root / "store")
-    registry = toy_registry(TRANSPORT_GATE_REGISTRY)
+    registry = toy_registry(SHARED_BINDINGS)
     runs = {}
     for label, families in (("pass", ["toy"]), ("fail", ["toy", "absent_family"])):
         config = ToyConfig(gates=_toy_document(families))
@@ -2078,7 +2078,7 @@ class TestThroughTheGateKernel:
             gates,
             "build.end",
             EvidenceContext(frame=frame, artifacts=artifacts),
-            registry=TRANSPORT_GATE_REGISTRY,
+            registry=SHARED_BINDINGS,
         )
         report = _report(store, manifest)
         assert report.document["report"] == json.loads(
@@ -2103,8 +2103,8 @@ def test_module_exports_its_documented_surface() -> None:
     assert set(gate_bindings.__all__) == {
         "DIAGNOSTICS",
         "PROBLEM",
+        "SHARED_CHECK_BINDINGS",
         "SURFACE",
-        "TRANSPORT_GATE_REGISTRY",
         "required_gate_parameters",
         "validate_required_gate_parameters",
         "weight_ess_gate",

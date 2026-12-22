@@ -653,6 +653,19 @@ def _declared_gate_parameters(gate_id: str) -> dict:
     return dict(entry.parameters)
 
 
+def _declared_check(gate_id: str) -> str:
+    """The receipt check the declared entry evaluates, read from its check
+    name, ``uk_stage_<check>``."""
+
+    from microcosm.build.country_spec import load_country_spec
+
+    entry = next(
+        gate for gate in load_country_spec("uk").gates.gates if gate.id == gate_id
+    )
+    assert entry.gate.startswith("uk_stage_"), entry.gate
+    return entry.gate.removeprefix("uk_stage_")
+
+
 def test_the_whole_stage_writes_its_columns_within_every_invariant(statistics):
     from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
 
@@ -694,7 +707,7 @@ def test_the_whole_stage_writes_its_columns_within_every_invariant(statistics):
         gate = uk_stage_health_gate(
             evidence=receipt,
             stage=parameters["stage"],
-            check=parameters["check"],
+            check=_declared_check(gate_id),
             parameters=parameters,
         )
         assert gate.passed, (gate_id, gate.failures)

@@ -279,6 +279,7 @@ class UKBoundSpineKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import materialize as frame_materialize
         from microcosm.frame import table_copies as frame_table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
@@ -299,9 +300,9 @@ class UKBoundSpineKernel(KernelBase):
         # skips, input_mass, and trace) over the spine part of the check file,
         # which gate_battery selects, the first frame it builds as the spine's
         # root does (graph_frames, not the spine's kernel module, so an edit
-        # there does not re-key the national line, and table_copies, which
-        # copies the frame's tables) and the canonical encoding of its
-        # artifacts (microcosm#931).
+        # there does not re-key the national line, and table_copies, through
+        # which both that frame and the H5 loader copy the frame's tables) and
+        # the canonical encoding of its artifacts (microcosm#931).
         return source_hash(
             type(self),
             national_frame,
@@ -313,6 +314,7 @@ class UKBoundSpineKernel(KernelBase):
             content_identity,
             hmrc_uprating,
             gate_battery,
+            check_constants,
             gates,
             input_mass,
             trace,
