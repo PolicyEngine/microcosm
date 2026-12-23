@@ -375,8 +375,8 @@ US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS = (
 # +634.8% because no exact-name entry covered it. There is no
 # incumbent-improvement escape for this blanket. The rows of
 # US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS have their own bound. The
-# self-employed pension row ends in `_contribution_ald`, so it isn't covered.
-# Add it once a build shows how closely it fits.
+# self-employed pension and health rows end in `_ald`, so they aren't covered.
+# Add them once a build shows how closely they fit.
 US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT = USCriticalTargetFitRequirement(
     requirement_id="soi_table_1_4_national_dollar_rows",
     label="SOI Pub 1304 Table 1.4 national dollar rows",

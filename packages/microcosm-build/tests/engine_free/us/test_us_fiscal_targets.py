@@ -490,7 +490,7 @@ def test_acs_congressional_district_age_targets_are_always_compiled() -> None:
 
 
 def test_zero_support_ledger_facts_are_reviewed_exclusions() -> None:
-    assert len(US_FISCAL_TARGET_SUPPORT_EXCLUSIONS) == 50
+    assert len(US_FISCAL_TARGET_SUPPORT_EXCLUSIONS) == 48
     assert all(
         source_record_id.startswith(("census_stc.", "hhs_acf_tanf.", "irs_soi."))
         for source_record_id in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS
@@ -770,8 +770,6 @@ def test_exclusion_vintage_scope_registers_are_consistent() -> None:
             for measure in _OTHER_INCOME_TABLE_1_4_MEASURES
         ),
         _W2_TIPS_RETURN_COUNT.format(year=2023),
-        "irs_soi.ty2023.table_1_4.all.self_employed_health_insurance_ald",
-        "irs_soi.ty2023.table_1_4.all.self_employed_health_insurance_ald_returns",
     }
     assert US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES == {}
     for source_record_id, reason in US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES.items():
@@ -1192,11 +1190,7 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
             *(
                 f"irs_soi.ty{tax_year}.table_1_4.all.{measure}"
                 for tax_year in (2020, 2021, 2022, 2023)
-                for measure in (
-                    *_OTHER_INCOME_TABLE_1_4_MEASURES,
-                    "self_employed_health_insurance_ald",
-                    "self_employed_health_insurance_ald_returns",
-                )
+                for measure in _OTHER_INCOME_TABLE_1_4_MEASURES
             ),
             _W2_TIPS_RETURN_COUNT.format(year=2020),
         ]

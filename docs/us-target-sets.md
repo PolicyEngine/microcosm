@@ -126,9 +126,9 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 Both national modes now include [itemized deductions by AGI
 band](us-fact-to-target.md#national-itemized-deductions-by-income).
-Those bands add 63 rows for 2024. Both modes also bind the
-[national self-employed pension deduction](us-fact-to-target.md#national-schedule-1-deductions)
-from IRS Table 1.4. Four JCT rows remain
+Those bands add 63 rows for 2024. Both modes also bind the national
+[self-employed pension and health deductions](us-fact-to-target.md#national-schedule-1-deductions)
+from IRS Table 1.4, health with its return count. Four JCT rows remain
 visible with zero loss weight. The counts and versions below describe
 the earlier compiles.
 

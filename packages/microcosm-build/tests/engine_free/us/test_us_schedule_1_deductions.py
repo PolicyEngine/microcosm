@@ -94,40 +94,26 @@ def test_national_build_requires_pensions_even_if_the_series_is_missing():
         fiscal.require_national_pension_deduction(_compile().specs)
 
 
-def test_health_totals_are_reviewed_exclusions_at_every_vintage(monkeypatch):
+def test_health_binds_the_2023_amount_and_count_only():
     measures = (_HEALTH, f"{_HEALTH}_returns")
-    totals = [_fact(m, year=y) for m in measures for y in (2022, 2023)]
-    facts = [
-        *totals,
-        *(_fact(m, band="under_10k") for m in measures),
+    other = [
+        *(_fact(m, 60, year=y) for m in measures for y in (2022, 2024)),
+        *(_fact(m, 50, band="under_10k") for m in measures),
+        *(_fact(m, 90, table="table_1_2") for m in measures),
         *(_soi_congressional_district_fact(m, 9) for m in measures),
     ]
-    assert not _soi(_compile(*facts))
-    rules = fiscal.us_fiscal_target_exclusion_receipt(facts)["rules"]
-    excluded = rules["all_vintage_reviewed_exclusion"]["source_record_ids"]
-    assert set(excluded) == {f["lineage"]["source_record_id"] for f in totals}
-    for measure in measures:
-        assert fiscal.US_FISCAL_TARGET_SUPPORT_EXCLUSIONS[_TOTAL + measure] == (
-            "The data holds this deduction for too few people until the tax "
-            "records' own amounts are carried. Bind it with that change."
-        )
-
-    # Lifting both exclusions should suffice to bind the pair.
-    names = {_TOTAL + m for m in measures}
-    monkeypatch.setattr(
-        fiscal,
-        "US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS",
-        fiscal.US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS - names,
-    )
-    for name in names:
-        monkeypatch.delitem(fiscal.US_FISCAL_TARGET_SUPPORT_EXCLUSIONS, name)
-    rows = _soi(_compile(*facts))
-    assert set(rows) == names
+    assert not _soi(_compile(*other))
+    registry = _compile(*other, *map(_fact, measures))
+    rows = _soi(registry)
+    assert set(rows) == {_TOTAL + m for m in measures}
     assert {row.metadata["base_variable"] for row in rows.values()} == {_HEALTH}
-    assert rows[_TOTAL + _HEALTH].value == 125
-    count = rows[_TOTAL + _HEALTH + "_returns"]
+    amount, count = (rows[_TOTAL + m] for m in measures)
+    assert amount.metadata["measure_mode"] == "sum"
+    assert amount.value == 125
     assert count.metadata["measure_mode"] == "indicator_sum"
     assert count.value == 100
+    weights = fiscal_target_loss_weights(registry)
+    assert all(weights[registry.specs.index(row)] > 0 for row in rows.values())
 
 
 def test_ira_waits_for_the_national_amount_and_skips_the_count():
@@ -161,6 +147,7 @@ def test_engine_deductions_count_only_filers_within_each_household():
         "filing_status": np.full(len(units), "SINGLE"),
         "files_return_for_aca_ptc": files,
         _PENSION: np.select([units == 11, units == 40], [30, 9], 70),
+        _HEALTH: np.select([units == 11, units == 40], [12, 0], 55),
         "self_employed_pension_contributions_desired": np.full(len(units), 900),
         "state_income_tax": np.zeros(len(units)),
     }
@@ -179,7 +166,7 @@ def test_engine_deductions_count_only_filers_within_each_household():
             return np.zeros(frame.n("person"))
         return arrays.get(variable, np.zeros(len(units)))
 
-    rows = _soi(_compile(_fact(_PENSION), _fact(_IRA)))
+    rows = _soi(_compile(*map(_fact, (_PENSION, _IRA, _HEALTH, f"{_HEALTH}_returns"))))
     columns = builder._base_simulation_household_columns(
         frame,
         tuple(rows.values()),
@@ -188,3 +175,7 @@ def test_engine_deductions_count_only_filers_within_each_household():
     )
     np.testing.assert_array_equal(columns[_TOTAL + _PENSION], [30, 0, 0, 9, 0])
     np.testing.assert_array_equal(columns[_TOTAL + _IRA], [15, 0, 0, 10, 0])
+    np.testing.assert_array_equal(columns[_TOTAL + _HEALTH], [12, 0, 0, 0, 0])
+    np.testing.assert_array_equal(
+        columns[_TOTAL + _HEALTH + "_returns"], [1, 0, 0, 0, 0]
+    )

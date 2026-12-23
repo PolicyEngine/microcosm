@@ -153,14 +153,17 @@ This is the default for dollar amounts without a matching CBO series.
 The estimate sums `self_employed_pension_contribution_ald` over filers
 after the engine applies contribution limits.
 
-The self-employed health insurance amount and return count have reviewed
-exclusions for every tax year. Too few records carry the deduction.
-Bind both when the tax records carry their own amounts.
+The self-employed health insurance amount and return count bind too, from
+the same table and tax year. The copies carry the tax records' own
+deductions, so enough records hold one. See
+[self-employed health premiums](us-self-employed-health.md). The estimate sums
+`self_employed_health_insurance_ald` over filers, and the count takes filers
+with a positive deduction. The 25% check doesn't cover this amount either.
 
 For 2024, the traditional IRA amount will bind when the feed carries the 2023
 `ira_deduction_amount` of Table 1.4 for all returns. It will sum
-`traditional_ira_deduction` over filers. A count needs survey records
-that capture joint IRA and workplace-plan participation.
+`traditional_ira_deduction` over filers. A return count waits until a build
+shows how well the survey rows' joint IRA and workplace-plan draw fits.
 [Chronicle #504](https://github.com/PolicyEngine/chronicle/issues/504)
 requests both IRA rows and the national pension return count.
 District rows supply none of these targets.

@@ -211,9 +211,9 @@ SOI_RETURN_MEASURE_VARIABLES: dict[str, str] = us_fiscal_target_register(
 )
 
 # The district files also carry health and IRA measures. Only the national
-# Table 1.4 totals can bind here. An IRA count needs survey records that
-# capture joint IRA and workplace-plan participation. A 2024 build takes
-# tax year 2023, the latest published. Move the year when 2024 arrives.
+# Table 1.4 totals can bind here. An IRA count waits until a build shows how
+# well the survey rows' joint IRA and workplace-plan draw fits. A 2024 build
+# takes tax year 2023, the latest published. Move the year when 2024 arrives.
 _PENSION_DEDUCTION = "self_employed_pension_contribution_ald"
 _PENSION_TOTAL_2023 = f"irs_soi.ty2023.table_1_4.all.{_PENSION_DEDUCTION}"
 _NATIONAL_TABLE_1_4_DEDUCTIONS = frozenset(

@@ -1,1 +1,1 @@
-US calibration now targets the IRS total for self-employed pension deductions on filed returns.
+US calibration now targets the IRS totals for the self-employed pension and health insurance deductions on filed returns.
