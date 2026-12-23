@@ -201,6 +201,17 @@ def test_stacked_gate_validates_physical_source_and_reconciles_direct_role() -> 
         us_retirement_contributions_summary(stacked)
 
 
+def test_a_loss_supplies_no_self_employed_pension_earnings() -> None:
+    pension = "self_employed_pension_contributions_desired"
+    predictions = pd.DataFrame({pension: [9.0, 8.0, 7.0]})
+    result = module.postprocess_us_retirement_contribution_predictions(
+        predictions,
+        employment_income=np.array([100, 0, 0]),
+        self_employment_income=np.array([-50, 0, 20]),
+    )
+    assert result[pension].tolist() == [0, 0, 7]
+
+
 def test_puf_half_uses_qrf_predictions_and_applies_income_constraints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -4253,8 +4253,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    # Schema 9 preserves losses on both Schedule D terms.
-    assert execution["schema_version"] == 9
+    # Schema 10 preserves signed Schedule C income.
+    assert execution["schema_version"] == 10
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -10199,14 +10199,15 @@ def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
     # microcosm#2105: a pool pinned over everybody does not pass the check.
     current = _primary_execution_binding()
     earlier = _schema_7_execution_binding()
-    assert current["schema_version"] == 9
+    assert current["schema_version"] == 10
 
     _validate_primary_execution_binding(current)
     with pytest.raises(ValueError, match="donor-level pin changed"):
         _validate_primary_execution_binding(earlier)
 
 
-def test_a_schema_8_primary_execution_config_is_refused() -> None:
+@pytest.mark.parametrize("version", [8, 9])
+def test_clipped_losses_in_primary_execution_config_are_refused(version) -> None:
     resource = {
         "producer": stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE,
         "entity": "tax_unit",
@@ -10216,7 +10217,7 @@ def test_a_schema_8_primary_execution_config_is_refused() -> None:
         **resource, rows=1, binding=_primary_execution_binding()
     )
     # A valid digest must not let a pool with clipped losses pass.
-    receipt["binding"]["schema_version"] = 8
+    receipt["binding"]["schema_version"] = version
     receipt["binding_sha256"] = stacked_spine_module._canonical_sha256(
         receipt["binding"]
     )

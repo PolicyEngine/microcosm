@@ -106,6 +106,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "assigned_aca_ptc": "Assigned ACA PTC",
             "business_net_income_less_loss": "Business net income (less loss)",
             "business_net_profits": "Business net profits",
+            "business_net_losses": "Business net losses",
             "capital_gains_gross": "Gross capital gains",
             "charitable_deduction": "Charitable deduction",
             "count": "Individual income tax returns",

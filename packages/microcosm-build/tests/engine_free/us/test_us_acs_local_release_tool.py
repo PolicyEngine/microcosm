@@ -2868,7 +2868,7 @@ def _residual_controls(**worker_overrides) -> dict:
         entry["target"] = entry.pop("control")
         humanitarian[draw.label] = entry
     return {
-        "method": "national_control_minus_donor_pooled_delivered_v2",
+        "method": "national_control_minus_donor_pooled_delivered_v3",
         "statuses": {
             "undocumented_workers": {
                 **status(9.7e6, 3.0e6, 6.7e6),

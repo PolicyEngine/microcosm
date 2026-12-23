@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "plan_id": "us_puf_tax_detail_donor_aging.v1",
+  "plan_id": "us_puf_tax_detail_donor_aging.v2",
   "description": "How each output of the processed IRS PUF donor reaches the build year before any step reads donor levels (microcosm#1248; rulings R1 to R17 of 16 December 2026). A group's leg takes a published anchor (the TY2023 SOI amount per carrier, aged to the build year by the targets' own factor), a residual of a published parent line, or the AGI per return index from the level that the donor's file carries. Other dollar columns follow their bases. Flags and years are not aged. The two contribution columns are replaced by the retirement contributions stage. The donor build refuses a donor whose outputs this file does not cover exactly.",
   "source_year": 2015,
   "anchor_year": 2023,
@@ -56,8 +56,10 @@
       "name": "schedule_c",
       "members": ["self_employment_income_before_lsr", "sstb_self_employment_income_before_lsr"],
       "legs": [
-        {"leg": "signed", "basis": "anchor", "record_set": "historic_table_2", "amount": "schedule_c_income_amount", "returns": "schedule_c_income_returns", "note": "Historic Table 2 gives only the net of income less loss, so one factor ages both signs, and the receipt gives each sign's level. When chronicle#346 adds Table 1.4's business income and loss lines, the group moves to separate pos and neg anchors, as partnership and s_corporation have."}
-      ]
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "business_net_income_amount", "returns": "business_net_income_returns"},
+        {"leg": "neg", "basis": "anchor", "record_set": "table_1_4", "amount": "business_net_loss_amount", "returns": "business_net_loss_returns", "note": "The IRS reports the size of the loss. The sign of the combined Schedule C amount selects the factor for both columns."}
+      ],
+      "related_measures": [["historic_table_2", "schedule_c_income_amount"]]
     },
     {
       "name": "taxable_interest",

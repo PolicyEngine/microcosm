@@ -6041,7 +6041,8 @@ def _late_virtual_resource_kind(column: str) -> str:
 #: one. The builder, the late-resource validator, stacked publication and the
 #: pool loader all read this one value.
 #: Schema 9 keeps signed long-term capital gains through finalization.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 9
+#: Schema 10 keeps Schedule C losses and uses them to place business inputs.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 10
 
 
 def _late_resource_binding_schema_version(

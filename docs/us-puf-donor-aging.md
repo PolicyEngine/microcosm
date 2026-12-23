@@ -85,15 +85,23 @@ full losses. Table 1.4 limits deductible losses, so its loss amount cannot
 anchor the donor. Collectibles and unrecaptured section 1250 gains follow
 the same factor as long-term gains. Direct distributions have their own rule.
 
-A signed leg ages a record's profit and its loss by one factor. Schedule C and
-rent and royalty take it from Historic Table 2's net of income less loss.
+Schedule C uses the sum of ordinary and specified service income. A profit
+takes Table 1.4's `business_net_income_amount` per `business_net_income_returns`.
+A loss takes `business_net_loss_amount` per `business_net_loss_returns`.
+The IRS gives the size of the loss. Both columns keep their signs and take
+the factor for their sum. The donor build requires all four national rows
+for 2023. A missing row stops it and the error names the missing measure.
+
+The targets age both dollar amounts and the Historic Table 2 net by the
+same net business income factor. Counts stay at source. This preserves
+any difference between the two tables in proportion to the net.
+
+Rent and royalty still take one factor from Historic Table 2's net.
 Where that net is small next to the gross amounts, a small difference in the
 donor's mass on either sign moves the factor a lot. So the receipt gives each
 sign's level per carrier before and after aging, and marks an anchor or
 residual factor outside 0.5 to 2 for review. The mark does not stop the build.
-When Table 1.4's income and loss lines for these groups reach the feed
-(PolicyEngine/chronicle#346), the groups move to separate `pos` and `neg`
-anchors, as partnership and S corporation income have.
+Rent and royalty can move to separate anchors when matching lines arrive.
 
 A column outside every group *follows* group members: it takes the record
 factor of its base (a derived column keeps its ratio to its base), the sum of
@@ -140,9 +148,10 @@ columns), taxable pensions (two) and self-employment income with its SSTB
 share are joint units. The pin runs before the CPS Social Security restore
 (#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 9) requires signed long-term gains.
+primary PUF execution config (schema 10) requires signed long-term gains
+and signed Schedule C amounts.
 The late-resource check rejects older stacked configurations. Published
-two-spine pools with materializer versions 3 through 8 remain readable.
+two-spine pools with materializer versions 3 through 9 remain readable.
 The pin matches positive and negative levels separately for each term.
 
 When matching a tail donor to a host, the build estimates the host's
@@ -194,6 +203,11 @@ weighted carriers by sign, donor rates and pin receipts without dollar levels.
   sign, it also gives the factor, the ratio of the copies' level to the
   donor's before the pin and the copies' carrier rate. Only `donor_aging`
   gives the donor's levels.
+- The `schedule_c_by_sign` entry gives weighted returns and signed dollars
+  for negative, zero and positive totals before bounds and after the pin.
+  Each copy counts once. The final total includes the head and spouse.
+  The entry withholds both stages unless the pin discloses both signs and
+  each sign has at least ten copies of positive weight at both stages.
 - The same sink records `capital_gains_by_sign` for the copies before
   and after finalization. It gives only weighted return counts for
   negative, zero and positive short-term, long-term and net amounts.

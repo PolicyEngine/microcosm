@@ -440,7 +440,7 @@ def postprocess_us_retirement_contribution_predictions(
 
     Every prediction is clipped at 0; the 401(k) deferrals are 0 where
     ``employment_income`` is 0, and the self-employed pension where
-    ``self_employment_income`` is 0. Only the columns ``predictions`` carries
+    ``self_employment_income`` is not positive. Only columns ``predictions`` carries
     are touched. One rule for every spine: the PUF support half calls it on
     all five leaves, and the ACS local lane on the three it draws
     (microcosm#1720).
@@ -464,9 +464,7 @@ def postprocess_us_retirement_contribution_predictions(
                 "The self-employed pension's earnings gate needs "
                 "self_employment_income."
             )
-        no_self_employment = (
-            np.asarray(self_employment_income, dtype=np.float64) == 0
-        )
+        no_self_employment = np.asarray(self_employment_income, dtype=np.float64) <= 0
         result.loc[no_self_employment, self_employment_gated] = 0.0
     return result
 

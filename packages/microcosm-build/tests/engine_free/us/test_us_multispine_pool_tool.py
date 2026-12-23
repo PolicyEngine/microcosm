@@ -590,7 +590,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 8
+    assert current["materializer_version"] == 9
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -614,8 +614,8 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
 # conditioning (v5); 5 predates the humanitarian immigration statuses (v6,
 # microcosm#767); 6 predates giving a tax unit's drawn totals to its head and
 # spouse, and property tax for CPS owner households (v7, microcosm#2105 and
-# microcosm#2242). Version 7 clipped long-term losses.
-@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6, 7))
+# microcosm#2242). Version 7 clipped long-term losses. Version 8 still clipped Schedule C losses.
+@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6, 7, 8))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
@@ -1065,7 +1065,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
     checkpoint_store = keywords["checkpoint"].__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 8
+    assert checkpoint_store.base_identity["materializer_version"] == 9
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
@@ -1076,11 +1076,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 8
+    assert manifest["stage_checkpoints"]["materializer_version"] == 9
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {8}
+    } == {9}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -3631,7 +3631,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7, 8))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7, 8, 9))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,
