@@ -1545,6 +1545,7 @@ def test_gifts_replace_every_members_amount_only_on_the_copy() -> None:
     donor = _donor()
     # A normalization of one half makes assigned and donor weights distinct.
     donor["weight"] *= 2
+    donor.loc[1, "charitable_cash_donations"] = 100.37
     result, receipt = transfer_puf_capital_gains_tail(frame, donor, seed=567)
     people = result.table("person")
     originals = frame.table("person")
@@ -1554,7 +1555,7 @@ def test_gifts_replace_every_members_amount_only_on_the_copy() -> None:
         people.iloc[: len(originals)][gifts], originals[gifts], check_exact=True
     )
     for record, expected in zip(
-        receipt["records"], ([100.0, 500.0], [0.0, 0.0]), strict=True
+        receipt["records"], ([100.37, 500.0], [0.0, 0.0]), strict=True
     ):
         members = people.loc[
             people["person_tax_unit_id"].eq(record["tail_tax_unit_id"])
@@ -1568,15 +1569,17 @@ def test_gifts_replace_every_members_amount_only_on_the_copy() -> None:
                 receipt["frame_after_stage_concentration_gate"]
             )
     # Three people each held 2 cash and 3 noncash. The copies weigh 3 and 1.
-    for column, before, after in zip(gifts, (24, 36), (300, 1500), strict=True):
-        assert receipt["gifts"][column] == {
-            "selected_donor_top_share": 1.0,
-            "giving_donors": 1,
-            "weighted_recipient": before,
-            "weighted_donor": after,
-            "difference": after - before,
-            "giving_copies": 1,
-        }
+    for column, before, after in zip(gifts, (24, 36), (301.11, 1500), strict=True):
+        assert receipt["gifts"][column] == pytest.approx(
+            {
+                "selected_donor_top_share": 1.0,
+                "giving_donors": 1,
+                "weighted_recipient": before,
+                "weighted_donor": after,
+                "difference": after - before,
+                "giving_copies": 1,
+            }
+        )
     tail_module.validate_puf_capital_gains_tail_manifest(receipt)
 
 
@@ -1632,9 +1635,32 @@ def _concentrated_donor(column: str) -> pd.DataFrame:
     # Keep the gains used for selection identical and above the survey ceiling.
     donor = _donor().iloc[[1] * 500].reset_index(drop=True)
     donor["tax_unit_id"] = np.arange(len(donor))
+    if column == "long_term_capital_gains_before_response":
+        donor["short_term_capital_gains"] = 100_000_000.0
     donor[column] = 1.0
     donor.loc[0, column] = 1e12
     return donor
+
+
+@pytest.mark.parametrize("column", tail_module._GAINS_VECTOR_COLUMNS)
+def test_the_early_check_stops_concentration_in_any_gains_column(column: str) -> None:
+    with pytest.raises(ValueError, match=f"{column}: top 100"):
+        tail_module.preflight_puf_capital_gains_tail(_concentrated_donor(column))
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+@pytest.mark.parametrize("gift", [-1.0, np.nan, np.inf])
+def test_the_early_check_refuses_a_bad_gift(column: str, gift: float) -> None:
+    donor = _donor()
+    donor.loc[1, column] = gift
+    with pytest.raises(ValueError, match=f"{column} must be finite and nonnegative"):
+        tail_module.preflight_puf_capital_gains_tail(donor)
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+def test_the_early_check_refuses_a_missing_gift_column(column: str) -> None:
+    with pytest.raises(ValueError, match=f"missing gift column {column}"):
+        tail_module.preflight_puf_capital_gains_tail(_donor().drop(columns=column))
 
 
 @pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)

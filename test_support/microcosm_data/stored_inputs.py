@@ -157,12 +157,19 @@ def _column_strategies(st):
 #: live producer instead (microcosm-data cannot import the build).
 #: test_us_stored_input_register.py binds county_fips_2023 to county_vintage
 #: and the auxiliary attainment class (microcosm#297) to
-#: educational_attainment.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN;
+#: educational_attainment.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN and the tail
+#: version to puf_capital_gains_tail.PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN;
 #: test_us_county_vintage_ladders.py proves the PUMA and block assignments
 #: write county_fips_2023. (The parent ids and the four federal student loan
 #: inputs left the register when policyengine-us 2.145.3 defined them as
 #: inputs.)
-_PRODUCER_BOUND_ENTRIES = frozenset({"county_fips_2023", "cps_educational_attainment"})
+_PRODUCER_BOUND_ENTRIES = frozenset(
+    {
+        "county_fips_2023",
+        "cps_educational_attainment",
+        "puf_capital_gains_tail_manifest_version",
+    }
+)
 
 
 #: The role columns policyengine-core's ``build_from_dataset`` reads to build

@@ -5361,10 +5361,9 @@ def _verify_puf_donor_aging_feed(args: argparse.Namespace) -> None:
     """Refuse a missing feed, or one that cannot age the PUF donor, up front.
 
     The donor ages to ``--target-year`` from the feed's SOI rows and the
-    targets' CBO series (``us/puf_donor_aging.json``, microcosm#1248). The
-    staged build first checks the donor before survey enrichment, so
-    a ``--stage all`` build resolves the plan first: it reads the feed in
-    about two seconds.
+    targets' CBO series (``us/puf_donor_aging.json``, microcosm#1248).
+    Every donor build needs that plan, and resolving it takes about two
+    seconds, so a ``--stage all`` build does it before any step.
     """
 
     if getattr(args, "ledger_facts", None) is None:
