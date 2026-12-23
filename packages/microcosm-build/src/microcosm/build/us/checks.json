@@ -532,6 +532,10 @@
           2000.0,
           8000.0
         ],
+        "tax_file_owner_tax_share_band": [
+          0.93,
+          1.0
+        ],
         "housing_assistance_share_band": [
           0.005,
           0.08
@@ -731,6 +735,10 @@
         "owner_tax_mean_band": [
           2000.0,
           8000.0
+        ],
+        "tax_file_owner_tax_share_band": [
+          0.93,
+          1.0
         ],
         "housing_assistance_share_band": [
           0.005,
@@ -2089,6 +2097,10 @@
         "owner_tax_mean_band": [
           2000.0,
           8000.0
+        ],
+        "tax_file_owner_tax_share_band": [
+          0.93,
+          1.0
         ],
         "housing_assistance_share_band": [
           0.005,

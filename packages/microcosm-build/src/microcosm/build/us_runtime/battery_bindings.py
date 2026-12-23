@@ -600,6 +600,7 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                     "_RENT_SHARE_BAND",
                     "_OWNER_TAX_SHARE_BAND",
                     "_OWNER_TAX_MEAN_BAND",
+                    "_TAX_FILE_OWNER_TAX_SHARE_BAND",
                     "_HOUSING_ASSISTANCE_SHARE_BAND",
                 ),
             ),

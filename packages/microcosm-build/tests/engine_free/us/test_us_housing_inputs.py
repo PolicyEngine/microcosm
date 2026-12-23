@@ -1050,12 +1050,15 @@ def test_property_tax_preserves_rent_bit_for_bit() -> None:
     frame = _frame_with_members([1] * 20, order_seed=4)
     before = module.impute_us_pre_subsidy_rent(frame, donor, seed=37, n_estimators=7)
     after = with_us_housing_inputs(
-        frame, seed=37, n_estimators=7, time_period=2026, acs_rent_donor=donor
+        frame, seed=37, n_estimators=7, time_period=2024, acs_rent_donor=donor
     ).table("person")
     # Positive values recorded on d1268d05ce before adding the tax draw.
     assert before[before > 0].tolist() == [6_300.0, 6_300.0, 6_300.0, 19_000.0]
     assert after.pre_subsidy_rent.to_numpy().tobytes() == before.tobytes()
-    assert after.real_estate_taxes.sum() == 15 * 4_000.0
+    # B25090 over B25003: $3,883.70 an owner household in 2022, $4,270.93 in 2024.
+    grown = 4_000 * (370_014_207_600 / 86_635_506) / (328_751_796_000 / 84_649_084)
+    assert grown == pytest.approx(4_398.83, abs=0.01)
+    assert after.real_estate_taxes.sum() == pytest.approx(15 * grown)
 
 
 def test_property_tax_fits_only_unallocated_owners_and_places_by_household_id(
@@ -1098,8 +1101,27 @@ def test_property_tax_fits_only_unallocated_owners_and_places_by_household_id(
     expected = donor.loc[owners[1_000:]].set_index("age").loc[training.age]
     assert expected.index.is_unique
     assert training.real_estate_taxes.eq(0).any()
-    for column in ("household_weight", "real_estate_taxes"):
-        np.testing.assert_array_equal(training[column], expected[column])
+    np.testing.assert_array_equal(training.household_weight, expected.household_weight)
+    tax_growth = (370_014_207_600 / 86_635_506) / (328_751_796_000 / 84_649_084)
+    income_growth = (11_712_917_897_200 / 86_635_506) / (
+        10_612_278_501_000 / 84_649_084
+    )
+    assert (tax_growth, income_growth) == pytest.approx((1.0997, 1.0784), abs=5e-5)
+    incomes = ["employment_income", "self_employment_income"]
+    incomes += ["social_security", "pension_income"]
+    for columns, factor in (
+        (["real_estate_taxes"], tax_growth),
+        (incomes, income_growth),
+    ):
+        np.testing.assert_allclose(
+            training[columns], expected[columns] * factor, rtol=1e-12
+        )
+    np.testing.assert_array_equal(training.household_size, expected.household_size)
+    # The rent forest's rows stay in 2022 dollars.
+    renting = fits["rent"][1]
+    rows = donor.set_index("age").loc[renting.age]
+    for column in (*incomes, "rent"):
+        np.testing.assert_array_equal(renting[column], rows[column])
     person = result.table("person")
     ids = person.person_household_id
     np.testing.assert_array_equal(
@@ -1140,8 +1162,11 @@ def test_property_tax_gate_counts_only_survey_owner_households() -> None:
     cloned = clone_us_frame_for_puf_support(frame)
     person = cloned.table("person")
     puf = person[support_channel_column("person")].eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
-    # Tax units can carry tax on nonheads and follow SPM tenure instead.
-    person.loc[puf, "real_estate_taxes"] = 999.0
+    # A tax unit can carry its amount on a nonhead, and at another scale.
+    rents = person.person_household_id.map(
+        cloned.table("household").set_index("household_id").tenure_type
+    ).ne("OWNED_WITH_MORTGAGE")
+    person.loc[puf, "real_estate_taxes"] = np.where(rents[puf], 0.0, 999.0)
     gate = us_housing_inputs_signal_gate(cloned.replace_tables(person=person))
     assert gate.passed, gate.failures
     assert gate.details["real_estate_taxes_owner_share"] == 14 / 15
@@ -1156,6 +1181,67 @@ def test_property_tax_gate_counts_only_survey_owner_households() -> None:
         "positive real_estate_taxes share among survey owner households 0.867 "
         "outside plausibility band [0.9, 1.0].",
     )
+
+
+@pytest.mark.parametrize(
+    "paying, plausible", [(0, False), (8, False), (13, False), (14, True), (15, True)]
+)
+def test_property_tax_gate_checks_tax_file_owner_households(
+    paying: int, plausible: bool
+) -> None:
+    # Fifteen of 20 homes are owned. The tax-file half of the 16 December file
+    # had 52% with an amount (microcosm#2242).
+    frame = _frame_with_members([1] * 20, order_seed=8)
+    people = frame.table("person")
+    heads, ids = people.is_household_head, people.person_household_id
+    cloned = clone_us_frame_for_puf_support(
+        frame.with_columns(
+            "person",
+            pre_subsidy_rent=np.where(heads & ids.le(4), 12_000.0, 0.0),
+            real_estate_taxes=np.where(heads & ids.ge(6), 4_000.0, 0.0),
+        )
+    )
+    person = cloned.table("person")
+    puf = person[support_channel_column("person")].eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+    homes = np.sort(person.person_household_id[puf & person.real_estate_taxes.gt(0)])
+    assert len(homes) == 15
+    # The amount counts wherever it sits: here, on the member who isn't the head.
+    holds = person.person_household_id.isin(homes[:paying]) & ~person.is_household_head
+    person.loc[puf, "real_estate_taxes"] = np.where(holds[puf], 900.0, 0.0)
+    gate = us_housing_inputs_signal_gate(cloned.replace_tables(person=person))
+    share = gate.details["real_estate_taxes_tax_file_owner_share"]
+    assert share == pytest.approx(paying / 15)
+    assert gate.details["real_estate_taxes_owner_share"] == 1.0
+    assert gate.passed is plausible, gate.failures
+    if not plausible:
+        assert gate.failures == (
+            "positive real_estate_taxes share among tax-file owner households "
+            f"{paying / 15:.3f} outside plausibility band [0.93, 1.0].",
+        )
+        return
+    renter = person.index[puf & ~person.person_household_id.isin(homes)][0]
+    person.loc[renter, "real_estate_taxes"] = 1.0
+    gate = us_housing_inputs_signal_gate(cloned.replace_tables(person=person))
+    assert gate.failures == (
+        "tax-file households with real_estate_taxes that own no home: 1.",
+    )
+
+
+def test_property_tax_gate_has_no_tax_file_share_before_the_clone() -> None:
+    frame = with_us_housing_inputs(
+        _frame(), seed=0, time_period=2024, acs_rent_donor=_donor(), n_estimators=3
+    )
+    gate = us_housing_inputs_signal_gate(frame)
+    assert gate.passed, gate.failures
+    assert gate.details["real_estate_taxes_tax_file_owner_share"] is None
+
+
+@pytest.mark.parametrize("year", [2021, 2023, 2025])
+def test_property_tax_refuses_a_year_without_census_totals(year: int) -> None:
+    with pytest.raises(ValueError, match=rf"\[2022, 2024\], not {year}"):
+        with_us_housing_inputs(
+            _frame(), seed=0, time_period=year, acs_rent_donor=_donor()
+        )
 
 
 @pytest.mark.parametrize(

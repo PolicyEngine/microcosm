@@ -18,7 +18,8 @@ implementation: the archived fit loaded ``household_weight`` but did not pass
 it through to microimpute. Separate nine-predictor forests draw rent for
 renter heads and property tax for owner heads. Each uses up to 10,000
 unallocated observations from its own tenure group. Everyone else gets zero
-for that target. The PUF-support housing-assistance QRF conditions both
+for that target. The property tax forest learns in the build year's dollars,
+and rent stays in 2022 dollars. The PUF-support housing-assistance QRF conditions both
 training and prediction strictly on renter SPM units
 (``spm_unit_tenure_type == "RENTER"``) and sets non-renter PUF SPM units to
 ``False`` without calling the model, so homeowners cannot receive leaked
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import warnings
+from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -179,6 +181,21 @@ _DONOR_WEIGHT_COLUMN = "household_weight"
 _DONOR_ALLOCATION_COLUMN = "rent_is_allocated"
 _DONOR_REAL_ESTATE_TAX_COLUMN = "real_estate_taxes"
 _DONOR_REAL_ESTATE_TAX_ALLOCATION_COLUMN = "real_estate_taxes_is_allocated"
+# Census totals for US owner households, from the 1-year American Community
+# Survey: households (B25003_E002), household income (B25120_E002) and property
+# tax (B25090_E001), at
+# https://www2.census.gov/programs-surveys/acs/summary_file/<year>/table-based-SF/data/1YRData/acsdt1y<year>-<table>.dat
+_ACS_OWNER_TOTALS: dict[int, tuple[int, int, int]] = {
+    2022: (84_649_084, 10_612_278_501_000, 328_751_796_000),
+    2024: (86_635_506, 11_712_917_897_200, 370_014_207_600),
+}
+_ACS_DONOR_YEAR = 2022
+_ACS_DOLLAR_PREDICTORS: tuple[str, ...] = (
+    "employment_income",
+    "self_employment_income",
+    "social_security",
+    "pension_income",
+)
 _MAX_TRAIN_SAMPLES = 10_000
 _DEFAULT_N_ESTIMATORS = 100
 US_HOUSING_ASSISTANCE_PUF_N_ESTIMATORS = 100
@@ -188,9 +205,14 @@ _RENT_SHARE_BAND = (0.05, 0.25)
 # owners average $3,953 with the zeros counted. Allow twice the donor's share of
 # zeros, and all-positive small samples. The loader checks this range on the donor.
 _OWNER_TAX_SHARE_BAND = (0.90, 1.0)
-# About half to double that average. The share alone passes $1 bills and monthly
-# amounts, so this band catches a wrong scale. It can't catch swapped amounts.
+# About half to double that average, in 2022 or 2024 dollars. The share alone
+# passes $1 bills and monthly amounts, so this band catches a wrong scale. It
+# can't catch swapped amounts.
 _OWNER_TAX_MEAN_BAND = (2_000.0, 8_000.0)
+# An owner on the tax-file half has the property tax a return drew, or else the
+# survey's (microcosm#2242). With the survey's alone 95% would pay, and any draws
+# add to that. The rule that kept only the draws left 52% with an amount.
+_TAX_FILE_OWNER_TAX_SHARE_BAND = (0.93, 1.0)
 _HOUSING_ASSISTANCE_SHARE_BAND = (0.005, 0.08)
 
 _HOUSEHOLD_TENURE_MAP = {
@@ -908,8 +930,12 @@ def _draw_acs_head_amount(
     target: str = "rent",
     tenure: str = _ACS_RENT_TENURE_FILTER,
     allocation: str = _DONOR_ALLOCATION_COLUMN,
+    growth: Mapping[str, float] | None = None,
 ) -> np.ndarray:
-    """Fit one tenure-specific forest and match draws to heads by household ID."""
+    """Fit one tenure-specific forest and match draws to heads by household ID.
+
+    ``growth`` multiplies the named training columns before the fit.
+    """
 
     required = (
         *ACS_RENT_PREDICTORS,
@@ -936,6 +962,8 @@ def _draw_acs_head_amount(
             raise ValueError(
                 f"ACS {target} donor column {column!r} contains nonfinite values."
             )
+    for column, factor in (growth or {}).items():
+        fit_frame[column] = fit_frame[column] * factor
     if (fit_frame[target] < 0.0).any():
         raise ValueError(f"ACS {target} donor contains negative {target} values.")
     if (fit_frame[_DONOR_WEIGHT_COLUMN] < 0.0).any():
@@ -1324,6 +1352,31 @@ def impute_us_housing_assistance_to_puf_support(
     )
 
 
+def _acs_owner_growth(time_period: int) -> dict[str, float]:
+    """Return what moves the 2022 tax donor's dollar columns to ``time_period``.
+
+    Property tax grows by the Census total per owner household, and the four
+    incomes by owners' income per household. The records already hold incomes of
+    the build year. A 2022 owner matched on them has a higher real income and a
+    higher bill, so scaling the tax alone would count income growth twice.
+    """
+
+    if time_period not in _ACS_OWNER_TOTALS:
+        raise ValueError(
+            "Property tax for owner households can be drawn for "
+            f"{sorted(_ACS_OWNER_TOTALS)}, not {time_period}. Add that year's "
+            "American Community Survey totals to _ACS_OWNER_TOTALS first."
+        )
+    households, income, tax = _ACS_OWNER_TOTALS[time_period]
+    donor_households, donor_income, donor_tax = _ACS_OWNER_TOTALS[_ACS_DONOR_YEAR]
+    income_growth = (income / households) / (donor_income / donor_households)
+    tax_growth = (tax / households) / (donor_tax / donor_households)
+    return {
+        **dict.fromkeys(_ACS_DOLLAR_PREDICTORS, income_growth),
+        _DONOR_REAL_ESTATE_TAX_COLUMN: tax_growth,
+    }
+
+
 def with_us_housing_inputs(
     frame: Frame,
     *,
@@ -1336,16 +1389,16 @@ def with_us_housing_inputs(
 
     A frame that already passes the signal gate returns unchanged. Any other
     frame gets all six inputs again. ASEC supplies tenure and assistance.
-    Separate ACS models draw rent for renter heads and property tax for owner
-    heads in 2022 dollars. Callers gate the result.
+    Separate ACS models draw rent for renter heads, in 2022 dollars, and property
+    tax for owner heads, in ``time_period`` dollars. Callers gate the result.
     """
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US housing inputs require the US schema.")
-    del time_period  # The archived donor vintage is pinned in the stage spec.
     us_housing_inputs_stage_spec()
     if us_housing_inputs_signal_gate(frame).passed:
         return frame
+    growth = _acs_owner_growth(time_period)
     carried = derive_us_housing_inputs(frame)
     heads = _recipient_head_features(carried)
     rent = _draw_acs_head_amount(
@@ -1362,6 +1415,7 @@ def with_us_housing_inputs(
         target=_DONOR_REAL_ESTATE_TAX_COLUMN,
         tenure=_ACS_OWNER_TENURE_FILTER,
         allocation=_DONOR_REAL_ESTATE_TAX_ALLOCATION_COLUMN,
+        growth=growth,
     )
     return carried.with_columns(
         "person", pre_subsidy_rent=rent, real_estate_taxes=taxes
@@ -1401,15 +1455,14 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         positive_rent & ~person_tenure.eq(_ACS_RENT_TENURE_FILTER).to_numpy()
     )
 
-    # Tax-file clones use SPM tenure and allocate a tax-unit amount across
-    # people. Neither their placement nor their weight belongs in this check.
+    # Tax-file clones allocate a tax-unit amount across people, so theirs is
+    # counted by household, apart from the survey's.
     survey = np.ones(len(person), dtype=bool)
+    tax_file = np.zeros(len(person), dtype=bool)
     if has_support_role_metadata(person, entity="person"):
-        survey = (
-            support_role_series(person, entity="person")
-            .eq(BASE_ASEC_SUPPORT_CHANNEL)
-            .to_numpy()
-        )
+        role = support_role_series(person, entity="person")
+        survey = role.eq(BASE_ASEC_SUPPORT_CHANNEL).to_numpy()
+        tax_file = role.eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL).to_numpy()
     taxes = pd.to_numeric(person["real_estate_taxes"], errors="coerce").to_numpy(
         dtype=np.float64
     )
@@ -1434,6 +1487,17 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         else 0.0
     )
     tax_mean = float(weights @ owner_tax) / owner_weight if owner_weight > 0 else 0.0
+    tax_file_owners = household_ids.isin(membership[tax_file & owner]).to_numpy()
+    tax_file_paying = household_ids.isin(
+        membership[tax_file & (taxes > 0.0)]
+    ).to_numpy()
+    tax_file_owner_weight = float(weights[tax_file_owners].sum())
+    # None where the frame has no tax-file owners: there is no share to check.
+    tax_file_share = (
+        float(weights[tax_file_owners & tax_file_paying].sum()) / tax_file_owner_weight
+        if tax_file_owner_weight > 0
+        else None
+    )
 
     receives, receives_missing, receives_invalid = _strict_boolean_signal(
         spm_unit["receives_housing_assistance"]
@@ -1489,6 +1553,13 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         "real_estate_taxes_owner_share_band": list(_OWNER_TAX_SHARE_BAND),
         "real_estate_taxes_owner_mean": tax_mean,
         "real_estate_taxes_owner_mean_band": list(_OWNER_TAX_MEAN_BAND),
+        "real_estate_taxes_tax_file_owner_share": tax_file_share,
+        "real_estate_taxes_tax_file_owner_share_band": list(
+            _TAX_FILE_OWNER_TAX_SHARE_BAND
+        ),
+        "positive_real_estate_taxes_tax_file_nonowner_households": int(
+            np.count_nonzero(tax_file_paying & ~tax_file_owners)
+        ),
         "nonfinite_real_estate_taxes": int(
             np.count_nonzero(survey & ~np.isfinite(taxes))
         ),
@@ -1534,6 +1605,8 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
 
     Survey property tax may sit only on owner heads. Check its positive
     share and its mean among survey owner households using household weights.
+    On the tax-file half, check the share of owner households with any, on
+    whichever person. No tax-file household that rents may have some.
     Positive rent may sit only on the head of a renter household. Rent written
     to anyone in an owner or no-cash-rent household fails; rent moved from one
     renter household's head to another's passes. Housing assistance may sit
@@ -1614,6 +1687,10 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
             "positive_real_estate_taxes_nonowner",
             "positive real_estate_taxes outside survey owner households",
         ),
+        (
+            "positive_real_estate_taxes_tax_file_nonowner_households",
+            "tax-file households with real_estate_taxes that own no home",
+        ),
         ("housing_assistance_nonrenter", "housing assistance outside renter SPM units"),
     ):
         count = int(summary[key])
@@ -1636,11 +1713,18 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
             "mean real_estate_taxes among survey owner households",
         ),
         (
+            "real_estate_taxes_tax_file_owner_share",
+            "real_estate_taxes_tax_file_owner_share_band",
+            "positive real_estate_taxes share among tax-file owner households",
+        ),
+        (
             "housing_assistance_share",
             "housing_assistance_share_band",
             "housing-assistance receipt share",
         ),
     ):
+        if summary[value_key] is None:
+            continue
         value = float(summary[value_key])
         low, high = summary[band_key]
         if not (low <= value <= high):
