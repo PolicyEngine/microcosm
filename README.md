@@ -574,12 +574,12 @@ districts whose calibrated ESS is below a quarter of their design-weight ESS
 (`--district-ess-floor`); a floor of 0 turns its check off. At the release's
 ACS share of 0.5, the unpenalized release solve leaves 15-24 districts below a
 quarter across its full-surface and two holdout solves, and every
-chi-square-penalized solve leaves none (microcosm#1078). By default the gate
-is report-only: it passes, and records what it measured in `gate_summary.json`,
-the build manifest's `gates` and the reviewed limitation
-`district_effective_sample_size_gate`. With `--district-ess-gate-blocking`, a
-failing gate stops finalize, and package refuses a gate report that finalize
-did not block on at the same floors. When the calibration summary records the
+chi-square-penalized solve leaves none (microcosm#1078). The gate is
+report-only: it passes, and records what it measured in `gate_summary.json`,
+the build manifest's `gates`, the reviewed limitation
+`district_effective_sample_size_gate` and the check results, whose entry also
+carries the effective sample sizes by state and district that the comparison
+with the release's current build reads. When the calibration summary records the
 districts' Kish ESS over distinct source households, the gate also reports
 both floors on it (`distinct_households`) and the limitation says what it
 found; that report never changes whether the gate passes.

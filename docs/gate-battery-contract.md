@@ -656,26 +656,24 @@ then calls `local.finalize`, which decides them together. Package finishes
 the part, which writes `<checkpoint dir>/check_results.json`, before it
 writes the release, never inside it.
 
-The ACS local release keeps one stop of its own for a gate: under
-`--district-ess-gate-blocking`, its own code stops finalize when the
-district ESS gate fails at the floors the flags set
-(`--district-ess-relative-floor`, `--district-ess-floor`), and package
-refuses a gate summary in which that gate did not pass as blocking at the
-same floors. The check run records the district ESS entry, which is
-`diagnostic`, and never stops on it. Every other entry of the part stops
-the release only through its check run, at its place. Its other refusals stop
-it as before, such as a checkpoint or input whose digest does not match, a
-sample build at package, a stage's own contract, or a finalize gate
-summary that does not vouch for the bytes package ships (each verdict
-there, bound to those bytes and passing, or, for an ESI premium check
-under the flag, waived by finalize). Two of them are finalize's own
-checks, recorded in its gate summary, that `us/checks.json` does not
-declare (`do_finalize`). One checks a measured result: `calibration` stops
-finalize unless the solve's final loss is below its target loss cap and
-its initial loss and the calibrated weights keep the design weights' total
-to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
-export applied the engine-pass contract to the artifact and the QA probe
-loaded those bytes plain.
+The ACS local release stops only through its check run, at each entry's
+place. The check run records the district ESS entry, which is `diagnostic`,
+and never stops on it; its floors are flags (`--district-ess-relative-floor`,
+`--district-ess-floor`), and 2.1 · 5 removed `--district-ess-gate-blocking`,
+the option that made the tool's own code stop finalize on it. Finalize's
+calibration and consumer-readiness decisions are entries since 2.1 · 5,
+decided with finalize's other stages and recorded in its gate summary under
+their old names. `us_local_calibration` (stage `local.calibration`) fails
+unless the solve's final loss is below its target loss cap and its initial
+loss, and the calibrated weights keep the design weights' total to within
+`mass_tolerance` (0.1%). `us_local_consumer_ready` (stage
+`local.consumer_ready`) fails unless calibrate's export applied the
+engine-pass contract to the artifact and the QA probe loaded those bytes
+plain. The release's other refusals stop it as before, such as a checkpoint
+or input whose digest does not match, a sample build at package, a stage's
+own contract, or a finalize gate summary that does not vouch for the bytes
+package ships (each verdict there, bound to those bytes and passing, or, for
+an ESI premium check under the flag, waived by finalize).
 
 For the remaining part, the multispine pool's (`pool`), the battery
 still runs **in shadow**: the pool tool

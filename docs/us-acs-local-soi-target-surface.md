@@ -1074,8 +1074,8 @@ record one of the four modes, before any release directory exists.
   receipt with every held unit, the scored-only receipt, and the carrier
   check.
 - `gate_summary.json`: `cd_holdout`, `cd_scored_only` and `weight_origin`
-  (report-only), `district_ess_collapse` (report-only unless
-  `--district-ess-gate-blocking`; its `distinct_households` block checks the
+  (report-only), `district_ess_collapse` (report-only; its
+  `distinct_households` block checks the
   same floors on district ESS over distinct source households and is always
   report-only), and the calibrated surface's trained, held-out and
   scored-only counts.

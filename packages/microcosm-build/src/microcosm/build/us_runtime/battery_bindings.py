@@ -1666,19 +1666,35 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             positional=("fill_manifests",),
             arguments={"document": "fill_register"},
         ),
+        # Finalize's own two decisions, entries since 2.1 · 5.
+        USGateSpec(
+            check="us_local_calibration_result",
+            legacy_name="calibration",
+            gate="tool:_calibration_result_gate",
+            positional=("calibration_summary",),
+            arguments={"target_loss_cap": "target_loss_cap"},
+            parameters=frozenset({"mass_tolerance"}),
+        ),
+        USGateSpec(
+            check="us_local_consumer_readiness",
+            legacy_name="consumer_ready",
+            gate="tool:_consumer_readiness_gate",
+            positional=("consumer_export", "spine_qa"),
+        ),
         USGateSpec(
             check="us_district_ess_collapse",
             legacy_name="district_ess_collapse",
-            gate="tool:district_ess_collapse_gate",
+            gate="tool:_district_ess_collapse_check",
             positional=("weight_origin",),
-            arguments={"blocking": "district_ess_blocking"},
             parameters=frozenset({"relative_floor", "absolute_floor"}),
             flags={
                 "relative_floor": "district_ess_relative_floor",
                 "absolute_floor": "district_ess_floor",
             },
             returns="mapping",
-            # A blocking collapse records its counts but no failure line.
+            # Report only, the entry passes an entry it could not evaluate
+            # and keeps the reason in its failures; a result that passes must
+            # name nothing, so the binding reads no line from them.
             failure_lines="tool:district_ess_collapse_failures",
         ),
         # Package's two publisher checks return the gate entry the release's

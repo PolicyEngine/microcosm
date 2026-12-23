@@ -203,14 +203,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by 2.1 · 5: finalize's calibration and consumer-readiness
+        # entries, and the district ESS entry's notes.
         "gates_manifest_sha256": (
-            "d424e0377e0814eb5d562bfdbfebbc3f8bb1187a183a39f35faf597af9d79ec4"
+            "81c004cb9641d75df2ff4aa7fc4cb5cbeab7791803ec05f259071698da1bbfe0"
         ),
         "policy_sha256": (
-            "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
+            "b3b6c7952468b55c3f93f035d53afacbc0ab9e7eda89b2bd6a57ccaecd610181"
         ),
         "spec_fingerprint": (
-            "3f8ca6a29173d056a358c800f6e1c4e8c1960aaa9941331211f8c94151a0a779"
+            "f4599a63b45614086cb8d6a98507bbbf1c53780c689c6079fd89b7efc9d4527c"
         ),
     },
 }

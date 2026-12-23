@@ -427,6 +427,12 @@
       "name": "local.reviewed_fill_consumers_finalize"
     },
     {
+      "name": "local.calibration"
+    },
+    {
+      "name": "local.consumer_ready"
+    },
+    {
       "name": "local.district_ess_collapse"
     },
     {
@@ -3189,6 +3195,24 @@
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): every reviewed default fill both engine passes applied has its register entry and consumer notes. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
+      "id": "us_local_calibration",
+      "check": "us_local_calibration_result",
+      "stage": "local.calibration",
+      "criticality": "release_blocking",
+      "parameters": {
+        "mass_tolerance": 0.001
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the solve improved on the design weights and kept their total. The final loss is below the target loss cap and below the loss at the design weights, and the calibrated household weights' total differs from the design weights' total by less than mass_tolerance of it. Finalize collects it into gate_summary.json as gate calibration, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_consumer_ready",
+      "check": "us_local_consumer_readiness",
+      "stage": "local.consumer_ready",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the calibrated H5 loads as it is. The export applied the engine-pass contract to its bytes (consumer_export.json), and the QA probe loaded those bytes plain and recorded their SHA-256 (spine_qa.json). Finalize collects it into gate_summary.json as gate consumer_ready, writes the file, then raises on a hard failure."
+    },
+    {
       "id": "us_local_district_ess_collapse",
       "check": "us_district_ess_collapse",
       "stage": "local.district_ess_collapse",
@@ -3197,7 +3221,7 @@
         "relative_floor": 0.25,
         "absolute_floor": 15.0
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the battery records it and never stops on it. Under --district-ess-gate-blocking the gate fails a collapse, which the battery reads as the run's own, and the tool's own code stops finalize on it; its floors are flags, and the entry declares their defaults."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the check run records it and never stops on it. Its details carry the Kish effective sample sizes over all rows, by state and by district, at the design and the calibrated weights, which the comparison with the release's current build reads. Its floors are flags, and the entry declares their defaults."
     },
     {
       "id": "us_local_stored_inputs",

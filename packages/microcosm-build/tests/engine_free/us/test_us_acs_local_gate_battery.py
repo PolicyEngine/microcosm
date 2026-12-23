@@ -125,7 +125,7 @@ def test_the_places_cover_the_parts_stages_in_file_order() -> None:
         if step == "finalize":
             in_order.append(US_LOCAL_FINALIZE_STAGE)
     assert tuple(in_order) == _PART_STAGES
-    assert len(_PART_STAGES) == 29
+    assert len(_PART_STAGES) == 31
 
 
 def test_the_tool_reaches_the_stages_in_file_order() -> None:
