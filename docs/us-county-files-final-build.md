@@ -8,8 +8,8 @@ policyengine-us 2.180.7 (microcosm#1985). The proof of concept (#1660,
 no `--allow-default-donor-column`, and a published donor manifest.
 
 The engine named here is the one this build was planned on. A commit after the
-move to policyengine-us 2.239.23 installs 2.239.23 from `uv.lock`, and its
-reviewed-fill register is reviewed against 2.239.23. To run the build as
+move to policyengine-us 2.247.2 installs 2.247.2 from `uv.lock`, and its
+reviewed-fill register is reviewed against 2.247.2. To run the build as
 written, use a commit that locks 2.180.7.
 
 The final run starts once the national build is certified and published.
@@ -421,9 +421,9 @@ an earlier staging, such as the 19 December one.
 
 The 5 December staging also predates microcosm#1720 and this engine: 25 columns
 those stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it
-ran policyengine-us 2.145.3, where this commit runs 2.180.7 (microcosm#1985).
-So the reviewed-fill check of step 2 refuses it on both counts, as materialize
-would.
+ran policyengine-us 2.145.3, where this build was planned on 2.180.7
+(microcosm#1985). So the reviewed-fill check of step 2 refuses it on both
+counts, as materialize would.
 
 ## 5. The rehearsal, before certification ends (files only)
 

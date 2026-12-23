@@ -1145,10 +1145,13 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # it again, so checkpoints written before a tax unit's drawn totals went
         # to its head and spouse, or before property tax for CPS owner
         # households, rebuild on resume; pool_h5 and agreement remain unchanged.
-        # The policyengine-us 2.239.23 lock moves it again: the identity binds
-        # the take-up contract, which gains the Part D low-income subsidy flag
-        # and the engine's new version. pool_h5 and agreement are unchanged.
-        "manifest": "40e1cb99114d4e9f85ea6e1425776a31a88fd3f7ca4725585085edf9424d5386",
+        # Capping the capital gains tail cut-off moves it again: the identity
+        # binds the tail's support contract, whose required_minimum label
+        # changed. Then the policyengine-us 2.239.23 lock moves it, because the
+        # take-up contract gains the Part D low-income subsidy flag and names
+        # the new version, and the 2.247.2 lock, which changes only that
+        # version. pool_h5 and agreement are unchanged each time.
+        "manifest": "b4ed6fdc153c49f24793b8be37a49cf7d1c218eac5b5667507f46cf24bfd38d1",
     }
 
 

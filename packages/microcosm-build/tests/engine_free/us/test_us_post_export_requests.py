@@ -699,9 +699,10 @@ _RECORDED_OUTPUT_SHA256 = {
     ),
     # Measured again for policyengine-us 2.239.23: the prior-year
     # self-employment probe's reason, which its failure message quotes, now
-    # names Oklahoma's EITC as a second reader.
+    # names Oklahoma's EITC as a second reader. And for 2.247.2: the reasons
+    # of the employer-premium and rent probes name the new version.
     "reform_coverage_smoke": (
-        "7efb489a82a1a4558474ae333b8f2ddf2e50dec535611a4ed5e08c38fda51e92"
+        "2eb8f89688b9b55f91dd8d5d23e3e16b2e8c04d56ef6c66ae793103e97e1026e"
     ),
     # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
     # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024

@@ -553,7 +553,7 @@ programs:
   ownership: modeled
   documentation:
     scope_owner: 'populace ACA family #70/#74/#75/#76/#168'
-    engine_state_note: 'As of pinned 2.239.23 the engine carries NO aca_take_up_seed and no formula on
+    engine_state_note: 'As of pinned 2.247.2 the engine carries NO aca_take_up_seed and no formula on
       this flag, so by pure engine facts it is data_seeded, not model_simulated. The spec anticipated
       PE-US #76''s model-side take-up migration (aca_take_up_seed); that migration has NOT landed in the
       pinned engine. Microcosm already carries a native ACA take-up stage in source_stages.json (assign_binary_from_rate
@@ -710,7 +710,7 @@ programs:
   ownership: engine
   documentation:
     consumed_via: assigned_nm_puente_health_premium_assistance
-    notes: PolicyEngine-US 2.239.23 computes takes_up_nm_puente_health_if_eligible via a formula delegating
+    notes: PolicyEngine-US 2.247.2 computes takes_up_nm_puente_health_if_eligible via a formula delegating
       to effective_takes_up_aca. Microcosm must not seed it.
   pipeline:
   - kind: engine_default
@@ -726,7 +726,7 @@ programs:
   ownership: engine
   documentation:
     consumed_via: assigned_ri_rimap
-    notes: PolicyEngine-US 2.239.23 computes takes_up_ri_rimap_if_eligible via a formula delegating to
+    notes: PolicyEngine-US 2.247.2 computes takes_up_ri_rimap_if_eligible via a formula delegating to
       effective_takes_up_aca. Microcosm must not seed it.
   pipeline:
   - kind: engine_default
@@ -766,8 +766,8 @@ legacy_contract_metadata:
     #312.'
   asserted_engine:
     package: policyengine-us
-    constraint: '>=2.239.23,<3'
-    inventory_built_against: 2.239.23
+    constraint: '>=2.247.2,<3'
+    inventory_built_against: 2.247.2
     note: engine_class, entity, value_type, and default below are asserted against the installed engine
       by test. inventory_built_against records the version the curated treatments were reviewed against;
       the pin constraint is the contract the build honors.
