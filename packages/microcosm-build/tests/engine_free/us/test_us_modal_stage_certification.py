@@ -17,6 +17,7 @@ import dataclasses
 import json
 import shutil
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -348,6 +349,14 @@ def national_run(tmp_path: Path, monkeypatch):
     calls = tmp_path / "calls.jsonl"
     calls.touch()
     monkeypatch.setenv("MICROCOSM_STAND_IN_CALLS", str(calls))
+    # Modal's default disk quota, so the free space of the machine that runs
+    # the tests does not decide whether a stage is refused.
+    quota = 512 * 1024**3
+    monkeypatch.setattr(
+        app.shutil,
+        "disk_usage",
+        lambda _directory: types.SimpleNamespace(total=quota, used=0, free=quota),
+    )
     staged = tmp_path / "inputs" / "cas" / "sha256" / FAKE_SHA
     for name in ("us-national-reference", PREFLIGHT, CERTIFICATION) + (
         "us-national-dry-run",

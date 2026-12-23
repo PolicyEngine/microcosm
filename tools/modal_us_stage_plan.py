@@ -1346,6 +1346,139 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
     input_links=ACS_MULTISPINE_ARCHIVE_LINKS,
 )
 
+# --- The US national build's certification, and the check of its release ----
+# Certification runs on the build folder that the `release` stage of the same
+# run left in the state, so it has the build's commit, Python and packages.
+# It writes each tier into its own release folder there, and the release check
+# reads the manifest back from that folder.
+#
+# Time: both parts of the 16 December 2026 certification (the checks after the
+# build and the comparison with the published build) used 55.7 CPU-hours over
+# 8.0 hours with 8 workers on the Mac. With the 15 workers the planner starts
+# on LONG, at 2.2 to 3.9 times the Mac's time, that is 10 to 18 hours. The
+# timeout less this reserve leaves the tool 22.5 hours.
+CERTIFICATION_RUNNER_OVERHEAD_SECONDS = 30 * 60
+
+
+def _us_national_certification_problems(plan: Plan) -> list[str]:
+    """Why certification would refuse this plan's owners file after staging it."""
+
+    if "evidence_failure_owners" in plan.inputs and not plan.options.get(
+        "evidence_release"
+    ):
+        return [
+            "input 'evidence_failure_owners' needs the option "
+            '"evidence_release": true: only the evidence release ships a build '
+            "whose failed checks have owners"
+        ]
+    return []
+
+
+def _us_national_certification_argv(
+    plan: Plan, input_paths: Mapping[str, str], state_dir: str
+) -> list[str]:
+    # The collector refuses a second release under one telemetry run ID, so an
+    # evidence certification of the same build reports under its own.
+    run_id = telemetry_run_id(plan)
+    if plan.options.get("evidence_release"):
+        run_id += "-evidence"
+    argv = [
+        str(PurePosixPath(state_dir) / "build-folder"),
+        "--no-staging",
+        "--ledger-facts",
+        input_paths["ledger_facts"],
+        "--staging-run-id",
+        run_id,
+    ]
+    if "evidence_failure_owners" in plan.inputs:
+        argv += ["--evidence-failure-owners", input_paths["evidence_failure_owners"]]
+    return argv
+
+
+US_NATIONAL_CERTIFICATION = ToolSpec(
+    name="us-national-certification",
+    script="tools/certify_build.py",
+    inputs=("ledger_facts", "evidence_failure_owners"),
+    stages={
+        "certify": StageSpec(
+            "certify",
+            LONG,
+            ("ledger_facts",),
+            runner_overhead_seconds=CERTIFICATION_RUNNER_OVERHEAD_SECONDS,
+            # Route A's floor for certification (tools/route_a/README.md).
+            min_free_disk_gib=45,
+            needs_state={"build-folder/build_record.json": "release"},
+        )
+    },
+    options={
+        "reference_build": OptionFlag("--reference-build", str),
+        "evidence_release": OptionFlag("--evidence-release", bool),
+    },
+    owned_flags=frozenset(
+        {
+            "--ledger-facts",
+            "--evidence-failure-owners",
+            "--no-staging",
+            "--staging-run-id",
+            "--staging-dir",
+            # The two overrides that certification lists in the manifest. A
+            # build that needs one is certified by hand, not from a plan.
+            "--allow-missing-staging",
+            "--allow-incomplete-reform-validation",
+        }
+    ),
+    argv_builder=_us_national_certification_argv,
+    # No parse_function: certify_build.py's parser takes no argument list, so
+    # the check runs --help and the engine-free tests parse the planned argv.
+    plan_problems=_us_national_certification_problems,
+    # It downloads the published build it compares with, and stops at once
+    # when HF_HUB_OFFLINE is set.
+    reads_public_hub=True,
+)
+
+#: The release each release check reads, by stage: certification writes the
+#: national release, or the evidence release with ``evidence_release``.
+US_NATIONAL_RELEASE_CHECKS = {
+    "preflight-release": "microcosm-us-2024-national",
+    "preflight-evidence-release": "microcosm-us-2024-evidence",
+}
+
+
+def _us_national_release_manifest(stage: str) -> str:
+    release = US_NATIONAL_RELEASE_CHECKS[stage]
+    return f"build-folder/releases/{release}/release_manifest.json"
+
+
+def _us_national_preflight_with_release_argv(
+    plan: Plan, input_paths: Mapping[str, str], state_dir: str
+) -> list[str]:
+    argv = _us_national_preflight_argv(plan, input_paths, state_dir)
+    if plan.stage in US_NATIONAL_RELEASE_CHECKS:
+        manifest = _us_national_release_manifest(plan.stage)
+        argv += ["--release-manifest", str(PurePosixPath(state_dir) / manifest)]
+    return argv
+
+
+_BASE_CHECK = US_NATIONAL_PREFLIGHT.stages["preflight-base"]
+US_NATIONAL_PREFLIGHT = replace(
+    US_NATIONAL_PREFLIGHT,
+    stages={
+        **US_NATIONAL_PREFLIGHT.stages,
+        **{
+            stage: replace(
+                _BASE_CHECK,
+                name=stage,
+                needs_state={
+                    **_BASE_CHECK.needs_state,
+                    _us_national_release_manifest(stage): "certify",
+                },
+            )
+            for stage in US_NATIONAL_RELEASE_CHECKS
+        },
+    },
+    argv_builder=_us_national_preflight_with_release_argv,
+)
+
 TOOLS: dict[str, ToolSpec] = {
     tool.name: tool
     for tool in (
@@ -1355,6 +1488,7 @@ TOOLS: dict[str, ToolSpec] = {
         US_PUF_SUPPORT_BASE_RERUN,
         US_PUF_SUPPORT_BASE_2023_2025,
         US_ACS_MULTISPINE_STAGING,
+        US_NATIONAL_CERTIFICATION,
     )
 }
 
