@@ -189,6 +189,49 @@ def write_staging_file(path: Path, frame) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@contextmanager
+def staging_households_of(
+    tool: ModuleType, frame, directory: Path
+) -> Iterator[tuple[object, Path]]:
+    """``frame`` written as the staging H5 ``staging.h5`` in ``directory``,
+    open to be read some households at a time, and the file's path.
+
+    The county income pass and the engine pass's chunks read every column
+    the staging H5 stores for their households from the open file (tracker
+    task 3.1 · 8), so a test that runs them on a frame writes the frame
+    first and hands them the reader. A frame holding every column it was
+    written with gets its own cells back.
+    """
+
+    staging_h5 = Path(directory) / "staging.h5"
+    staging_sha256 = write_staging_file(staging_h5, frame)
+    with tool._open_staging_households(
+        staging_h5, expected_sha256=staging_sha256
+    ) as staging:
+        yield staging, staging_h5
+
+
+def materialize_chunked_from_staging(
+    tool: ModuleType, frame, specs, directory: Path, **options
+):
+    """``materialize_chunked`` on ``frame``, written as the staging H5 its
+    chunks read their columns from (:func:`staging_households_of`), in a new
+    directory inside ``directory`` that also holds the chunk files while the
+    run lasts; ``options`` are its other keywords."""
+
+    import tempfile
+
+    run_directory = Path(tempfile.mkdtemp(dir=directory))
+    with staging_households_of(tool, frame, run_directory) as (staging, staging_h5):
+        return tool.materialize_chunked(
+            frame,
+            specs,
+            staging=staging,
+            staging_h5=staging_h5,
+            **{"batch_parent": run_directory, **options},
+        )
+
+
 def take_up_engine_runs(
     tool: ModuleType,
     frame,

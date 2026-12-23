@@ -699,24 +699,29 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
   that digest, so a staging file replaced after it was hashed is refused
   before any table is read for the run (the check against refused pool
   files, which comes first, reads the stored household weights).
-- **Memory.** Materialize reads the staging H5 in three parts, at every
-  rung, full size included (tracker task 3.1 · 7). First the columns its
-  steps up to the end of the take-up steps read (`_materialize_columns`),
-  for every row, so the hours and self-employment refusals, ACS take-up, the
-  draw and the take-up steps run on every household as at full size. Then
-  the take-up steps' first engine run reads every column of the rung's
-  households, a batch at a time, into household batch files (below). Last,
-  once the take-up steps are done, every other column of the rung's
-  households. Part of its memory does not shrink with the rung: the listed
-  columns for every row, and, while it reads the other columns, every string
-  column, object column and nullable-Boolean column holding a missing value,
-  for every row (they can only be decoded whole). The rest grows with the
-  rung; read time does not. The take-up steps' batch files need free disk
-  about the size of the rung's households with every column: before each
-  set of files is written, the checkpoint directory's disk must have one and
-  a half times its estimated size free, or the stage stops. The calibrate
-  stage re-draws the rung from its own read of the staging H5: the person
-  columns its steps read and the other tables whole, for every row.
+- **Memory.** Materialize never holds every column of every household, at
+  any rung, full size included (tracker tasks 3.1 · 7 and 3.1 · 8). It
+  loads the staging H5's household table whole and, of the other tables,
+  the columns its steps read in the frame (`_materialize_columns`), for
+  every row, so the hours and self-employment refusals, ACS take-up, the
+  draw and the take-up steps run on every household as at full size. The
+  take-up steps' first engine run reads every column of the rung's
+  households, a batch at a time, into household batch files (below). Then
+  the county income pass, on a county SOI surface, and the engine pass read
+  every other column of the rung's households from the file a chunk at a
+  time: the income pass into each chunk it computes, the engine pass into
+  chunk files ("Chunks in the worker pool"). Part of its memory does not
+  shrink with the rung: the loaded columns for every row, and, while the
+  file is open for the batch files, the income pass and the chunk files,
+  every string column, object column and nullable-Boolean column holding a
+  missing value, for every row (they can only be decoded whole). The rest
+  grows with the rung; read time does not. The take-up steps' batch files
+  and the chunk files each need free disk about the size of the rung's
+  households with every column: before each set of files is written, the
+  checkpoint directory's disk must have one and a half times its estimated
+  size free, or the stage stops. The calibrate stage re-draws the rung from
+  its own read of the staging H5: the person columns its steps read and the
+  other tables whole, for every row.
 
 ## Target matrix storage
 
@@ -793,25 +798,50 @@ identical constraint matrix and the identical calibrated weights.
 The engine pass runs its household chunks (`--hh-chunk`, each in engine
 batches of `--batch` households) in worker processes of the shared pool
 (`microcosm.build.worker_pool`, tracker task 2.5 · 1), unless the chunks'
-plan runs them in the materialize process (below):
+plan runs them in the materialize process (below). Either way each chunk is
+read from a file of its own:
 
-- **Preparation.** The materialize process prepares the frame as a serial run
-  does (the input projection, the reviewed-null fill and, for several chunks,
-  the nesting checks), then writes each chunk's households, persons and groups
-  to a household batch file of its own (`HouseholdBatchFiles` in
+- **Chunk files.** The frame holds only the columns materialize loads
+  ("Development rungs", above), so once the take-up steps are done the
+  materialize process opens the staging H5 once more, refusing bytes other
+  than the run identity's `staging_sha256`, for the county income pass and
+  the chunks (tracker task 3.1 · 8). `held_back_columns.json` names the
+  columns policyengine-us computes among those the file stores and those
+  the frame holds. When the stage enters its chunks, it writes each chunk's
+  households, persons and groups, with every stored column, the frame's
+  columns taking the frame's cells, and without the columns policyengine-us
+  computes, to a household batch file of its own (`_StagingBatchFiles`, the
+  take-up runs' writer, with `HouseholdBatchFiles` in
   `microcosm.build.us_runtime.household_batch_files`, the file store the
   national release's pooled stages use; tracker task 3.1 · 4a), in a new
   directory in the checkpoint directory whose name starts with
-  `materialize_chunks`, recording each file's SHA-256. Each chunk is pickled
-  straight into its file, so its whole pickle is never held in memory. It
-  then keeps only what the steps after the engine pass read
-  (`frame_for_later_steps`): the household table, each person's id and
-  memberships, the county validation's person earnings and income inputs
-  (`county_surface.VALIDATION_PERSON_COLUMNS`) and each group's id, the
-  person and group columns copied into new arrays so that no array of a
-  dropped column stays in memory. The chunk files are written when the stage
-  enters the prepared chunks, and their directory is removed when it leaves
-  them, also when it fails. Before its first step, `do_materialize` removes
+  `materialize_chunks`, recording each file's SHA-256. Every run writes
+  them, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS=serial` included. Each chunk is
+  pickled straight into its file, so its whole pickle is never held in
+  memory, and before the first file the store asks for one and a half times
+  the files' estimated size free on the checkpoint directory's disk. For
+  several chunks, the nesting checks run on the frame before the first file
+  is written, and a failure is kept, not raised, until the fills are
+  decided, so that a fill refusal comes first, as when the whole frame was
+  filled before the checks; a frame that fails a nesting check therefore has
+  every chunk file written before it is refused. The same read counts each
+  chunk's nulls in every column, the take-up columns included, and tries
+  each registered column's fill on it. The reviewed-null fills are then
+  decided from the summed counts, with the whole-frame fill's refusals and
+  `reviewed_null_fills.json` (`decide_reviewed_fills`): a registered column
+  whose fill fails in any chunk stops the stage, the first in fill order,
+  before `reviewed_null_fills.json` is written and before any chunk runs.
+  Then a kept nesting failure stops it. Next the stage keeps only what the
+  steps after the engine pass read (`frame_for_later_steps`): the household
+  table, each person's id and memberships, the county validation's person
+  earnings and income inputs (`county_surface.VALIDATION_PERSON_COLUMNS`)
+  and each group's id, the person and group columns copied into new arrays
+  so that no array of a dropped column stays in memory. It then refuses a
+  staging H5 whose bytes changed while it was read, closes it and drops
+  every reference to it, so that its decoded text columns leave memory
+  before the chunks' pool is planned. The chunk files' directory is removed
+  when the stage leaves the chunks, also when it fails, a refusal above
+  included. Before its first step, `do_materialize` removes
   every directory in the checkpoint directory whose name starts with
   `materialize_chunks`, `take_up_batches`, `ssi_medicaid_take_up_batches` or
   `snap_take_up_batches` (those a killed run left, the fixed directories of
@@ -822,11 +852,14 @@ plan runs them in the materialize process (below):
   in `microcosm.build.us_runtime.target_compilation_pool`, which refuses a
   local-area release tool whose bytes differ from the materialize process's),
   reads only its chunk's file (refusing one whose bytes do not hash to the
-  recorded digest, or that holds another chunk), runs the engine over it, and
-  runs both
-  district-row checks on it: the comparison with the state parents, and in
-  chunk 0 the direct row per carrier. It returns the chunk's nonzero matrix
-  entries and the check counts.
+  recorded digest, or that holds another chunk), fills its reviewed nulls
+  with the decided fills (`apply_reviewed_fills`), runs the engine over it,
+  and runs both district-row checks on it: the comparison with the state
+  parents, and in chunk 0 the direct row per carrier. It returns the chunk's
+  nonzero matrix entries and the check counts. A run whose plan keeps the
+  chunks in the materialize process reads and runs the same chunk files
+  there with the same worker class (`_LocalMaterializeWorker`), one chunk
+  after another.
 - **Assembly.** The materialize process adds the results in chunk order, as a
   serial run does, so `target_matrix.npz`, the lean checkpoint, the roles,
   the registry and `run_identity.json` are the serial run's, byte for byte,
@@ -838,7 +871,7 @@ plan runs them in the materialize process (below):
   chunk's error, a pooled run can report a later chunk's; neither writes
   outputs.
 - **How many workers.** The pooled-stage planner plans the chunks' pool
-  once the frame is prepared, before any chunk file is written, with its
+  once the chunk files are written and the staging H5 is closed, with its
   `materialize_chunks` stage (`LOCAL_AREA_STAGES` in
   `microcosm.build.pool_planner`, tracker task 3.1 · 2), as the release
   build plans its input runs: one unit per chunk, and W, one worker's
@@ -1111,12 +1144,13 @@ record one of the four modes, before any release directory exists.
 ## Operating notes
 
 - The default command calibrates to `state`. The dense admin matrix is gone.
-  Run serially, the materialize peak is the staging frame plus one engine
-  chunk. With pooled chunks (the default) it is the larger of the preparation
-  step (the staging frame and its prepared copy, while the chunk files are
-  written) and, while the chunks run, the kept frame beside one engine chunk
-  in each worker ("Chunks in the worker pool"). The calibrate stage's peak is
-  the artifact write.
+  The materialize process holds the loaded columns of every household and,
+  while the staging H5 is open for the take-up batch files, the county
+  income pass and the chunk files, its decoded text columns ("Development
+  rungs"). While the chunks run it holds the kept frame, beside one engine
+  chunk when they run in the materialize process, or one engine chunk in
+  each worker when they are pooled (the default; "Chunks in the worker
+  pool"). The calibrate stage's peak is the artifact write.
 - A checkpoint written before the sparse matrix (measures as dense H5
   columns) is refused by `--stage calibrate`; re-run `--stage materialize`.
 - To reproduce the 2026-09-22 hours rebuild (#974), pass

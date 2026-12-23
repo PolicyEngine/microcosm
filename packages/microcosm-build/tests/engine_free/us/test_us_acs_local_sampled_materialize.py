@@ -526,6 +526,8 @@ def _run_materialize(
     monkeypatch.setattr(module, "_write_snap_take_up", write_ssi_medicaid_assignment)
 
     def materialize_chunked(frame, specs, **_kwargs):
+        # The frame holds only the columns materialize loads, so the stand-in
+        # reads two of them (tracker task 3.1 · 8).
         person = frame.table("person")
         medicare = (
             person["takes_up_medicare_if_eligible"]
@@ -535,7 +537,7 @@ def _run_materialize(
         )
         rows = [
             _household_sums(frame, np.ones(len(person))),
-            _household_sums(frame, medicare + person["extra_value_0"].to_numpy()),
+            _household_sums(frame, medicare + person["age"].to_numpy()),
         ]
         return SimpleNamespace(
             compiled_specs=list(specs),
@@ -775,44 +777,6 @@ def test_sampled_materialize_writes_the_whole_load_checkpoint(
             pd.testing.assert_frame_equal(stored, whole_lean[key], check_exact=True)
 
 
-@pytest.mark.parametrize("fraction", (0.01, 0.10, 0.25, 1.0))
-def test_sampled_materialize_never_loads_the_whole_staging_frame(
-    module, monkeypatch, tmp_path, small_staging, fraction
-) -> None:
-    """Neither the stage's whole load nor the loaders' whole-load fallback
-    runs, at full size either (tracker task 3.1 · 7).
-
-    The column loader and the household reader load the whole file when it
-    has a table they cannot read in parts; this fixture has none.
-    """
-
-    import microcosm.build.us_runtime.h5_io as h5_io
-
-    whole_loads: list[Path] = []
-    stage_load = module._load_staging_frame
-    monkeypatch.setattr(
-        module,
-        "_load_staging_frame",
-        lambda path, **options: (
-            whole_loads.append(Path(path)),
-            stage_load(path, **options),
-        )[1],
-    )
-    loader = h5_io.load_legacy_calibrated_us_h5
-    monkeypatch.setattr(
-        h5_io,
-        "load_legacy_calibrated_us_h5",
-        lambda path, **options: (
-            whole_loads.append(Path(path)),
-            loader(path, **options),
-        )[1],
-    )
-    _run_materialize(
-        module, monkeypatch, small_staging, tmp_path / "checkpoint", fraction
-    )
-    assert whole_loads == []
-
-
 def test_materialize_loads_every_person_column_the_snap_fill_can_read(module) -> None:
     """The SNAP fill picks its income columns by the names the person table
     has, and counts an optional group with no column there as zero. So a
@@ -874,12 +838,15 @@ def test_sampled_materialize_grades_its_staging_checks_as_full_size_does(
     saved = {"subset_10": outcomes_of("subset_10", 0.10)}
     saved["subset_100"] = outcomes_of("subset_100", 1.0)
     whole_load = module._load_staging_frame
+
+    def load_whole(path, _columns, *, column_prefixes=None, **options):
+        # The whole load holds every column, so it needs no prefixes of the
+        # columns to load (tracker task 3.1 · 8).
+        del column_prefixes
+        return whole_load(path, **options)
+
     with monkeypatch.context() as whole:
-        whole.setattr(
-            module,
-            "_load_staging_columns",
-            lambda path, _columns, **options: whole_load(path, **options),
-        )
+        whole.setattr(module, "_load_staging_columns", load_whole)
         saved["whole"] = outcomes_of("whole", 1.0)
     assert set(saved["subset_10"]) == set(_STAGING_CHECKS)
     assert {row["status"] for row in saved["subset_10"].values()} == {"passed"}

@@ -1052,7 +1052,9 @@ def _materialize_county_fixture(
     # microcosm#1661: on a county SOI surface materialize computes each
     # household's AGI with the engine before minimum support; every household
     # here has one, so no county needs SOI support.
-    def household_agi(current, summary_path, *, period, hh_chunk, batch):
+    def household_agi(
+        current, _staging, summary_path, *, staging_h5, period, hh_chunk, batch
+    ):
         assert (hh_chunk, batch) == (7, 2)
         return np.ones(current.n("household"))
 
