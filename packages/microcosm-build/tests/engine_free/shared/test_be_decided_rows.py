@@ -19,7 +19,9 @@ Invariants:
   profile it needs.
 - The packaged graph takes reference rows, and the filters that say whom each
   target counts, only from the whole files pinned in ``_GRAPH_READS``. A node
-  that carries its own copy of a row is refused.
+  that carries its own copy of a row is refused. The one exception is a
+  comparison node after the fit, which carries active rows of its own compared
+  file (``test_support/microcosm_build/be_comparisons.py``).
 - The package has no entitlement graph. Composition would add that file's nodes
   to the packaged graph, and nobody has reviewed what rows they may hold.
 - A resource may go by its file name or its stem, as in shared code.
@@ -59,6 +61,11 @@ from microcosm.build.transport.entitlement import ENTITLEMENT_RESOURCE
 from microcosm.build.transport.reference_selection import selection_resources
 from microcosm.build.transport.target_kernels import parse_reference_document
 from microcosm.graph.canonical import canonical_json
+from test_support.microcosm_build.be_comparisons import (
+    COMPARED_FILES,
+    permitted_comparisons,
+    switched_on_spec,
+)
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -226,7 +233,10 @@ def _holds_rows(spec, value):
 
 
 def _graph_problems(spec):
-    """Name each graph parameter that strays from ``_GRAPH_READS``."""
+    """Name each graph parameter that strays from ``_GRAPH_READS``.
+
+    A comparison node may also hold compared rows, once the weights are fixed.
+    """
 
     params = {
         f"{node['id']}.{name}": value
@@ -243,6 +253,7 @@ def _graph_problems(spec):
             yield f"{place}_sha256"
     # The filters' file is pinned too, but it holds no reference rows.
     row_files = _GRAPH_READS.keys() - {_FILTERS}
+    row_files |= {f"{node_id}.references" for node_id in permitted_comparisons(spec)}
     for place, value in params.items():
         if place not in row_files and _holds_rows(spec, value):
             yield place
@@ -802,10 +813,14 @@ def _text_of(document):
     return canonical_json(document).decode()
 
 
-def _node_params(spec, node_id):
+def _node(spec, node_id):
     nodes = spec["resources"]["transport_graph"]["nodes"]
     (node,) = (node for node in nodes if node["id"] == node_id)
-    return node["params"]
+    return node
+
+
+def _node_params(spec, node_id):
+    return _node(spec, node_id)["params"]
 
 
 def _next_year_mass(spec):
@@ -911,6 +926,178 @@ def test_unpinned_node_cannot_read_rows(spec, decided, carry):
     assert undecided(spec, decided) == [
         ("graph", "be.family_benefits.selectors.references")
     ]
+
+
+@pytest.fixture
+def compared():
+    """The package with pay and both comparisons on, in memory."""
+
+    return switched_on_spec()
+
+
+@pytest.fixture(params=["spec", "compared"])
+def either(request):
+    """The package as it is, then with the comparisons on."""
+
+    return request.getfixturevalue(request.param)
+
+
+def test_comparison_nodes_may_hold_their_active_rows(compared, decided):
+    built = {f"be.{name}": file for file, name in builder.COMPARISON_NODES.items()}
+    assert built == COMPARED_FILES
+    for node_id in COMPARED_FILES:
+        assert _has_rows(_node_params(compared, node_id)["references"])
+    assert permitted_comparisons(compared) == set(COMPARED_FILES)
+    assert list(_graph_problems(compared)) == []
+    # The rows themselves still need their own entries on the list.
+    assert {kind for kind, _ in undecided(compared, decided)} <= {"unlisted"}
+
+
+@pytest.mark.parametrize(
+    "carry",
+    [
+        pytest.param(lambda resource, _: builder.select(resource), id="selection"),
+        pytest.param(lambda _, document: _text_of(document), id="text"),
+        pytest.param(
+            lambda _, document: _text_of(
+                {"target_references": document["target_references"][:1]}
+            ),
+            id="one_row",
+        ),
+    ],
+)
+@pytest.mark.parametrize("resource", COMPARED_FILES.values())
+@pytest.mark.parametrize("node_id", ["be.facts.precal", "be.calibrate"])
+def test_calibration_node_cannot_hold_compared_rows(either, node_id, resource, carry):
+    document = either["resources"][resource]
+    _node_params(either, node_id)["compared"] = carry(resource, document)
+    assert list(_graph_problems(either)) == [f"{node_id}.compared"]
+
+
+@pytest.mark.parametrize("population", ["be.open", "be.central"])
+@pytest.mark.parametrize("node_id", COMPARED_FILES)
+def test_comparison_before_the_fit_is_refused(compared, node_id, population):
+    _node(compared, node_id)["population"] = population
+    assert permitted_comparisons(compared) == set(COMPARED_FILES) - {node_id}
+    assert list(_graph_problems(compared)) == [f"{node_id}.references"]
+
+
+@pytest.mark.parametrize("node_id", COMPARED_FILES)
+def test_comparison_on_weights_nobody_fitted_is_refused(compared, node_id):
+    """No calibration waits for it, but it doesn't read calibrated weights."""
+
+    compared["resources"]["transport_graph"]["nodes"].append(
+        builder.boundary("side", "open")
+    )
+    _node(compared, node_id)["population"] = "be.side"
+    assert permitted_comparisons(compared) == set(COMPARED_FILES) - {node_id}
+    assert list(_graph_problems(compared)) == [f"{node_id}.references"]
+
+
+@pytest.mark.parametrize("node_id", COMPARED_FILES)
+def test_two_comparisons_with_one_id_are_refused(compared, node_id):
+    """The first copy runs before the fit, and the valid one must not hide it."""
+
+    early = {**_node(compared, node_id), "population": "be.central"}
+    compared["resources"]["transport_graph"]["nodes"].insert(0, early)
+    assert permitted_comparisons(compared) == set(COMPARED_FILES) - {node_id}
+    assert list(_graph_problems(compared)) == [f"{node_id}.references"]
+
+
+@pytest.mark.parametrize("node_id", COMPARED_FILES)
+def test_comparison_that_calibration_reads_is_refused(compared, node_id):
+    """It sits after the fit, but its result goes into the problem to solve."""
+
+    _node(compared, "be.targets.problem")["artifact_inputs"].append(
+        builder.edge("comparison", node_id.removeprefix("be."))
+    )
+    assert list(_graph_problems(compared)) == [f"{node_id}.references"]
+
+
+@pytest.mark.parametrize("kernel", ["calibrate.ordered_adam@1", "weights.tune@1"])
+def test_comparison_before_a_second_fit_is_refused(compared, kernel):
+    compared["resources"]["transport_graph"]["nodes"].append(
+        builder.node(
+            "toy.calibrate",
+            kernel,
+            structural="reweight",
+            base=builder.FAMILY_BENEFITS,
+        )
+    )
+    assert permitted_comparisons(compared) == set()
+    assert set(_graph_problems(compared)) == {
+        f"{node_id}.references" for node_id in COMPARED_FILES
+    }
+
+
+HOLDOUTS, DIAGNOSTICS = COMPARED_FILES
+
+
+def _change_a_row(spec, node):
+    carried = json.loads(node["params"]["references"])
+    carried["target_references"][0]["period"] = 2024
+    node["params"]["references"] = _text_of(carried)
+
+
+def _change_the_country(spec, node):
+    carried = json.loads(node["params"]["references"])
+    node["params"]["references"] = _text_of({**carried, "country": "nz"})
+
+
+def _add_a_parked_row(spec, node):
+    carried = json.loads(node["params"]["references"])
+    carried["target_references"].append(
+        next(row for row in _rows(spec, "holdout_references") if not _is_active(row))
+    )
+    node["params"]["references"] = _text_of(carried)
+
+
+def _take_the_other_rows(spec, node):
+    node["params"]["references"] = _node_params(spec, DIAGNOSTICS)["references"]
+
+
+def _select_the_file(spec, node):
+    node["params"]["references"] = builder.select("holdout_references")
+
+
+def _name_another_digest(spec, node):
+    node["params"]["references_sha256"] = builder.select("target_references", "sha256")
+
+
+def _use_another_kernel(spec, node):
+    node["kernel"] = "targets.compile@1"
+
+
+def _use_another_name(spec, node):
+    node["id"] = "be.evidence.other"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _change_a_row,
+        _change_the_country,
+        _add_a_parked_row,
+        _take_the_other_rows,
+        _select_the_file,
+        _name_another_digest,
+        _use_another_kernel,
+        _use_another_name,
+    ],
+)
+def test_changed_comparison_node_is_refused(compared, change):
+    node = _node(compared, HOLDOUTS)
+    change(compared, node)
+    assert list(_graph_problems(compared)) == [f"{node['id']}.references"]
+
+
+@pytest.mark.parametrize("node_id", [HOLDOUTS, "be.gates.terminal"])
+def test_no_other_place_after_the_fit_may_hold_compared_rows(compared, node_id):
+    """Another node, and another parameter of a permitted node."""
+
+    text = _node_params(compared, HOLDOUTS)["references"]
+    _node_params(compared, node_id)["copy"] = text
+    assert list(_graph_problems(compared)) == [f"{node_id}.copy"]
 
 
 def test_graph_digest_must_name_the_same_file(spec, decided):

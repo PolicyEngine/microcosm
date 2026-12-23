@@ -1040,6 +1040,18 @@ def _money_reads(graph):
         ("be.export.prepare", "household", "rent_cents", "reads money column"),
         ("be.export.prepare", "person", "rental_income", "reads barred money column"),
         (
+            "be.export.prepare",
+            "person",
+            "realized_capital_gains",
+            "reads barred money column",
+        ),
+        (
+            "be.export.prepare",
+            "person",
+            "realized_capital_gains_cents",
+            "reads barred money column",
+        ),
+        (
             "be.targets.prepare",
             "person",
             "rental_income_cents",
@@ -1069,6 +1081,7 @@ def test_calibration_and_export_nodes_never_read_money(
         ("public_pension_income", "reads money column"),
         ("interest_income", "reads money column"),
         ("rental_income", "reads barred money column"),
+        ("realized_capital_gains", "reads barred money column"),
     ],
 )
 def test_a_node_that_only_rewrites_money_still_reads_it(column, message):
@@ -1144,6 +1157,45 @@ def test_a_named_reader_may_rewrite_only_the_money_it_is_named_for(monkeypatch):
         ValueError, match=r"be\.toy\.map reads money column person\.interest_income"
     ):
         _money_reads(graph)
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        "rental_income",
+        "rental_income_cents",
+        "realized_capital_gains",
+        "realized_capital_gains_cents",
+    ],
+)
+def test_naming_a_reader_does_not_open_a_barred_column(monkeypatch, column):
+    # Without the bar, a named reader could copy the amounts into a new column
+    # that no money check knows, and the export could then take that column.
+    cell = ("person", column)
+    monkeypatch.setitem(builder.MONEY_READERS, "be.toy.map", {cell})
+    graph = _read("transport_graph")
+    graph["nodes"].append(
+        builder.node(
+            "toy.map",
+            "transport.quantile_map@1",
+            population=builder.FAMILY_BENEFITS,
+            inputs=[builder.slice_("person", (column,))],
+            outputs=[builder.owned("person", "toy_amount", "float64")],
+        )
+    )
+    with pytest.raises(ValueError) as error:
+        _money_reads(graph)
+    assert str(error.value) == f"be.toy.map reads barred money column person.{column}."
+
+
+def test_only_the_normalizer_names_donor_capital_gains():
+    """No gate, export or other packaged node carries them, under either name."""
+    named = {
+        row["id"]
+        for row in _read("transport_graph")["nodes"]
+        if "realized_capital_gains" in json.dumps(row)
+    }
+    assert named == {builder.MONEY_NORMALIZER}
 
 
 def test_a_listed_money_reader_must_run_after_calibration(monkeypatch):
