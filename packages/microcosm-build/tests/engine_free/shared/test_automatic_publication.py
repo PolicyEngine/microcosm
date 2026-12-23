@@ -292,15 +292,21 @@ def _promote(
     *,
     current: str | None = CURRENT,
     verified: bool = True,
+    changed: str | None = None,
     **verification,
 ) -> FakeEmitterClient:
     """A published build read from a local folder: ``verified`` gives it a
     report, verified with ``verification``; ``releases.json`` names
-    ``current``."""
+    ``current``. ``changed`` names a file rewritten after the verification,
+    with its new SHA-256 in the release manifest."""
     release_dir = _release_dir(tmp_path)
     if verified:
         verify_folder(
             release_dir, **{"compared_current_build": CURRENT, **verification}
+        )
+    if changed is not None:
+        rewrite_artifact(
+            release_dir, changed, (release_dir / changed).read_bytes() + b"\n"
         )
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
 
@@ -591,3 +597,53 @@ def test_the_advice_after_a_failed_load_check_gives_a_reason(
         f"microcosm-promote-release-build {REPOSITORY} {RELEASE} {CURRENT} "
         "--forced-reason" in outcome.explanation()
     )
+
+
+def test_an_unreadable_releases_record_uploads_only(tmp_path, monkeypatch) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+
+    def unreadable(_repository):
+        raise ValueError("could not read releases.json (HfHubHTTPError: 503)")
+
+    monkeypatch.setattr(release_publication, "_releases_record", unreadable)
+
+    reason = _uploaded_only(release_dir, _client(CURRENT))
+
+    assert "releases.json could not be read" in reason
+
+
+@pytest.mark.parametrize(
+    "verification",
+    [{"waived": "promotion"}, {"promotion": "skipped"}],
+    ids=["waived", "promotion-skipped"],
+)
+def test_a_promotion_the_report_keeps_needs_a_reason(
+    tmp_path, monkeypatch, verification
+) -> None:
+    client = _promote(tmp_path, monkeypatch, **verification)
+
+    with pytest.raises(ValueError, match="--forced-reason"):
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+    assert client.release_requests == []
+
+    release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.forced_reason == REASON
+
+
+@pytest.mark.parametrize("changed", ["check_results.json", DATASET])
+def test_a_promoted_report_whose_digests_differ_is_refused(
+    tmp_path, monkeypatch, changed
+) -> None:
+    client = _promote(tmp_path, monkeypatch, changed=changed)
+
+    with pytest.raises(ValueError, match=changed.replace(".", r"\.")):
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+        )
+
+    assert client.release_requests == []
