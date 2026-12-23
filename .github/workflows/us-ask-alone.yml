@@ -1,0 +1,74 @@
+name: US adults living alone (test copy)
+
+# Test-only branch. Runs main's own population tools on published files and
+# on the public Census files. Never merged.
+on:
+  push:
+    branches: ["us-ask-alone-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: populace-us-2024-spm-20260915
+            file: populace_us_2024.h5
+            sha: 6496cc4393d4d3c6574f76eca231de5898c803b9067645591fd5c4d3e65aee84
+          - id: populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z
+            file: microcosm_us_2024.h5
+            sha: 23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08
+          - id: populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z
+            file: microcosm_us_2024.h5
+            sha: e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - run: |
+          mkdir -p "$RUNNER_TEMP/in" "$RUNNER_TEMP/out"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/in/data.h5" "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/${{ matrix.id }}/${{ matrix.file }}"
+          echo "${{ matrix.sha }}  $RUNNER_TEMP/in/data.h5" | sha256sum -c -
+          uv run --no-sync python tools/report_us_population_structure.py "$RUNNER_TEMP/in/data.h5" --release-id "${{ matrix.id }}" --out "$RUNNER_TEMP/out/report.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k:d.get(k) for k in ("release_id","zero_weeks_worked_18_59","living_alone_65_plus")},indent=1))' "$RUNNER_TEMP/out/report.json"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.id }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - run: |
+          mkdir -p "$RUNNER_TEMP/in" "$RUNNER_TEMP/out"; cd "$RUNNER_TEMP/in"
+          for y in 23 24 25; do
+            curl -sSfL --retry 3 -o "asec$y.zip" "https://www2.census.gov/programs-surveys/cps/datasets/20$y/march/asecpub${y}csv.zip"
+            sha256sum "asec$y.zip" | tee -a "$RUNNER_TEMP/out/sources.txt"
+            unzip -q -j "asec$y.zip" "*pppub$y.csv"
+          done
+          ls -la; cd "$GITHUB_WORKSPACE"
+          uv run --no-sync python tools/benchmark_us_zero_weeks.py --person 2022 "$RUNNER_TEMP/in/pppub23.csv" --person 2023 "$RUNNER_TEMP/in/pppub24.csv" --person 2024 "$RUNNER_TEMP/in/pppub25.csv" | tee "$RUNNER_TEMP/out/benchmark.json"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: census
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
