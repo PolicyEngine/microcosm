@@ -184,10 +184,12 @@ Historic Table 2 supplies the medical totals.
 The bands must cover the full AGI range. Their sum must be within 0.5%
 of the corresponding Historic Table 2 US total. The sum of all bands is
 the denominator so rounding in published counts cancels out. A missing
-control or failed check leaves the measure's bands out. An amount binds
-from 2% of the published national amount up. Its return count can bind
-only in the same bands. The reviewed medical exclusions still apply
-from $500,000 up. Each total shares one loss budget with its bands.
+control or failed check leaves the measure's bands out. An amount passes
+from 2% of the published national amount up, and a return count can bind
+only in a band whose amount passes. For total itemized deductions only
+the return count binds. The amounts stay out even where they pass. The
+reviewed medical exclusions still apply from $500,000 up. Each total
+shares one loss budget with its bands.
 The national release lists every band and any reason for skipping it in
 `fiscal_target_exclusion_receipt.national_itemized_agi_bands` in
 `us_source_coverage.json`. The receipt also explains when the build
@@ -199,10 +201,11 @@ multiplier on a total scales its bands with it.
 The national release measures all eleven tax expenditure reforms.
 Four rows have the `scored_only` role and zero loss weight. JCT includes
 account growth for self-employed pensions and traditional IRAs. Its child
-care figure includes the employer exclusion. JCT's $12.2 billion revenue loss
-for health savings accounts in fiscal 2024 is about twice the whole deduction
-on 2023 returns ($6.3 billion, SOI Table 1.4). It covers more than the
-deduction the reform removes. The IRA reform removes
+care figure includes the employer exclusion. Taxpayers deducted $6.3 billion
+in all for health savings accounts on 2023 returns (SOI Table 1.4). Repealing
+a deduction can't raise more tax than the amount deducted, and JCT's figure
+for fiscal 2024 is $12.2 billion. So JCT's line counts more than this reform
+removes. The IRA reform removes
 `traditional_ira_deduction` so contributions still enter the saver's
 credit. Each comparison keeps the estimate, JCT figure and scope note
 in the calibration diagnostics.
