@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import math
 import os
+import re
 import signal
 import sys
 from datetime import UTC, datetime, timedelta
@@ -8106,6 +8108,24 @@ def _floor_args(tool, tmp_path, *extra):
     )
 
 
+def test_the_floor_is_the_measured_peak_plus_its_margin() -> None:
+    """The floor comes from a finished build of the local recipe, named by its
+    run and commit: the largest footprint the build recorded, plus the margin,
+    in whole GiB."""
+
+    from microcosm.build.uk_runtime import spine_memory_floor
+
+    measured = getattr(spine_memory_floor, "UK_MULTI_CLONE_SPINE_MEASURED_PEAK", None)
+    assert measured is not None, "the floor names no measured build"
+    assert (measured.survey_years, measured.household_copies) == (3, 5)
+    assert spine_memory_floor.UK_MULTI_CLONE_SPINE_FLOOR_MARGIN == 0.10
+    floor = spine_memory_floor.UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
+    assert isinstance(floor, float)
+    assert floor == math.ceil(measured.peak_bytes * 1.10 / 2**30)
+    assert re.fullmatch(r"uk-frs-spine-\d{8}T\d{6}Z", measured.run_id)
+    assert re.fullmatch(r"[0-9a-f]{40}", measured.commit)
+
+
 def test_a_full_sample_spine_of_several_clones_is_held_to_the_memory_floor(
     tmp_path, monkeypatch
 ) -> None:
@@ -8120,27 +8140,34 @@ def test_a_full_sample_spine_of_several_clones_is_held_to_the_memory_floor(
     )
 
     tool = _load_tool()
+    floor = UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
+    too_small = floor - 8
     monkeypatch.setattr(
-        host_resources, "memory_ceiling", lambda: (64 * 2**30, "cgroup_limit")
+        host_resources,
+        "memory_ceiling",
+        lambda: (int(too_small * 2**30), "cgroup_limit"),
     )
     args = _floor_args(tool, tmp_path, "--n-clones", "15")
-    assert args.min_memory_gib == UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
+    assert args.min_memory_gib == floor
     with pytest.raises(ValueError) as refused:
         tool._validate_args(args)
     assert str(refused.value) == (
         "A full-sample spine of 15 geographic clones is held to a memory floor: "
-        "64.0 GiB (a control group's memory limit); floor 72 GiB: too little for "
-        "the peak of a full-sample spine of several geographic clones; "
-        "--min-memory-gib lowers the floor."
+        f"{too_small:.1f} GiB (a control group's memory limit); floor {floor:g} "
+        "GiB: too little for the peak of a full-sample spine of 3 survey years at "
+        "5 copies; --min-memory-gib lowers the floor."
     )
+    lowered = f"{too_small - 4:g}"
     tool._validate_args(
-        _floor_args(tool, tmp_path, "--n-clones", "15", "--min-memory-gib", "60")
+        _floor_args(tool, tmp_path, "--n-clones", "15", "--min-memory-gib", lowered)
     )
     tool._validate_args(
         _floor_args(tool, tmp_path, "--n-clones", "15", "--min-memory-gib", "0")
     )
     monkeypatch.setattr(
-        host_resources, "memory_ceiling", lambda: (96 * 2**30, "physical_memory")
+        host_resources,
+        "memory_ceiling",
+        lambda: (int(floor * 2**30), "physical_memory"),
     )
     tool._validate_args(args)
 
@@ -8148,11 +8175,38 @@ def test_a_full_sample_spine_of_several_clones_is_held_to_the_memory_floor(
         raise host_resources.HostResourcesError("no physical memory")
 
     monkeypatch.setattr(host_resources, "memory_ceiling", unreadable)
-    with pytest.raises(ValueError, match="could not be read; floor 72 GiB"):
+    with pytest.raises(ValueError, match=f"could not be read; floor {floor:g} GiB"):
         tool._validate_args(args)
     for value in ("nan", "inf", "many"):
         with pytest.raises(SystemExit):
             _floor_args(tool, tmp_path, "--min-memory-gib", value)
+
+
+def test_a_spine_larger_than_the_measured_one_is_told_what_its_floor_was_measured_on(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Nobody has measured what a spine of more survey years times copies
+    needs, so the floor doesn't refuse it: the build says which recipe the
+    floor was measured on."""
+
+    from microcosm.build import host_resources
+    from microcosm.build.uk_runtime.spine_memory_floor import (
+        UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
+    )
+
+    tool = _load_tool()
+    monkeypatch.setattr(
+        host_resources, "memory_ceiling", lambda: (1024 * 2**30, "physical_memory")
+    )
+    # One survey year: 15 copies hold as many rows as 3 years at 5 copies.
+    tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", "15"))
+    assert capsys.readouterr().err == ""
+    tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", "16"))
+    assert capsys.readouterr().err == (
+        f"The default memory floor, {UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB:g} GiB, "
+        "was measured on a spine of 3 survey years at 5 copies. This spine is "
+        "larger, 1 survey year at 16 copies, and may need more memory.\n"
+    )
 
 
 def test_a_one_clone_a_sampled_and_a_synthetic_spine_are_not_held_to_the_floor(
