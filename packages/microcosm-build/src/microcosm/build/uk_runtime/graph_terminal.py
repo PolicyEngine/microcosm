@@ -23,7 +23,14 @@ import numpy as np
 import pandas as pd
 
 from microcosm.calibrate import TargetRegistry
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, engine_tables
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    copy_for_pandas_writes,
+    engine_tables,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.adapters.policyengine_uk import (
     UK_ISA_INCOME_CONTRACT,
     UK_SAVINGS_INCOME_PROJECTION,
@@ -1080,12 +1087,8 @@ class UKFullGateKernel(KernelBase):
             # The ordered result binds its initial weights. Rehydrate against
             # the same selected table axis, then install the actual graph Frame
             # so scoring uses the graph-owned mass ledger and final population.
-            initial_frame = Frame(
-                {entity: frame.table(entity) for entity in frame.entities},
-                frame.schema,
-                {"household": problem.problem.initial_weights},
-                frame.strata,
-                metadata=frame.metadata,
+            initial_frame = frame.replace_tables(
+                weights={"household": problem.problem.initial_weights}, mass_log=()
             )
             result = decode_calibration_result(
                 context.artifacts["result"].payload,
@@ -1112,8 +1115,9 @@ class UKFullGateKernel(KernelBase):
                     context.sources["uk_reference_surface"]
                 )
             _require_one_reference(supporting)
-            household = frame.table("household").copy()
-            household["household_weight"] = frame.weights_for("household").values
+            household = copy_for_pandas_writes(frame.table("household"))
+            with fragmentation_warnings_silenced():
+                household["household_weight"] = frame.weights_for("household").values
             summaries = uk_ladder_area_support_summary(
                 household, load_uk_oa_ladder(context.sources["uk_ladder"])
             )

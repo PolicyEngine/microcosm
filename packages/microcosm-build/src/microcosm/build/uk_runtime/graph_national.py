@@ -43,7 +43,6 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from microcosm.build.check_run import StageResult
 from microcosm.build.country_spec import load_country_spec
@@ -911,9 +910,11 @@ def encode_uk_national_problem(
             f"{item.target.key}: {item.reason}" for item in problem.skipped
         )
         raise ValueError("National constraints failed to compile: " + failures)
-    clean = restore(prepared)
-    for entity in frame.entities:
-        pd.testing.assert_frame_equal(clean.table(entity), frame.table(entity))
+    # The restored frame holds the frame's own tables, which share their
+    # columns with the adapter's working tables, and restore refuses a raw
+    # write into any of them. Comparing the tables with the frame's would
+    # compare each column with itself.
+    restore(prepared)
     if len(problem.targets) != len(compiled.specs):
         raise ValueError(
             "UK national calibration matrix did not contain every activated "
@@ -1123,12 +1124,8 @@ def decode_national_result(context: KernelContext, frame: Frame):
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         context.artifacts["result"].payload, frame=initial_frame, problem=problem
@@ -1522,12 +1519,8 @@ def national_result_from_manifest(
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         store.load_bytes(dense["result"]), frame=initial_frame, problem=problem
