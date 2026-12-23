@@ -32,7 +32,7 @@
         "last_day": "2025-12-31",
         "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
       },
-      "notes": "One worker rate, 13.07%, for everyone. Civil servants pay about 3.55% on this line, which makes the total too high. One gap makes it too low: manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. The special social security contribution is a separate liability that this module leaves out. Whether that affects the comparison with ONSS's personal contributions isn't confirmed. The work bonus assumes a full-time year unless reference pay says otherwise, and no part-time fraction applies."
+      "notes": "One worker rate, 13.07%, for everyone. Civil servants pay about 3.55% on this line, which makes the total too high. One gap makes it too low: manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. This module leaves out the special social security contribution, and so does ONSS's figure for personal contributions. The work bonus assumes a full-time year unless reference pay says otherwise, and no part-time fraction applies."
     },
     {
       "id": "self_employed_contributions",

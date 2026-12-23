@@ -193,7 +193,9 @@ def test_source_coverage_lists_the_spec_families_by_role(be_spec: dict) -> None:
         "fpb.household_account",
         "fpb.self_employment",
         "nbb.national_accounts",
+        "onss.employment",
         "onss.social_security",
+        "onss.wages",
     }
     demography = payload["hard_target_families"]["statbel.demography"]
     assert set(demography["package_aliases"]) == {

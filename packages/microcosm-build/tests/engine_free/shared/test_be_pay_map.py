@@ -237,16 +237,37 @@ def test_the_packaged_switch_is_off():
     references, selection = _read("precal_references"), _read("reference_selection")
     assert builder.pay_step_released(references, selection) is False
     graph = _read("transport_graph")
-    builder.check_pay_nodes(graph, False)
+    builder.check_pay_nodes(graph, False, False)
     assert "earnings_bands" not in json.dumps(graph)
     assert _read("earnings_bands")["status"] == "pending_d4552"
     with pytest.raises(ValueError, match="don't match the pay switch"):
-        builder.check_pay_nodes(graph, True)
+        builder.check_pay_nodes(graph, True, False)
     # A listed reader is refused too, even one that writes no pay.
-    for added in (builder.pay_nodes(True), [builder.work_flags_node(2025)]):
+    comparison = {"id": builder.PAY_COMPARISON, "kernel": "takeup.compare@1"}
+    for added in (
+        builder.pay_nodes(True),
+        [builder.work_flags_node(2025)],
+        [comparison],
+    ):
         changed = {**graph, "nodes": [*graph["nodes"], *added]}
+        for compared in (False, True):
+            with pytest.raises(ValueError, match="don't match the pay switch"):
+                builder.check_pay_nodes(changed, False, compared)
+
+
+def test_only_the_comparison_may_be_missing_while_the_switch_is_on():
+    """And only while no diagnostic row is active."""
+    nodes = [{"id": name} for name in builder.MONEY_READERS]
+    nodes[0]["outputs"] = [builder.owned(*builder.PAY, "float64")]
+    assert nodes[-1]["id"] == builder.PAY_COMPARISON
+    builder.check_pay_nodes({"nodes": nodes}, True, True)
+    builder.check_pay_nodes({"nodes": nodes[:-1]}, True, False)
+    with pytest.raises(ValueError, match="don't match the pay switch"):
+        builder.check_pay_nodes({"nodes": nodes}, True, False)
+    for index in range(len(nodes)):
+        missing = nodes[:index] + nodes[index + 1 :]
         with pytest.raises(ValueError, match="don't match the pay switch"):
-            builder.check_pay_nodes(changed, False)
+            builder.check_pay_nodes({"nodes": missing}, True, True)
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4])
@@ -463,6 +484,33 @@ def test_distinct_pay_reproduces_the_class_shares_and_the_mean(facts):
     mapped, _ = _map(np.arange(1, count + 1), np.ones(count), facts)
     assert abs(_share_misses(mapped, np.ones(count))).max() < 1.5e-5
     assert mapped.mean() == pytest.approx(43_730.97, abs=0.01)
+
+
+def test_the_uneven_run_lowers_pay_beyond_its_assumption(facts):
+    """A synthetic example with distinct pay and equal weights, not an estimate.
+
+    In the intended mixture a quarter of each class earns exactly half as much a
+    year as the rest, and each class keeps its shape.
+    """
+    count = 100_000
+    pay, weights = np.arange(1, count + 1), np.ones(count)
+    main, _ = _map(pay, weights, facts)
+    run, _ = _map(pay, weights, facts, "uneven_work_time")
+    full = main * 256.1 / 224.1
+    intended = 0.75 * full.mean() + 0.25 * (full / 2).mean()
+    assert main.mean() == pytest.approx(43_730.97, abs=0.01)
+    assert run.mean() == pytest.approx(42_847.63, abs=0.01)
+    assert intended == pytest.approx(43_728.53, abs=0.01)
+    assert round(100 * (1 - run.mean() / main.mean()), 2) == 2.02
+    assert round(100 * (1 - intended / main.mean()), 2) == 0.01
+    # The two agree on who earns under EUR 100 a paid day, but not on their pay.
+    low = 100 * 256.1
+    mixture = np.concatenate([full, full / 2])
+    share = np.concatenate([np.full(count, 0.75), np.full(count, 0.25)])
+    lowest = mixture < low
+    assert (run < low).mean() == pytest.approx(share[lowest].sum() / count, abs=2e-5)
+    fall = (mixture * share)[lowest].sum() / count - run[run < low].sum() / count
+    assert fall == pytest.approx(920.9, abs=1)
 
 
 def test_mapped_pay_becomes_whole_cents(facts):
