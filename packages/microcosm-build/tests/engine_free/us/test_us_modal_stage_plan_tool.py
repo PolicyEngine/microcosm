@@ -868,15 +868,21 @@ def test_verify_receipt_reports_tampering(tmp_path: Path) -> None:
     ]
 
 
-def test_prior_state_check_refuses_missing_or_foreign_runs() -> None:
+def test_prior_state_check_refuses_missing_or_foreign_runs(tmp_path: Path) -> None:
     materialize = plan_lib.parse_plan(_plan_data("materialize"))
     calibrate = plan_lib.parse_plan(_plan_data("calibrate"))
-    assert plan_lib.prior_state_problems(materialize, None) == []
-    assert "run materialize" in plan_lib.prior_state_problems(calibrate, None)[0]
+    assert plan_lib.prior_state_problems(materialize, tmp_path, None) == []
+    (missing,) = plan_lib.prior_state_problems(calibrate, tmp_path, None)
+    assert "checkpoints/run_identity.json" in missing
+    assert "run materialize" in missing
+    (tmp_path / "checkpoints").mkdir()
+    (tmp_path / "checkpoints" / "run_identity.json").write_text("cut sho")
+    (unreadable,) = plan_lib.prior_state_problems(calibrate, tmp_path, None)
+    assert "holds no run identity" in unreadable
     good = {"staging_sha256": STAGING_SHA, "ladder_sha256": LADDER_SHA}
-    assert plan_lib.prior_state_problems(calibrate, good) == []
+    assert plan_lib.prior_state_problems(calibrate, tmp_path, good) == []
     foreign = {"staging_sha256": "f" * 64, "ladder_sha256": "e" * 64}
-    problems = plan_lib.prior_state_problems(calibrate, foreign)
+    problems = plan_lib.prior_state_problems(calibrate, tmp_path, foreign)
     assert [p.split(" sha256")[0] for p in problems] == ["staging_h5", "ladder"]
 
 

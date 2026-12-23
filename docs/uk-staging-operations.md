@@ -492,7 +492,7 @@ under the same run id is refused (`REMOTE_DIFFERS`).
 No UK program is registered with the Modal runner yet; the runner's
 programs are all US builds today (`tools/modal_us_stage_plan.py`), and none of
 them writes a staged-dataset bundle. A UK build run there would stage nothing
-from its container: the runner sets `HF_HUB_OFFLINE=1` for every tool, so the
+from its container: the runner sets `HF_HUB_OFFLINE=1` for every build, so the
 build would record its bundle as `local_only` (see above). After `modal volume
 get` has copied such a run back
 ([the Modal runbook](us-modal-stage-runbook.md#commands), step 5), you would

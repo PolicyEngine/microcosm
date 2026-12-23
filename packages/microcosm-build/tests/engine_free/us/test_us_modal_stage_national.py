@@ -19,6 +19,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 import types
 import urllib.request
 from datetime import UTC, datetime
@@ -711,6 +712,7 @@ def _new_container(tmp_path: Path) -> None:
     shutil.rmtree(tmp_path / "work")
     shutil.rmtree(tmp_path / "home", ignore_errors=True)
     (tmp_path / "work").mkdir()
+    time.sleep(1.1)  # a run's latest receipt is told apart by the second
 
 
 def test_four_stages_run_under_one_run_id(national_runner, tmp_path: Path) -> None:
@@ -879,11 +881,15 @@ def test_a_plan_without_a_sample_copies_nothing_for_the_argument_check(
 # --------------------------------------------------------------------------- #
 
 
-def test_the_runbook_describes_the_national_run_in_order() -> None:
+def _runbook_section() -> str:
     runbook = (ROOT / "docs" / "us-modal-stage-runbook.md").read_text(encoding="utf-8")
     heading = "\n## A US national build on Modal\n"
     assert heading in runbook
-    section = runbook.split(heading, 1)[1].split("\n## ", 1)[0]
+    return runbook.split(heading, 1)[1].split("\n## ", 1)[0]
+
+
+def test_the_runbook_describes_the_national_run_in_order() -> None:
+    section = _runbook_section()
     positions = [section.index(f"`{name}`") for name in NATIONAL_STAGES]
     assert positions == sorted(positions)
     for name in NATIONAL_STAGES:
@@ -891,6 +897,18 @@ def test_the_runbook_describes_the_national_run_in_order() -> None:
             assert f"`{option}`" in section, option
         for role in _tool(name).inputs:
             assert f"`{role}`" in section, role
+
+
+def test_the_runbook_s_example_plan_is_valid_once_its_inputs_are_filled_in() -> None:
+    (example,) = re.findall(r"```json\n(.*?)```", _runbook_section(), re.DOTALL)
+    data = json.loads(example)
+    complete = _plan_data(data["tool"])
+    assert data.keys() == complete.keys()
+    assert data["inputs"].keys() < complete["inputs"].keys()
+    data["source"] = complete["source"]
+    data["inputs"] = complete["inputs"]
+    data["options"]["release_id"] = RELEASE_ID
+    assert plan_lib.parse_plan(data).options == complete["options"]
 
 
 def test_the_national_parsers_are_checked_as_registered() -> None:

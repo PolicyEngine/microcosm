@@ -455,6 +455,18 @@ def _parse_check(
     if plan.tool.script is None:
         return {"returncode": 0, "skipped": "inline tool; nothing to parse"}
     python, _, script, *tool_argv = argv
+    if plan.tool.parse_function and plan_lib.SAMPLE_RECEIPT_INPUT in plan.inputs:
+        # The build's parser opens a base sample's receipt and hashes the base
+        # it describes, so both must be at their planned paths.
+        try:
+            for name in plan_lib.SAMPLE_PARSER_INPUTS:
+                _stage_input(plan.inputs[name], Path(plan_lib.WORK_ROOT))
+        except Exception as error:  # noqa: BLE001 - reported, not swallowed
+            return {
+                "returncode": None,
+                "problem": "the tool's parser could not run, because a file it "
+                f"reads could not be staged: {type(error).__name__}: {error}",
+            }
     if plan.tool.parse_function is None:
         cmd = [python, "-B", script, "--help"]
     else:
@@ -758,6 +770,7 @@ def check_stage(plan_data: dict) -> dict:
         plan.env,
         telemetry_run_id=plan_lib.telemetry_run_id(plan),
         resources=plan.resources,
+        reads_public_hub=plan.tool.reads_public_hub,
     )
     report["tool_env_removed"] = env_removed
     report["python_hash_seed"] = plan_lib.hash_seed_record(
@@ -808,7 +821,9 @@ def check_stage(plan_data: dict) -> dict:
     )
     report["tool_argument_parse"] = parse
     if parse["returncode"] != 0:
-        problems.append("the pinned tool's parser refuses the built argv")
+        problems.append(
+            str(parse.get("problem", "the pinned tool's parser refuses the built argv"))
+        )
 
     inputs = [_check_input(ref, work) for ref in plan.inputs.values()]
     report["inputs"] = inputs
@@ -820,17 +835,16 @@ def check_stage(plan_data: dict) -> dict:
     problems += plan_lib.input_link_problems(plan, inputs)
 
     runs_volume.reload()
-    identity = _load_json(
-        _run_dir(plan) / "state" / "checkpoints" / "run_identity.json"
-    )
+    volume_state = _run_dir(plan) / "state"
+    identity = _load_json(volume_state / plan_lib.ACS_RUN_IDENTITY.path)
     report["prior_run_identity"] = identity
-    problems += plan_lib.prior_state_problems(plan, identity)
+    problems += plan_lib.prior_state_problems(plan, volume_state, identity)
     # The state the run would pull, hashed in place against its latest receipt.
     latest = plan_lib.latest_receipt(
         [(name, data) for name, data, _ in _receipts(_run_dir(plan))], plan.run_id
     )
     report["prior_state_verified_against"] = latest[0] if latest else None
-    problems += plan_lib.pulled_state_problems(_run_dir(plan) / "state", latest)
+    problems += plan_lib.pulled_state_problems(volume_state, latest)
     records = _attempt_records(plan)
     prior_attempts = plan_lib.unfinished_attempts(
         records, plan, plan_lib.plan_digest(plan_data)
@@ -886,8 +900,8 @@ def _run_stage(plan_data: dict) -> dict:
     runs_volume.reload()
 
     # 1. Refuse a foreign or missing predecessor before recording an attempt.
-    identity = _load_json(run_dir / "state" / "checkpoints" / "run_identity.json")
-    problems = plan_lib.prior_state_problems(plan, identity)
+    identity = _load_json(run_dir / "state" / plan_lib.ACS_RUN_IDENTITY.path)
+    problems = plan_lib.prior_state_problems(plan, run_dir / "state", identity)
     if problems:
         raise plan_lib.PlanError("; ".join(problems))
 
@@ -983,7 +997,8 @@ def _attempt_stage(
 
     # 4c. The tool's environment, fixed before anything is pulled or staged:
     #     credentials and the container's PYTHONHASHSEED withheld, the Hub
-    #     offline, the plan's overrides last, and the stage's telemetry run
+    #     offline (except for a tool that reads its public files), the plan's
+    #     overrides last, and the stage's telemetry run
     #     (<plan run_id>.<stage>) and the container's resource class. An
     #     environment that would give the tool a hash seed other than none or
     #     "0" (what Route A's local base recorded) is refused here, cheaply.
@@ -992,6 +1007,7 @@ def _attempt_stage(
         plan.env,
         telemetry_run_id=plan_lib.telemetry_run_id(plan),
         resources=plan.resources,
+        reads_public_hub=plan.tool.reads_public_hub,
     )
     hash_seed = plan_lib.hash_seed_record(plan.tool, os.environ, env)
     seed_problem = plan_lib.hash_seed_problem(env)
