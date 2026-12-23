@@ -30563,7 +30563,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "parking_reason": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, exact algebraic ceiling -18.12%); retained as a diagnostic comparator.",
+        "parking_reason": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090, a 3.66x gap above the 3.5 weight cap. Even with every such household at the cap the total stays 4.48% short, so the 5% tolerance would need nearly all of them there; retained as a diagnostic comparator.",
         "reference_value_kind": "count",
         "interval_table_id": "ird_taxable_income_standin_ty2024",
         "native_rows": "row_48,row_49,row_50,row_51,row_52,row_53,row_54,row_55,row_56,row_57,row_58,row_59,row_60,row_61,row_62,row_63,row_64,row_65,row_66,row_67"
@@ -30581,7 +30581,7 @@
         "target_label": "TY2026-27 IRD taxpayers age 15-19, taxable income $40,000 - $60,000"
       },
       "filter": "ird_age_15_19_income_40k_60k_indicator",
-      "notes": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, exact algebraic ceiling -18.12%); retained as a diagnostic comparator.",
+      "notes": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090, a 3.66x gap above the 3.5 weight cap. Even with every such household at the cap the total stays 4.48% short, so the 5% tolerance would need nearly all of them there; retained as a diagnostic comparator.",
       "expected_member_count": 20,
       "value_operation": "sum"
     },

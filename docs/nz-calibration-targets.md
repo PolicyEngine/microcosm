@@ -262,8 +262,9 @@ NZIER):
     paid caseload / `$2,322.2M` expenditure. Applying MSD 2022 Income Support
     Survey Findings Pack 7 [M6] take-up rates (`~85%` main-benefit / `~26%`
     non-benefit) on top of that already-restricted donor pool double-throttled
-    pre-calibration AS to `108.6k` families (`3.35× > max_weight_ratio = 3.0`),
-    making `363,309` algebraically unreachable under the `3.0×` weight cap.
+    pre-calibration AS to `108.6k` families. Reaching `363,309` from there takes
+    an average weight increase of `3.35×`: out of reach at the earlier cap of
+    `3.0`, and close to the current cap of `3.5`.
     Wave 5 therefore binds both AS targets directly to full statutory
     pre-calibration entitlement
     (`accommodation_supplement_entitled_precal_indicator`,
@@ -286,8 +287,9 @@ NZIER):
     diagnostic targets, 43 TY2024 IRD WFF counts, and MFTC ($8.4M) stay parked.
 - **Weight limit raised from 5 to 6 (d4571, 22 December 2026).** MC15 blocks a
   release when the largest source-household weight exceeds a set multiple of the
-  positive median. Eight test solves of the 612 targets failed at least one
-  check at the earlier limit of 5. The method card says thresholds may not
+  positive median. Nine test solves of the 612 targets failed at least one
+  check at the earlier limit of 5: one at the Wave 4 settings, and eight that
+  gave some Auckland targets 10 to 50 times the usual loss weight. The method card says thresholds may not
   change after a candidate is seen, so this is an exception to it. It holds
   until the donor data changes.
 - **Settings:** `max_weight_ratio=3.5` and `l2_lambda=0.00125`; the rest match

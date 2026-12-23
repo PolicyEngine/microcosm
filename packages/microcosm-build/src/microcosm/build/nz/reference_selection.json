@@ -811,7 +811,7 @@
         {
           "name": "ird_taxable_income_people_by_age_band__a15_19__i40k_60k",
           "activation_status": "parked_donor_support_ratio_exceeds_weight_cap",
-          "reason": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, exact algebraic ceiling -18.12%); retained as a diagnostic comparator."
+          "reason": "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in $40k-$60k against the IRD target 20,090, a 3.66x gap above the 3.5 weight cap. Even with every such household at the cap the total stays 4.48% short, so the 5% tolerance would need nearly all of them there; retained as a diagnostic comparator."
         },
         {
           "name": "msd_veterans_pension_recipients",

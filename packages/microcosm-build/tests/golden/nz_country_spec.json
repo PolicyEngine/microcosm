@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "9d868e763f116207a4bb24786930bd07ff824177552e4bc811438a1c11bc74f1",
+  "fingerprint": "ecf5ba66ce8508f5028b638161b8b563eead778e131c37296907489ca66a420a",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -48,8 +48,8 @@
     "benefit_gross_up.json": "02a1db3a19deb1d17e12b164e2415778cf61c8f2a5880510c2d0ed547235edd2",
     "benefit_unit_rule.json": "50f6379bdd6e307ed2c7325662366d5f71b88c48a09efaa45a05af14de3d08dc",
     "calibration_bindings.json": "438ab5fc0525683d82426a1c974a08a048b67b6184e43f20f4aa0be821659fe6",
-    "calibration_settings.json": "8e99459006fe3e57a939e9f1c1171ea08c5b1f0b11c1ae51bb56534e43bc5574",
-    "checks.json": "859742e0e28486f92c9f33d104f60c420a9513d114ffe1f124bc50697ee794f4",
+    "calibration_settings.json": "f4f3f4c1010ee1b097c7dd1ff6d39d88d353183cd5af2d9cf09db887ac6b0423",
+    "checks.json": "86cfb5abbf48c02290cdf78296b3f52182b1aca395eb0b73c06f1d1b0a5421a2",
     "chronicle_feed.json": "a72142b5a84b34d4c8624057dc32cd7929344eabe708c672f5cbc65b521b1653",
     "concept_mapping.json": "ee639973b8185a75b0fe804b70d048eb71d51f0c6b91e2c06749da403ed3983c",
     "country_package.json": "824d8bbee94222913928ccad1667fe9c86834379235422ec8f9bc8425fe39e16",
@@ -80,7 +80,7 @@
     "reference_intervals.json": "515adc13dd89d1e52e5ac413dc6847e357ba2b1f2d0f7ac79aded485b69c0870",
     "reference_inventory.json": "0cbe04b50f89304b9a951c3b238f4e65d8ce36598a9e75545019eb73aa4dc0ce",
     "reference_profiles.json": "ec0fce000c530a4eedbf83c6d6b31b4ab4d4ef135148e64f31bf35b220ecf4da",
-    "reference_selection.json": "a5f498bc0fc966854022696d07d13484b91c130813f86f5779c91c54bdf97f83",
+    "reference_selection.json": "52f23658caa473fca5a203553a7ff102d5a4e08fe0c06e20743d681bcfd78126",
     "release_contract.json": "0c2cf38da9ce619070f12a819556a9954ce92dcae9afde3006ee170d30e37ac4",
     "rent_bands.json": "1feccbe80fe662bf14a11ab1a3a4047dd8cf62d0f813112aa2aa248799e620ed",
     "reporting_classifiers.json": "60f0936a9cab3776affda81e2612174dbc2192947630e9cc037b9b11277ca4d2",
@@ -92,7 +92,7 @@
     "spec/sources.yaml": "bf9d84e233fbb3ebd84c2104f07510f370ea560645fd360fc759de95fcb1303a",
     "spec/spine.yaml": "b3e6a2832ff7671777cae113b7fc45f5e3492bb519526f229118d0851083533e",
     "spec/vintages.yaml": "1ecc1a3f952bd25b834c394314e8c933ddb5b095fd64ba492dddb03e3cdd803e",
-    "target_references.json": "3b4514f80467ebb4429f5ec943ea9d01b6d3260c1ebc01871c263687eef507e2",
+    "target_references.json": "c3d2080f298d7c1b2aa9287451cb6c3246219c23233bc7d8d0a40957eed9bdb7",
     "transport_atomic_geography_support.json": "53465827f67c87aaf5a06c305c082cbf1e6cdf28f3843e853d1e012635517d10",
     "transport_graph.json": "40db7cfe6f2c0a5eeedd2850d422cea720f6df4eff0cea39fcc875edba15699a",
     "transport_inputs.json": "c34185f8dcdf8e75088bacf7c763b05f8de7dbff414602576fd707b67d9dfa16"

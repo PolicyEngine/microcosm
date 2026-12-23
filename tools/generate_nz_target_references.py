@@ -79,8 +79,10 @@ HOUSEHOLD_SIZE_SCOPE_GAP_REASON = (
 )
 YOUTH_INCOME_PARKING_REASON = (
     "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in "
-    "$40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, "
-    "exact algebraic ceiling -18.12%); retained as a diagnostic comparator."
+    "$40k-$60k against the IRD target 20,090, a 3.66x gap above the 3.5 weight "
+    "cap. Even with every such household at the cap the total stays 4.48% short, "
+    "so the 5% tolerance would need nearly all of them there; retained as a "
+    "diagnostic comparator."
 )
 SPS_EXPENDITURE_PARKING_REASON = (
     "G8-w4: FY2026/27 Main Estimates Sole Parent Support appropriation "
