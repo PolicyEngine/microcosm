@@ -1,0 +1,94 @@
+name: US pins (test copy)
+
+# Test-only branches named us-pins-*: write the US spec pins again, check them,
+# run their tests and keep the patch. Never merged.
+on:
+  push:
+    branches: ["us-pins-*"]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONPATH: ${{ github.workspace }}
+
+jobs:
+  independent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: compare
+            run: python .github/us-pins/compare.py
+          - name: stage-tests
+            run: pytest $(cat .github/us-pins/stage-tests.txt) -n 4 --tb=short -p no:cacheprovider --durations=15
+    steps: &run
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - if: ${{ matrix.pinned }}
+        uses: actions/download-artifact@v4
+        with:
+          name: us-pins
+          path: /tmp/pins
+      - if: ${{ matrix.pinned }}
+        run: if [[ -s /tmp/pins/pins.patch ]]; then git apply --index /tmp/pins/pins.patch; fi; git diff --cached --stat
+      - shell: bash
+        run: |
+          set -o pipefail
+          uv run --no-sync ${{ matrix.run }} 2>&1 | tee ${{ matrix.name }}.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-${{ matrix.name }}
+          path: ${{ matrix.name }}.txt
+          retention-days: 7
+
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: uv run --no-sync python tools/repin_us_spec_engine_contracts.py --legacy-only
+      - run: uv run --no-sync python tools/generate_us_bundle_from_constants.py
+      - run: uv run --no-sync python tools/repin_us_spec_engine_contracts.py
+      - run: uv run --no-sync python tools/spec_engine_coverage.py
+      - if: ${{ !cancelled() }}
+        run: mkdir -p out; git diff > out/pins.patch; git diff --stat | tee out/summary.txt; git status --short | tee -a out/summary.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-pins
+          path: out/
+          retention-days: 7
+
+  pinned:
+    needs: pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        pinned: [true]
+        name: [check-bundle, check-repin, check-coverage, spec-1, spec-2, spec-3, spec-4]
+        include:
+          - {name: check-bundle, run: python tools/generate_us_bundle_from_constants.py --check}
+          - {name: check-repin, run: python tools/repin_us_spec_engine_contracts.py --check}
+          - {name: check-coverage, run: python tools/spec_engine_coverage.py --check}
+          - {name: spec-1, run: "pytest $(awk 'NR%4==1' .github/us-pins/tests.txt) -n 4 --dist loadfile --tb=short -p no:cacheprovider"}
+          - {name: spec-2, run: "pytest $(awk 'NR%4==2' .github/us-pins/tests.txt) -n 4 --dist loadfile --tb=short -p no:cacheprovider"}
+          - {name: spec-3, run: "pytest $(awk 'NR%4==3' .github/us-pins/tests.txt) -n 4 --dist loadfile --tb=short -p no:cacheprovider"}
+          - {name: spec-4, run: "pytest $(awk 'NR%4==0' .github/us-pins/tests.txt) -n 4 --dist loadfile --tb=short -p no:cacheprovider"}
+    steps: *run
