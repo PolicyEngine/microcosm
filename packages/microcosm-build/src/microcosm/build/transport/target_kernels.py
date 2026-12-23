@@ -75,7 +75,6 @@ from microcosm.build.ledger_targets import (
     LedgerTargetReference,
     compile_ledger_target_references,
     reference_fact_selectors,
-    selected_fact_filter,
 )
 from microcosm.build.reference_profiles import (
     ALLOWED_REFERENCE_PROFILE_RESOLVER_VERSIONS,
@@ -109,6 +108,7 @@ from .artifact_types import (
     TARGET_SURFACE_TYPE,
 )
 from .compile_modules import transport_compile_modules
+from .fact_filters import fact_filter
 from .graph_inputs import (
     canonical_document_param,
     context_frame,
@@ -411,11 +411,11 @@ def _surface_fact_filter(
     source record: no selector covers those.
     """
 
-    if any(ref.ledger_fact_key or ref.ledger_source_record_id for ref in references):
-        return None
-    factors = (reference_resolution or {}).get("selected_factors", {})
-    return selected_fact_filter(
-        [
+    def selectors() -> list[Mapping[str, object]] | None:
+        if any(r.ledger_fact_key or r.ledger_source_record_id for r in references):
+            return None
+        factors = (reference_resolution or {}).get("selected_factors", {})
+        return [
             *(s for ref in references for s in reference_fact_selectors(ref)),
             *(
                 s
@@ -425,7 +425,8 @@ def _surface_fact_filter(
                 )
             ),
         ]
-    )
+
+    return fact_filter(selectors)
 
 
 def compile_target_surface(

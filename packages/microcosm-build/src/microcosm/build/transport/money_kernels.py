@@ -41,7 +41,6 @@ from microcosm.build.ledger_artifact import (
     load_ledger_consumer_artifact,
     validate_chronicle_feed_pin,
 )
-from microcosm.build.ledger_targets import selected_fact_filter
 from microcosm.build.money_normalization import (
     money_factor_inputs,
     normalize_money_tables,
@@ -71,7 +70,9 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 
+from . import fact_filters as fact_filters_module
 from . import graph_inputs
+from .fact_filters import fact_filter
 from .graph_inputs import (
     canonical_document_param,
     require_params,
@@ -134,18 +135,22 @@ def _authenticated_facts(context: KernelContext, entries, rate) -> tuple[tuple, 
         if "chronicle_feed_pin" in context.params
         else None
     )
-    selectors = [
-        selector
-        for entry in entries
-        for selector in factor_fact_selectors(entry["declaration"])
-    ]
-    if rate["form"] == "feed_selector":
-        selectors.extend(operand_fact_selectors(rate["selector"]))
+
+    def selectors() -> list[Mapping]:
+        found = [
+            selector
+            for entry in entries
+            for selector in factor_fact_selectors(entry["declaration"])
+        ]
+        if rate["form"] == "feed_selector":
+            found.extend(operand_fact_selectors(rate["selector"]))
+        return found
+
     artifact = load_ledger_consumer_artifact(
         context.sources[source],
         feed_pin=feed_pin,
         lexical_floats=True,
-        keep_fact=selected_fact_filter(selectors),
+        keep_fact=fact_filter(selectors),
     )
     identities = []
     for entry in entries:
@@ -207,6 +212,7 @@ class MoneyNormalizeKernel(KernelBase):
             graph_inputs,
             money_normalization_module,
             reference_factors_module,
+            fact_filters_module,
             ledger_artifact_module,
             ledger_targets_module,
             chronicle_epoch_module,

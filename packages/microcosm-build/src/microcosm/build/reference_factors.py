@@ -495,19 +495,22 @@ def operand_fact_selectors(selector: Mapping) -> tuple[dict, ...]:
 def factor_fact_selectors(declaration: Mapping) -> tuple[dict, ...]:
     """Every selector a factor declaration's operands read facts through.
 
-    Reads the schedules and the growth of either operation. It checks nothing:
-    :func:`replay_reference_factor` refuses a malformed declaration.
+    Reads the schedules and the growth of either operation. A malformed
+    declaration raises whatever reading it raises: the refusal that counts is
+    :func:`replay_reference_factor`'s.
     """
 
     slots = [
-        *(declaration.get("source_schedule") or ()),
-        *(declaration.get("target_schedule") or ()),
-        declaration.get("growth"),
+        slot
+        for name in ("source_schedule", "target_schedule")
+        if name in declaration
+        for slot in declaration[name]
     ]
+    if "growth" in declaration:
+        slots.append(declaration["growth"])
     return tuple(
         selector
         for slot in slots
-        if isinstance(slot, Mapping) and isinstance(slot.get("selector"), Mapping)
         for selector in operand_fact_selectors(slot["selector"])
     )
 

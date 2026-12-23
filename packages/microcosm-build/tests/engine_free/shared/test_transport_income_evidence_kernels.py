@@ -1515,6 +1515,7 @@ def _native_world(
     artifact_types=None,
     edit=None,
     edit_facts=None,
+    edit_targets=None,
 ):
     """The node, a frame, a pinned feed and the three artifacts run() reads.
 
@@ -1527,13 +1528,16 @@ def _native_world(
     ``native_entity`` put the preparation off; ``problem_bindings`` replaces
     the problem's preparation digest; ``problem_entity`` names the entity the
     problem calibrates; ``artifact_types`` retypes artifact inputs; ``edit``
-    changes the node, and ``edit_facts`` the feed's rows.
+    changes the node, ``edit_facts`` the feed's rows and ``edit_targets`` the
+    target reference rows.
     """
 
     intervals = _intervals(NATIVE_CUTS, COARSE_CUTS, COARSE_FIRST)
     if native_entity is not None:
         intervals["tables"][0]["entity"] = native_entity
     targets, diagnostics, facts = _references(intervals, _toy_counts(intervals))
+    if edit_targets is not None:
+        edit_targets(targets["target_references"])
     feed_facts = _feed_facts(facts)
     if edit_facts is not None:
         edit_facts(feed_facts)
@@ -1848,6 +1852,41 @@ def test_the_kernel_keeps_only_its_references_facts(tmp_path, monkeypatch) -> No
     # Only the feed's own identity moves, and the parameters that carry its pin.
     assert differing(*reports) == {"feed", "inputs"}
     assert differing(*(report["inputs"] for report in reports)) == {"params"}
+
+
+@pytest.mark.parametrize("selector", [{"source_name": []}, {}])
+def test_a_target_no_band_names_does_not_reach_the_filter(
+    tmp_path, monkeypatch, selector
+) -> None:
+    """A country's whole target document is passed; the bands name a few rows."""
+
+    seen = _loads_seen(monkeypatch)
+    context = _native_world(
+        tmp_path,
+        edit_facts=lambda facts: facts.append(toy_fact("stray", 1.0, entity="person")),
+        edit_targets=lambda rows: rows.append(
+            {"name": "unused", "ledger_selector": selector}
+        ),
+    )[0]
+    NATIVE_BAND_REPORT.run(context)
+    ((kept, rows),) = seen
+    assert kept == rows - 1
+
+
+def test_the_kernel_still_refuses_a_fact_only_a_coarse_band_selects(tmp_path) -> None:
+    """The coarse selectors are in the filter, so the extra member is seen."""
+
+    def add_member(rows):
+        rows[0]["ledger_selector"]["aggregate_fact_key"].append("fact:extra")
+
+    def add_fact(facts):
+        extra = copy.deepcopy(facts[0])
+        extra["aggregate_fact_key"] = "fact:extra"
+        facts.append(extra)
+
+    context = _native_world(tmp_path, edit_facts=add_fact, edit_targets=add_member)[0]
+    with pytest.raises(TilingError, match="not exactly its"):
+        NATIVE_BAND_REPORT.run(context)
 
 
 def test_the_kernel_still_refuses_a_native_fact_published_twice(tmp_path) -> None:
