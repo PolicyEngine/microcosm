@@ -1079,8 +1079,8 @@ US_SOCIAL_SECURITY_COMPONENT_TARGET_ROLES = {
 US_CRITICAL_TARGET_FIT_REQUIREMENTS = US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS
 
 #: Blanket within-tolerance blocking for every national SOI Pub 1304 Table 1.4
-#: dollar row (microcosm#462). The exact-name register above only blocks rows
-#: someone enumerated; Build M shipped the Table 1.4 capital-gain-distributions
+#: dollar row whose name ends in `_amount` (microcosm#462). The exact-name
+#: register above only blocks rows someone enumerated; Build M shipped the Table 1.4 capital-gain-distributions
 #: dollar row at +634.8% relative error (and net capital gains at -25.6%) with
 #: both recorded in its own calibration_diagnostics.json, because no register
 #: named them. 0.25 is the established broad-fit bound (the per-family hard
@@ -15189,8 +15189,8 @@ def _release_soi_table_1_4_national_dollar_fit_failures(
         **_diagnostic_targets_by_name(result),
         **_critical_target_specs_by_row_name(target_registry),
     }
-    # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row is
-    # within-tolerance-blocking, by name pattern rather than enumeration, so
+    # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row whose
+    # name ends in `_amount` is within-tolerance-blocking, not enumerated, so
     # rows the exact-name register never listed (the +634.8%
     # capital-gain-distributions defect) cannot certify. No incumbent-
     # improvement escape: a national dollar row beyond broad fit never ships.

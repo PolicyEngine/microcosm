@@ -135,6 +135,7 @@ def test_ira_waits_for_the_national_amount_and_skips_the_count():
         _fact("ira_deduction_returns"),
         _fact(_IRA, band="under_10k"),
         _fact(_IRA, table="table_1_2"),
+        _fact(_IRA, year=2022),
         _soi_congressional_district_fact(_IRA, 90),
         _soi_congressional_district_fact("ira_deduction_returns", 7),
     ]
@@ -151,17 +152,26 @@ def test_engine_deductions_count_only_filers_within_each_household():
     builder = load_builder_module()
     frame = _nested_frame()
     units = frame.table("tax_unit")["tax_unit_id"].to_numpy()
-    # Units 10 and 11 share a household. Only 11 files a return.
+    # Units 10 and 11 share a household. Only 11 and 40 file a return.
+    # Persons 7 and 8 are in unit 40.
+    files = np.isin(units, [11, 40])
+    people = frame.table("person")["person_id"].to_numpy()
+    ira = np.select([people == 3, people == 7, people == 8], [15, 4, 6], 25)
     arrays = {
         "filing_status": np.full(len(units), "SINGLE"),
-        "files_return_for_aca_ptc": units == 11,
-        _PENSION: np.where(units == 11, 30, 70),
+        "files_return_for_aca_ptc": files,
+        _PENSION: np.select([units == 11, units == 40], [30, 9], 70),
         "self_employed_pension_contributions_desired": np.full(len(units), 900),
-        "traditional_ira_deduction": np.where(units == 11, 15, 25),
         "state_income_tax": np.zeros(len(units)),
     }
     tax_unit = SimpleNamespace(entity=SimpleNamespace(key="tax_unit"))
-    system = SimpleNamespace(variables=dict.fromkeys(arrays, tax_unit))
+    variables = dict.fromkeys(arrays, tax_unit)
+    # The engine holds the IRA deduction by person.
+    arrays["traditional_ira_deduction"] = ira
+    variables["traditional_ira_deduction"] = SimpleNamespace(
+        entity=SimpleNamespace(key="person")
+    )
+    system = SimpleNamespace(variables=variables)
 
     def calculate(variable, *, period):
         assert period == 2024
@@ -176,5 +186,5 @@ def test_engine_deductions_count_only_filers_within_each_household():
         simulation=SimpleNamespace(calculate=calculate),
         system=system,
     )
-    np.testing.assert_array_equal(columns[_TOTAL + _PENSION], [30, 0, 0, 0, 0])
-    np.testing.assert_array_equal(columns[_TOTAL + _IRA], [15, 0, 0, 0, 0])
+    np.testing.assert_array_equal(columns[_TOTAL + _PENSION], [30, 0, 0, 9, 0])
+    np.testing.assert_array_equal(columns[_TOTAL + _IRA], [15, 0, 0, 10, 0])

@@ -143,7 +143,9 @@ exclusion register instead.
 ### National Schedule 1 deductions
 
 For 2024 the national build requires the IRS Table 1.4 amount for
-self-employed pensions on Schedule 1, line 16. It uses
+self-employed pensions on Schedule 1, line 16. The 25% certification
+check doesn't cover this row yet, so read its fit in the diagnostics. The
+target uses
 `irs_soi.ty2023.table_1_4.all.self_employed_pension_contribution_ald`.
 An earlier year or an income band cannot replace this total. The compiler
 ages it by the ratio of 2024 to 2023 CBO projected adjusted gross income.
@@ -187,9 +189,9 @@ the denominator so rounding in published counts cancels out. A missing
 control or failed check leaves the measure's bands out. An amount passes
 from 2% of the published national amount up, and a return count can bind
 only in a band whose amount passes. For total itemized deductions only
-the return count binds. The amounts stay out even where they pass. The
-reviewed medical exclusions still apply from $500,000 up. Each total
-shares one loss budget with its bands.
+the return counts bind by band. The band amounts stay out even where they
+pass. The reviewed medical exclusions still apply from $500,000 up. Each
+total shares one loss budget with its bands.
 The national release lists every band and any reason for skipping it in
 `fiscal_target_exclusion_receipt.national_itemized_agi_bands` in
 `us_source_coverage.json`. The receipt also explains when the build

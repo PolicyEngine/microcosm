@@ -1274,6 +1274,13 @@ def test__load_ledger_target_specs__hands_fact_rows_to_the_compiler(
             measure="income",
             source="ledger",
         ),
+        TargetSpec(
+            name="irs_soi.ty2023.table_1_4.all.self_employed_pension_contribution_ald",
+            entity="household",
+            value=1.0,
+            measure="pension",
+            source="irs",
+        ),
     )
     captured: dict[str, object] = {}
 

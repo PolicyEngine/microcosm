@@ -404,7 +404,7 @@ def test_scored_only_notes_describe_the_reform_and_keep_the_references():
     specs = load_default_reform_specs(period=2024)
     notes = {s.neutralized_variable: s.description for s in specs if s.scored_only}
     savings = notes.pop("health_savings_account_ald")
-    assert "JCT's $12.2 billion revenue loss" in savings
+    assert "JCT's figure for fiscal 2024 is $12.2 billion" in savings
     assert "$6.3 billion" in savings
     assert "SOI Table 1.4" in savings and "employer" not in savings
     assert "JCX-48-24 footnote 11" in notes["cdcc"]

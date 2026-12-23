@@ -20637,6 +20637,7 @@ def test_main_runs_cross_register_and_take_up_contract_preflights() -> None:
         "assert_release_input_coverage_manifest_current",
         "assert_take_up_contract_current",
         "assert_take_up_treatments_consistent",
+        "require_national_pension_deduction",
     ):
         assert preflight in called, f"main() no longer calls {preflight}"
     # The register-consistency preflight is a stage (microcosm#1585 item 11):
