@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_owner_property_tax_carry.py
+# rule: writes to survey rows as well
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -6479,6 +6479,7 @@
+     paying = np.zeros(len(household), dtype=bool)
+     paying[home[copied][amounts != 0.0]] = True
+     unpaid = owned & copied_home & ~paying
++    person[_OWNER_PROPERTY_TAX] = person[_OWNER_PROPERTY_TAX].fillna(0.0)
+     fill = copied & (held > 0.0) & unpaid[home]
+     person.loc[fill, _OWNER_PROPERTY_TAX] = held[fill]
+     if diagnostics is None:

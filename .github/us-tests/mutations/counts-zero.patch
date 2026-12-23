@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_owner_property_tax_carry.py
+# rule: counts a true zero as filled
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -6484,7 +6484,7 @@
+     if diagnostics is None:
+         return
+     filled = np.zeros(len(household), dtype=bool)
+-    filled[home[fill]] = True
++    filled |= unpaid
+     weights = np.asarray(household_weights, dtype=np.float64)
+ 
+     def group(homes: np.ndarray) -> dict[str, object]:

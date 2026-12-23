@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_owner_property_tax_carry.py
+# rule: publishes a small group
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -6489,7 +6489,7 @@
+ 
+     def group(homes: np.ndarray) -> dict[str, object]:
+         count = int(homes.sum())
+-        withheld = count < DONOR_AGING_RECEIPT_MIN_RECORDS
++        withheld = False
+         return {
+             "household_count": None if withheld else count,
+             "weighted_households": None if withheld else float(weights[homes].sum()),
