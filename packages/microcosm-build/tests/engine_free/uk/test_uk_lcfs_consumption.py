@@ -5748,3 +5748,36 @@ def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
 @pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
 def test_step_result_has_the_recorded_contents(step_name) -> None:
     check_recorded_contents(step_name, _SHARING_STEPS[step_name])
+
+
+def _dot_moved_one_place(towards: float):
+    """``np.dot``, with each floating-point result moved one place in its last
+    bit towards ``towards``."""
+
+    unchanged_dot = np.dot
+
+    def moved_dot(*arguments, **keywords):
+        product = unchanged_dot(*arguments, **keywords)
+        if np.asarray(product).dtype.kind == "f":
+            return np.nextafter(product, towards)
+        return product
+
+    return moved_dot
+
+
+@pytest.mark.parametrize("towards", (np.inf, -np.inf), ids=("up", "down"))
+def test_lcfs_digest_is_the_same_when_dot_products_move_one_place(
+    monkeypatch, towards
+) -> None:
+    """The stage's totals and rake factors come from ``np.dot``, which NumPy
+    computes with the BLAS library it was built with. That library can add in
+    another order on another Apple silicon chip under the same library
+    versions, and the recorded digest differed on one such machine. A one-place
+    change in every dot product must leave the digest the test checks as it is.
+    """
+
+    step = _SHARING_STEPS["lcfs_consumption.UKLCFSConsumptionStageTransform.__call__"]
+    unchanged_digest = step.contents_sha256(step.run(step.source()))
+    monkeypatch.setattr(np, "dot", _dot_moved_one_place(towards))
+    moved_digest = step.contents_sha256(step.run(step.source()))
+    assert moved_digest == unchanged_digest
