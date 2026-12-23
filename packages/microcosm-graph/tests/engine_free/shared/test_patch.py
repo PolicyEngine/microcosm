@@ -60,7 +60,7 @@ from microcosm.graph.decl import (
     WeightUpdate,
     compile_graph,
 )
-from microcosm.graph.executor import run_graph
+from microcosm.graph.executor import NodeRejected, run_graph
 from microcosm.graph.kernel import (
     Capabilities,
     Determinism,
@@ -1048,3 +1048,114 @@ def test_a_run_refused_inside_a_kernel_for_a_changed_shared_column_leaves_nothin
     assert survey["age"].tolist() == [10.0, 20.0, 30.0]
     assert survey["second"].tolist() == [20.0, 40.0, 60.0]
     assert survey["third"].tolist() == ["pass", "pass", "pass"]
+
+
+def _failing_run(
+    tmp_path: Path, error: BaseException | None, *, write_after_first: bool
+) -> tuple[Path, ContentStore, Graph, Callable[[], KernelRegistry]]:
+    """Run :func:`_graph` with ``third`` after it, whose kernel raises ``error``.
+
+    With ``write_after_first``, a raw write changes ``age`` after ``first``
+    ran, so ``second`` computes from the changed memory. Returns what a
+    resumed run needs: the source, the store, the graph and a registry whose
+    ``third`` succeeds.
+    """
+
+    def third(succeeds: bool) -> _Kernel:
+        def compute(context: KernelContext) -> KernelResult:
+            if not succeeds and error is not None:
+                raise error
+            return _doubled(context)
+
+        return _Kernel("third@1", Capabilities(Determinism.DETERMINISTIC), compute)
+
+    def registry(succeeds: bool) -> KernelRegistry:
+        kernels = _registry()
+        kernels.register(third(succeeds))
+        return kernels
+
+    base = _graph()
+    graph = Graph(
+        base.country,
+        base.sources,
+        (
+            *base.nodes,
+            Node(
+                "third",
+                "third@1",
+                inputs=(Slice("person", ("age",)),),
+                outputs=(Owned("person", "third", "float64"),),
+                params={"target": "third"},
+                population="survey",
+            ),
+        ),
+    )
+    source = _source(tmp_path)
+    store = ContentStore(tmp_path / "store")
+
+    def observe(observed_id: str, population: Population) -> None:
+        if write_after_first and observed_id == "first":
+            _add_at_into_age(population)
+
+    expected = NodeRejected if isinstance(error, Exception) else type(error)
+    with pytest.raises(expected) as failure:
+        run_graph(
+            compile_graph(graph),
+            sources={"survey": source},
+            store=store,
+            kernels=registry(succeeds=False),
+            _population_observer=observe,
+            _population_observer_detach=False,
+        )
+    notes = getattr(failure.value, "__notes__", ())
+    assert any("evicted" in note for note in notes) is write_after_first
+    return source, store, graph, lambda: registry(succeeds=True)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("an unrelated failure"), KeyboardInterrupt()],
+    ids=["kernel_error", "interrupt"],
+)
+def test_a_run_failing_for_another_reason_after_a_raw_write_leaves_nothing_to_reuse(
+    tmp_path: Path, error: BaseException
+) -> None:
+    # The run leaves by an error that is not the shared-column refusal, so it
+    # never reaches its end-of-run comparison. The populations it built so far
+    # are compared on the way out, and the raw write evicts what it wrote.
+    source, store, graph, registry = _failing_run(
+        tmp_path, error, write_after_first=True
+    )
+
+    manifest = run_graph(
+        compile_graph(graph),
+        sources={"survey": source},
+        store=store,
+        kernels=registry(),
+    )
+
+    assert not any(receipt.hit for receipt in manifest.nodes.values())
+    person = manifest.populations["survey"].table("person")
+    assert person["age"].tolist() == [10.0, 20.0, 30.0]
+    assert person["second"].tolist() == [20.0, 40.0, 60.0]
+    assert person["third"].tolist() == [20.0, 40.0, 60.0]
+
+
+def test_a_run_failing_without_a_raw_write_keeps_its_work_for_a_resumed_run(
+    tmp_path: Path,
+) -> None:
+    source, store, graph, registry = _failing_run(
+        tmp_path, RuntimeError("an unrelated failure"), write_after_first=False
+    )
+
+    manifest = run_graph(
+        compile_graph(graph),
+        sources={"survey": source},
+        store=store,
+        kernels=registry(),
+    )
+
+    hits = {node_id for node_id, receipt in manifest.nodes.items() if receipt.hit}
+    assert hits == {"survey", "first", "second"}
+    person = manifest.populations["survey"].table("person")
+    assert person["third"].tolist() == [20.0, 40.0, 60.0]
