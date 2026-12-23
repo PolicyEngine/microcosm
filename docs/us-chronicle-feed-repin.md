@@ -31,9 +31,10 @@ To move the pins:
    for a week.
 3. Copy the commit, scope hash, row count and file hash from each receipt into
    its pin.
-4. Regenerate the parity resources with the main feed's file. The parity tool
-   refuses the county file. Update the values that
-   `test_us_chronicle_feed.py` pins.
+4. Regenerate the parity resources with the main feed's file, and give
+   `DEFAULT_FEED_NAME` in `tools/build_us_target_parity_manifest.py` its name.
+   The parity tool refuses the county file. Update the values that
+   `test_us_chronicle_feed.py` and `test_us_chronicle_county_facts.py` pin.
 5. Push. The check passes when the rebuilt files are the pinned ones.
 
 ## The county facts pin (microcosm#922)
