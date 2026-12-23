@@ -70,7 +70,7 @@
         "from": 2024,
         "to": 2025
       },
-      "scope": "Interim. Review each column before a rule reads it. No node but the normalizer may read rental_income.",
+      "scope": "Interim. Review each column before a rule reads it. No node but the normalizer may read rental_income or realized_capital_gains.",
       "gap": "The index measures wages, so this use is a convention. Amounts aren't at a Belgian level.",
       "sensitivity": "no_ageing"
     },
