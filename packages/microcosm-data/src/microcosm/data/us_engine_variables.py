@@ -60,9 +60,24 @@ def engine_known_periods(
     the release tool's target materialization records, and a ``reform=``
     engine's ``baseline``, each engine once. An undefined variable raises
     from ``get_holder``.
+
+    From PolicyEngine/policyengine-us#12747, a formula empties a temporary
+    branch once it has read it, so a recorded branch can hold nothing by the
+    time of the walk. What such a branch computed comes from
+    ``_target_materialization_counts``, policyengine-core's count of the
+    formulas each engine ran, which outlives the branch. An emptied branch
+    without that count raises: nothing would say what it computed.
     """
 
     known: set[tuple[str, str]] = set()
+    counts = getattr(simulation, "_target_materialization_counts", None)
+    if counts is not None:
+        watched = frozenset(variables)
+        known.update(
+            (record["variable"], record["period"])
+            for record in counts.to_dict()["formulas"]
+            if record["variable"] in watched and record["formula_runs"] > 0
+        )
     stack = [simulation]
     seen: set[int] = set()
     while stack:
@@ -70,11 +85,19 @@ def engine_known_periods(
         if id(current) in seen:
             continue
         seen.add(id(current))
-        for variable in variables:
-            known.update(
-                (variable, str(period))
-                for period in current.get_holder(variable).get_known_periods()
-            )
+        # Never the engine asked about: emptied, it must not pass as clean.
+        if current is not simulation and getattr(current, "populations", None) == {}:
+            if counts is None:
+                raise RuntimeError(
+                    "An engine's branch was emptied before it was checked, and "
+                    "no count of the formulas it ran was kept."
+                )
+        else:
+            for variable in variables:
+                known.update(
+                    (variable, str(period))
+                    for period in current.get_holder(variable).get_known_periods()
+                )
         branches = getattr(current, "branches", None)
         if isinstance(branches, dict):
             stack.extend(branches.values())

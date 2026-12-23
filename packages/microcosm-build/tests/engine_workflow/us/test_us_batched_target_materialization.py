@@ -321,6 +321,7 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
             "hud_utility_allowance": {"utility_allowance_schedule()"},
             # A lexical collision: ndarray.reshape matches the converter's
             # module helper named reshape. Actual sums use axis=1 on brackets.
+            "ny_supplemental_tax_incremental_benefit": {"get_previous_threshold()"},
             "ny_supplemental_tax_phase_in_fraction": {"get_previous_threshold()"},
             # These cross-person joins are permitted only after the frame
             # precondition proves positive claiming IDs stay in the household;
@@ -363,7 +364,7 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
         "\n".join(f"{name}:{source_digests[name]}" for name in sorted(triaged)).encode()
     ).hexdigest()
     assert triaged_digest == (
-        "8476893b72964dcaf278d605538c3a5a89d2aab8ba694807257477c150e5dd59"
+        "aa174b07cf6f27ca7f742ed3fa59e1bd4bf194e13dca25e06f695ea35a28ac9e"
     ), triaged_digest
 
 
@@ -607,7 +608,7 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         ).encode()
     ).hexdigest()
     assert reviewed_digest == (
-        "ff260e71eacc80f87117b5ac75253096157f73e85fa39f2684c77640d927438e"
+        "dbab72933df2ab07372484e65935e79e256e69827415a4cbdf64bb3aee623994"
     ), reviewed_digest
 
 
@@ -627,14 +628,19 @@ def test_core_fills_a_missing_period_only_from_earlier_ones() -> None:
     changes add optional calculation counts and dependency recording, read the
     abolition switch at the source periods of a month or year conversion, keep
     conversions out of the macro cache, and stop macro-cache writes after a
-    spiral; the fill rule is unchanged."""
+    spiral; the fill rule is unchanged. Re-checked on core 3.49.44 (23 Dec
+    2026): the method moved to a private base class of ``Simulation``. It asks
+    a function whether dependencies are being recorded, keeps the macro-cache
+    stop on that class, builds each message before raising it, and no longer
+    takes an interrupt for a missing uprating parameter; the fill rule is
+    unchanged."""
     import inspect
 
     from policyengine_core.simulations import Simulation
 
     source = inspect.getsource(Simulation._calculate)
     assert hashlib.sha256(source.encode()).hexdigest() == (
-        "57075153fe8a7a126115f16f47d8b6489f08f9b265c54c40a7210d3afd430a27"
+        "cd3475d2731fa6d620426509c7aa4c6aec8bd7e88c915f310f4e57b922090ce3"
     )
 
 

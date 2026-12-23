@@ -73,7 +73,7 @@
 schema_version: 1
 issue: "microcosm#1022"
 reviewed_against:
-  policyengine_us: "2.239.23"
+  policyengine_us: "2.247.2"
 programs:
   aca_ptc:
     label: "ACA premium tax credit"
@@ -226,7 +226,7 @@ entries:
     fill_value: "0"
     spines: [acs_2024_1yr]
     rows: "every ACS person"
-    summary: "No policyengine-us 2.239.23 variable reads it."
+    summary: "No policyengine-us 2.247.2 variable reads it."
     consumers: []
     notes: []
   - entity: person
@@ -860,7 +860,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS person"
     summary: >-
-      No policyengine-us 2.239.23 variable reads it; it is a provenance flag the
+      No policyengine-us 2.247.2 variable reads it; it is a provenance flag the
       prior-year income gate reads.
     consumers: []
     notes: []
@@ -1071,7 +1071,7 @@ entries:
       ACS persons under 15 (outside the SSIP universe) and donor-spine persons without a
       reported amount
     summary: >-
-      Read only by applicable_ssi, which policyengine-us 2.239.23 documents as
+      Read only by applicable_ssi, which policyengine-us 2.247.2 documents as
       deprecated: no program reads it, and programs count ssi directly
       (policyengine-us#9111).
     consumers: []
@@ -1129,7 +1129,7 @@ entries:
     summary: >-
       Weeks worked in the past 12 months. Staging maps ACS WKWN natively on every ACS
       row (microcosm#1021) and leaves it blank, with WKHP, below age 16, where the ACS
-      does not ask it. policyengine-us 2.239.23 reads it as an input (its 2.2.1
+      does not ask it. policyengine-us 2.247.2 reads it as an input (its 2.2.1
       formula_2025 is gone, policyengine-us#9660): SNAP's work tests average usual hours
       over the year with it, Wisconsin Works averages the W-2 parent's hours, Hawaii TDI
       counts qualifying weeks, New York's employee disability benefits contribution is
@@ -1248,7 +1248,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.239.23 variable reads it. Donor-spine-only geography
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
       (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1464,7 +1464,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.239.23 variable reads it; SNAP's asset test reads snap_assets
+      No policyengine-us 2.247.2 variable reads it; SNAP's asset test reads snap_assets
       (bank, stock and bond holdings).
     consumers: []
     notes: []
@@ -1552,7 +1552,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.239.23 variable reads it. Donor-spine-only geography
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
       (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1562,7 +1562,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.239.23 variable reads it. Donor-spine-only geography
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
       (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
@@ -1627,7 +1627,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.239.23 variable reads it. Donor-spine-only geography
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
       (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
