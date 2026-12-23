@@ -61,6 +61,9 @@ Row mappings:
   refuses a surface whose district rows of one concept in one state land in
   more than one group, or whose ``state_cd`` reconciliation blocks are not
   exactly one group each.
+- :func:`us_acs_local_county_loss_row_mapping` (``us_acs_local_county.v2``)
+  extends the local mapping for a surface with county rows or ACS household
+  rows: the county rows of one concept in one state share one budget.
 """
 
 from __future__ import annotations
@@ -640,6 +643,86 @@ US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING = TargetLossRowMapping(
     concept_budget_key=acs_local_target_concept_budget_key,
     validate=validate_acs_local_concept_groups,
 )
+#: The id of :func:`us_acs_local_county_loss_row_mapping`'s mapping.
+US_ACS_LOCAL_COUNTY_ROW_MAPPING_ID = "us_acs_local_county.v2"
+
+
+def _is_county_row(spec) -> bool:
+    return (
+        spec.metadata.get(
+            "ledger_geography_level", spec.metadata.get("geography_level")
+        )
+        == "county"
+    )
+
+
+def us_acs_local_county_loss_row_mapping(specs: Sequence[Any]) -> TargetLossRowMapping:
+    """The ACS local-area release's mapping for a surface with county rows.
+
+    Without a county row or an ACS household row in ``specs`` it is
+    :data:`US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING`. Otherwise it extends that
+    mapping (id ``us_acs_local_county.v2``) with county count and amount
+    budgets: each county concept (the row's parent, ``PARENT_KEY``, else the
+    resident population) shares one budget across its state's counties, so
+    adding thousands of counties does not multiply its loss budget. ACS
+    household rows are counts, and each state households parent has its own
+    budget, as each state population row does. Its check is the local
+    mapping's, on the rows that are neither county rows nor ACS household
+    rows. ``tools/us_acs_local_county_surface.py`` (``loss_row_mapping``)
+    and the comparison of stored builds both use it.
+    """
+
+    # Imported here: the nesting module is large, and this module loads
+    # without it.
+    from microcosm.build.us_runtime.target_nesting import ACS_HOUSEHOLDS_FAMILY
+
+    def is_acs_households_row(spec) -> bool:
+        return spec.family == ACS_HOUSEHOLDS_FAMILY
+
+    base = US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING
+    if not any(_is_county_row(spec) or is_acs_households_row(spec) for spec in specs):
+        return base
+
+    def basis(spec) -> str:
+        if is_acs_households_row(spec) or (
+            _is_county_row(spec) and spec.family == ACS_LOCAL_POPULATION_FAMILY
+        ):
+            return COUNT_BASIS
+        return base.value_basis(spec)
+
+    def key(spec) -> Hashable:
+        if is_acs_households_row(spec) and not _is_county_row(spec):
+            return (basis(spec), spec.entity, spec.period, spec.family, spec.name)
+        if not _is_county_row(spec):
+            return base.concept_budget_key(spec)
+        code = spec.metadata["county_fips"]
+        concept = spec.metadata.get(PARENT_KEY, "resident_population")
+        return (
+            basis(spec),
+            spec.entity,
+            spec.period,
+            spec.family,
+            "county",
+            code[:2],
+            concept,
+        )
+
+    def validate(rows, bases, keys) -> None:
+        indices = [
+            index
+            for index, spec in enumerate(rows)
+            if not (_is_county_row(spec) or is_acs_households_row(spec))
+        ]
+        if base.validate is not None:
+            base.validate(
+                [rows[index] for index in indices],
+                [bases[index] for index in indices],
+                [keys[index] for index in indices],
+            )
+
+    return TargetLossRowMapping(
+        US_ACS_LOCAL_COUNTY_ROW_MAPPING_ID, basis, key, validate
+    )
 
 
 # ---------------------------------------------------------------------------
