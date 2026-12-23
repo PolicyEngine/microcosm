@@ -29,9 +29,9 @@ to the training rows (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`).
    error. :func:`parse_target_family_loss_multipliers` admits only positive
    finite multipliers.
 7. **Target multipliers** (optional, ``NAME@PERIOD=MULTIPLIER``). Each named
-   row, by its diagnostic row name (:func:`target_row_name`), is multiplied
-   after the family multipliers, in sorted row-name order, and the result is
-   renormalized to mean 1. A multiplier that names no row is an error.
+   row and its itemized income bands are multiplied after the family
+   multipliers. The result is renormalized to mean 1. A multiplier must
+   name a training row.
    :func:`parse_target_loss_multipliers` admits only positive finite
    multipliers. Without target multipliers the weights are bit for bit those
    of steps 1-6.
@@ -92,9 +92,7 @@ from microcosm.calibrate.target_loss_rules import (
 from .target_sets import us_target_level
 
 #: The loss formula's identifier, recorded in release diagnostics.
-US_FISCAL_TARGET_LOSS_WEIGHTING = (
-    "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
-)
+US_FISCAL_TARGET_LOSS_WEIGHTING = "sqrt_value_concept_budget_v2_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
 US_FISCAL_TARGET_VALUE_WEIGHT_POWER = 0.5
 #: The US releases' declaration of the formula above: the shared rule
 #: (:mod:`microcosm.calibrate.target_loss_rules`) and its parameters. The row
@@ -678,6 +676,22 @@ def target_loss_weights(
     # Restore their positions for the solver and the diagnostics writer.
     train = [i for i, spec in enumerate(all_specs) if not is_scored_only_jct(spec)]
     specs = tuple(all_specs[i] for i in train)
+    if target_multipliers:
+        for spec in all_specs:
+            if is_scored_only_jct(spec) and target_row_name(spec) in target_multipliers:
+                raise ValueError(
+                    f"--target-loss-multiplier target {target_row_name(spec)!r} "
+                    "is measured but carries no weight."
+                )
+        # A total's multiplier applies to its whole budget. An explicit
+        # band multiplier can further scale that band alone.
+        expanded = dict(target_multipliers)
+        for spec in specs:
+            parent = spec.metadata.get("itemized_agi_parent")
+            if parent and (key := f"{parent}@{spec.period}") in target_multipliers:
+                name = target_row_name(spec)
+                expanded[name] = target_multipliers[key] * expanded.get(name, 1.0)
+        target_multipliers = expanded
     bases = [row_mapping.value_basis(spec) for spec in specs]
     keys = [row_mapping.concept_budget_key(spec) for spec in specs]
     if row_mapping.validate is not None:

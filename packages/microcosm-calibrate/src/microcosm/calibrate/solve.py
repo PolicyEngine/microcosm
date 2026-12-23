@@ -402,16 +402,19 @@ class CalibrationResult:
 
     @property
     def fraction_within_10pct(self) -> float:
-        """Share of targets whose final relative error is within 10%.
-
-        A summary of representation quality: the fraction of compiled targets
-        the calibrated weights reproduce to within 10% (in relative terms, or
-        absolute terms for a zero-valued target).
-        """
-        if not self.diagnostics:
+        """Share of training rows within 10%, using raw errors for zero targets."""
+        # A malformed loss basis is reported by diagnostics. Preserve the
+        # original summary when rows cannot be matched to their weights.
+        rows = self.diagnostics
+        if len(rows) == len(self.target_loss_weights):
+            rows = tuple(
+                row
+                for row, weight in zip(rows, self.target_loss_weights, strict=True)
+                if weight > 0
+            )
+        if not rows:
             return 0.0
-        hits = sum(abs(d.relative_error) <= 0.10 for d in self.diagnostics)
-        return hits / len(self.diagnostics)
+        return sum(abs(row.relative_error) <= 0.10 for row in rows) / len(rows)
 
     @property
     def effective_sample_size(self) -> float:

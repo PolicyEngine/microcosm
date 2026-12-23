@@ -1,9 +1,12 @@
 """National itemized amounts and counts use the income shares of filing units."""
 
+from dataclasses import replace
+from importlib.resources import files
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import yaml
 
 from microcosm.build.us_runtime import fiscal_targets as fiscal
 from microcosm.build.us_runtime import target_nesting
@@ -12,7 +15,11 @@ from microcosm.build.us_runtime.reform_validation import (
     load_default_reform_specs,
     reform_validation_payload,
 )
-from microcosm.build.us_runtime.target_loss_weights import fiscal_target_loss_weights
+from microcosm.build.us_runtime.target_loss_weights import (
+    US_FISCAL_TARGET_LOSS_WEIGHTING,
+    fiscal_target_loss_weights,
+    target_row_name,
+)
 from microcosm.calibrate import TargetRegistry
 from microcosm.calibrate.diagnostics import _target_row
 from test_support.microcosm_build.us_fiscal_refresh_builder import load_builder_module
@@ -144,8 +151,12 @@ def test_each_distribution_uses_its_binding_total_and_budget(pair):
     before, _ = _compile([*other, *facts[:-6]])
     after, receipt = _compile([*other, *facts])
     bands = _bands(after)
-    # Only the return counts of total itemized deductions bind.
+    # Only return counts bind by income band for total itemized deductions.
     bound = pair[1:] if pair == _PAIRS[4] else pair
+    if pair == _PAIRS[4]:
+        assert f"{_TABLE_12}.all.total_itemized_deductions_amount" in {
+            s.name for s in after
+        }
     assert len(receipt) == 6
     assert len(bands) == 3 * len(bound)
     for name, row in receipt.items():
@@ -280,7 +291,8 @@ def test_missing_historic_total_or_gap_cannot_be_scaled():
     del facts[4:6]
     registry, receipt = _compile(facts)
     assert not _bands(registry)
-    assert "whole income range" in receipt[f"{_HT2}.middle.charitable_amount"]["reason"]
+    reason = receipt[f"{_HT2}.middle.charitable_amount"]["reason"]
+    assert "National Historic Table 2" in reason and "whole income range" in reason
 
 
 def test_only_national_all_status_itemizers_gain_rows():
@@ -328,7 +340,7 @@ def test_scored_only_jct_rows_keep_estimates_and_reasons_outside_loss():
     comparisons = {
         "self_employed_pension_contribution_ald": "growth",
         "traditional_ira_deduction": "growth",
-        "health_savings_account_ald": "employer contributions",
+        "health_savings_account_ald": "health savings account deduction",
         "cdcc": "employer child care exclusion",
     }
     weights = fiscal_target_loss_weights(registry)
@@ -363,6 +375,7 @@ def test_scored_only_jct_rows_keep_estimates_and_reasons_outside_loss():
         variable = spec.metadata["neutralized_variable"]
         row = rows[spec.name]
         assert row["in_sample"] == (variable not in comparisons)
+        assert row["scored_only"] == (variable in comparisons)
         assert row["jct"]["score"] == spec.value
         assert row["microcosm"]["budget_effect"] == estimates[spec.name]
         if variable not in comparisons:
@@ -385,3 +398,127 @@ def test_scored_only_jct_rows_keep_estimates_and_reasons_outside_loss():
         assert diagnostic["metadata"]["role"] == "scored_only"
         assert comparisons[variable] in diagnostic["metadata"]["concept_note"]
         assert row["description"] == diagnostic["metadata"]["concept_note"]
+
+
+def test_scored_only_notes_describe_the_reform_and_keep_the_references():
+    specs = load_default_reform_specs(period=2024)
+    notes = {s.neutralized_variable: s.description for s in specs if s.scored_only}
+    savings = notes.pop("health_savings_account_ald")
+    assert "SOI Table 1.4" in savings and "employer" not in savings
+    assert "JCX-48-24 footnote 11" in notes["cdcc"]
+    assert all("ledger#118" in note for note in notes.values())
+
+
+def test_overlapping_national_bands_name_the_table():
+    bands = (_BANDS[0], ("middle", 24000, 50000), _BANDS[2])
+    with pytest.raises(ValueError, match="National Historic Table 2"):
+        _compile(_facts(bands=bands))
+
+
+@pytest.mark.parametrize(
+    "period, year, reason",
+    [(2025, 2023, "Build period 2025"), (2024, 2022, "tax year 2023")],
+)
+def test_receipt_explains_why_the_period_has_no_bands(period, year, reason):
+    totals, _ = _compile(_facts()[:4])
+    facts = _facts()
+    for fact in facts:
+        fact["period"]["value"] = year
+        fact["layout"]["record_set_id"] = fact["layout"]["record_set_id"].replace(
+            "ty2023", f"ty{year}"
+        )
+    with target_nesting.nesting_record() as receipts:
+        result = fiscal._with_itemized_agi_bands(totals, facts, target_period=period)
+        receipt = target_nesting.last_pass_receipt(receipts, fiscal.ITEMIZED_AGI_BANDS)
+    assert result is totals
+    assert receipt["status"] == "skipped" and receipt["bands"] == []
+    assert reason in receipt["reason"]
+
+
+@pytest.mark.parametrize("same_cell", [True, False])
+def test_duplicate_column_keeps_the_total_named_by_the_bands(monkeypatch, same_cell):
+    add_bands = fiscal._with_itemized_agi_bands
+    name = f"{_TABLE_21}.all.charitable_amount"
+
+    def with_duplicate(*args, **kwargs):
+        registry = add_bands(*args, **kwargs)
+        parent = next(s for s in registry if s.name == name)
+        # This record sorts first. It can describe the same cell or a
+        # different concept that binds the same column.
+        metadata = {**parent.metadata, "ledger_source_record_id": "a"}
+        if not same_cell:
+            metadata["ledger_measure_concept"] = "other"
+        duplicate = replace(parent, name="a", metadata=metadata, hierarchy=None)
+        return TargetRegistry([duplicate, *registry], country="us")
+
+    monkeypatch.setattr(fiscal, "_with_itemized_agi_bands", with_duplicate)
+    registry, _ = _compile(_facts())
+    names = {s.name for s in registry}
+    assert name in names and "a" not in names
+    assert name in {
+        s.metadata["itemized_agi_parent"] for s in _bands(registry).values()
+    }
+
+
+def test_a_total_multiplier_scales_all_its_bands_together():
+    registry, _ = _compile(_facts())
+    name = f"{_TABLE_21}.all.charitable_amount"
+    total = next(s for s in registry if s.name == name)
+    base = fiscal_target_loss_weights(registry)
+    scaled = fiscal_target_loss_weights(
+        registry, target_multipliers={target_row_name(total): 3}
+    )
+    expected = base.copy()
+    for index, spec in enumerate(registry):
+        if spec.name == name or spec.metadata.get("itemized_agi_parent") == name:
+            expected[index] *= 3
+    np.testing.assert_allclose(scaled / scaled.sum(), expected / expected.sum())
+
+
+def test_a_scored_only_multiplier_explains_the_zero_weight():
+    registry = fiscal.compile_us_fiscal_target_registry(packaged_reference_facts())
+    row = next(s for s in registry if s.metadata.get("role") == "scored_only")
+    with pytest.raises(ValueError, match="measured but carries no weight") as exc:
+        fiscal_target_loss_weights(
+            registry, target_multipliers={target_row_name(row): 2}
+        )
+    assert target_row_name(row) in str(exc.value)
+
+
+@pytest.mark.parametrize("role", ["scored_only", "itemized_agi_parent"])
+def test_zero_support_still_signals_a_missing_input(role):
+    registry, _ = _compile(_facts())
+    weights = fiscal_target_loss_weights(registry)
+    index, row = next(
+        (i, s)
+        for i, s in enumerate(registry)
+        if role in s.metadata or s.metadata.get("role") == role
+    )
+    name = target_row_name(row)
+    result = SimpleNamespace(
+        diagnostics=[
+            SimpleNamespace(name=name, target=1, initial_estimate=0, final_estimate=0)
+        ],
+        target_loss_weights=weights[[index]],
+        problem=SimpleNamespace(targets=[row]),
+    )
+    assert (weights[index] == 0) == (role == "scored_only")
+    failures = load_builder_module()._release_zero_support_target_failures(result, {})
+    assert len(failures) == 1 and name in failures[0]
+
+
+def test_declared_weighting_matches_the_release():
+    path = files("microcosm.build.us").joinpath("spec/calibration.yaml")
+    loss = yaml.safe_load(path.read_text())["solver"]["loss"]
+    rule = loss["params"]["weighting"]
+    assert loss["formula_id"] == rule["id"] == US_FISCAL_TARGET_LOSS_WEIGHTING
+    assert "budget_v2" in rule["id"]
+    assert rule["scored_only"] == {
+        "family": "jct",
+        "role": "scored_only",
+        "weight": 0,
+        "exclude_before_normalization": True,
+    }
+    assert rule["concept_budget"]["itemized_agi_parent"] == (
+        "share_budget_and_total_multiplier_with_named_total"
+    )

@@ -1791,6 +1791,18 @@ def test_scorer_refuses_a_household_count_other_than_planned(builder, tmp_path) 
         )
 
 
+def test_release_fit_reuses_all_measured_reforms():
+    specs = reform_validation_module.load_default_reform_specs(period=2024)
+    jct = [s for s in specs if s.category == "JCT tax expenditure"]
+    assert len(jct) == 11
+    assert sum(s.in_sample for s in jct) == 7
+    assert sum(s.scored_only for s in jct) == 4
+    fit = _full_in_sample_fit(2024)
+    assert {t.name for t in fit.problem.targets} == {
+        s.id for s in specs if s.in_sample or s.scored_only
+    }
+
+
 def test_guard_sweep_records_and_scores_shipped_reform_passes(
     builder, fake_reforms, monkeypatch, tmp_path
 ) -> None:
@@ -1798,11 +1810,9 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
     plans, requests, counts = sweep._record_requests(builder)
     assert counts["smoke_probes"] == len(us_release_reform_coverage_probes()) == 47
     specs = reform_validation_module.load_default_reform_specs(period=builder.PERIOD)
-    assert counts["validation_specs"] == sum(not spec.in_sample for spec in specs) == 52
+    assert counts["validation_specs"] == sum(not spec.in_sample for spec in specs) == 56
     assert (
-        counts["in_sample_fallback_specs"]
-        == sum(spec.in_sample for spec in specs)
-        == 12
+        counts["in_sample_fallback_specs"] == sum(spec.in_sample for spec in specs) == 8
     )
     # The SALT refund probe scores income_tax on policyengine-us 2.145.3, so no
     # probe needs the state_income_tax baseline.

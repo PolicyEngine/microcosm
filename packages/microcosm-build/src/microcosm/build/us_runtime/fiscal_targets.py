@@ -317,7 +317,8 @@ _ITEMIZED_AGI_COUNTS = {
 }
 # The data holds no gambling losses or other miscellaneous deductions, which the
 # published totals include. Dollar bands of the total would make other lines
-# rise to fill that gap, so only its return counts bind.
+# rise to fill that gap. Only return counts bind by income band. The
+# national and state dollar totals still bind.
 _ITEMIZED_AGI_AMOUNTS_LEFT_OUT = {
     "itemized_deductions_amount": (
         "The data lacks gambling losses and other miscellaneous deductions, "
@@ -856,27 +857,22 @@ def compile_us_fiscal_target_registry(
     # two values, at any level and from any pass, refuse the compile, and
     # targets of one cell with one value are one target (reviews of
     # microcosm#1791).
-    specs = one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters)
-    # The same rule over the column that each target binds (fix 4 of the
-    # quantities bound twice): two cells of one quantity, such as the
-    # itemized deductions of Tables 1.2 and 2.1, are one target where they
-    # give one value, and refuse where they give two. A row that another row
-    # names as its parent stays.
+    parents = {
+        spec.metadata[key]
+        for spec in registry.specs
+        for key in ("cross_grain_parent", "itemized_agi_parent")
+        if spec.metadata.get(key)
+    }
+
+    def prefer(spec: TargetSpec) -> tuple[bool, ...]:
+        # Keep the named total so its bands still share its loss budget.
+        return (spec.name not in parents, *_dropped_by_solve_filters(spec))
+
+    specs = one_target_per_ledger_cell(registry.specs, prefer=prefer)
+    # Apply the same preference when distinct cells bind the same column.
     from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
 
-    parents = {
-        spec.metadata["cross_grain_parent"]
-        for spec in specs
-        if spec.metadata.get("cross_grain_parent")
-    }
-    specs = one_target_per_ledger_cell(
-        specs,
-        prefer=lambda spec: (
-            spec.name not in parents,
-            *_dropped_by_solve_filters(spec),
-        ),
-        cell=us_target_quantity,
-    )
+    specs = one_target_per_ledger_cell(specs, prefer=prefer, cell=us_target_quantity)
     # The invariants of the registry, with one error for all (review of
     # microcosm#1791, step 5): each value is its source value times its
     # factors; each nested district, county (SOI and ACS households) or
@@ -3484,8 +3480,14 @@ def _with_itemized_agi_bands(
     """
     from microcosm.build.us_runtime import target_nesting
 
-    if str(target_period) != "2024":
+    def skipped(reason: str) -> TargetRegistry:
+        target_nesting.record_pass_receipt(
+            ITEMIZED_AGI_BANDS, {"bands": [], "status": "skipped", "reason": reason}
+        )
         return registry
+
+    if str(target_period) != "2024":
+        return skipped(f"Build period {target_period} differs from the required 2024.")
     record_set = "irs_soi.ty2023.historic_table_2.us"
     measures = set(_ITEMIZED_AGI_COUNTS) | set(_ITEMIZED_AGI_COUNTS.values())
     published: dict[str, float] = {}
@@ -3507,7 +3509,7 @@ def _with_itemized_agi_bands(
         else:
             bands.setdefault(measure, []).append(fact)
     if not bands:
-        return registry
+        return skipped("No national Historic Table 2 income bands for tax year 2023.")
 
     # Use the existing national pairs, including the distinct measure ids
     # for total deductions and returns. Medical has its own HT2 control.
@@ -3557,7 +3559,7 @@ def _with_itemized_agi_bands(
             elif total <= 0:
                 refusal = "Historic Table 2 has no positive national total."
             elif not tiling:
-                refusal = "The bands do not cover the whole income range."
+                refusal = "National Historic Table 2 bands do not cover the whole income range."
             elif abs(denominator - total) > _ITEMIZED_AGI_TOTAL_RTOL * total:
                 refusal = "The band sum differs from the national row by over 0.5%."
 
@@ -3950,22 +3952,23 @@ def _state_agi_band_tiling(
     """
 
     state_fips, measure_id, period, record_set = key
+    scope = "National Historic Table 2" if state_fips == "US" else "State"
     unique: dict[str, tuple[float, float, float]] = {}
     for source_record_id, row in rows:
         lower, upper, value = row
         if math.isnan(lower) or math.isnan(upper):
             raise ValueError(
-                f"State AGI band {source_record_id} has a NaN bound: {row} "
+                f"{scope} AGI band {source_record_id} has a NaN bound: {row} "
                 "(microcosm#940)."
             )
         if value is None or not math.isfinite(value):
             raise ValueError(
-                f"State AGI band {source_record_id} has a value that is not a "
+                f"{scope} AGI band {source_record_id} has a value that is not a "
                 f"finite number: {row} (microcosm#940)."
             )
         if unique.get(source_record_id, row) != row:
             raise ValueError(
-                f"State AGI band {source_record_id} appears twice with different "
+                f"{scope} AGI band {source_record_id} appears twice with different "
                 f"bounds or values: {unique[source_record_id]} and {row} "
                 "(microcosm#940)."
             )
@@ -3974,9 +3977,11 @@ def _state_agi_band_tiling(
     complete = True
     for lower, upper, _ in sorted(unique.values()):
         if lower < cursor or upper <= lower:
+            location = "US" if state_fips == "US" else f"state {state_fips}"
+            label = scope if state_fips == "US" else "state"
             raise ValueError(
-                f"Overlapping state AGI bands in {record_set} ({period}) "
-                f"for state {state_fips} {measure_id}: a band starting at "
+                f"Overlapping {label} AGI bands in {record_set} ({period}) "
+                f"for {location} {measure_id}: a band starting at "
                 f"{_format_bound(lower)} overlaps the one ending at "
                 f"{_format_bound(cursor)}. One vintage's bands must tile the "
                 "AGI line (microcosm#940)."

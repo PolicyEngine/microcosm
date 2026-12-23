@@ -11547,6 +11547,9 @@ def test_package_manifest_records_the_penalty_settings(
 
 def test_package_manifest_records_the_loss_weights(tmp_path: Path, monkeypatch) -> None:
     """The package stage carries the loss-weight stamp and its multipliers."""
+    from microcosm.build.us_runtime.target_loss_weights import (
+        US_FISCAL_TARGET_LOSS_WEIGHTING,
+    )
 
     module = _load_tool_module()
     args = _package_evidence_args(
@@ -11558,10 +11561,7 @@ def test_package_manifest_records_the_loss_weights(tmp_path: Path, monkeypatch) 
     summary_path = args.checkpoint_dir / "calibration_summary.json"
     summary = json.loads(summary_path.read_text())
     target_loss = {
-        "weighting": (
-            "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_"
-            "target_scale_cap_100pct"
-        ),
+        "weighting": US_FISCAL_TARGET_LOSS_WEIGHTING,
         "row_mapping": "us_acs_local.v1",
         "family_multipliers": {"usda_snap": 4.0},
         "n_targets": 3,

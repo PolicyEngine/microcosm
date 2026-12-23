@@ -708,6 +708,7 @@ from microcosm.calibrate import (
     without_constraint_matrix,
 )
 from microcosm.calibrate.diagnostics import (
+    target_fit_counts,
     target_surface_payload,
     write_calibration_diagnostics,
 )
@@ -1793,7 +1794,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Multiply the compiled loss weight of one target, named by its "
             "diagnostic row name (e.g. irs_soi.ty2022.historic_table_2.us.all."
             "income_tax_liability_amount@2024=4), by MULTIPLIER before "
-            "calibration (repeatable). Applied after the family multipliers, "
+            "calibration (repeatable). A total also scales its itemized income "
+            "bands. Scored-only rows carry no weight. Applied after family multipliers, "
             "after which the weight vector is renormalized to mean 1. Both "
             "stages of the L0+refit arm, and the dense arm, use the weights. "
             "The build fails if NAME@PERIOD matches no compiled target; "
@@ -15150,6 +15152,8 @@ def _release_zero_support_target_failures(
         **_diagnostic_targets_by_name(result),
         **_critical_target_specs_by_row_name(target_registry),
     }
+    # Zero support can reveal a missing input even for a scored-only reform
+    # or an income band. Check both regardless of their loss weights.
     zero_support = [
         diagnostic.name
         for diagnostic in result.diagnostics
@@ -16888,6 +16892,11 @@ def _build_manifests(
                 "initial_loss": _finite_or_none(result.initial_loss),
                 "final_loss": _finite_or_none(result.final_loss),
                 "fraction_within_10pct": _finite_or_none(result.fraction_within_10pct),
+                **(
+                    result.target_fit
+                    if isinstance(result, _RecordedCalibrationResult)
+                    else target_fit_counts(result)
+                ),
             },
             **(
                 {
@@ -19660,11 +19669,13 @@ class _RecordedCalibrationResult:
         initial_loss: float | str,
         final_loss: float | str,
         fraction_within_10pct: float | str,
+        target_fit: Mapping[str, object] | None = None,
         in_sample_fit: Sequence[Sequence[object]],
     ) -> None:
         self.initial_loss = float(initial_loss)
         self.final_loss = float(final_loss)
         self.fraction_within_10pct = float(fraction_within_10pct)
+        self.target_fit = dict(target_fit or {})
         self.diagnostics = [
             SimpleNamespace(final_estimate=estimate, target=target)
             for _, estimate, target in in_sample_fit
@@ -19863,6 +19874,7 @@ def _us_build_record(
             "result": {
                 "initial_loss": _build_record_loss(result.initial_loss),
                 "final_loss": _build_record_loss(result.final_loss),
+                "target_fit": target_fit_counts(result),
                 "fraction_within_10pct": _build_record_loss(
                     result.fraction_within_10pct
                 ),

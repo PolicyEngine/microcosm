@@ -51,6 +51,7 @@ __all__ = [
     "CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION",
     "diagnostics_payload",
     "past_cap_census",
+    "target_fit_counts",
     "target_surface_payload",
     "write_calibration_diagnostics",
 ]
@@ -356,6 +357,28 @@ def past_cap_census(result: CalibrationResult) -> dict[str, object] | None:
     }
 
 
+def target_fit_counts(result: CalibrationResult) -> dict[str, int | float | None]:
+    """Report the denominator of the training share and the zero-weight fit."""
+    weights = getattr(result, "target_loss_weights", None)
+    if weights is None or len(weights) != len(result.diagnostics):
+        # Older summaries lack weights. The attribution check reports misalignment.
+        return {}
+    measured = [
+        row
+        for row, weight in zip(result.diagnostics, weights, strict=True)
+        if weight == 0
+    ]
+    return {
+        "training_target_count": len(weights) - len(measured),
+        "zero_weight_target_count": len(measured),
+        "zero_weight_fraction_within_10pct": (
+            sum(abs(row.relative_error) <= 0.10 for row in measured) / len(measured)
+            if measured
+            else None
+        ),
+    }
+
+
 def diagnostics_payload(
     result: CalibrationResult,
     *,
@@ -432,7 +455,10 @@ def diagnostics_payload(
     payload = {
         "schema_version": schema_version,
         "weight_entity": result.weight_entity,
-        "options": {key: _jsonable(value) for key, value in result.options.items()},
+        "options": {
+            **{key: _jsonable(value) for key, value in result.options.items()},
+            "target_fit": target_fit_counts(result),
+        },
         "target_surface": (
             dict(target_surface)
             if target_surface is not None

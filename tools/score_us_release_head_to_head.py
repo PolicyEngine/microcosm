@@ -72,6 +72,7 @@ import math
 import resource
 import sys
 import time
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1139,7 +1140,12 @@ def _score_household_slice(
         slice_target_frame,
         slice_registry.to_target_set(),
         target_rows=slice_target_rows,
-        target_loss_weights=chunk_loss_weights,
+        # A scored-only chunk has no loss budget. We discard the slice loss.
+        # Its estimates, targets and scales ignore target weights. The final
+        # loss uses the full vector, including the zeros.
+        target_loss_weights=chunk_loss_weights
+        if chunk_loss_weights.sum() > 0
+        else None,
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={
             "mass": "existing_weights",
@@ -1743,7 +1749,7 @@ def _fiscal_rows_and_aggregate(
     estimates: np.ndarray,
     targets: np.ndarray,
     scales: np.ndarray,
-) -> tuple[list[dict[str, object]], dict[str, float]]:
+) -> tuple[list[dict[str, object]], dict[str, float | int | None]]:
     """Build per-target rows and THE canonical aggregate over the full surface.
 
     Per-target quantities reproduce the production attribution row formulas
@@ -1771,7 +1777,7 @@ def _fiscal_rows_and_aggregate(
         target_loss_cap=cap,
     )
     total_weight = float(weights.sum())
-    within = 0
+    training_hits = measured_hits = 0
     rows: list[dict[str, object]] = []
     for index, spec in enumerate(specs):
         target = float(targets[index])
@@ -1779,10 +1785,13 @@ def _fiscal_rows_and_aggregate(
         relative_error = (
             (estimate - target) / target if target != 0.0 else estimate - target
         )
-        if abs(relative_error) <= 0.10:
-            within += 1
         scale = float(scales[index])
         weight = float(weights[index])
+        if abs(relative_error) <= 0.10:
+            if weight > 0:
+                training_hits += 1
+            else:
+                measured_hits += 1
         weight_share = weight / total_weight
         capped_error = min(abs(estimate - target) / scale, cap)
         rows.append(
@@ -1815,9 +1824,16 @@ def _fiscal_rows_and_aggregate(
         raise RuntimeError(
             "Fiscal row contributions do not reproduce the aggregate loss."
         )
+    training = int(np.count_nonzero(weights))
+    measured = len(specs) - training
     return rows, {
         "weighted_loss": float(aggregate_loss),
-        "fraction_within_10pct": within / len(specs),
+        "training_target_count": training,
+        "fraction_within_10pct": training_hits / training,
+        "zero_weight_target_count": measured,
+        "zero_weight_fraction_within_10pct": measured_hits / measured
+        if measured
+        else None,
     }
 
 
@@ -2340,8 +2356,7 @@ def score_loaded_artifact(
             "columns": [list(item) for item in contract],
         },
         "fiscal": {
-            "weighted_loss": aggregate["weighted_loss"],
-            "fraction_within_10pct": aggregate["fraction_within_10pct"],
+            **aggregate,
             "household_count": household_count,
             "nonzero_household_weight_count": nonzero_count,
             "target_count": len(rows),
@@ -2443,8 +2458,7 @@ def _comparison_payload(
         raise TypeError("Artifact target payloads must be lists.")
     if len(incumbent_rows) != len(candidate_rows):
         raise ValueError("Fiscal target payload lengths differ after contract checks.")
-    # The country-neutral comparison (microcosm.build.head_to_head); this
-    # payload keeps the US scorecard's own names, so its bytes are unchanged.
+    # Keep all row comparisons. Count the training and zero-weight rows apart.
     head_to_head = compare_scored_targets(
         [
             ScoredTarget(
@@ -2488,10 +2502,22 @@ def _comparison_payload(
         }
         for comparison in head_to_head.comparisons
     ]
-    counts = head_to_head.counts
-    candidate_lower = counts["candidate_lower_count"]
-    equal = counts["equal_count"]
-    incumbent_lower = counts["reference_lower_count"]
+
+    def counts(training: bool) -> dict[str, int]:
+        sides = Counter(
+            comparison.lower
+            for comparison, row in zip(
+                head_to_head.comparisons, candidate_rows, strict=True
+            )
+            if (row["target_loss_weight"] > 0) == training
+        )
+        return {
+            "target_count": sides.total(),
+            "candidate_lower_count": sides[LOWER_CANDIDATE],
+            "equal_count": sides[LOWER_EQUAL],
+            "incumbent_lower_count": sides[LOWER_REFERENCE],
+        }
+
     incumbent_loss = float(incumbent_fiscal["weighted_loss"])
     candidate_loss = float(candidate_fiscal["weighted_loss"])
     incumbent_battery = incumbent["terminal_battery"]
@@ -2517,9 +2543,8 @@ def _comparison_payload(
             "candidate_minus_incumbent": candidate_loss - incumbent_loss,
         },
         "per_target_absolute_relative_error": {
-            "candidate_lower_count": candidate_lower,
-            "equal_count": equal,
-            "incumbent_lower_count": incumbent_lower,
+            **counts(True),
+            "zero_weight": counts(False),
             "targets": target_comparisons,
         },
         "terminal_battery": {
@@ -2645,12 +2670,14 @@ def score_head_to_head(
                 "target_loss_cap": release.US_FISCAL_TARGET_LOSS_CAP,
                 "loss_basis": dict(yardstick.loss_basis),
                 "weighting_rule": (
-                    "raw weight = sqrt(max(abs(target value), 1)); "
-                    "mean-normalized within amount/count value basis; each "
+                    "Scored-only JCT rows have zero weight. Itemized income bands "
+                    "share their total's concept budget. For training rows, "
+                    "raw weight = sqrt(max(abs(target value), 1)). It is "
+                    "normalized within each value basis. Each "
                     "semantic concept group's total weight is scaled to its "
-                    "largest row weight; the amount and count bases are then "
-                    "scaled to equal total budget; the vector is "
-                    "mean-normalized; the aggregate is the weighted mean of "
+                    "largest row weight. The amount and count bases are then "
+                    "scaled to equal total budgets. The vector is "
+                    "normalized to mean one. The aggregate is the weighted mean of "
                     "per-target |actual - target| / max(|target|, 1), each "
                     "capped at 100%"
                 ),
@@ -2895,8 +2922,9 @@ def render_markdown(payload: Mapping[str, object]) -> str:
         "## Artifact summary",
         "",
         "| role | artifact SHA-256 | loader | households | nonzero weights | "
-        "weighted loss | within 10% | terminal battery |",
-        "|---|---|---|---:|---:|---:|---:|---|",
+        "weighted loss | training rows | within 10% | zero-weight rows | "
+        "zero-weight within 10% | terminal battery |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for role, artifact in roles:
         fiscal = artifact["fiscal"]
@@ -2907,7 +2935,10 @@ def render_markdown(payload: Mapping[str, object]) -> str:
             f"{fiscal['household_count']:,} | "
             f"{fiscal['nonzero_household_weight_count']:,} | "
             f"{_markdown_number(fiscal['weighted_loss'])} | "
+            f"{fiscal['training_target_count']:,} | "
             f"{_markdown_number(fiscal['fraction_within_10pct'])} | "
+            f"{fiscal['zero_weight_target_count']:,} | "
+            f"{_markdown_number(fiscal['zero_weight_fraction_within_10pct'])} | "
             f"{_markdown_escape(battery['status'])} |"
         )
     identity = incumbent["identity"]
@@ -2978,11 +3009,16 @@ def render_markdown(payload: Mapping[str, object]) -> str:
                 "a lower candidate loss; the owner decides whether the full "
                 "evidence warrants the flip.",
                 "",
-                f"Per-target absolute relative error is lower for the candidate "
+                f"Of {counts['target_count']:,} training rows, absolute relative error "
+                f"is lower for the candidate "
                 f"on {counts['candidate_lower_count']:,} targets, equal on "
                 f"{counts['equal_count']:,}, and lower for the incumbent on "
                 f"{counts['incumbent_lower_count']:,}. No materiality threshold "
                 "is imposed.",
+                f"Of {counts['zero_weight']['target_count']:,} zero-weight rows, "
+                f"the candidate is closer on {counts['zero_weight']['candidate_lower_count']:,}, "
+                f"the incumbent on {counts['zero_weight']['incumbent_lower_count']:,}, "
+                f"and both tie on {counts['zero_weight']['equal_count']:,}.",
             ]
         )
     for role, artifact in roles:

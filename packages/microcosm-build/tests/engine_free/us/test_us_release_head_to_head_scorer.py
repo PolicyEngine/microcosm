@@ -320,8 +320,10 @@ def test_a_chunk_holds_the_targets_of_at_most_one_reform(monkeypatch) -> None:
     assert module._spec_chunk_ranges(()) == ((0, 0),)
 
 
+@pytest.mark.parametrize("scored_only", [False, True])
 def test_each_reform_is_scored_in_a_chunk_of_its_own_on_both_paths(
     monkeypatch,
+    scored_only,
 ) -> None:
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)
@@ -346,14 +348,16 @@ def test_each_reform_is_scored_in_a_chunk_of_its_own_on_both_paths(
         module, sha256="a" * 64, measure_values=(100.0, 300.0)
     )
     monkeypatch.setattr(module, "load_artifact", lambda path, **_: artifact)
-    monkeypatch.setattr(
-        module, "compile_yardstick", lambda **_: _fixture_yardstick(module)
-    )
+    income, count = _tiny_registry().specs
+    if scored_only:
+        income = replace(income, family="jct", metadata={"role": "scored_only"})
+    registry = TargetRegistry([income, count], country="us")
+    yardstick = _fixture_yardstick(module, registry)
+    assert (yardstick.loss_weights[0] == 0) == scored_only
+    monkeypatch.setattr(module, "compile_yardstick", lambda **_: yardstick)
 
-    weighted_losses = []
-    for workers in (1, 2):
-        materialized_measures.clear()
-        scorecard = module.score_head_to_head(
+    def score(workers):
+        return module.score_head_to_head(
             incumbent=artifact.h5_path,
             candidate=None,
             ledger_facts=Path("/fixture/facts.jsonl"),
@@ -361,6 +365,13 @@ def test_each_reform_is_scored_in_a_chunk_of_its_own_on_both_paths(
             maximum_microsim_batch_size=2,
             workers=workers,
         )
+
+    with monkeypatch.context() as one_chunk:
+        one_chunk.setattr(module, "_spec_chunk_ranges", lambda specs: ((0, 2),))
+        expected = score(1)["artifacts"]["incumbent"]["fiscal"]
+    for workers in (1, 2):
+        materialized_measures.clear()
+        scorecard = score(workers)
         incumbent = scorecard["artifacts"]["incumbent"]
         chunking = incumbent["normalization_receipts"]["materialize_score_chunking"]
         assert [chunk["spec_range"] for chunk in chunking["chunks"]] == [
@@ -375,8 +386,10 @@ def test_each_reform_is_scored_in_a_chunk_of_its_own_on_both_paths(
             ["n_flagged"],
             ["n_flagged"],
         ], workers
-        weighted_losses.append(incumbent["fiscal"]["weighted_loss"])
-    assert weighted_losses[0] == weighted_losses[1]
+        assert incumbent["fiscal"] == expected
+        if scored_only:
+            assert expected["weighted_loss"] == pytest.approx(2 / 12)
+            assert expected["targets"][0]["actual"] == 16000
 
 
 def test_the_slice_files_are_removed_when_scoring_fails_or_stops_early(
@@ -1968,9 +1981,57 @@ def test_each_household_slice_scores_its_target_rows(monkeypatch, batch_size) ->
         assert set(rows.row_names) == {"m_income", "n_flagged"}
 
 
+def test_score_summary_and_certification_record_keep_both_denominators(monkeypatch):
+    module = _load_head_to_head_module()
+    monkeypatch.setattr(module.fiscal_scorer.release, "_sha256", lambda path: "a" * 64)
+    result = SimpleNamespace(
+        initial_loss=0,
+        final_loss=0,
+        fraction_within_10pct=1,
+        n_nonzero=1,
+        weights=np.ones(1),
+        target_loss_weights=np.array([1, 0]),
+        diagnostics=[SimpleNamespace(relative_error=e) for e in (0, 0.5)],
+    )
+    summary = module.fiscal_scorer._summary_payload(
+        h5=Path("fixture"),
+        ledger_facts=Path("facts"),
+        result=result,
+        congressional_district_vintage_crosswalk=None,
+        registry=_tiny_registry(),
+        compilation={"soi_population": "filers"},
+        gates={},
+    )
+    counts = module.release.target_fit_counts(result)
+    assert summary["training_target_count"] == summary["zero_weight_target_count"] == 1
+    assert summary["zero_weight_fraction_within_10pct"] == 0
+    recorded = module.release._RecordedCalibrationResult(
+        initial_loss=0,
+        final_loss=0,
+        fraction_within_10pct=1,
+        in_sample_fit=(),
+        target_fit=counts,
+    )
+    assert recorded.target_fit == counts
+
+
+def test_fiscal_shares_use_separate_denominators():
+    module = _load_head_to_head_module()
+    yardstick = replace(_fixture_yardstick(module), loss_weights=np.array([1.0, 0.0]))
+    _, fit = module._fiscal_rows_and_aggregate(
+        yardstick=yardstick,
+        estimates=np.array([100, 111]),
+        targets=np.array([100, 100]),
+        scales=np.array([100, 100]),
+    )
+    assert fit["fraction_within_10pct"] == 1
+    assert fit["training_target_count"] == 1
+    assert fit["zero_weight_target_count"] == 1
+    assert fit["zero_weight_fraction_within_10pct"] == 0
+
+
 def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
-    """The shared comparison (microcosm.build.head_to_head) leaves this
-    payload, and so the written scorecard, exactly as it was."""
+    """The existing counts cover training rows. Comparisons keep every row."""
 
     def side(errors, loss, status):
         return {
@@ -1980,6 +2041,7 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
                         "name": name,
                         "period": 2024,
                         "absolute_relative_error": abs(error),
+                        "target_loss_weight": float(name != "d"),
                     }
                     for name, error in errors
                 ],
@@ -1990,8 +2052,16 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
 
     module = _load_head_to_head_module()
     payload = module._comparison_payload(
-        side([("a", 0.2), ("b", 0.1), ("c", 0.3)], 0.5, "computed_finished_h5"),
-        side([("a", 0.1), ("b", 0.1), ("c", -0.4)], 0.25, "computed_finished_h5"),
+        side(
+            [("a", 0.2), ("b", 0.1), ("c", 0.3), ("d", 0.2)],
+            0.5,
+            "computed_finished_h5",
+        ),
+        side(
+            [("a", 0.1), ("b", 0.1), ("c", -0.4), ("d", 0)],
+            0.25,
+            "computed_finished_h5",
+        ),
     )
 
     assert payload["decision"] == "owner_decides_flip"
@@ -2006,6 +2076,13 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
         per_target["equal_count"],
         per_target["incumbent_lower_count"],
     ) == (1, 1, 1)
+    assert per_target["target_count"] == 3
+    assert per_target["zero_weight"] == {
+        "target_count": 1,
+        "candidate_lower_count": 1,
+        "equal_count": 0,
+        "incumbent_lower_count": 0,
+    }
     assert per_target["targets"][2] == {
         "name": "c",
         "period": 2024,

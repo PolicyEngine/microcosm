@@ -621,12 +621,11 @@ def _scorer(
 
 
 def _full_in_sample_fit(period: int):
-    """A calibration fit covering every in-sample JCT reform, as a release
-    fit does, so reform validation simulates only the out-of-sample specs."""
+    """A release fit includes estimates for training and scored-only reforms."""
     fitted = [
         spec
         for spec in reform_validation_module.load_default_reform_specs(period=period)
-        if spec.in_sample
+        if spec.in_sample or spec.scored_only
     ]
     return SimpleNamespace(
         diagnostics=[

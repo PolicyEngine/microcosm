@@ -146,12 +146,13 @@ exclusion register instead.
 
 For 2024, the national targets include AGI bands for medical expenses,
 charity, real estate taxes, and limited state and local taxes. Each has
-an amount and a count of returns. Total itemized deductions have only
-the count. Their published dollars include gambling losses and other
-miscellaneous deductions, which the data doesn't hold, so bands of that
-total would push other deductions up. The materializer applies both the
-filer and itemizer masks. A filer who itemizes can contribute below the
-state AGI floor.
+an amount and a count of returns. For total itemized deductions, only
+return counts bind by income band. National and state dollar totals
+still bind. Table 1.2 supplies the national dollar total. It includes
+gambling losses and other miscellaneous deductions that the data lacks.
+Dollar bands would push other deductions up to fill that gap. The
+materializer applies both the filer and itemizer masks. A filer who
+itemizes can contribute below the state AGI floor.
 
 Each band takes its share of the national amount or count in tax year
 2023 Historic Table 2. The compiler multiplies this share by the
@@ -168,17 +169,29 @@ only in the same bands. The reviewed medical exclusions still apply
 from $500,000 up. Each total shares one loss budget with its bands.
 The national release lists every band and any reason for skipping it in
 `fiscal_target_exclusion_receipt.national_itemized_agi_bands` in
-`us_source_coverage.json`.
+`us_source_coverage.json`. The receipt also explains when the build
+period or tax year prevents the compiler from making bands. A loss
+multiplier on a total scales its bands with it.
 
 ### JCT comparisons
 
 The national release measures all eleven tax expenditure reforms.
 Four rows have the `scored_only` role and zero loss weight. JCT includes
-account growth for self-employed pensions and traditional IRAs, employer
-contributions for health savings accounts, and the employer exclusion
-for child care. The IRA reform removes `traditional_ira_deduction` so
-contributions still enter the saver's credit. Each comparison keeps
-the estimate, JCT figure and scope note in the calibration diagnostics.
+account growth for self-employed pensions and traditional IRAs. Its child
+care figure includes the employer exclusion. Its health savings account
+figure for fiscal 2024 is $12.2 billion, about twice the whole deduction
+on 2023 returns ($6.3 billion, SOI Table 1.4), so it covers more than the
+deduction the reform removes. The IRA reform removes
+`traditional_ira_deduction` so contributions still enter the saver's
+credit. Each comparison keeps the estimate, JCT figure and scope note
+in the calibration diagnostics.
+
+The zero-support check covers scored-only rows and income bands. A
+positive target with zero estimates before and after calibration can
+signal a missing input and stops release. The fit reports show the share
+within 10% and counts of closer estimates separately for training rows
+and rows with zero weight.
+
 The separate `soi_cdcc` check compares the child care credit used against
 tax with Table 3.3. It has no calibration weight.
 

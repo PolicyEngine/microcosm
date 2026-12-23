@@ -3,11 +3,10 @@ compare the budget effect to the authority's (JCT's) official score.
 
 Each row in ``reform_validation.json`` says whether it trained the weights.
 
-* In-sample reforms are JCT tax expenditure targets used in calibration.
-* Out-of-sample reforms include scored-only JCT comparisons. These use
-  the measured reform effect with zero weight. Their descriptions explain
-  how JCT's figures differ in scope. Other rows cover reforms scored
-  separately, including the provisions in ``obbba_reforms.json``.
+* In-sample reforms help fit the weights.
+* Scored-only JCT comparisons use the measured reform effect with zero weight.
+* Other rows cover separate checks, including the provisions in
+  ``obbba_reforms.json``.
 
 The simulation is isolated behind an injected ``simulate`` callable so the
 payload assembly is unit-testable without policyengine-us; the default factory
@@ -940,6 +939,7 @@ def reform_validation_payload(
                 "name": spec.name,
                 "category": spec.category,
                 "in_sample": spec.in_sample,
+                "scored_only": spec.scored_only,
                 "period": spec.period,
                 "description": spec.description or None,
                 "jct": {
@@ -1076,6 +1076,7 @@ def reform_validation_payload(
                 "name": level.name,
                 "category": level.category,
                 "in_sample": False,
+                "scored_only": False,
                 "period": level.period,
                 "unit": "percent" if level.statistic == "rate" else "currency-USD",
                 "description": level.description or None,

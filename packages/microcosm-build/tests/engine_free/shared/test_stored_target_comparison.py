@@ -181,12 +181,59 @@ def test_both_builds_are_scored_on_one_yardstick_from_the_compared_rows():
 
 @pytest.mark.parametrize(
     "weights",
-    [np.ones(3), np.asarray([1.0, 0.0]), np.asarray([1.0, math.nan])],
+    [np.ones(3), np.zeros(2), np.asarray([1.0, -1.0]), np.asarray([1.0, math.nan])],
 )
-def test_weights_must_be_one_positive_finite_weight_per_compared_row(weights):
+def test_weights_must_be_nonnegative_finite_aligned_and_have_mass(weights):
     rows = [_row("a", 100, 105), _row("b", 200, 190)]
-    with pytest.raises(ValueError, match="one positive finite weight"):
+    with pytest.raises(ValueError, match="nonnegative finite weight"):
         _compare(rows, rows, weigh=lambda _rows: weights)
+
+
+def test_comparison_counts_zero_weight_rows_apart():
+    candidate = [_row("a", 100, 105), _row("b", 100, 140), _row("c", 0, 4)]
+    reference = [_row("a", 100, 120), _row("b", 100, 100), _row("c", 0, 4)]
+    payload = _compare(candidate, reference, weigh=lambda rows: np.array([1, 0, 1]))
+    comparison = payload["comparison"]
+    totals = comparison["entire_compared_surface"]
+    assert totals["within_tolerance_share"]["candidate"] == 1
+    assert totals["within_tolerance_share"]["reference"] == 0
+    assert totals["weighted_loss"]["candidate"] == pytest.approx(0.525)
+    family = comparison["by_family"]["soi"]
+    assert family["candidate_within_tolerance_share"] == 1
+    for scope in (totals, comparison["blocking_subset"]["totals"], family):
+        assert scope["training_target_count"] == 2
+        assert scope["within_tolerance_target_count"] == 1
+        assert scope["candidate_lower_count"] == scope["equal_count"] == 1
+        assert scope["reference_lower_count"] == 0
+        measured = scope["zero_weight"]
+        assert measured["target_count"] == measured["reference_lower_count"] == 1
+        assert measured["candidate_within_tolerance_share"] == 0
+        assert measured["reference_within_tolerance_share"] == 1
+    per_target = comparison["per_target_absolute_relative_error"]
+    assert per_target["reference_lower_count"] == 0
+    assert per_target["zero_weight"]["reference_lower_count"] == 1
+    assert len(per_target["targets"]) == 3
+    rules = {
+        r["rule"]: r for r in comparison["candidate_rules"]["entire_compared_surface"]
+    }
+    assert rules["within_tolerance_share_not_lower"]["judged_on_rows"] == 1
+    assert rules["majority_of_rows_closer"]["judged_on_rows"] == 2
+    assert rules["majority_of_rows_closer"]["would_pass"]
+    assert "1 zero-weight" in render_markdown(payload)
+
+
+def test_a_zero_weight_subset_reports_fit_without_a_loss_or_verdict():
+    rows = [_row("a", 100, 100, clause=None), _row("b", 100, 100, family="jct")]
+    payload = _compare(
+        rows, rows, weigh=lambda rows: np.array([1, 0]), sensitivity_caps=(2,)
+    )
+    comparison = payload["comparison"]
+    totals = comparison["blocking_subset"]["totals"]
+    assert totals["weighted_loss"]["candidate"] is None
+    assert totals["zero_weight"]["equal_count"] == 1
+    assert comparison["candidate_rules"]["blocking_subset"] == []
+    assert comparison["by_family"]["jct"]["candidate_loss"] is None
+    assert "No training rows" in render_markdown(payload)
 
 
 def test_weighting_description_may_be_read_after_the_weights():

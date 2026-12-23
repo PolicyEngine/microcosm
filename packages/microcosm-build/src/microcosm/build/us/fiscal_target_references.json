@@ -123,7 +123,7 @@
         "output_variable": "income_tax",
         "target_role": "jct_tax_expenditure",
         "role": "scored_only",
-        "concept_note": "JCT includes employer contributions to health savings accounts. The reform removes only the individual deduction."
+        "concept_note": "The reform removes the individual health savings account deduction. JCT's $12.2 billion for fiscal 2024 (JCX-48-24) is about twice the whole deduction on 2023 returns ($6.3 billion, SOI Table 1.4), so JCT covers more than this reform removes."
       },
       "name": "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
       "period": 2024,
@@ -155,7 +155,7 @@
       "metadata": {
         "kind": "neutralize_variable",
         "matrix_row": "reform_minus_baseline_income_tax",
-        "concept_note": "JCT includes growth inside self-employed pension plans. The reform removes only the deduction for contributions.",
+        "concept_note": "JCT includes growth inside self-employed pension plans (ledger#118). The reform removes only the deduction for contributions.",
         "neutralized_variable": "self_employed_pension_contribution_ald",
         "output_variable": "income_tax",
         "target_role": "jct_tax_expenditure",
@@ -174,7 +174,7 @@
       "metadata": {
         "kind": "neutralize_variable",
         "matrix_row": "reform_minus_baseline_income_tax",
-        "concept_note": "JCT includes growth inside traditional IRAs. The reform removes only the deduction for contributions.",
+        "concept_note": "JCT includes growth inside traditional IRAs (ledger#118). The reform removes only the deduction for contributions.",
         "neutralized_variable": "traditional_ira_deduction",
         "output_variable": "income_tax",
         "target_role": "jct_tax_expenditure",
@@ -193,7 +193,7 @@
       "metadata": {
         "kind": "neutralize_variable",
         "matrix_row": "reform_minus_baseline_income_tax",
-        "concept_note": "JCT includes the employer child care exclusion. The reform removes only the child and dependent care credit.",
+        "concept_note": "JCT includes the employer child care exclusion (JCX-48-24 footnote 11, ledger#118). The reform removes only the child and dependent care credit.",
         "neutralized_variable": "cdcc",
         "output_variable": "income_tax",
         "target_role": "jct_tax_expenditure",

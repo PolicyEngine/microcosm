@@ -373,6 +373,29 @@ def test_payload_reports_complete_uniform_final_loss_attribution(
     )
 
 
+def test_zero_weight_rows_have_their_own_fit_summary(feasible_frame):
+    frame, truths = feasible_frame()
+    targets = TargetSet(
+        (
+            Target(
+                name="income",
+                entity="household",
+                value=truths["income"],
+                measure="income",
+            ),
+            Target(name="miss", entity="household", value=0, measure="household_count"),
+        )
+    )
+    result = score_targets(frame, targets, target_loss_weights=np.asarray([1.0, 0.0]))
+    payload = diagnostics_payload(result)
+    assert result.fraction_within_10pct == payload["fraction_within_10pct"] == 1
+    assert payload["options"]["target_fit"] == {
+        "training_target_count": 1,
+        "zero_weight_target_count": 1,
+        "zero_weight_fraction_within_10pct": 0,
+    }
+
+
 def test_payload_reports_unequal_weights_custom_scales_and_zero_target(
     feasible_frame,
 ) -> None:
