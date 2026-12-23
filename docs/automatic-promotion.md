@@ -1,0 +1,125 @@
+# Upload and promotion decided by the verification report
+
+For a release whose builds are verified, `microcosm-publish-release-build`
+and `microcosm-promote-release-build` read the build's verification report
+(`verification_report.json`) and its check results (`check_results.json`),
+which `microcosm-verify-release-build` writes into the build folder and lists
+in its `release_manifest.json`. The report decides whether the build is
+uploaded, and whether it becomes its release's current build. A release's
+builds are verified when `microcosm.build.build_verification.release_is_verified`
+says so for its folder: the US and UK national and local-area releases,
+without their source-enrichment builds. Every other release is uploaded and
+promoted as [the release contract](release-contract.md#promotion) describes.
+
+The code is in `microcosm.build.release_publication`: `verified_build` reads
+and checks a local folder's report, `publish_release_build` applies the
+upload's rules and `promote_build` the promotion's.
+
+## What upload requires
+
+Before the release contract runs, the command refuses the folder, and hands
+nothing over, unless all of these hold:
+
+1. `release_manifest.json` lists `verification_report.json` (role
+   `verification_report`) and `check_results.json` (role `check_results`),
+   one of each. A folder without them has not been verified: run
+   `microcosm-verify-release-build` on it first.
+2. Every file the release manifest lists matches its SHA-256 there, read from
+   the folder or from `--artifact-root`.
+3. The report names the folder's release and build, records the SHA-256 of
+   `check_results.json`, and records each of the build's other files in its
+   `data_files` with the SHA-256 the file has now. A file that changed after
+   the verification (an H5 replaced, check results written again) is
+   refused with its name: verify the build again.
+4. The report is a release candidate's (`release_candidate: true`): no part
+   ran on a reduced build.
+5. The report's build group passed. A build group that failed (some entry
+   blocks) or was skipped is never uploaded.
+
+## When upload makes the build current
+
+The upload makes the build current in the same change, one commit to
+`releases.json` (`PublishRelease` with `make_current`), exactly when:
+
+- the report's verdict is `passed`: the promotion group passed too;
+- neither group lists a waived outcome; and
+- the release's current build, read from `releases.json` after the
+  simulation and just before the hand-over, is the one the report's
+  promotion part compared the build with: the `details.current_build` of the
+  `*_current_build_comparison` outcome in the `<part>.current_build` stage of
+  `national_promotion` or `local_promotion`. A comparison that found no
+  current build (`evidence_absent`) matches only a release that still has
+  none.
+
+Otherwise the build is uploaded without becoming current. The printed JSON's
+`not_current_reason` says which rule kept it, and the explanation on stderr
+repeats it; neither makes the command fail. A `releases.json` that cannot be
+read also keeps the build from becoming current, because its current build
+is not known.
+
+Once an upload that made its build current has landed, the command runs the
+check a promotion runs (`_check_promotion`: `microcosm.data.load` returns the
+build) after comparing the Hub's SHA-256 values with the uploaded files. The
+outcome's `check_after_hand_over` is the first of the two that failed, or the
+second with both details.
+
+`--make-current` is not needed for these releases. Given for a build whose
+report keeps it from becoming current, the command refuses and hands nothing
+over: before the simulation when a group did not pass or an outcome was
+waived, and after it when the release's current build has changed. Upload
+it without `--make-current`, then use a forced promotion (below) if it should
+still become current.
+
+## Promotion
+
+`microcosm-promote-release-build <repository> <release> <build>` downloads
+the build's `verification_report.json` and `check_results.json` from its
+folder when its release manifest lists them, checks each against the release
+manifest's SHA-256, and checks the report against the check results and the
+release manifest's other files as upload does. The promotion names the
+report by its SHA-256 (`PromoteBuild.verification_report_sha256`).
+
+Without `--forced-reason`, the command promotes only a build whose report
+passed, lists no waived outcome, and compared the build with the current
+build `releases.json` names now. It refuses:
+
+- a build without a report;
+- a report whose build or promotion group failed or was skipped;
+- a report that lists a waived outcome;
+- a build compared with another current build, with the message
+  `build <build> was compared with <compared>, but the current build of
+  <release> is now <current>; verify it again, or give --forced-reason`.
+
+Making an older build current again is a promotion like any other, so its
+report, which compared it with the build that was current then, usually needs
+`--forced-reason`.
+
+## Forced promotion
+
+```bash
+uv run microcosm-promote-release-build <repository> <release> <build> \
+  --forced-reason "<why the build should be current>"
+```
+
+The reason must be one line of text, not blank, at most 500 characters, with
+no control characters (`check_forced_reason` in
+`microcosm_emitter_interface.verification_reports`); the command checks it
+before anything else and sends it with the promotion
+(`PromoteBuild.forced_reason`). A reason makes current a build without a
+report, a build whose promotion group failed or was skipped, a build with a
+waived outcome, and a build compared with another current build. No reason
+makes current:
+
+- a build whose build group failed or was skipped; or
+- a build whose `<country>_national_reference_is_current_build` outcome
+  failed: it was compared with a build pinned with `--reference-build`
+  instead of the release's current build (Anthony, 2026-12-09).
+
+## Tests
+
+`packages/microcosm-build/tests/engine_free/shared/test_automatic_publication.py`
+holds the rules' tests. Its folders get a report and check results from
+`test_support.microcosm_build.verified_folders.verify_folder`. The build
+package's `conftest.py` makes `release_is_verified` false for every other
+test, which is about the contract, simulation, hand-over or collector steps
+and has no report; a test marked `report_rules` sees the real function.

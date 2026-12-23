@@ -719,13 +719,24 @@ no longer publishes them
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts --preflight-only
 
-# upload, without making the build current
+# upload; a verified build becomes current when its report allows it
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts
 
-# later, after review: make the uploaded build current
+# later, after review: make an uploaded build current
 uv run microcosm-promote-release-build <repository> <release> <build>
 ```
+
+A national build is verified: `microcosm-verify-release-build` writes its
+verification report into the release folder before upload, and the report
+decides whether upload takes the build and whether it becomes current
+([automatic promotion](automatic-promotion.md)). Upload refuses a folder
+without a report, one whose files changed since, one whose report is not a
+release candidate's, and one whose build checks failed or were skipped. It
+makes the build current in the same change when the report passed, lists no
+waived outcome, and compared the build with the release's current build,
+which `releases.json` still names; otherwise it uploads it only, and
+`not_current_reason` in its output says why.
 
 The repository is `policyengine/populace-us` for the US and
 `policyengine/populace-uk-private` for the UK. The builders print the exact
@@ -803,7 +814,12 @@ environment with the build's versions, returns the promoted build, for the
 releases the dataset registry names (none is a BE release); for every other
 release it checks that `releases.json` names the build as current. `microcosm-publish-release-build <release directory> --promote`
 does the same, reading only the repository, release and build names from the
-directory.
+directory. For a verified build, promotion names the build's report and,
+without `--forced-reason "<why>"`, makes current only a build whose report
+passed, lists no waived outcome, and compared it with the release's current
+build; no reason passes failed or skipped build checks, or a comparison with
+a build pinned with `--reference-build`
+([automatic promotion](automatic-promotion.md#forced-promotion)).
 
 **The collector.** Every change to `releases.json` that leaves the release
 with a current build tells the collector (a change that leaves none sends
@@ -819,7 +835,10 @@ command waits for the collector to accept the submission and prints its
 status; a collector that receives nothing or turns it down is a warning and
 never fails the change. Upload with `--make-current` makes the build current
 without the `load` check a promotion runs after the change, and
-in the same commit; use it only when the release's owner has agreed.
+in the same commit; use it only when the release's owner has agreed. For a
+verified build the report decides instead: an upload that makes the build
+current runs the `load` check too, and `--make-current` is refused when the
+report does not allow it.
 
 **A build whose certification refused at its final checks.** Its build
 manifest has no `build_checks` record, so upload runs the release contract

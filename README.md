@@ -649,6 +649,19 @@ local-area build of about 10 GB, and five minutes for a promotion.
 `--preflight-only` checks and simulates the build and lists what would be
 published, reads nothing from the Hub, and starts no emitter.
 
+For the US and UK national and local-area releases, whose builds are
+verified, the build's verification report decides instead
+([automatic promotion](docs/automatic-promotion.md)). Upload refuses a folder
+whose report is missing, no longer matches the folder's files, is not a
+release candidate's or failed its build checks. It makes the build current in
+the same change when the report passed, lists no waived outcome, and
+compared the build with the release's current build, which `releases.json`
+still names; otherwise it uploads the build only and says why
+(`not_current_reason`). A promotion names the build's report and makes
+current only such a build, unless `--forced-reason "<why>"` is given, which
+never passes failed or skipped build checks or a comparison with a pinned
+build.
+
 Before an upload or a promotion is handed over, the command runs a baseline
 of each of the build's dataset files (each projected year's file for an
 annual build) on a sample of 2,000 households chosen with a seed fixed in
