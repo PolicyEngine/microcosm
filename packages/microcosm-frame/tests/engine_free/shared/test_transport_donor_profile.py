@@ -2366,7 +2366,7 @@ def test_version_3_parses_each_offered_value_and_is_built_on_version_1():
         (_with(BASE_3, "impute", "choices", "zero_rent_in_rented_tenure"), "one of"),
         (_with(BASE_3, "refuse", "choices", "zero_rent_in_rented_tenure"), "one of"),
         (_with(BASE_3, None, "choices", "zero_rent_in_rented_tenure"), "one of"),
-        (_with(BASE_3, 4, "version"), "Unknown donor profile"),
+        (_with(BASE_3, 5, "version"), "Unknown donor profile"),
     ],
 )
 def test_the_rent_zero_choice_is_closed_and_requires_version_3(document, message):
