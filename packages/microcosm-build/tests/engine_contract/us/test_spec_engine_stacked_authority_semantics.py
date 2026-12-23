@@ -70,7 +70,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "5264bcd79bd103565ab5cecf5879e855f65e4021f921faff1448327e20bd5e62"
+        "b0dd7e6589fab90b52a7299ccfeecdc262fb583b4085ee88e8e837146cdd792b"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()

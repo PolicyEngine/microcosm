@@ -136,7 +136,7 @@ FROZEN_LEGACY_RESOURCE_SHA256 = {
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "65fba073cf62883f72bc49c32567d8f43d5da829a6f98bef1250de60df0828d1"
+        "4d571bc8082e07d3e627846d86181eb533513373abcc9113be09f6c37000994e"
     ),
 }
 

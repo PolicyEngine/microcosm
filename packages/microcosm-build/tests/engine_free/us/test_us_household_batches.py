@@ -10,6 +10,7 @@ stand-in engines; ``test_us_input_batch_loops.py`` runs the real engine.
 from __future__ import annotations
 
 import gc
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import numpy as np
@@ -88,6 +89,40 @@ class _StandInEngine:
         branch = _StandInEngine()
         self.branches[name] = branch
         return branch
+
+
+class _CountingEngine(_StandInEngine):
+    """Counts the formulas it and its branches ran, as policyengine-core does,
+    and can be emptied, as policyengine-us empties a finished branch."""
+
+    def __init__(self, formulas=None) -> None:
+        super().__init__()
+        self.populations = {"person": object()}
+        self.formulas = [] if formulas is None else formulas
+
+    @contextmanager
+    def count_calculations(self):
+        yield SimpleNamespace(to_dict=lambda: {"formulas": list(self.formulas)})
+
+    def get_holder(self, variable):
+        if not self.populations:
+            raise AttributeError("tax_benefit_system")
+        return super().get_holder(variable)
+
+    def get_branch(self, name):
+        branch = _CountingEngine(self.formulas)
+        self.branches[name] = branch
+        return branch
+
+    def compute(self, variable) -> None:
+        self.known_periods[variable] = ["2024"]
+        self.formulas.append(
+            {"variable": variable, "period": "2024", "formula_runs": 1}
+        )
+
+    def empty(self) -> None:
+        self.known_periods = {}
+        self.populations = {}
 
 
 @pytest.fixture
@@ -264,6 +299,49 @@ def test_checked_engine_refuses_an_aggregate_from_a_dropped_branch(
     # and the batch engine itself was released after the check.
     assert released == [branch, engine]
     assert "get_branch" not in vars(engine)
+
+
+@pytest.mark.parametrize(
+    ("variable", "refused"), [(AGGREGATE, True), ("medicaid_enrolled", False)]
+)
+@pytest.mark.parametrize("depth", [1, 2])
+def test_checked_engine_reads_a_branch_emptied_before_the_check(
+    released, variable, refused, depth
+) -> None:
+    """policyengine-us empties a temporary branch once a formula has read it
+    (PolicyEngine/policyengine-us#12747). A batch whose emptied branch computed
+    an aggregate, at any depth, is still refused, and any other batch still
+    passes."""
+    engine = _CountingEngine()
+
+    def batch():
+        with checked_batch_engine(
+            engine,
+            refuse_population_aggregates=True,
+            batch=1,
+            batches=2,
+            work=WORK,
+            remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+        ):
+            opened = [engine]
+            for _ in range(depth):
+                opened.append(opened[-1].get_branch("temporary"))
+            opened[-1].compute(variable)
+            # Each formula empties its own branch, the innermost first.
+            for parent, branch in reversed(list(zip(opened, opened[1:], strict=False))):
+                del parent.branches["temporary"]
+                branch.empty()
+
+    if refused:
+        with pytest.raises(ValueError, match=rf"batch 1/2 computed {AGGREGATE}@2024"):
+            batch()
+    else:
+        batch()
+
+    assert len(released) == depth + 1
+    assert not [
+        name for name in vars(engine) if name.startswith("_target_materialization")
+    ]
 
 
 def test_checked_engine_passes_a_household_local_batch_and_releases_it(

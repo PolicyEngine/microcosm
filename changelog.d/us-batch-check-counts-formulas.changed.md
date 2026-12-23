@@ -1,0 +1,1 @@
+US runs in household batches refuse a formula that ranks or averages the whole population, because one batch can't answer it. The check now also reads policyengine-core's count of the formulas that ran, so it still sees such a formula when it ran in a temporary branch that policyengine-us has since emptied (PolicyEngine/policyengine-us#12747).

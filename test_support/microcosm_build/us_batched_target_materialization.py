@@ -1017,7 +1017,8 @@ def _engine_forward_read_sources(
 
 # These inspected formulas (read on policyengine-us 2.2.1 and again on 2.145.3;
 # on 2.180.7 the ones it added or changed were read again, microcosm#1985, and
-# on 2.239.23 the ones it added and every new marked line)
+# on 2.239.23 the ones it added and every new marked line; on 2.247.2 the ones
+# it added and every changed line)
 # compare a record's status or geography with parameter lists, literal lists or
 # enum members, rather than another record.
 _CONSTANT_MEMBERSHIP_FORMULAS = {
@@ -1133,7 +1134,8 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
     "sd_cca_hourly_rate",
     "sd_cca_region",
     "sd_liheap_region",
-    "snap_allotment_before_eligibility",
+    "snap_federal_allotment_before_eligibility",
+    "snap_meets_state_allotment_requirement",
     "state_group",
     "state_itemized_deductions",
     "state_standard_deduction",
@@ -1172,7 +1174,9 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
 # whose class or helper source changed, were read again; the rest carry over
 # with their source unchanged. On policyengine-us 2.239.23 (22 Dec 2026) every
 # new line that matches a marker was read; a formula whose source changed but
-# whose evidence did not was not read again in full.
+# whose evidence did not was not read again in full. On policyengine-us 2.247.2
+# (23 Dec 2026) every formula it added was read in full, and every changed line
+# of the others and of the helpers they call.
 
 #: The fpg() guideline helper checks each record's state group against the
 #: guideline table's areas (np.isin on parameter keys).
@@ -1617,6 +1621,7 @@ _PARENT_LINK_FORMULAS: dict[str, frozenset[str]] = {
     "ok_ssp_unearned_income_deemed_from_ineligible_parent": frozenset(
         {"ssi_parental_deemed_income()"}
     ),
+    "shares_childcare_bill": frozenset({"linked_child_count()"}),
     "ssi_resources_deemed_from_ineligible_parent": frozenset(
         {"_ssi_parental_resource_pool()", "np.bincount("}
     ),
@@ -1691,7 +1696,10 @@ _PACKAGE_DATA_FORMULAS: dict[str, frozenset[str]] = {
 #: period asked, and reads of supplied inputs at that period. The LTSS income
 #: helpers added on policyengine-us 2.180.7 (microcosm#1985) check inputs at
 #: the month asked or the year holding it, and read them there. The entries
-#: added on policyengine-us 2.239.23 do the same. On 2.239.23 the new holder
+#: added on policyengine-us 2.239.23 do the same. Those added on 2.247.2 ask
+#: whether the year holding the month asked has an entered child care charge,
+#: read a student's earnings in the month asked, or clear a finished branch.
+#: On 2.239.23 the new holder
 #: lookups inside long-term care were not each read; no formula outside
 #: long-term care reads these.
 _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
@@ -1720,7 +1728,7 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
         {"non_itemizer_charitable_deduction()"}
     ),
     "childcare_expenses": frozenset({"get_childcare_bill()"}),
-    "co_adult_financial_medicaid_enrolled": frozenset({"get_override_branch()"}),
+    "co_adult_financial_medicaid_enrolled": frozenset({"temporary_override_branch()"}),
     "co_charitable_contribution_subtraction_eligible": frozenset({"get_holder("}),
     "combined_sales_tax_rate": frozenset({"sales_tax_location()"}),
     "de_income_tax_if_claiming_non_refundable_eitc": frozenset(
@@ -1733,6 +1741,8 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "early_head_start": frozenset(
         {"has_input_or_carry_over()", "head_start_share_of_year()"}
     ),
+    "employer_medicare_tax_income_tax_revenue": frozenset({"released()"}),
+    "employer_ss_tax_income_tax_revenue": frozenset({"released()"}),
     "federal_marginal_tax_rate": frozenset({"compute_component_mtr()"}),
     "fica_marginal_tax_rate": frozenset({"compute_component_mtr()"}),
     "free_school_meals": frozenset({"school_meal_annual_daily_rate()"}),
@@ -1817,6 +1827,12 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "lcbp_family_tier_category": frozenset({"marketplace_family_tier_members()"}),
     "lcbp_family_tier_multiplier": frozenset({"marketplace_family_tier_members()"}),
     "local_sales_tax_table": frozenset({"sales_tax_location()"}),
+    "ma_eaedc_dependent_care_deduction_person": frozenset(
+        {"get_minors_childcare_charge()"}
+    ),
+    "ma_tafdc_dependent_care_deduction_person": frozenset(
+        {"get_minors_childcare_charge()"}
+    ),
     "marginal_tax_rate": frozenset({"marginal_earnings_change()"}),
     "marginal_tax_rate_including_health_benefits": frozenset(
         {"marginal_earnings_change()"}
@@ -1832,9 +1848,11 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
         {"annual_assessment()", "has_input_for_period()", "reported_amount()"}
     ),
     "md_ccs_weekly_copay": frozenset({"annual_copay_limit()"}),
-    "medicaid_cost_group": frozenset({"_supplied_bool_input()"}),
+    "medicaid_cost_group": frozenset(
+        {"_receives_disability_benefits()", "_reports_ssi()", "_supplied_bool_input()"}
+    ),
     "medicaid_enrolled_for_ssi_state_supplement": frozenset(
-        {"get_array(", "get_holder(", "get_override_branch()"}
+        {"get_array(", "get_holder(", "temporary_override_branch()"}
     ),
     "medicaid_ltss_assistance_unit_size": frozenset(
         {"_compute_ltss_assistance_unit_size()"}
@@ -1907,11 +1925,15 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
         {"medicaid_parental_deeming_parents()"}
     ),
     "meets_medicaid_adult_group_child_coverage_requirement": frozenset(
-        {"get_override_branch()"}
+        {"temporary_override_branch()"}
     ),
     "mo_ccs": frozenset({"get_holder("}),
-    "mo_tanf_if_non_parent_caretaker_excluded": frozenset({"get_override_branch()"}),
-    "mo_tanf_if_non_parent_caretaker_included": frozenset({"get_override_branch()"}),
+    "mo_tanf_if_non_parent_caretaker_excluded": frozenset(
+        {"temporary_override_branch()"}
+    ),
+    "mo_tanf_if_non_parent_caretaker_included": frozenset(
+        {"temporary_override_branch()"}
+    ),
     "ms_ccpp_countable_income": frozenset({"sum_monthly_income()"}),
     "mt_agi_indiv": frozenset({"mt_subtractions_for_separate_return()"}),
     "mt_medical_expense_deduction_joint": frozenset({"has_input_for_period()"}),
@@ -1920,6 +1942,7 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "mt_taxable_social_security_joint": frozenset({"has_input_for_period()"}),
     "mt_us_govt_interest_subtraction": frozenset({"has_input_for_period()"}),
     "nd_renters_refund_income": frozenset({"has_input_for_period()"}),
+    "ne_child_care_subsidy": frozenset({"has_input_for_period()"}),
     "nh_ssp_unearned_income_deemed_from_ineligible_parent": frozenset(
         {"annual_input()", "ssi_child_allocation()", "ssi_parental_deemed_income()"}
     ),
@@ -1937,7 +1960,7 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
         {"drop_recomputed_values()", "get_branch_for_period()"}
     ),
     "ny_eitc": frozenset({"get_ny_recomputed_branch()", "ny_pre_arpa_federal_eitc()"}),
-    "ny_itemizes": frozenset({"get_ny_itemization_branch()"}),
+    "ny_itemizes": frozenset({"ny_itemization_branch()"}),
     "nyc_eitc": frozenset({"get_ny_recomputed_branch()", "ny_pre_arpa_federal_eitc()"}),
     "oh_employer_subsidized_health_plan_eligible": frozenset(
         {"has_input_for_period()"}
@@ -1963,6 +1986,7 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
             "ssi_parental_deemed_income()",
         }
     ),
+    "ok_tanf_dependent_care_deduction": frozenset({"get_minors_childcare_charge()"}),
     "or_itemized_deductions": frozenset(
         {"charitable_deduction_eligible_members()", "get_holder("}
     ),
@@ -2010,13 +2034,14 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "slcsp_age_curve_amount_person_uncapped": frozenset({"has_input_for_period()"}),
     "slcsp_family_tier_category": frozenset({"marketplace_family_tier_members()"}),
     "slcsp_family_tier_multiplier": frozenset({"marketplace_family_tier_members()"}),
+    "snap_dependent_care_deduction": frozenset({"get_minors_childcare_charge()"}),
     "snap_reported_unit_cash_assistance": frozenset({"has_input_for_period()"}),
     "ssi_blind_or_disabled_working_student_exclusion_monthly": frozenset(
         {"annual_input()", "ssi_earned_in_month()", "ssi_student_exclusion()"}
     ),
     "ssi_countable_income_monthly": frozenset({"annual_input()"}),
     "ssi_earned_income_deemed_from_ineligible_spouse_monthly": frozenset(
-        {"annual_input()", "ssi_earned_in_month()", "ssi_student_exclusion()"}
+        {"annual_input()", "ssi_student_exclusion()"}
     ),
     "ssi_in_kind_support_and_maintenance_monthly": frozenset({"annual_input()"}),
     "ssi_income_deemed_from_ineligible_spouse_monthly": frozenset({"annual_input()"}),
@@ -2025,6 +2050,7 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
         {"_ssi_ineligible_parent_allocation()"}
     ),
     "ssi_pmv_amount_monthly": frozenset({"annual_input()"}),
+    "ssi_student_earned_income": frozenset({"ssi_earned_in_month()"}),
     "ssi_unearned_income_deemed_from_ineligible_parent_monthly": frozenset(
         {"annual_input()", "ssi_parental_deemed_income()"}
     ),
@@ -2042,19 +2068,29 @@ _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "tx_ccs_work_requirement_eligible": frozenset(
         {"ccs_head_or_spouse()", "has_input_for_period()"}
     ),
-    "va_claims_eitc_or_low_income_credit": frozenset({"get_override_branch()"}),
+    "tx_fpp_dependent_care_deduction": frozenset({"get_minors_childcare_charge()"}),
+    "va_claims_eitc_or_low_income_credit": frozenset({"temporary_override_branch()"}),
     "va_income_tax_if_claiming_non_refundable_eitc": frozenset(
         {"get_override_branch()"}
     ),
     "va_income_tax_if_claiming_refundable_eitc": frozenset({"get_override_branch()"}),
     "va_medicaid_parent_eligible": frozenset(
-        {"annual_input()", "get_override_branch()"}
+        {"annual_input()", "temporary_override_branch()"}
+    ),
+    "vt_ccfap_child_bill": frozenset(
+        {"itemizes_childcare_charges()", "reports_childcare_charge()"}
+    ),
+    "vt_ccfap_child_rate": frozenset({"reports_childcare_charge()"}),
+    "vt_ccfap_has_care_schedule": frozenset({"has_input_for_period()"}),
+    "vt_ccfap_payment_above_bill": frozenset(
+        {"itemizes_childcare_charges()", "reports_childcare_charge()"}
     ),
     "wa_sfa_eligible": frozenset(
         {"_wa_cash_income_eligible()", "has_input_for_period()"}
     ),
     "wa_tanf_income_eligible": frozenset({"_wa_cash_income_eligible()"}),
     "wa_tanf_student_earnings_exempt": frozenset({"has_input_for_period()"}),
+    "wi_cts_dependent_care_deduction": frozenset({"get_minors_childcare_charge()"}),
     "wi_itemized_deduction_credit_excess_mortgage_interest": frozenset({"get_holder("}),
     "wi_itemized_deduction_credit_medical_expense_deduction": frozenset(
         {"has_input_for_period()"}

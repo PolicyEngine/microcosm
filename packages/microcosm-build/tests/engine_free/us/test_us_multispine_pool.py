@@ -782,11 +782,14 @@ def test_ssi_static_dependency_closure_matches_pinned_engine_graph() -> None:
     assert closure.root == "ssi"
     # policyengine-us 2.145.3 computes SSI and Medicaid deeming month by month
     # (policyengine-us 2.144.2), so the closure grew from 54 input leaves, 63
-    # formulas and 187 edges on 2.2.1. It has 974, 2,851 and 11,348 on
-    # 2.239.23, up from 693, 2,385 and 9,223 on 2.180.7.
-    assert len(closure.input_leaves) == 974
-    assert len(closure.formula_nodes) == 2851
-    assert len(closure.edges) == 11348
+    # formulas and 187 edges on 2.2.1. It has 983, 2,888 and 11,456 on
+    # 2.247.2, up from 974, 2,851 and 11,348 on 2.239.23. The new leaves come
+    # through the Social Security COLA means test: the inputs for a later
+    # unemployment benefit year, other miscellaneous deductions and Nebraska's
+    # child care rules.
+    assert len(closure.input_leaves) == 983
+    assert len(closure.formula_nodes) == 2888
+    assert len(closure.edges) == 11456
     assert closure.sha256 == POOL_SSI_DEPENDENCY_CONTRACT.sha256
     # Every leaf of the 2.2.1 closure is still read.
     assert set(closure.input_leaves) >= {
@@ -985,7 +988,7 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
         entry for entry in manifest if entry.consumer == "ssi_static_dependency_closure"
     ]
 
-    assert len(leaves) == 974
+    assert len(leaves) == 983
     assert tuple(sorted(entry.variable for entry in leaves)) == closure.input_leaves
     assert Counter(entry.provision for entry in leaves) == Counter(
         {
@@ -993,7 +996,7 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
             "materialized_pool_input_surface": 115,
             "seed_stage_program_contract": 6,
             "declared_deferred_null_input": 3,
-            "declared_absent_engine_input": 849,
+            "declared_absent_engine_input": 858,
         }
     )
     transferred_complete = sum(
@@ -1014,15 +1017,16 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     # generic is_disabled flag, so is_disabled - a materialized pool input -
     # left the SSI closure. is_disabled remains an engine input elsewhere.
     # 108/114 since policyengine-us 2.145.3 computes SSI deeming month by
-    # month: the closure read 689 input leaves then, and reads 974 on 2.239.23,
+    # month: the closure read 689 input leaves then, and reads 983 on 2.247.2,
     # most at their engine default. microcosm#776 materializes
     # years_since_us_entry, which the closure reads.
     # 116/122 on policyengine-us 2.239.23: five materialized interview-coverage
     # reports (CHAMPVA, Marketplace, other direct purchase, TRICARE and VA)
     # joined the closure and receives_snap left it. The leaves with no source,
-    # which keep their engine default, rose from 572 to 849.
-    assert (transferred_complete, deferred, transferred_absent) == (116, 3, 855)
-    assert (seeded_complete, deferred, seeded_absent) == (122, 3, 849)
+    # which keep their engine default, rose from 572 to 849. On 2.247.2 nine
+    # more joined it, so they rose to 858.
+    assert (transferred_complete, deferred, transferred_absent) == (116, 3, 864)
+    assert (seeded_complete, deferred, seeded_absent) == (122, 3, 858)
     assert all(
         entry.fallback is not None
         for entry in leaves
@@ -1044,7 +1048,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
         entry for entry in manifest if entry.consumer == "_simulation_projection"
     ]
 
-    assert len(projection) == POOL_ENGINE_INPUT_PROJECTION_CONTRACT.input_count == 1830
+    assert len(projection) == POOL_ENGINE_INPUT_PROJECTION_CONTRACT.input_count == 1837
     assert {(entry.entity, entry.variable) for entry in projection} == {
         (index.variable_metadata(variable).entity, variable)
         for variable in index.variables()
@@ -1059,7 +1063,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1653,
+            "declared_absent_engine_input": 1660,
             "unprovisioned_source_input": 1,
         }
     )
@@ -1101,9 +1105,9 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
 def test_remaining_stage_manifest_is_unique_complete_and_stable() -> None:
     manifest = pool_remaining_stage_input_manifest(_installed_variable_metadata_index())
 
-    assert len(manifest) == 2889
+    assert len(manifest) == 2905
     assert Counter(entry.stage for entry in manifest) == Counter(
-        {"derive": 34, "seed": 39, "simulate": 2816}
+        {"derive": 34, "seed": 39, "simulate": 2832}
     )
     assert len(
         {
@@ -1116,16 +1120,16 @@ def test_remaining_stage_manifest_is_unique_complete_and_stable() -> None:
     receipt = pool_remaining_stage_input_manifest_receipt(
         _installed_variable_metadata_index()
     )
-    assert receipt["entry_count"] == 2889
+    assert receipt["entry_count"] == 2905
     assert receipt["stage_counts"] == {
         "derive": 34,
         "seed": 39,
-        "simulate": 2816,
+        "simulate": 2832,
     }
     assert receipt["engine_input_projection_contract"] == {
-        "engine_version": "2.239.23",
-        "input_count": 1830,
-        "default_count": 1829,
+        "engine_version": "2.247.2",
+        "input_count": 1837,
+        "default_count": 1836,
         "sha256": POOL_ENGINE_INPUT_PROJECTION_CONTRACT.sha256,
         "defaults_sha256": POOL_ENGINE_INPUT_PROJECTION_CONTRACT.defaults_sha256,
     }
