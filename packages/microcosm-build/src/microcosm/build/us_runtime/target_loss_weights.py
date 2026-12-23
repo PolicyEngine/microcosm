@@ -708,16 +708,19 @@ def us_acs_local_county_loss_row_mapping(specs: Sequence[Any]) -> TargetLossRowM
         )
 
     def validate(rows, bases, keys) -> None:
-        indices = [
-            index
-            for index, spec in enumerate(rows)
+        # The rows the base mapping owns, each with its basis and key, paired
+        # without indexing (the runtime's spine-blindness scan refuses a
+        # subscript it cannot resolve).
+        owned = [
+            (spec, row_basis, row_key)
+            for spec, row_basis, row_key in zip(rows, bases, keys, strict=True)
             if not (_is_county_row(spec) or is_acs_households_row(spec))
         ]
         if base.validate is not None:
             base.validate(
-                [rows[index] for index in indices],
-                [bases[index] for index in indices],
-                [keys[index] for index in indices],
+                [spec for spec, _row_basis, _row_key in owned],
+                [row_basis for _spec, row_basis, _row_key in owned],
+                [row_key for _spec, _row_basis, row_key in owned],
             )
 
     return TargetLossRowMapping(
