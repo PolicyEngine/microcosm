@@ -417,6 +417,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     ITEMIZED_AGI_BANDS,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
+    TOP_CHARITY_AMOUNT,
     require_complete_us_s1501_attainment_cells,
     require_national_pension_deduction,
 )
@@ -672,7 +673,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS,
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
-    is_scored_only_jct,
+    is_fiscal_comparison,
     parse_target_family_loss_multipliers,
     parse_target_loss_multipliers,
 )
@@ -712,6 +713,7 @@ from microcosm.calibrate import (
     TargetSpec,
     calibrate,
     calibrate_l0_refit,
+    effective_sample_size,
     relative_error_loss,
     without_constraint_matrix,
 )
@@ -11468,6 +11470,8 @@ def _base_simulation_household_columns(
 
     # Older feeds omit these rows. Only ask the engine for them when needed.
     optional_soi = {
+        "charitable_cash_donations",
+        "charitable_non_cash_donations",
         "limited_capital_loss",
         "education_tax_credits",
         "refundable_american_opportunity_credit",
@@ -14524,6 +14528,25 @@ def _load_warm_start_calibration_npz(
     return weights, payload
 
 
+def _record_top_charity_support(
+    receipt: dict[str, Any], result: CalibrationResult | L0RefitResult
+) -> None:
+    """Count contributing households at final weights before dropping the matrix."""
+    for index, target in enumerate(result.problem.targets):
+        if target.name != TOP_CHARITY_AMOUNT:
+            continue
+        row = result.problem.matrix[index : index + 1]
+        # The row selects contributors. Gift size does not enter Kish's formula.
+        weights = np.asarray(result.weights)[row.nonzero()[1]]
+        positive = weights[weights > 0]
+        receipt["top_charity_support"] = {
+            "source_record_id": target.name,
+            "positive_weight_records": int(positive.size),
+            "effective_sample_size": effective_sample_size(positive),
+        }
+        return
+
+
 def _fiscal_target_loss_basis(
     registry: TargetRegistry,
     target_loss_weights: np.ndarray,
@@ -14538,7 +14561,7 @@ def _fiscal_target_loss_basis(
             f"registry: got {weights.shape}, expected {(len(registry.specs),)}."
         )
     comparisons = np.asarray(
-        [is_scored_only_jct(spec) for spec in registry.specs], dtype=bool
+        [is_fiscal_comparison(spec) for spec in registry.specs], dtype=bool
     )
     if (
         not np.isfinite(weights).all()
@@ -14548,7 +14571,7 @@ def _fiscal_target_loss_basis(
     ):
         raise ValueError(
             "Fiscal target loss basis weights must be finite and positive "
-            "for training rows and zero for scored-only JCT rows."
+            "for training rows and zero for scored-only comparisons."
         )
     loss_vector = [
         {
@@ -24582,6 +24605,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             default_dataset["l0_budget_search"] = dict(
                 result.selection.options.get("budget_search") or {}
             )
+    if itemized_bands:
+        _record_top_charity_support(itemized_bands, result)
     # A calibrated frame built from target_frame by Frame.with_weights (the
     # exact-k result, an L0 selection) shares the target tables' memory with
     # it, so the tables are freed only once both references are gone: drop

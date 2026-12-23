@@ -137,6 +137,7 @@ __all__ = [
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
     "ITEMIZED_AGI_BANDS",
+    "TOP_CHARITY_AMOUNT",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
     "US_JCT_TAX_EXPENDITURE_TARGET_SPECS",
     "US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES",
@@ -227,9 +228,9 @@ _NATIONAL_TABLE_1_4_DEDUCTIONS = frozenset(
 
 # The district file uses the same measure ids. Only these four national
 # totals in Historic Table 2 supply education credits for the 2024 build.
-_EDUCATION_CREDIT_TABLE = "irs_soi.ty2023.historic_table_2.us"
+_HISTORIC_TABLE_2 = "irs_soi.ty2023.historic_table_2.us"
 _EDUCATION_CREDIT_TOTALS = {
-    measure: f"{_EDUCATION_CREDIT_TABLE}.all.{measure}"
+    measure: f"{_HISTORIC_TABLE_2}.all.{measure}"
     for measure in (
         "nonrefundable_education_credit_amount",
         "nonrefundable_education_credit_returns",
@@ -358,6 +359,35 @@ _ITEMIZED_AGI_AMOUNTS_LEFT_OUT = {
 _ITEMIZED_AGI_MIN_SHARE = 0.02
 _ITEMIZED_AGI_TOTAL_RTOL = 0.005
 ITEMIZED_AGI_BANDS = "national_itemized_agi_bands"
+_ITEMIZED_TOTALS = "irs_soi.ty2023.table_2_1.itemized_all_returns"
+_CHARITY_CLASSES = "irs_soi.ty2023.table_2_1.itemized_charitable_by_agi"
+_CHARITY_MEASURES = ("charitable_amount", "charitable_returns")
+# Each tuple ends one band and lists the upper edges of its Table 2.1 classes.
+# The first class straddles the first Historic Table 2 cut at one dollar.
+_CHARITY_BANDS = (
+    ("under_10k", (5_000, 10_000)),
+    ("10k_to_25k", (15_000, 20_000, 25_000)),
+    ("25k_to_50k", (30_000, 35_000, 40_000, 45_000, 50_000)),
+    ("50k_to_75k", (55_000, 60_000, 75_000)),
+    ("75k_to_100k", (100_000,)),
+    ("100k_to_200k", (200_000,)),
+    ("200k_to_500k", (500_000,)),
+    ("500k_to_1m", (1_000_000,)),
+    ("1m_to_10m", (1_500_000, 2_000_000, 5_000_000, 10_000_000)),
+    ("10m_plus", (math.inf,)),
+)
+TOP_CHARITY_AMOUNT = f"{_CHARITY_CLASSES}.10m_plus.charitable_amount"
+_GIFT_MEASURES = frozenset(
+    f"charitable_{kind}_{basis}"
+    for kind in ("cash", "noncash")
+    for basis in ("amount", "returns")
+)
+_GIFT_NOTE = (
+    "These are the year's gifts before percentage limits and before carryovers. "
+    "Cash and noncash gifts plus carryovers exceeded the deduction by 30% in 2023. "
+    "Do not add them to compare with the deduction."
+)
+
 _SOI_FORM_W2_ITEM_LAYOUT_DIMENSION = "irs_soi.form_w2_item"
 _SOI_FORM_W2_SOCIAL_SECURITY_TIP_ITEMS = frozenset(
     {
@@ -857,6 +887,9 @@ def compile_us_fiscal_target_registry(
     # from it and the period contract checks it. Selection and the rebase
     # controls above still saw the stamp.
     registry = apply_source_vintage_corrections(registry, restamps)
+    # Age the gift comparisons like other SOI dollars. Counts stay at source.
+    if str(target_period) == "2024":
+        registry = _with_gift_comparisons(registry, materialized_facts, target_period)
     if age_targets:
         # Final nominal transform: age dollar amounts from their source period
         # to the build period on the fully within-surface-aligned registry
@@ -3523,6 +3556,182 @@ def _national_rebase_keys(
     }
 
 
+def _national_itemized_fact(fact: object) -> bool:
+    return (
+        _source_name(fact) == "irs_soi"
+        and _geography_level(fact) == "country"
+        and str(_period_value(fact)) == "2023"
+        and _filing_status_label(_dimensions(fact).get("filing_status")) == "All"
+    )
+
+
+def _charity_bounds(fact: object) -> tuple[float, float]:
+    """Check both spellings of each edge before using the half-open AGI mask."""
+    lower, upper = map(float, _agi_bounds(fact))
+    dimensions = _dimensions(fact)
+    for key, edge in (("agi_lower_usd", lower), ("agi_upper_usd", upper)):
+        if key in dimensions and float(dimensions[key]) != edge:
+            raise ValueError(f"{_source_record_id(fact)} has a conflicting {key}.")
+    edges = {">=": lower, "<": upper}
+    for row in _constraint_rows(fact):
+        if (
+            not isinstance(row, dict)
+            or "adjusted_gross_income" not in str(row.get("variable"))
+            or row.get("operator") not in edges
+            or float(row.get("value")) != edges.pop(row["operator"])
+        ):
+            raise ValueError(f"Unexpected constraint on {_source_record_id(fact)}.")
+    return lower, upper
+
+
+def _without_agi_aliases(spec: TargetSpec) -> TargetSpec:
+    # _charity_bounds checked these two dimensions against the constraints.
+    # The general filter guard still refuses them on every other table.
+    metadata = dict(spec.metadata)
+    metadata.pop("ledger_filter_agi_lower_usd", None)
+    metadata.pop("ledger_filter_agi_upper_usd", None)
+    return replace(spec, metadata=metadata)
+
+
+def _is_gift_comparison(fact: object) -> bool:
+    measure = _measure_id(fact)
+    if measure not in _GIFT_MEASURES or not _national_itemized_fact(fact):
+        return False
+    table = _str_at(fact, "layout", "record_set_id")
+    name = _source_record_id(fact)
+    if table == _ITEMIZED_TOTALS:
+        return name == f"{table}.all.{measure}" and _is_all_income_range(fact)
+    return (
+        table == _CHARITY_CLASSES
+        and name == f"{table}.10m_plus.{measure}"
+        and _charity_bounds(fact) == (10_000_000, math.inf)
+    )
+
+
+def _with_gift_comparisons(
+    registry: TargetRegistry, facts: tuple[object, ...], target_period: int | str
+) -> TargetRegistry:
+    """Measure each type of gift independently on all and top-class itemizers."""
+    added = []
+    for fact in facts:
+        if not _is_gift_comparison(fact):
+            continue
+        reference = _soi_reference_from_fact(
+            fact, target_period=target_period, gift_comparison=True
+        )
+        if reference is None:
+            raise ValueError(f"Cannot map gift comparison {_source_record_id(fact)}.")
+        spec = target_spec_from_ledger_reference(fact, reference, country="us")
+        if _str_at(fact, "layout", "record_set_id") == _CHARITY_CLASSES:
+            spec = _without_agi_aliases(spec)
+        added.append(as_adjusted(spec))
+    if not added:
+        return registry
+    added.sort(key=lambda spec: spec.name)
+    _check_exclusion_vintage_scope(spec.name for spec in added)
+    return TargetRegistry([*registry.specs, *added], country=registry.country)
+
+
+@dataclass(frozen=True)
+class _ItemizedBand:
+    name: str
+    bounds: tuple[str, str]
+    facts: tuple[object, ...]
+
+    @property
+    def value(self) -> float:
+        return math.fsum(_numeric_value(fact) for fact in self.facts)
+
+
+def _itemized_total_refusal(
+    groups: Sequence[_ItemizedBand], total: float, table: str
+) -> str:
+    if not math.isfinite(total) or total <= 0:
+        return f"{table} has no positive national total."
+    if (
+        abs(math.fsum(group.value for group in groups) - total)
+        > _ITEMIZED_AGI_TOTAL_RTOL * total
+    ):
+        return f"The {table} band sum differs from the national row by over 0.5%."
+    return ""
+
+
+def _charity_partition(
+    measure: str, classes: Sequence[object], total: float
+) -> tuple[list[_ItemizedBand], str]:
+    """Keep even rejected bands in the receipt. Validate before combining classes."""
+    rows = []
+    reason = ""
+    for fact in classes:
+        try:
+            lower, upper = _charity_bounds(fact)
+        except (TypeError, ValueError) as exc:
+            reason = f"Invalid Table 2.1 class. {exc}"
+            continue
+        rows.append((lower, upper, fact))
+    rows.sort(key=lambda row: row[:2])
+    lower = -math.inf
+    groups = []
+    for label, edges in _CHARITY_BANDS:
+        upper = float(edges[-1])
+        members = [(lo, hi, fact) for lo, hi, fact in rows if lower <= lo < upper]
+        # Exact edge pairs catch gaps and overlaps inside a merged band too.
+        expected = list(zip((lower, *edges[:-1]), edges, strict=True))
+        if [(lo, hi) for lo, hi, _ in members] != expected:
+            reason = reason or (
+                f"Table 2.1 classes for {measure} have a gap, overlap or "
+                f"unexpected edge in {label}."
+            )
+        groups.append(
+            _ItemizedBand(
+                f"{_CHARITY_CLASSES}.{label}.{measure}",
+                (str(lower), str(upper)),
+                tuple(fact for _, _, fact in members),
+            )
+        )
+        lower = upper
+    ids = {_source_record_id(fact) for fact in classes}
+    member_count = sum(len(group.facts) for group in groups)
+    if len(ids) != len(classes) or member_count != len(classes) or "" in ids:
+        reason = reason or f"Table 2.1 has duplicate or invalid {measure} classes."
+    if any(
+        (value := _parsed_value_or_none(fact)) is None
+        or not math.isfinite(value)
+        or value < 0
+        for fact in classes
+    ):
+        reason = f"Table 2.1 has an invalid {measure} value."
+    return groups, reason or _itemized_total_refusal(
+        groups, total, f"Table 2.1 {measure}"
+    )
+
+
+def _historic_partition(
+    measure: str, facts: Sequence[object], total: float
+) -> tuple[list[_ItemizedBand], str]:
+    rows = {_source_record_id(fact): fact for fact in facts}
+    tiling = _state_agi_band_tiling(
+        ("US", measure, "2023", _HISTORIC_TABLE_2),
+        (
+            (
+                _source_record_id(fact),
+                (*map(float, _agi_bounds(fact)), _parsed_value_or_none(fact)),
+            )
+            for fact in facts
+        ),
+    )
+    groups = [
+        _ItemizedBand(name, _agi_bounds(rows[name]), (rows[name],))
+        for name in sorted(rows)
+    ]
+    if not tiling:
+        return (
+            groups,
+            "National Historic Table 2 bands do not cover the whole income range.",
+        )
+    return groups, _itemized_total_refusal(groups, total, "Historic Table 2")
+
+
 def _with_itemized_agi_bands(
     registry: TargetRegistry, facts: tuple[object, ...], *, target_period: int | str
 ) -> TargetRegistry:
@@ -3543,28 +3752,59 @@ def _with_itemized_agi_bands(
 
     if str(target_period) != "2024":
         return skipped(f"Build period {target_period} differs from the required 2024.")
-    record_set = "irs_soi.ty2023.historic_table_2.us"
     measures = set(_ITEMIZED_AGI_COUNTS) | set(_ITEMIZED_AGI_COUNTS.values())
     published: dict[str, float] = {}
     bands: dict[str, list[object]] = {}
+    charity_totals: dict[str, float] = {}
+    classes: dict[str, list[object]] = {}
+    has_classes = False
     for fact in facts:
-        if _str_at(fact, "layout", "record_set_id") != record_set:
+        table = _str_at(fact, "layout", "record_set_id")
+        if table not in {_HISTORIC_TABLE_2, _ITEMIZED_TOTALS, _CHARITY_CLASSES}:
             continue
         measure = _measure_id(fact)
-        if (
-            measure not in measures
-            or _source_name(fact) != "irs_soi"
-            or _geography_level(fact) != "country"
-            or str(_period_value(fact)) != "2023"
-            or _filing_status_label(_dimensions(fact).get("filing_status")) != "All"
-        ):
+        if not _national_itemized_fact(fact):
             continue
-        if _is_all_income_range(fact):
-            published[measure] = _numeric_value(fact)
-        else:
-            bands.setdefault(measure, []).append(fact)
-    if not bands:
+        if table == _CHARITY_CLASSES:
+            has_classes = True
+            if measure in _CHARITY_MEASURES:
+                classes.setdefault(measure, []).append(fact)
+        elif measure not in measures:
+            continue
+        elif table == _ITEMIZED_TOTALS and _is_all_income_range(fact):
+            if _source_record_id(fact) == f"{_ITEMIZED_TOTALS}.all.{measure}":
+                charity_totals[measure] = _numeric_value(fact)
+        elif table == _HISTORIC_TABLE_2:
+            if _is_all_income_range(fact):
+                published[measure] = _numeric_value(fact)
+            else:
+                bands.setdefault(measure, []).append(fact)
+    if not bands and not has_classes:
         return skipped("No national Historic Table 2 income bands for tax year 2023.")
+
+    # Choose the source once for both measures. A broken Table 2.1 partition
+    # leaves both out, even if Historic Table 2 holds a complete distribution.
+    charity = {}
+    charity_reason = ""
+    if has_classes:
+        active = {
+            spec.name
+            for spec in registry
+            if spec.name.startswith(_ITEMIZED_TOTALS) and spec.value > 0
+        }
+        for measure in _CHARITY_MEASURES:
+            published[measure] = charity_totals.get(measure, 0.0)
+            charity[measure], reason = _charity_partition(
+                measure, classes.get(measure, ()), published[measure]
+            )
+            charity_reason = charity_reason or reason
+            if f"{_ITEMIZED_TOTALS}.all.{measure}" not in active:
+                charity_reason = (
+                    charity_reason
+                    or f"No Table 2.1 national target binds for {measure}."
+                )
+    else:
+        charity_reason = "No Table 2.1 charity classes. Using Historic Table 2."
 
     # Use the existing national pairs, including the distinct measure ids
     # for total deductions and returns. Medical has its own HT2 control.
@@ -3577,7 +3817,7 @@ def _with_itemized_agi_bands(
         # Bands whose amount passes every check. Their return counts can bind.
         large_amounts = set()
         for measure in (amount, count):
-            if measure not in bands:
+            if measure not in bands and measure not in charity:
                 continue
             pair = pairs.get(measure)
             # A partial feed can leave the HT2 total itself binding.
@@ -3594,34 +3834,29 @@ def _with_itemized_agi_bands(
                 )
             indices = [index for key in keys for index in totals.get(key, ())]
             parent = registry.specs[indices[0]] if len(indices) == 1 else None
-            rows = {_source_record_id(fact): fact for fact in bands[measure]}
-            members = tuple(sorted(rows))
-            tiling = _state_agi_band_tiling(
-                ("US", measure, "2023", record_set),
-                (
-                    (
-                        _source_record_id(fact),
-                        (*map(float, _agi_bounds(fact)), _parsed_value_or_none(fact)),
-                    )
-                    for fact in bands[measure]
-                ),
-            )
             total = published.get(measure, 0.0)
-            denominator = math.fsum(_numeric_value(fact) for fact in rows.values())
-            refusal = ""
+            if measure in charity:
+                groups = charity[measure]
+                refusal = charity_reason
+                if parent is None or parent.name != f"{_ITEMIZED_TOTALS}.all.{measure}":
+                    refusal = refusal or "No Table 2.1 national target binds."
+            else:
+                groups, refusal = _historic_partition(measure, bands[measure], total)
             if parent is None or parent.value <= 0:
-                refusal = "No unique national target binds."
-            elif total <= 0:
-                refusal = "Historic Table 2 has no positive national total."
-            elif not tiling:
-                refusal = "National Historic Table 2 bands do not cover the whole income range."
-            elif abs(denominator - total) > _ITEMIZED_AGI_TOTAL_RTOL * total:
-                refusal = "The band sum differs from the national row by over 0.5%."
+                refusal = refusal or "No unique national target binds."
+            members = tuple(
+                _source_record_id(fact) for group in groups for fact in group.facts
+            )
+            denominator = (
+                0.0
+                if measure in charity and refusal
+                else math.fsum(group.value for group in groups)
+            )
 
-            for name in members:
-                fact = rows[name]
-                bounds = _agi_bounds(fact)
-                value = _numeric_value(fact)
+            for group in groups:
+                name = group.name
+                bounds = group.bounds
+                value = group.value if denominator > 0 else 0.0
                 share = value / denominator if denominator > 0 else None
                 reason = US_FISCAL_TARGET_SUPPORT_EXCLUSIONS.get(name) or refusal
                 if not reason and _is_all_vintage_support_exclusion(name):
@@ -3640,6 +3875,7 @@ def _with_itemized_agi_bands(
                 receipt.append(
                     {
                         "source_record_id": name,
+                        "members": [_source_record_id(fact) for fact in group.facts],
                         "share": share,
                         "target": parent.value * share
                         if parent and share is not None
@@ -3651,23 +3887,78 @@ def _with_itemized_agi_bands(
                 if reason:
                     continue
                 assert parent is not None
-                added.append(_itemized_agi_band(fact, parent, denominator, members))
+                added.append(_itemized_agi_band(group, parent, denominator, members))
     _check_exclusion_vintage_scope(spec.name for spec in added)
-    target_nesting.record_pass_receipt(ITEMIZED_AGI_BANDS, {"bands": receipt})
+    target_nesting.record_pass_receipt(
+        ITEMIZED_AGI_BANDS,
+        {
+            "bands": receipt,
+            "charity_source": _CHARITY_CLASSES if has_classes else _HISTORIC_TABLE_2,
+            "charity_reason": charity_reason,
+        },
+    )
     return TargetRegistry([*registry.specs, *added], country=registry.country)
 
 
 def _itemized_agi_band(
-    fact: object, parent: TargetSpec, denominator: float, members: tuple[str, ...]
+    group: _ItemizedBand,
+    parent: TargetSpec,
+    denominator: float,
+    members: tuple[str, ...],
 ) -> TargetSpec:
     """Record the one rescale from the published band to the national level."""
 
+    fact = group.facts[0]
     reference = _soi_reference_from_fact(
         fact, target_period=parent.period, itemized_agi_parent=parent.name
     )
     if reference is None:
         raise ValueError(f"Cannot map itemized band {_source_record_id(fact)}.")
-    spec = target_spec_from_ledger_reference(fact, reference, country="us")
+    if len(group.facts) > 1:
+        # A Ledger sum retains the member keys and the common hierarchy.
+        reference = replace(
+            reference,
+            name=group.name,
+            measure=group.name,
+            ledger_source_record_id="",
+            ledger_selector={
+                "source_record_id": [_source_record_id(fact) for fact in group.facts]
+            },
+            value_operation="sum",
+            expected_member_count=len(group.facts),
+        )
+    elif reference.name != group.name:
+        reference = replace(reference, name=group.name, measure=group.name)
+    spec = target_spec_from_ledger_reference(group.facts, reference, country="us")
+    if _str_at(fact, "layout", "record_set_id") == _CHARITY_CLASSES:
+        spec = _without_agi_aliases(spec)
+    if len(group.facts) > 1:
+        # The sum inherits one representative class. Its filters and label
+        # describe only that member. Apply the outer edges of the union.
+        metadata = dict(spec.metadata)
+        for key in (
+            "ledger_filter_us:statutes/26/62#adjusted_gross_income_lower_bound",
+            "ledger_filter_us:statutes/26/62#adjusted_gross_income_upper_bound",
+            "ledger_universe_constraint_set_key",
+            "ledger_universe_constraint_count",
+            "ledger_dimension_set_key",
+            "ledger_fact_label",
+            "ledger_layout_groupby_value_label",
+            "ledger_aggregate_fact_key",
+            "ledger_fact_key",
+            "ledger_semantic_fact_key",
+            "ledger_legacy_fact_key",
+        ):
+            metadata.pop(key, None)
+        label = group.name.split(".")[-2]
+        metadata.update(
+            agi_lower_bound=group.bounds[0],
+            agi_upper_bound=group.bounds[1],
+            ledger_filter_income_range=label,
+            ledger_layout_groupby_value_id=label,
+            ledger_source_record_id=group.name,
+        )
+        spec = replace(spec, metadata=metadata)
     if _soi_pair_quantity(spec) != _soi_pair_quantity(parent):
         raise ValueError(f"{spec.name} and {parent.name} measure different quantities.")
     factor = parent.value / denominator
@@ -5045,7 +5336,7 @@ def _soi_return_universe_from_fact(fact: object) -> str:
 
 def _soi_return_universe_from_record_set_id(record_set_id: str) -> str:
     normalized = _normalized_record_set_id(record_set_id)
-    if "itemized_all_returns" in normalized:
+    if "itemized_all_returns" in normalized or record_set_id == _CHARITY_CLASSES:
         return "itemized_returns"
     if "all_returns_excluding_dependents" in normalized:
         return "returns_excluding_dependents"
@@ -5209,6 +5500,7 @@ def _soi_reference_from_fact(
     *,
     target_period: int | str,
     itemized_agi_parent: str | None = None,
+    gift_comparison: bool = False,
 ) -> LedgerTargetReference | None:
     geography_level = _geography_level(fact)
     if geography_level not in {"country", "state", "congressional_district"}:
@@ -5219,11 +5511,17 @@ def _soi_reference_from_fact(
         if congressional_district_geoid is None:
             return None
     measure_id = _measure_id(fact)
+    # Only the two dedicated passes may read the new Table 2.1 rows.
+    if (
+        measure_id in _GIFT_MEASURES
+        or _str_at(fact, "layout", "record_set_id") == _CHARITY_CLASSES
+    ) and not (itemized_agi_parent or gift_comparison):
+        return None
     if measure_id in _EDUCATION_CREDIT_TOTALS and (
         str(target_period) != "2024"
         or str(_period_value(fact)) != "2023"
         or geography_level != "country"
-        or _str_at(fact, "layout", "record_set_id") != _EDUCATION_CREDIT_TABLE
+        or _str_at(fact, "layout", "record_set_id") != _HISTORIC_TABLE_2
         or _source_record_id(fact) != _EDUCATION_CREDIT_TOTALS[measure_id]
         or _str_at(fact, "layout", "groupby_value_id") != "all"
         or not _is_all_income_range(fact)
@@ -5336,6 +5634,7 @@ def _soi_reference_from_fact(
         and not requires_state_agi_band_rebase
         and not requires_district_agi_class_nesting
         and itemized_agi_parent is None
+        and not gift_comparison
     ):
         return None
     status = _filing_status_label(_dimensions(fact).get("filing_status"))
@@ -5392,7 +5691,9 @@ def _soi_reference_from_fact(
     if itemized_agi_parent is not None:
         metadata["itemized_agi_parent"] = itemized_agi_parent
     hierarchy = _us_hierarchy_seed("irs_soi", display_variable)
-    if measure_id in _EDUCATION_CREDIT_TOTALS:
+    if gift_comparison:
+        metadata.update(role=ROLE_SCORED_ONLY, concept_note=_GIFT_NOTE)
+    if measure_id in _EDUCATION_CREDIT_TOTALS or gift_comparison:
         unit = "returns" if is_count else "amount"
         hierarchy = replace(
             hierarchy, target_label=f"{hierarchy.category.label} ({unit})"

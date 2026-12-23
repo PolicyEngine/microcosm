@@ -7,7 +7,7 @@ miss. This module computes those weights. The national fiscal release
 They differ only in the *row mapping*, which tells the formula what each
 target is.
 
-Scored-only JCT comparisons have zero weight. The formula below applies
+Scored-only JCT and SOI comparisons have zero weight. The formula below applies
 to the training rows (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`).
 
 1. **Value basis.** Each target is a ``"count"`` (people, households,
@@ -97,7 +97,7 @@ US_FISCAL_TARGET_LOSS_WEIGHTING = "sqrt_value_concept_budget_v2_weighted_mape_50
 US_FISCAL_TARGET_VALUE_WEIGHT_POWER = 0.5
 US_FISCAL_SCORED_ONLY = MappingProxyType(
     {
-        "family": "jct",
+        "families": ("jct", "irs_soi"),
         "role": ROLE_SCORED_ONLY,
         "weight": 0.0,
         "exclude_before_normalization": True,
@@ -664,11 +664,11 @@ US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING = TargetLossRowMapping(
 # ---------------------------------------------------------------------------
 
 
-def is_scored_only_jct(spec) -> bool:
-    """Keep the reform delta in diagnostics even when JCT scores more items."""
+def is_fiscal_comparison(spec) -> bool:
+    """Measure these rows without giving them any of the training budget."""
 
     return (
-        spec.family == US_FISCAL_SCORED_ONLY["family"]
+        spec.family in US_FISCAL_SCORED_ONLY["families"]
         and spec.metadata.get("role") == ROLE_SCORED_ONLY
     )
 
@@ -693,11 +693,14 @@ def target_loss_weights(
     all_specs = tuple(specs)
     # Exclude comparisons before dividing the amount and count budgets.
     # Restore their positions for the solver and the diagnostics writer.
-    train = [i for i, spec in enumerate(all_specs) if not is_scored_only_jct(spec)]
+    train = [i for i, spec in enumerate(all_specs) if not is_fiscal_comparison(spec)]
     specs = tuple(all_specs[i] for i in train)
     if target_multipliers:
         for spec in all_specs:
-            if is_scored_only_jct(spec) and target_row_name(spec) in target_multipliers:
+            if (
+                is_fiscal_comparison(spec)
+                and target_row_name(spec) in target_multipliers
+            ):
                 raise ValueError(
                     f"--target-loss-multiplier target {target_row_name(spec)!r} "
                     "is measured but carries no weight."
