@@ -69,6 +69,7 @@ from microcosm.graph.kernel import (
     KernelResult,
     KernelRole,
 )
+from microcosm.graph.manifest import RunManifest
 from microcosm.graph.population import Population, PopulationError, patch
 from microcosm.graph.store import ContentStore
 from microcosm.graph.weight_update import weight_update_receipt
@@ -1051,19 +1052,19 @@ def test_a_run_refused_inside_a_kernel_for_a_changed_shared_column_leaves_nothin
 
 
 def _failing_run(
-    tmp_path: Path, error: BaseException | None, *, write_after_first: bool
-) -> tuple[Path, ContentStore, Graph, Callable[[], KernelRegistry]]:
+    tmp_path: Path, error: BaseException, *, write_after_first: bool
+) -> tuple[tuple[str, ...], Callable[[], RunManifest]]:
     """Run :func:`_graph` with ``third`` after it, whose kernel raises ``error``.
 
     With ``write_after_first``, a raw write changes ``age`` after ``first``
-    ran, so ``second`` computes from the changed memory. Returns what a
-    resumed run needs: the source, the store, the graph and a registry whose
-    ``third`` succeeds.
+    ran, so ``second`` computes from the changed memory. Returns the notes on
+    the error the run raised, and a function that resumes the run on the same
+    store with a ``third`` that succeeds and returns its manifest.
     """
 
     def third(succeeds: bool) -> _Kernel:
         def compute(context: KernelContext) -> KernelResult:
-            if not succeeds and error is not None:
+            if not succeeds:
                 raise error
             return _doubled(context)
 
@@ -1107,32 +1108,40 @@ def _failing_run(
             _population_observer=observe,
             _population_observer_detach=False,
         )
-    notes = getattr(failure.value, "__notes__", ())
-    assert any("evicted" in note for note in notes) is write_after_first
-    return source, store, graph, lambda: registry(succeeds=True)
+
+    def resume() -> RunManifest:
+        return run_graph(
+            compile_graph(graph),
+            sources={"survey": source},
+            store=store,
+            kernels=registry(succeeds=True),
+        )
+
+    return tuple(getattr(failure.value, "__notes__", ())), resume
 
 
-@pytest.mark.parametrize(
-    "error",
-    [RuntimeError("an unrelated failure"), KeyboardInterrupt()],
+# Error types, not instances: a run adds its notes to the error it raises, so
+# each test builds its own.
+_UNRELATED_FAILURES = pytest.mark.parametrize(
+    "error_type",
+    [RuntimeError, KeyboardInterrupt],
     ids=["kernel_error", "interrupt"],
 )
+
+
+@_UNRELATED_FAILURES
 def test_a_run_failing_for_another_reason_after_a_raw_write_leaves_nothing_to_reuse(
-    tmp_path: Path, error: BaseException
+    tmp_path: Path, error_type: type[BaseException]
 ) -> None:
     # The run leaves by an error that is not the shared-column refusal, so it
     # never reaches its end-of-run comparison. The populations it built so far
     # are compared on the way out, and the raw write evicts what it wrote.
-    source, store, graph, registry = _failing_run(
-        tmp_path, error, write_after_first=True
+    notes, resume = _failing_run(
+        tmp_path, error_type("an unrelated failure"), write_after_first=True
     )
+    assert any("evicted" in note and "'age'" in note for note in notes)
 
-    manifest = run_graph(
-        compile_graph(graph),
-        sources={"survey": source},
-        store=store,
-        kernels=registry(),
-    )
+    manifest = resume()
 
     assert not any(receipt.hit for receipt in manifest.nodes.values())
     person = manifest.populations["survey"].table("person")
@@ -1141,21 +1150,90 @@ def test_a_run_failing_for_another_reason_after_a_raw_write_leaves_nothing_to_re
     assert person["third"].tolist() == [20.0, 40.0, 60.0]
 
 
+@_UNRELATED_FAILURES
 def test_a_run_failing_without_a_raw_write_keeps_its_work_for_a_resumed_run(
-    tmp_path: Path,
+    tmp_path: Path, error_type: type[BaseException]
 ) -> None:
-    source, store, graph, registry = _failing_run(
-        tmp_path, RuntimeError("an unrelated failure"), write_after_first=False
+    notes, resume = _failing_run(
+        tmp_path, error_type("an unrelated failure"), write_after_first=False
     )
+    assert not any("evicted" in note for note in notes)
 
-    manifest = run_graph(
-        compile_graph(graph),
-        sources={"survey": source},
-        store=store,
-        kernels=registry(),
-    )
+    manifest = resume()
 
     hits = {node_id for node_id, receipt in manifest.nodes.items() if receipt.hit}
     assert hits == {"survey", "first", "second"}
     person = manifest.populations["survey"].table("person")
     assert person["third"].tolist() == [20.0, 40.0, 60.0]
+
+
+def test_a_failed_run_whose_comparison_cannot_finish_leaves_nothing_to_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Whether a raw write changed the memory is then unknown, so the run's
+    # writes cannot stay, as when its sources cannot be re-derived.
+    def unfinished(frame: Frame) -> None:
+        raise MemoryError("no memory left to compare")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Frame, "check_shared_columns", unfinished)
+        notes, resume = _failing_run(
+            tmp_path, RuntimeError("an unrelated failure"), write_after_first=False
+        )
+    assert any("evicted" in note and "could not be compared" in note for note in notes)
+
+    manifest = resume()
+
+    assert not any(receipt.hit for receipt in manifest.nodes.values())
+
+
+@pytest.mark.parametrize(
+    "error_type", [KeyboardInterrupt, MemoryError], ids=["interrupt", "memory_error"]
+)
+def test_a_run_whose_end_of_run_comparison_is_stopped_after_a_raw_write_leaves_nothing_to_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[BaseException]
+) -> None:
+    # Every node has run when the end-of-run comparison starts. If it stops
+    # for a reason that is not the refusal, the comparison on the way out must
+    # still find the raw write.
+    source = _source(tmp_path)
+    store = ContentStore(tmp_path / "store")
+    original = Frame.check_shared_columns
+    error = error_type("the comparison was stopped")
+    calls: list[Frame] = []
+
+    def stopped_once(frame: Frame) -> None:
+        calls.append(frame)
+        if len(calls) == 1:
+            raise error
+        original(frame)
+
+    def observe(observed_id: str, population: Population) -> None:
+        if observed_id == "first":
+            _add_at_into_age(population)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Frame, "check_shared_columns", stopped_once)
+        with pytest.raises(error_type) as failure:
+            run_graph(
+                compile_graph(_graph()),
+                sources={"survey": source},
+                store=store,
+                kernels=_registry(),
+                _population_observer=observe,
+                _population_observer_detach=False,
+            )
+    assert failure.value is error
+    notes = getattr(failure.value, "__notes__", ())
+    assert any("evicted" in note and "'age'" in note for note in notes)
+
+    manifest = run_graph(
+        compile_graph(_graph()),
+        sources={"survey": source},
+        store=store,
+        kernels=_registry(),
+    )
+
+    assert not any(receipt.hit for receipt in manifest.nodes.values())
+    person = manifest.populations["survey"].table("person")
+    assert person["second"].tolist() == [20.0, 40.0, 60.0]
