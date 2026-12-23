@@ -1112,7 +1112,6 @@ def _failing_release_evidence(target: float | None = 5.0) -> EvidenceContext:
     return EvidenceContext(
         artifacts={
             **{key: None for key in spec.artifact_keys},
-            "release_gates_incumbent_diagnostics": {},
             "release_gates_target_registry": None,
             "calibration_result": result,
             "target_compilation": {

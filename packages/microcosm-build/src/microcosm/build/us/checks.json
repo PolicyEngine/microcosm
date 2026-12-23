@@ -328,9 +328,6 @@
       "name": "national.infant_support"
     },
     {
-      "name": "national.exact_k_frozen_register_fit"
-    },
-    {
       "name": "national.release_checks"
     },
     {
@@ -2640,20 +2637,6 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch: a failure still writes the H5 and build record, then exits with status 3. A sample build records it as information."
     },
     {
-      "id": "us_national_exact_k_frozen_register_fit",
-      "check": "us_exact_k_frozen_register_fit",
-      "stage": "national.exact_k_frozen_register_fit",
-      "criticality": "release_blocking",
-      "parameters": {
-        "us_fiscal_target_loss_cap": 1.0
-      },
-      "applies_when": {
-        "condition": "exact_k_arm",
-        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
-      },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): an exact-k candidate beats the incumbent on the frozen register. Exact-k arm only. Joins the terminal batch."
-    },
-    {
       "id": "us_national_release_gates",
       "check": "us_release_gate_failures",
       "stage": "national.release_checks",
@@ -2678,9 +2661,7 @@
       "check": "us_release_critical_target_fit",
       "stage": "national.release_checks",
       "criticality": "release_blocking",
-      "parameters": {
-        "us_critical_target_improvement_max_abs_relative_error": 0.25
-      },
+      "parameters": {},
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "Fit tolerances on targets whose sample estimates carry sampling error, fitted with about twenty times fewer households."

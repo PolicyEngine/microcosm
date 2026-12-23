@@ -23,15 +23,16 @@ manifest and the publisher's `--preflight-only` check. A Route A run without
 those two preflights, so it shows the build half only. The same run continued
 with `route_a.sh --certify` on its `RUN_ROOT` makes the receipt.
 
-A dataset earns default status separately, by beating the incumbent. The rule
-main enforces is microcosm#578's: the candidate beats the incumbent on the
-frozen comparison register, both rescored on it, with strict improvement
-(`_exact_k_frozen_register_fit_gate` in
-`tools/build_us_fiscal_refresh_release.py`). That gate runs on the `--exact-k`
-arm only, and that arm takes a pool manifest, which the release tool refuses
-to combine with `--base-h5`. A `--base-h5` release runs no improvement gate.
+A dataset earns default status separately, when it is promoted. No build is
+compared with the national release's current build while it builds: an
+exact-k build (`--exact-k`) is compared with the current build at promotion,
+on both builds' stored per-target results, and the release tool reads no
+earlier release's diagnostics file. Every build's critical targets are held
+to their own tolerances in the critical-target register, with no allowance
+for improving on an earlier release (2.1 · 5). The exact-k arm takes a pool
+manifest, which the release tool refuses to combine with `--base-h5`.
 Main has no held-out test that compares a US national candidate with the
-incumbent. Among the packages and tools, only the UK runtime
+current build. Among the packages and tools, only the UK runtime
 (`uk_runtime/local_rowwise.py`) runs the rotated folds in
 `microcosm.build.holdout`; an ACS local-area experiment
 (`experiments/us-acs-local-l2-basis-20260928/prepare.py`) also uses them. US
@@ -44,9 +45,9 @@ a pro-rata baseline; the scores are marked report-only and refuse nothing.
 households for the support-mix bake-off. The national builder imports neither
 helper. Its four
 `*_holdout.json` reports compare one build with outside benchmarks and never
-refuse a release. So a US national release says it beats the incumbent on the
-frozen register, and says it beats it on held-out cells only once a national
-holdout exists and has run.
+refuse a release. So a comparison of a US national build with the current
+build is made on the builds' own calibration targets, and says the build is
+better on held-out cells only once a national holdout exists and has run.
 
 Publication stays a human step. Since the US repository's switch to
 `releases.json`, each build is published into its own folder of a release.
@@ -314,9 +315,8 @@ A US national build and its certification are two steps (microcosm#1585 item
   refuses a record that carries release-gate failures and any build whose
   directory holds the #568 weight evidence, which only a failed build writes;
   the evidence tier certifies it once each failure has an owner. Until then
-  no gate judges against it: a later build refuses any file under its
-  `--out` as its `--incumbent-diagnostics`,
-  and the post-export probe refuses its directories as the reference. A
+  no gate judges against it: the post-export probe refuses its directories
+  as the reference. A
   record that does not read counts as a failed build's, both there and for
   the `--out` refusal. Its files may still start a later build, as its base,
   selection source or warm start, since that build's own gates judge the
@@ -1487,10 +1487,8 @@ It differs from a full build in these ways:
   its own.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
-  `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
-  sample build) and `--incumbent-diagnostics` (after the solve, an
-  incumbent's calibrated targets must equal the build's, and a sample build
-  keeps only the state targets its sample holds). A build
+  `--pool-manifest`, `--exact-k` and `--evidence-release` (no tier certifies
+  a sample build). A build
   without the flag refuses a `--base-h5` with the base sampler's receipt for
   it in the same directory, so a sample never runs as a full build.
 
@@ -1508,8 +1506,8 @@ refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any
 file under its `--out` as `--base-h5`, `--selection-source-h5`,
-`--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--ssi-take-up-prior-weight-basis` or `--incumbent-diagnostics`. The export
+`--selection-source-manifest`, `--warm-start-calibration-npz` or
+`--ssi-take-up-prior-weight-basis`. The export
 input-mass check's reference is the national line's current build, which no
 sample build is, and the probe (`tools/probe_us_post_export.py`) refuses a
 sample build's directories and files as the reference. A sample build that stopped before writing its record is known by

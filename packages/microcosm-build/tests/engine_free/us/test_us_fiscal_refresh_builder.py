@@ -2385,11 +2385,9 @@ def _critical_contract_failures(
     diagnostics,
     *,
     specs: tuple[TargetSpec, ...] = (),
-    incumbent: dict[str, dict[str, float]] | None = None,
 ) -> tuple[list[str], list[str]]:
     from microcosm.data.contract import _check_us_critical_target_fit
 
-    incumbent = incumbent or {}
     registry = TargetRegistry(specs, country="us")
     specs_by_name = {builder._target_row_name(spec): spec for spec in registry.specs}
     result = SimpleNamespace(
@@ -2408,7 +2406,6 @@ def _critical_contract_failures(
         *builder._release_critical_target_fit_failures(
             result,
             target_registry=registry,
-            incumbent_diagnostics=incumbent,
         ),
         *builder._release_soi_table_1_4_national_dollar_fit_failures(
             result,
@@ -2430,18 +2427,10 @@ def _critical_contract_failures(
                 },
             }
         )
+    # A build records no incumbent diagnostics, so the publisher gives no
+    # allowance either.
     publisher_failures: list[str] = []
-    _check_us_critical_target_fit(
-        {
-            "targets": publisher_rows,
-            "build": {
-                "incumbent_diagnostics": {
-                    "critical_targets": incumbent,
-                }
-            },
-        },
-        publisher_failures,
-    )
+    _check_us_critical_target_fit({"targets": publisher_rows}, publisher_failures)
     return builder_failures, publisher_failures
 
 
@@ -2706,10 +2695,6 @@ def _exact_k_builder_argv(k: str, *, seed: int | None = 17) -> list[str]:
         "b" * 64,
         "--ledger-manifest-sha256",
         "c" * 64,
-        "--incumbent-diagnostics",
-        "incumbent.json",
-        "--incumbent-diagnostics-sha256",
-        "d" * 64,
         "--frozen-target-names-sha256",
         "e" * 64,
         "--frozen-target-values-sha256",
@@ -2791,7 +2776,7 @@ def test_builder_exact_k_parser_refuses_a_missing_or_malformed_target_hash(
 @pytest.mark.parametrize(
     "option", ("--incumbent-diagnostics", "--incumbent-diagnostics-sha256")
 )
-def test_the_national_tool_takes_no_incumbent_diagnostics_option(
+def test_the_national_tool_has_no_option_for_an_earlier_releases_diagnostics(
     capsys, option: str
 ) -> None:
     """A build is compared with the current build at promotion, so the national
@@ -3088,11 +3073,6 @@ def test_builder_rejects_replaced_authenticated_pool_h5_at_first_consumer(
         builder,
         "_refuse_certified_release_dir_reuse",
         lambda path: None,
-    )
-    monkeypatch.setattr(
-        builder,
-        "_load_verified_incumbent_diagnostics_payload",
-        lambda path, *, expected_sha256: ({}, expected_sha256),
     )
 
     def fake_load_pool(path, *, expected_manifest_sha256):
@@ -6292,8 +6272,6 @@ def test_builder_critical_register_covers_publish_contract() -> None:
         assert set(built.target_roles) >= set(publish.target_roles)
         assert set(built.name_substrings) >= set(publish.name_substrings)
         assert set(built.name_suffixes) >= set(publish.name_suffixes)
-        if not publish.allow_incumbent_improvement:
-            assert not built.allow_incumbent_improvement
 
 
 def test_builder_anti_drift_guard_rejects_any_prefix_narrowing() -> None:
@@ -6387,18 +6365,6 @@ def test_builder_behaviorally_contains_publisher_critical_rejections() -> None:
         final_estimate=100.0,
         relative_error=float("nan"),
     )
-    incumbent_escape = row(
-        "irs_soi.ty2022.historic_table_2.us.all.itemized_deductions_amount@2024",
-        target=100.0,
-        final_estimate=125.0,
-        relative_error=0.25,
-    )
-    incumbent = {
-        incumbent_escape.name: {
-            "target": 100.0,
-            "final_estimate": 300.0,
-        }
-    }
     # Round-2 boundary: np.isclose's additive rtol+atol formula accepts this
     # 1.05e-9 stale delta at |computed|=0.1; math.isclose (the publish
     # contract's predicate) rejects it. Both gates must reject.
@@ -6408,37 +6374,24 @@ def test_builder_behaviorally_contains_publisher_critical_rejections() -> None:
         final_estimate=110.0,
         relative_error=0.10000000105000001,
     )
-    # allow_incumbent_improvement=True requirement pushed just past the 0.25
-    # improvement hard stop: improving on the incumbent must not save it.
-    beyond_hard_stop_final = 125.0000001
-    beyond_hard_stop = row(
+    # A 0.25 error on a row whose requirement once allowed an incumbent
+    # improvement up to 0.25: with no incumbent rows, both consumers refuse it.
+    allowance_passed = row(
         "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024",
         target=100.0,
-        final_estimate=beyond_hard_stop_final,
-        relative_error=(beyond_hard_stop_final - 100.0) / 100.0,
+        final_estimate=125.0,
+        relative_error=0.25,
     )
-    beyond_hard_stop_incumbent = {
-        beyond_hard_stop.name: {
-            "target": 100.0,
-            "final_estimate": 300.0,
-        }
-    }
     cases = (
-        ("exact name", exact, (), None),
-        ("family and role alias", semantic_alias, (alias_spec,), None),
-        ("Table 1.4 substring and suffix", table_pattern, (), None),
-        ("missing recorded relative error", missing_error, (), None),
-        ("non-finite target", nonfinite_target, (), None),
-        ("non-finite final estimate", nonfinite_final, (), None),
-        ("non-finite recorded error", nonfinite_recorded, (), None),
-        ("incumbent improvement disallowed by law", incumbent_escape, (), incumbent),
-        ("narrowly stale recorded error", narrowly_stale, (), None),
-        (
-            "improvement past the 0.25 hard stop",
-            beyond_hard_stop,
-            (),
-            beyond_hard_stop_incumbent,
-        ),
+        ("exact name", exact, ()),
+        ("family and role alias", semantic_alias, (alias_spec,)),
+        ("Table 1.4 substring and suffix", table_pattern, ()),
+        ("missing recorded relative error", missing_error, ()),
+        ("non-finite target", nonfinite_target, ()),
+        ("non-finite final estimate", nonfinite_final, ()),
+        ("non-finite recorded error", nonfinite_recorded, ()),
+        ("narrowly stale recorded error", narrowly_stale, ()),
+        ("an error the incumbent allowance passed", allowance_passed, ()),
     )
 
     baseline_builder, baseline_publisher = _critical_contract_failures(
@@ -6447,51 +6400,30 @@ def test_builder_behaviorally_contains_publisher_critical_rejections() -> None:
     )
     assert baseline_publisher == baseline_builder == []
 
-    for label, adversarial, specs, incumbent_rows in cases:
+    for label, adversarial, specs in cases:
         builder_failures, publisher_failures = _critical_contract_failures(
             builder,
             _critical_surface(builder, adversarial),
             specs=specs,
-            incumbent=incumbent_rows,
         )
         assert any(adversarial.name in failure for failure in publisher_failures), label
         assert any(adversarial.name in failure for failure in builder_failures), label
 
-    # Pass-side boundaries, asserted on BOTH consumers so drift in either
-    # direction trips the battery:
-    # a 0.9e-9 stale delta is inside math.isclose tolerance;
+    # The pass-side boundary, asserted on BOTH consumers so drift in either
+    # direction trips the battery: a 0.9e-9 stale delta is inside
+    # math.isclose tolerance.
     within_tolerance = row(
         "other.table_1_4.all.round2_within_tolerance_amount@2024",
         target=100.0,
         final_estimate=110.0,
         relative_error=0.1000000009,
     )
-    # an allow-enabled row exactly AT the 0.25 hard stop, improving on a 2.0
-    # incumbent, legitimately passes via incumbent improvement on both sides.
-    at_hard_stop = row(
-        "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024",
-        target=100.0,
-        final_estimate=125.0,
-        relative_error=0.25,
+    builder_failures, publisher_failures = _critical_contract_failures(
+        builder,
+        _critical_surface(builder, within_tolerance),
     )
-    at_hard_stop_incumbent = {
-        at_hard_stop.name: {"target": 100.0, "final_estimate": 300.0}
-    }
-    for label, passing, incumbent_rows in (
-        ("narrowly stale within shared tolerance", within_tolerance, None),
-        (
-            "improvement exactly at the 0.25 hard stop",
-            at_hard_stop,
-            at_hard_stop_incumbent,
-        ),
-    ):
-        builder_failures, publisher_failures = _critical_contract_failures(
-            builder,
-            _critical_surface(builder, passing),
-            incumbent=incumbent_rows,
-        )
-        assert not any(passing.name in failure for failure in publisher_failures), label
-        assert not any(passing.name in failure for failure in builder_failures), label
+    assert not any(within_tolerance.name in failure for failure in publisher_failures)
+    assert not any(within_tolerance.name in failure for failure in builder_failures)
 
 
 def test_builder_critical_gate_matches_publish_role_aliases() -> None:
@@ -6537,14 +6469,14 @@ def test_builder_critical_gate_matches_publish_role_aliases() -> None:
     assert "exceeding 0.15" in failures[0]
 
 
-def test_builder_critical_gate_rejects_medical_incumbent_escape() -> None:
+def test_builder_critical_gate_rejects_medical_past_its_cap() -> None:
     builder = _load_builder_module()
     medical_name = (
         "irs_soi.ty2022.historic_table_2.us.all."
         f"medical_dental_expense_amount@{builder.PERIOD}"
     )
     # Past the row's own absolute cap (medical sits at the adjudicated 0.25
-    # bound, 2026-07-22): even improving on the incumbent never passes it.
+    # bound, 2026-07-22).
     diagnostics = tuple(
         SimpleNamespace(
             **{
@@ -6564,15 +6496,7 @@ def test_builder_critical_gate_rejects_medical_incumbent_escape() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_critical_target_fit_failures(
-        result,
-        incumbent_diagnostics={
-            medical_name: {
-                "target": 80_000_000_000.0,
-                "final_estimate": 240_000_000_000.0,
-            }
-        },
-    )
+    failures = builder._release_critical_target_fit_failures(result)
 
     assert len(failures) == 1
     assert "medical_dental_expense_amount@2024" in failures[0]
@@ -8678,10 +8602,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     missing leaves through the same written diagnostics and terminal batch,
     while later terminal groups still run.
     ``crash``: the degraded-mode guards themselves are exercised — the
-    health-input evaluation raises, the incumbent path is missing, and
-    ``_release_gate_failures`` raises; each records a line instead of
-    masking the SSI failure, and the incumbent path is nulled for the
-    writer so the caught I/O failure is not replayed at the re-hash.
+    health-input evaluation raises and ``_release_gate_failures`` raises;
+    each records a line instead of masking the SSI failure.
     ``telemetry``: live telemetry raises while attaching the already-written
     calibration diagnostics; the exception becomes a batch line and every
     later terminal gate group still evaluates before the terminal raise.
@@ -8968,28 +8890,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
 
     if prepared_pool:
-        loss_basis = builder._fiscal_target_loss_basis(registry, np.ones(1))
-        incumbent = tmp_path / "incumbent.json"
-        incumbent.write_text(
-            json.dumps(
-                {
-                    # The earlier release's full hash differs from this
-                    # build's: only target names and values are compared.
-                    "target_surface": {
-                        "sha256": "0" * 64,
-                        "names_sha256": "e" * 64,
-                        "values_sha256": "f" * 64,
-                        "n_targets": 0,
-                    },
-                    "build": {"target_loss_basis": loss_basis},
-                    "targets": [],
-                }
-            ),
-            encoding="utf-8",
-        )
-        incumbent_sha256 = (
-            __import__("hashlib").sha256(incumbent.read_bytes()).hexdigest()
-        )
         argv = [
             "build_us_fiscal_refresh_release.py",
             "--pool-manifest",
@@ -9010,10 +8910,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "b" * 64,
             "--ledger-manifest-sha256",
             "c" * 64,
-            "--incumbent-diagnostics",
-            str(incumbent),
-            "--incumbent-diagnostics-sha256",
-            incumbent_sha256,
             "--frozen-target-names-sha256",
             "e" * 64,
             "--frozen-target-values-sha256",
@@ -9073,14 +8969,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "--acs-household-sha256",
         "f" * 64,
     ]
-    if terminal_mode == "crash":
-        # Nonexistent incumbent: the degraded-mode guard must record the
-        # load failure, null the path for the writer (no re-hash replay of
-        # the caught I/O error), and still reach the diagnostics artifact.
-        argv += [
-            "--incumbent-diagnostics",
-            str(tmp_path / "missing-incumbent.json"),
-        ]
     if terminal_mode in qrf_tail_register_modes:
         tail_register = tmp_path / "qrf_tail_exclusions.json"
         tail_register.write_text(
@@ -11127,8 +11015,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "target_surface_payload",
         lambda result: {
-            # A full hash unlike both the incumbent's and the recorded names
-            # and values hashes, so only the names and values can match.
+            # A full hash unlike the recorded names and values hashes, so
+            # only the names and values can match.
             "sha256": "d" * 64,
             "names_sha256": "e" * 64,
             "values_sha256": "f" * 64,
@@ -11960,11 +11848,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             assert line.startswith(prefix), (line, prefix)
         # The build reads no incumbent diagnostics file, so the diagnostics
         # writer is passed none.
-        assert not {
-            "incumbent_diagnostics",
-            "incumbent_diagnostics_path",
-            "incumbent_diagnostics_sha256",
-        } & set(captured["diagnostics"])
+        assert not [
+            argument
+            for argument in captured["diagnostics"]
+            if argument.startswith("incumbent")
+        ]
     assert (
         captured["diagnostics"]["base_population_gate"].details["mass_repair"]
         == repair_payload
@@ -12474,7 +12362,9 @@ def test_critical_gate_allows_eitc_amount_within_credit_tolerance() -> None:
     )
 
 
-def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
+def test_critical_gate_refuses_a_miss_the_incumbent_allowance_passed() -> None:
+    """The CTC miss an incumbent diagnostics file once let through: the
+    national tool reads no such file, so the miss is refused."""
     builder = _load_builder_module()
     name = f"irs_soi.ty2022.historic_table_2.us.all.ctc_amount@{builder.PERIOD}"
     target = 82_863_353_000.0
@@ -12495,20 +12385,12 @@ def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
         initial_loss=10.0,
         final_loss=5.0,
     )
-    incumbent = {
-        name: {
-            "target": target,
-            "final_estimate": 134_904_000_000.0,
-        }
-    }
 
-    assert (
-        builder._release_critical_target_fit_failures(
-            result,
-            incumbent_diagnostics=incumbent,
-        )
-        == []
-    )
+    failures = builder._release_critical_target_fit_failures(result)
+
+    assert len(failures) == 1
+    assert "Child Tax Credit amount" in failures[0]
+    assert "exceeding 0.15" in failures[0]
 
 
 def _target_set_block(
@@ -12524,112 +12406,29 @@ def _target_set_block(
     }
 
 
-def test_incumbent_comparison_accepts_equal_target_names_and_values_under_a_new_full_hash(
-    tmp_path,
-) -> None:
-    """The full hash may change while target names and values stay equal
-    (decision 1.1 · 1 as amended on 2026-11-17)."""
-    builder = _load_builder_module()
-    current_surface = _target_set_block(
-        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
-    )
-    incumbent_surface = _target_set_block(
-        full_sha256="b" * 64, names_sha256="c" * 64, values_sha256="d" * 64
-    )
-
-    try:
-        builder._assert_incumbent_target_surface_matches(
-            current_surface,
-            {"target_surface": incumbent_surface, "targets": []},
-            path=tmp_path / "calibration_diagnostics.json",
-        )
-    except RuntimeError as refusal:
-        pytest.fail(f"refused equal target names and values: {refusal}")
-
-
-@pytest.mark.parametrize("differing_hash", ("names_sha256", "values_sha256"))
-def test_incumbent_comparison_refuses_different_target_names_or_values(
-    tmp_path, differing_hash: str
-) -> None:
-    builder = _load_builder_module()
-    current_surface = _target_set_block(
-        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
-    )
-    incumbent_surface = {**current_surface, differing_hash: "e" * 64}
-
-    with pytest.raises(RuntimeError) as refusal:
-        builder._assert_incumbent_target_surface_matches(
-            current_surface,
-            {"target_surface": incumbent_surface, "targets": []},
-            path=tmp_path / "calibration_diagnostics.json",
-        )
-
-    message = str(refusal.value)
-    assert f"{differing_hash} differs" in message
-    assert f"current {current_surface[differing_hash]}" in message
-    assert f"incumbent {'e' * 64}" in message
-    assert "Score the incumbent on the current targets" in message
-
-
-@pytest.mark.parametrize(
-    ("hash_field", "stored_value"),
-    (
-        ("names_sha256", None),
-        ("values_sha256", None),
-        ("values_sha256", "D" * 64),
-    ),
-)
-def test_incumbent_comparison_refuses_diagnostics_without_name_and_value_hashes(
-    tmp_path, hash_field: str, stored_value: str | None
-) -> None:
-    builder = _load_builder_module()
-    incumbent_path = tmp_path / "calibration_diagnostics.json"
-    current_surface = _target_set_block(
-        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
-    )
-    incumbent_surface = dict(current_surface)
-    if stored_value is None:
-        del incumbent_surface[hash_field]
-    else:
-        incumbent_surface[hash_field] = stored_value
-
-    with pytest.raises(ValueError) as refusal:
-        builder._assert_incumbent_target_surface_matches(
-            current_surface,
-            {"target_surface": incumbent_surface, "targets": []},
-            path=incumbent_path,
-        )
-
-    message = str(refusal.value)
-    assert str(incumbent_path) in message
-    assert f"target_surface.{hash_field}" in message
-
-
 @pytest.mark.parametrize("build", published_national_build_ids())
-def test_published_national_diagnostics_compare_by_target_names_and_values(
-    tmp_path, build: str
-) -> None:
-    """Every published national diagnostics file can still be an earlier
-    release: a build with its target names and values passes whatever its
-    full hash, and a build with other target values is refused."""
+def test_published_national_target_sets_pass_the_exact_k_check(build: str) -> None:
+    """Every published national build's target name and value hashes can be an
+    exact-k config's recorded fingerprint: a build with those names and values
+    passes whatever its full hash, and a build with other target values is
+    refused."""
     builder = _load_builder_module()
     published_surface = published_national_target_surfaces()[build]
-    incumbent_payload = {"target_surface": dict(published_surface), "targets": []}
-    incumbent_path = tmp_path / "calibration_diagnostics.json"
-    current_surface = {**published_surface, "sha256": "0" * 64}
+    recorded = {
+        "recorded_names_sha256": published_surface["names_sha256"],
+        "recorded_values_sha256": published_surface["values_sha256"],
+    }
 
     try:
-        builder._assert_incumbent_target_surface_matches(
-            current_surface, incumbent_payload, path=incumbent_path
+        builder._assert_exact_k_target_names_and_values_match(
+            {**published_surface, "sha256": "0" * 64}, **recorded
         )
-    except (RuntimeError, ValueError) as refusal:
+    except ValueError as refusal:
         pytest.fail(f"refused published build {build}: {refusal}")
 
-    with pytest.raises(RuntimeError, match="values_sha256 differs"):
-        builder._assert_incumbent_target_surface_matches(
-            {**published_surface, "values_sha256": "0" * 64},
-            incumbent_payload,
-            path=incumbent_path,
+    with pytest.raises(ValueError, match="values_sha256 differs"):
+        builder._assert_exact_k_target_names_and_values_match(
+            {**published_surface, "values_sha256": "0" * 64}, **recorded
         )
 
 
@@ -12673,293 +12472,6 @@ def test_exact_k_check_refuses_target_names_or_values_other_than_the_recorded(
     # The refusal names the flags that hold the recorded fingerprint.
     assert "--frozen-target-names-sha256" in message
     assert "--frozen-target-values-sha256" in message
-
-
-def test_exact_k_gate_requires_strict_weighted_loss_improvement() -> None:
-    builder = _load_builder_module()
-    specs = (
-        TargetSpec(
-            name="fixture/one",
-            entity="household",
-            value=100.0,
-            measure="one",
-            period=builder.PERIOD,
-            source="fixture",
-            family="fixture_a",
-        ),
-        TargetSpec(
-            name="fixture/two",
-            entity="household",
-            value=200.0,
-            measure="two",
-            period=builder.PERIOD,
-            source="fixture",
-            family="fixture_b",
-        ),
-    )
-    registry = TargetRegistry(specs, country="us")
-    names = tuple(builder._target_row_name(spec) for spec in specs)
-    loss_weights = np.asarray([1.0, 3.0])
-
-    def result(estimates: tuple[float, float]):
-        targets = np.asarray([100.0, 200.0])
-        final = np.asarray(estimates)
-        return SimpleNamespace(
-            diagnostics=tuple(
-                SimpleNamespace(name=name, target=target, final_estimate=estimate)
-                for name, target, estimate in zip(names, targets, final, strict=True)
-            ),
-            final_loss=builder.relative_error_loss(
-                final,
-                targets,
-                target_loss_weights=loss_weights,
-                target_loss_cap=builder.US_FISCAL_TARGET_LOSS_CAP,
-            ),
-        )
-
-    incumbent = {
-        names[0]: {"target": 100.0, "final_estimate": 120.0},
-        names[1]: {"target": 200.0, "final_estimate": 240.0},
-    }
-    loss_basis = builder._fiscal_target_loss_basis(registry, loss_weights)
-    passing = builder._exact_k_frozen_register_fit_gate(
-        result((110.0, 220.0)),
-        incumbent,
-        target_registry=registry,
-        target_loss_weights=loss_weights,
-        configured_loss_basis=loss_basis,
-        incumbent_loss_basis=loss_basis,
-    )
-    tied = builder._exact_k_frozen_register_fit_gate(
-        result((120.0, 240.0)),
-        incumbent,
-        target_registry=registry,
-        target_loss_weights=loss_weights,
-        configured_loss_basis=loss_basis,
-        incumbent_loss_basis=loss_basis,
-    )
-
-    assert passing.passed
-    assert passing.details["candidate_loss"] < passing.details["incumbent_loss"]
-    assert passing.details["strict_improvement_required"] is True
-    assert not tied.passed
-    assert "did not beat the incumbent" in tied.failures[0]
-
-
-def test_exact_k_gate_rejects_incumbent_weight_swap_that_flips_verdict() -> None:
-    """The r1 [1, 10] versus [10, 1] loss-basis flip must fail closed."""
-    builder = _load_builder_module()
-    specs = (
-        TargetSpec(
-            name="fixture/one",
-            entity="household",
-            value=100.0,
-            measure="one",
-            period=builder.PERIOD,
-            source="fixture",
-            family="fixture_a",
-        ),
-        TargetSpec(
-            name="fixture/two",
-            entity="household",
-            value=100.0,
-            measure="two",
-            period=builder.PERIOD,
-            source="fixture",
-            family="fixture_b",
-        ),
-    )
-    registry = TargetRegistry(specs, country="us")
-    names = tuple(builder._target_row_name(spec) for spec in specs)
-    configured_weights = np.asarray([1.0, 10.0])
-    incumbent_weights = np.asarray([10.0, 1.0])
-    targets = np.asarray([100.0, 100.0])
-    candidate_estimates = np.asarray([120.0, 100.0])
-    candidate = SimpleNamespace(
-        diagnostics=tuple(
-            SimpleNamespace(name=name, target=target, final_estimate=estimate)
-            for name, target, estimate in zip(
-                names,
-                targets,
-                candidate_estimates,
-                strict=True,
-            )
-        ),
-        final_loss=builder.relative_error_loss(
-            candidate_estimates,
-            targets,
-            target_loss_weights=configured_weights,
-            target_loss_cap=builder.US_FISCAL_TARGET_LOSS_CAP,
-        ),
-    )
-    incumbent = {
-        name: {"target": target, "final_estimate": 110.0}
-        for name, target in zip(names, targets, strict=True)
-    }
-
-    gate = builder._exact_k_frozen_register_fit_gate(
-        candidate,
-        incumbent,
-        target_registry=registry,
-        target_loss_weights=configured_weights,
-        configured_loss_basis=builder._fiscal_target_loss_basis(
-            registry,
-            configured_weights,
-        ),
-        incumbent_loss_basis=builder._fiscal_target_loss_basis(
-            registry,
-            incumbent_weights,
-        ),
-    )
-
-    assert candidate.final_loss == pytest.approx(0.01818181818181818)
-    assert not gate.passed
-    assert gate.details["candidate_loss"] is None
-    assert gate.details["incumbent_loss"] is None
-    assert gate.failures[0].startswith("IncumbentLossBasisMismatchError:")
-
-
-def test_exact_k_gate_rejects_different_recorded_loss_basis_metadata() -> None:
-    """A surface-identical incumbent cannot substitute weighting metadata."""
-    builder = _load_builder_module()
-    spec = TargetSpec(
-        name="fixture/one",
-        entity="household",
-        value=100.0,
-        measure="one",
-        period=builder.PERIOD,
-        source="fixture",
-        family="fixture_a",
-    )
-    registry = TargetRegistry((spec,), country="us")
-    name = builder._target_row_name(spec)
-    candidate = SimpleNamespace(
-        diagnostics=(SimpleNamespace(name=name, target=100.0, final_estimate=100.0),),
-        final_loss=0.0,
-    )
-    configured_basis = builder._fiscal_target_loss_basis(
-        registry,
-        np.ones(1),
-    )
-    incumbent_basis = {
-        **configured_basis,
-        "target_loss_weighting": "different_weighting_version",
-        "target_loss_family_multipliers": {"fixture_a": 999.0},
-        "target_loss_cap": 0.01,
-    }
-
-    gate = builder._exact_k_frozen_register_fit_gate(
-        candidate,
-        {name: {"target": 100.0, "final_estimate": 200.0}},
-        target_registry=registry,
-        target_loss_weights=np.ones(1),
-        configured_loss_basis=configured_basis,
-        incumbent_loss_basis=incumbent_basis,
-    )
-
-    assert not gate.passed
-    assert gate.failures[0].startswith("IncumbentLossBasisMismatchError:")
-
-
-def test_verified_incumbent_bytes_survive_post_verification_replacement(
-    tmp_path: Path,
-) -> None:
-    """The r1 strong-to-weak replacement cannot change the scored incumbent."""
-    builder = _load_builder_module()
-    spec = TargetSpec(
-        name="fixture/one",
-        entity="household",
-        value=100.0,
-        measure="one",
-        period=builder.PERIOD,
-        source="fixture",
-        family="fixture",
-    )
-    registry = TargetRegistry((spec,), country="us")
-    name = builder._target_row_name(spec)
-    loss_weights = np.ones(1)
-    loss_basis = builder._fiscal_target_loss_basis(registry, loss_weights)
-    incumbent_path = tmp_path / "incumbent.json"
-    strong_payload = {
-        "target_surface": {"sha256": "a" * 64},
-        "build": {"target_loss_basis": loss_basis},
-        "targets": [
-            {"name": name, "target": 100.0, "final_estimate": 105.0},
-        ],
-    }
-    incumbent_path.write_text(json.dumps(strong_payload), encoding="utf-8")
-    expected_sha256 = (
-        __import__("hashlib").sha256(incumbent_path.read_bytes()).hexdigest()
-    )
-
-    pinned_payload, observed_sha256 = (
-        builder._load_verified_incumbent_diagnostics_payload(
-            incumbent_path,
-            expected_sha256=expected_sha256,
-        )
-    )
-    weak_payload = {
-        **strong_payload,
-        "targets": [
-            {"name": name, "target": 100.0, "final_estimate": 200.0},
-        ],
-    }
-    incumbent_path.write_text(json.dumps(weak_payload), encoding="utf-8")
-    candidate = SimpleNamespace(
-        diagnostics=(SimpleNamespace(name=name, target=100.0, final_estimate=110.0),),
-        final_loss=0.1,
-    )
-
-    gate = builder._exact_k_frozen_register_fit_gate(
-        candidate,
-        builder._diagnostics_by_target_name(pinned_payload, path=incumbent_path),
-        target_registry=registry,
-        target_loss_weights=loss_weights,
-        configured_loss_basis=loss_basis,
-        incumbent_loss_basis=pinned_payload["build"]["target_loss_basis"],
-    )
-
-    assert observed_sha256 == expected_sha256
-    assert not gate.passed
-    assert gate.details["incumbent_loss"] == pytest.approx(0.05)
-    assert "did not beat the incumbent" in gate.failures[0]
-
-
-def test_exact_k_frozen_register_gate_fails_closed_on_row_mismatch() -> None:
-    builder = _load_builder_module()
-    spec = TargetSpec(
-        name="fixture/one",
-        entity="household",
-        value=100.0,
-        measure="one",
-        period=builder.PERIOD,
-        source="fixture",
-        family="fixture",
-    )
-    registry = TargetRegistry((spec,), country="us")
-    name = builder._target_row_name(spec)
-    result = SimpleNamespace(
-        diagnostics=(SimpleNamespace(name=name, target=100.0, final_estimate=100.0),),
-        final_loss=0.0,
-    )
-
-    gate = builder._exact_k_frozen_register_fit_gate(
-        result,
-        {},
-        target_registry=registry,
-        target_loss_weights=np.ones(1),
-        configured_loss_basis=builder._fiscal_target_loss_basis(
-            registry,
-            np.ones(1),
-        ),
-        incumbent_loss_basis=builder._fiscal_target_loss_basis(
-            registry,
-            np.ones(1),
-        ),
-    )
-
-    assert not gate.passed
-    assert "do not equal" in gate.failures[0]
 
 
 def test_legacy_cd_provenance_requires_crosswalk_metadata() -> None:
@@ -13139,84 +12651,6 @@ def test_legacy_pe_flat_h5_drops_zero_weight_households(
     assert frame.weights_for("household").values.tolist() == [100.0]
     assert metadata["dropped_zero_weight_households"] == 1
     assert metadata["dropped_zero_weight_persons"] == 2
-
-
-def test_critical_gate_rejects_improved_miss_past_hard_stop() -> None:
-    builder = _load_builder_module()
-    name = f"irs_soi.ty2022.historic_table_2.us.all.ctc_amount@{builder.PERIOD}"
-    target = 82_863_353_000.0
-    diagnostics = list(_passing_critical_diagnostics(builder))
-    index = next(
-        i for i, diagnostic in enumerate(diagnostics) if diagnostic.name == name
-    )
-    diagnostics[index] = SimpleNamespace(
-        name=name,
-        target=target,
-        initial_estimate=99_315_000_000.0,
-        final_estimate=105_000_000_000.0,
-        relative_error=(105_000_000_000.0 - target) / target,
-    )
-    result = SimpleNamespace(
-        skipped=(),
-        diagnostics=tuple(diagnostics),
-        initial_loss=10.0,
-        final_loss=5.0,
-    )
-    incumbent = {
-        name: {
-            "target": target,
-            "final_estimate": 134_904_000_000.0,
-        }
-    }
-
-    failures = builder._release_critical_target_fit_failures(
-        result,
-        incumbent_diagnostics=incumbent,
-    )
-
-    assert len(failures) == 1
-    assert "Child Tax Credit amount" in failures[0]
-    assert "exceeding 0.15" in failures[0]
-    assert "incumbent_relative_error=" in failures[0]
-    assert "improvement_hard_stop=0.25" in failures[0]
-
-
-def test_critical_gate_rejects_miss_when_incumbent_is_better() -> None:
-    builder = _load_builder_module()
-    name = f"irs_soi.ty2022.historic_table_2.us.all.ctc_amount@{builder.PERIOD}"
-    target = 82_863_353_000.0
-    diagnostics = list(_passing_critical_diagnostics(builder))
-    index = next(
-        i for i, diagnostic in enumerate(diagnostics) if diagnostic.name == name
-    )
-    diagnostics[index] = SimpleNamespace(
-        name=name,
-        target=target,
-        initial_estimate=99_315_000_000.0,
-        final_estimate=99_282_300_000.0,
-        relative_error=(99_282_300_000.0 - target) / target,
-    )
-    result = SimpleNamespace(
-        skipped=(),
-        diagnostics=tuple(diagnostics),
-        initial_loss=10.0,
-        final_loss=5.0,
-    )
-    incumbent = {
-        name: {
-            "target": target,
-            "final_estimate": 90_000_000_000.0,
-        }
-    }
-
-    failures = builder._release_critical_target_fit_failures(
-        result,
-        incumbent_diagnostics=incumbent,
-    )
-
-    assert len(failures) == 1
-    assert "Child Tax Credit amount" in failures[0]
-    assert "incumbent_relative_error=" in failures[0]
 
 
 def test_health_input_signal_gate_rejects_degenerate_aca_inputs() -> None:
@@ -16576,8 +16010,6 @@ def _gate_failed_exact_k_inputs(builder):
             "values_sha256": "7" * 64,
         },
         "target_loss_basis": {"method": "fixture"},
-        "incumbent_diagnostics_sha256": "5" * 64,
-        "incumbent_fit_gate": builder.GateResult("incumbent_fit", True),
         "puf_tail_gate": builder.GateResult("puf_tail", True),
     }
 
@@ -16812,15 +16244,6 @@ def test_build_manifests_uses_loadable_paths_and_round_trips_exact_count_receipt
         "frozen_target_register": {
             "target_names_sha256": "b" * 64,
             "target_values_sha256": "a" * 64,
-            "incumbent_diagnostics_sha256": "f" * 64,
-            "incumbent_fit": {
-                "passed": True,
-                "failures": [],
-                "details": {
-                    "candidate_loss": 0.1,
-                    "incumbent_loss": 0.2,
-                },
-            },
         },
         "invariant_battery": {
             "puf_capital_gains_tail": {
@@ -18688,101 +18111,6 @@ def test_build_manifests_selection_source_absent_by_default(
     release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
     assert build_manifest["calibration"]["selection_source"] == {"enabled": False}
     assert release_manifest["build"]["selection_source"] == {"enabled": False}
-
-
-def test_build_manifests_uses_incumbent_aware_calibration_gate(
-    monkeypatch, tmp_path
-) -> None:
-    builder = _load_builder_module()
-    release_id = "populace-us-2024-abcdef1-20260615"
-    release_dir = tmp_path / "release" / release_id
-    release_dir.mkdir(parents=True)
-    artifact_root = tmp_path / "artifacts"
-    artifact_root.mkdir()
-    (artifact_root / builder.DATASET_FILENAME).write_bytes(b"h5")
-    (artifact_root / builder.CALIBRATION_FILENAME).write_bytes(b"npz")
-    (release_dir / "calibration_diagnostics.json").write_text("{}")
-    (release_dir / "us_source_coverage.json").write_text("{}")
-    (release_dir / "us_ssi_take_up.json").write_text("{}")
-
-    monkeypatch.setattr(
-        builder,
-        "_runtime_versions",
-        lambda: {
-            "python": "3.14.0",
-            "microcosm-data": "0.1.0",
-            "policyengine-core": "3.26.11",
-            "policyengine-us": "1.729.0",
-        },
-    )
-    monkeypatch.setattr(
-        builder,
-        "_git_output",
-        lambda *args: "a" * 40 if args == ("rev-parse", "HEAD") else "",
-    )
-    monkeypatch.setattr(
-        builder,
-        "target_surface_payload",
-        lambda result: {"sha256": "b" * 64, "n_targets": 1},
-    )
-
-    name = f"irs_soi.ty2022.historic_table_2.us.all.ctc_amount@{builder.PERIOD}"
-    target = 82_863_353_000.0
-    diagnostics = list(_passing_critical_diagnostics(builder))
-    index = next(
-        i for i, diagnostic in enumerate(diagnostics) if diagnostic.name == name
-    )
-    diagnostics[index] = SimpleNamespace(
-        name=name,
-        target=target,
-        initial_estimate=99_315_000_000.0,
-        final_estimate=99_282_300_000.0,
-        relative_error=(99_282_300_000.0 - target) / target,
-    )
-    result = SimpleNamespace(
-        skipped=(),
-        diagnostics=tuple(diagnostics),
-        initial_loss=2.0,
-        final_loss=1.0,
-        fraction_within_10pct=1.0,
-    )
-
-    class FakeRegistry:
-        version = "registry-sha"
-        specs = ()
-
-        def __len__(self):
-            return 1
-
-    builder._build_manifests(
-        release_id=release_id,
-        release_dir=release_dir,
-        artifact_root=artifact_root,
-        result=result,
-        target_surface={"sha256": "b" * 64, "n_targets": 1},
-        registry=FakeRegistry(),
-        dropped={"dropped_target_names": []},
-        target_profile_gate=builder.GateResult(
-            name="target_profile_coverage",
-            passed=True,
-            details={"requirements_checked": 1},
-        ),
-        incumbent_diagnostics={
-            name: {
-                "target": target,
-                "final_estimate": 134_904_000_000.0,
-            }
-        },
-    )
-
-    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
-    assert build_manifest["gates"]["calibration"] == {
-        "passed": True,
-        "failures": [],
-        "initial_loss": 2.0,
-        "final_loss": 1.0,
-        "fraction_within_10pct": 1.0,
-    }
 
 
 def test_export_frame_rejects_formula_owned_columns(monkeypatch, small_frame) -> None:
@@ -25530,46 +24858,6 @@ def test_a_build_its_certification_checks_refused_is_no_reference(
 @pytest.mark.parametrize(
     ("flag", "role"),
     [
-        ("--incumbent-diagnostics", "calibration_diagnostics"),
-    ],
-)
-def test_a_failed_build_is_no_reference(
-    tmp_path: Path, capsys, flag: str, role: str
-) -> None:
-    """The incumbent diagnostics a critical target may improve on are a
-    yardstick a gate judges the build against, so a failed build's file is
-    refused there and a green build's is read as before (review of #1672).
-    Neither input-mass check reads a file a build wrote: the base-frame check
-    is gone (microcosm#1585 item 11), and the export check's reference is the
-    national line's current build (microcosm#2088)."""
-    builder = _load_builder_module()
-    path, payload = _build_record_fixture(builder, tmp_path)
-    file = path.parent / payload["files"][role]["path"]
-    argv = [
-        "--ledger-facts",
-        str(tmp_path / "facts.jsonl"),
-        "--out",
-        str(tmp_path / "next"),
-        "--no-staging",
-        flag,
-        str(file),
-    ]
-
-    assert getattr(builder._parse_args(argv), flag[2:].replace("-", "_")) == file
-
-    payload["terminal_gate_failures"] = ["Input coverage failed: x"]
-    builder._write_us_build_record(path.parent, payload)
-    with pytest.raises(SystemExit):
-        builder._parse_args(argv)
-    assert (
-        f"{flag} {file} belongs to build populace-us-2024-test-build"
-        in capsys.readouterr().err
-    )
-
-
-@pytest.mark.parametrize(
-    ("flag", "role"),
-    [
         ("--base-h5", "dataset"),
         ("--selection-source-h5", "dataset"),
         ("--warm-start-calibration-npz", "calibration_weights"),
@@ -26995,9 +26283,6 @@ def test_a_sample_builds_files_start_no_later_build_and_judge_none(
         builder, tmp_path, sample={"households": _SAMPLED_HOUSEHOLDS}
     )
     sample_h5 = path.parent / "artifacts" / builder.DATASET_FILENAME
-    diagnostics = (
-        path.parent / builder.US_BUILD_FILES_DIRECTORY / "calibration_diagnostics.json"
-    )
     assert "sample build" in (builder._sample_build_holding(sample_h5) or "")
     base = [
         "--ledger-facts",
@@ -27009,7 +26294,6 @@ def test_a_sample_builds_files_start_no_later_build_and_judge_none(
     refusals = (
         # Its households are a sample of a base.
         ["--base-h5", str(sample_h5)],
-        ["--incumbent-diagnostics", str(diagnostics)],
     )
     for extra in refusals:
         with pytest.raises(SystemExit):
@@ -27305,31 +26589,3 @@ def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
             }
         ],
     )
-
-
-def test_a_sample_build_has_no_incumbent_to_compare_against(
-    tmp_path: Path, capsys
-) -> None:
-    """--incumbent-diagnostics is compared after the solve with the calibrated
-    target set, which a sample build narrows to the state targets its sample
-    holds, so no incumbent matches it: refused before the build starts."""
-    builder = _load_builder_module()
-    sampled_h5, receipt = _sample_receipt_fixture(tmp_path)
-    incumbent = tmp_path / "incumbent" / "calibration_diagnostics.json"
-    incumbent.parent.mkdir()
-    incumbent.write_text("{}")
-
-    refusal = _parse_refusal(
-        builder,
-        _sample_build_argv(
-            sampled_h5,
-            receipt,
-            tmp_path / "out",
-            "--incumbent-diagnostics",
-            str(incumbent),
-        ),
-        capsys,
-    )
-
-    assert "--sample-receipt" in refusal
-    assert "--incumbent-diagnostics" in refusal

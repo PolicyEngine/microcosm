@@ -694,7 +694,6 @@ from microcosm.calibrate import (
     TargetSpec,
     calibrate,
     calibrate_l0_refit,
-    relative_error_loss,
     without_constraint_matrix,
 )
 from microcosm.calibrate.diagnostics import (
@@ -744,7 +743,6 @@ from microcosm.data.stored_inputs import (
     undefined_stored_inputs,
 )
 from microcosm.data.us_critical_targets import (
-    US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR,
     US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS,
     is_congressional_district_target,
 )
@@ -933,10 +931,6 @@ assert set(US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES) == set(
 
 US_FISCAL_TARGET_LOSS_CAP = 1.0
 RATIFIED_EXACT_K_COUNTS = frozenset({57_240, 20_000})
-
-
-class IncumbentLossBasisMismatchError(RuntimeError):
-    """The pinned incumbent was scored on a different fiscal-loss basis."""
 
 
 class PoolReleaseIdentityMismatchError(ValueError):
@@ -1596,35 +1590,17 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--incumbent-diagnostics",
-        type=Path,
-        help=(
-            "Optional calibration_diagnostics.json for the current published "
-            "release. Critical targets outside their absolute tolerance can "
-            "still pass if they improve on this incumbent row by row."
-        ),
-    )
-    parser.add_argument(
-        "--incumbent-diagnostics-sha256",
-        help=(
-            "Expected SHA-256 of --incumbent-diagnostics. Required for an "
-            "exact-k ladder release."
-        ),
-    )
-    parser.add_argument(
         "--frozen-target-names-sha256",
         help=(
             "Expected target_surface.names_sha256 (the target names, in "
-            "order) of the pinned incumbent diagnostics and of this build. "
-            "Required for an exact-k ladder release."
+            "order) of this build. Required for an exact-k ladder release."
         ),
     )
     parser.add_argument(
         "--frozen-target-values-sha256",
         help=(
             "Expected target_surface.values_sha256 (each target name with its "
-            "value) of the pinned incumbent diagnostics and of this build. "
-            "Required for an exact-k ladder release."
+            "value) of this build. Required for an exact-k ladder release."
         ),
     )
     parser.add_argument(
@@ -2507,17 +2483,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             )
         if not args.pool_release_id.strip():
             parser.error("--pool-release-id must be non-empty.")
-        if args.incumbent_diagnostics is None:
-            parser.error(
-                "--exact-k requires --incumbent-diagnostics so every ladder "
-                "point is judged against the incumbent on the frozen target "
-                "register."
-            )
         for flag, value in (
-            (
-                "--incumbent-diagnostics-sha256",
-                args.incumbent_diagnostics_sha256,
-            ),
             (
                 "--frozen-target-names-sha256",
                 args.frozen_target_names_sha256,
@@ -2566,21 +2532,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--target-loss-multiplier cannot be combined with --exact-k: the "
             "exact-k ladder's loss basis records family multipliers only."
         )
-    for attribute, flag in _REFERENCE_OPTIONS:
-        path = getattr(args, attribute)
-        sample_build = None if path is None else _sample_build_holding(path)
-        if sample_build is not None:
-            parser.error(
-                f"{flag} {path} belongs to {sample_build}. A sample build's "
-                "households are a sample of a base, never the reference a check "
-                "judges a build against."
-            )
-        failed = None if path is None else _failed_build_holding(path)
-        if failed is not None:
-            parser.error(
-                f"{flag} {path} belongs to {failed}. A failed build is never "
-                "the reference a gate judges this build against."
-            )
     # A sample build's files hold a sample of its base's households, weighted
     # to its own sample's targets: they start no build, as its base, its
     # frozen support or its warm start, since the later build would calibrate
@@ -3123,20 +3074,13 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
     FINAL_HOUSEHOLD_WEIGHTS_METADATA_FILENAME,
 )
 
-#: The options whose file is a reference a gate judges this build against:
-#: the incumbent diagnostics a critical target may improve on. A failed
-#: build's files are refused there.
-#: As a starting point (--base-h5, --selection-source-h5,
-#: --warm-start-calibration-npz) they are allowed: they can cut a rerun's
-#: time while its data is fixed, and the build's own gates judge its result.
-#: The export input-mass check compares the export with the national line's
-#: current build, which releases.json names (microcosm#2088), so a failed
-#: build is never its reference.
-_REFERENCE_OPTIONS = (("incumbent_diagnostics", "--incumbent-diagnostics"),)
-
 #: The options whose file starts a build. A failed build's files are allowed
-#: there (:data:`_REFERENCE_OPTIONS`), and a sample build's never are
-#: (:func:`_sample_build_holding`).
+#: there: they can make a rerun faster while its data is fixed, and the
+#: build's own checks judge its result. No option names a file this build is
+#: compared with: the export input-mass check compares the export with the
+#: national release's current build, which releases.json names
+#: (microcosm#2088), so a failed build is never its reference. A sample
+#: build's files never start a build (:func:`_sample_build_holding`).
 _SAMPLE_BUILD_REFUSED_STARTING_OPTIONS = (
     ("base_h5", "--base-h5"),
     ("selection_source_h5", "--selection-source-h5"),
@@ -3293,8 +3237,7 @@ def _failed_build_holding(path: Path) -> str | None:
     A build whose release gates fail still writes its H5, its calibration
     weights and its record, so it can be evaluated (microcosm#1585 item 11,
     PR 4a), and its files may start a later build. No gate judges against
-    it: a later build refuses its files as the incumbent diagnostics
-    (:data:`_REFERENCE_OPTIONS`), and its H5 as its
+    it: a later build refuses its H5 as its
     --base-h5 without an export input-mass reference, the release-gate
     preflight refuses them as its export input-mass reference, and the
     post-export probe refuses its directories as the reference. A path
@@ -3671,8 +3614,8 @@ def _configure_sample_build(
     sample. With it, the receipt is read for --base-h5, the target surface is
     national and state, and the batch size is at most a third of the sampled
     households. A sample build stages nothing (the staging contract records
-    full runs only), compares with no incumbent, previews no evidence
-    certification, and runs on a base H5, never a pool manifest or exact-k.
+    full runs only), previews no evidence certification, and runs on a base
+    H5, never a pool manifest or exact-k.
     Its dry run (--dry-run-gates-report) sets aside the checks it records
     (:func:`_release_dry_run_checks`).
     """
@@ -3721,12 +3664,6 @@ def _configure_sample_build(
         parser.error(
             "--sample-receipt calibrates to national and state targets only "
             f"(--target-surface {TARGET_SURFACE_NATIONAL_STATE})."
-        )
-    if args.incumbent_diagnostics is not None:
-        parser.error(
-            "--sample-receipt takes no --incumbent-diagnostics: after the "
-            "solve the incumbent's calibrated targets must equal the build's, "
-            "and a sample build keeps only the state targets its sample holds."
         )
     try:
         args.sample = _read_sample_receipt(args.sample_receipt, base_h5=args.base_h5)
@@ -4879,79 +4816,12 @@ def _write_release_location_attributes(
         )
 
 
-def _load_incumbent_diagnostics_payload(path: Path | None) -> dict[str, object]:
-    if path is None:
-        return {}
-    payload = json.loads(path.read_text())
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"{path} is not a Microcosm calibration_diagnostics.json file: "
-            "expected a JSON object."
-        )
-    return payload
-
-
-def _load_verified_incumbent_diagnostics_payload(
-    path: Path,
-    *,
-    expected_sha256: str,
-) -> tuple[dict[str, object], str]:
-    """Load one incumbent from the exact bytes authenticated for scoring."""
-
-    raw = path.read_bytes()
-    observed_sha256 = hashlib.sha256(raw).hexdigest()
-    if observed_sha256 != expected_sha256:
-        raise ValueError(
-            "Incumbent diagnostics SHA-256 mismatch for "
-            f"{path}: got {observed_sha256}, expected {expected_sha256}."
-        )
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"{path} is not a Microcosm calibration_diagnostics.json file: "
-            "expected a JSON object."
-        )
-    return payload, observed_sha256
-
-
-def _diagnostics_by_target_name(
-    payload: Mapping[str, object],
-    *,
-    path: Path | None = None,
-) -> dict[str, Mapping[str, object]]:
-    targets = payload.get("targets")
-    if not isinstance(targets, list):
-        label = str(path) if path is not None else "diagnostics payload"
-        raise ValueError(
-            f"{label} is not a Microcosm calibration_diagnostics.json file: "
-            "missing targets list."
-        )
-    diagnostics: dict[str, Mapping[str, object]] = {}
-    for target in targets:
-        if not isinstance(target, Mapping):
-            continue
-        name = target.get("name")
-        if isinstance(name, str) and name:
-            diagnostics[name] = target
-    return diagnostics
-
-
-def _load_incumbent_diagnostics(
-    path: Path | None,
-) -> dict[str, Mapping[str, object]]:
-    if path is None:
-        return {}
-    return _diagnostics_by_target_name(
-        _load_incumbent_diagnostics_payload(path),
-        path=path,
-    )
-
-
-#: The ``target_surface`` hashes that checks comparing two builds compare: the
-#: target names in order, and each name with its target value. The full
-#: ``sha256`` also covers each target's period, entity, selectors, source,
-#: metadata and compiled value, which may change while names and values stay
-#: equal (decision 1.1 · 1, as amended on 2026-11-17), so no check compares it.
+#: The ``target_surface`` hashes the exact-k check compares with the hashes
+#: its run recorded: the target names in order, and each name with its target
+#: value. The full ``sha256`` also covers each target's period, entity,
+#: selectors, source, metadata and compiled value, which may change while names
+#: and values stay equal (decision 1.1 · 1, as amended on 2026-11-17), so the
+#: check does not compare it.
 _COMPARED_TARGET_SET_HASHES = ("names_sha256", "values_sha256")
 _LOWERCASE_SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -4988,43 +4858,6 @@ def _target_set_hash_differences(
     ]
 
 
-def _assert_incumbent_target_surface_matches(
-    current_target_surface: Mapping[str, object],
-    incumbent_payload: Mapping[str, object],
-    *,
-    path: Path,
-) -> None:
-    """Refuse incumbent diagnostics whose target names or values differ."""
-    incumbent_surface = incumbent_payload.get("target_surface")
-    if not isinstance(incumbent_surface, Mapping):
-        raise ValueError(
-            f"{path} cannot be used as incumbent diagnostics because it has no "
-            "target_surface block."
-        )
-    incumbent_hashes = _compared_target_set_hashes(
-        incumbent_surface,
-        owner=f"{path} cannot be used as incumbent diagnostics",
-    )
-    current_hashes = _compared_target_set_hashes(
-        current_target_surface, owner="The current build's target set"
-    )
-    differences = _target_set_hash_differences(
-        current_hashes,
-        incumbent_hashes,
-        first_label="current",
-        second_label="incumbent",
-    )
-    if differences:
-        raise RuntimeError(
-            "Incumbent diagnostics target names or values differ from the "
-            f"current build's: {'; '.join(differences)}; "
-            f"n_targets current {current_target_surface.get('n_targets')}, "
-            f"incumbent {incumbent_surface.get('n_targets')}; path={path}. "
-            "Score the incumbent on the current targets before using it for "
-            "release gates."
-        )
-
-
 def _assert_exact_k_target_names_and_values_match(
     current_target_surface: Mapping[str, object],
     *,
@@ -5052,7 +4885,8 @@ def _assert_exact_k_target_names_and_values_match(
             "fingerprint (--frozen-target-names-sha256, "
             f"--frozen-target-values-sha256): {'; '.join(differences)}. Build "
             "from the target ledger the fingerprint was recorded from, or record "
-            "it again from incumbent diagnostics scored on the current targets."
+            "it again from target_surface in the current build's "
+            "calibration_diagnostics.json."
         )
 
 
@@ -14381,32 +14215,6 @@ def _fiscal_target_loss_basis(
     }
 
 
-def _incumbent_target_loss_basis(
-    payload: Mapping[str, object],
-) -> Mapping[str, object] | None:
-    build = payload.get("build")
-    if not isinstance(build, Mapping):
-        return None
-    basis = build.get("target_loss_basis")
-    return basis if isinstance(basis, Mapping) else None
-
-
-def _assert_incumbent_loss_basis_matches(
-    configured: Mapping[str, object],
-    incumbent: Mapping[str, object] | None,
-) -> None:
-    if incumbent is None:
-        raise IncumbentLossBasisMismatchError(
-            "pinned incumbent diagnostics have no build.target_loss_basis; "
-            "rescore the incumbent on the frozen register before release."
-        )
-    if dict(incumbent) != dict(configured):
-        raise IncumbentLossBasisMismatchError(
-            "pinned incumbent target-loss basis differs from the configured "
-            f"basis: configured={dict(configured)!r}, incumbent={dict(incumbent)!r}."
-        )
-
-
 def _ssi_take_up_band_targets_from_registry(target_specs: tuple) -> dict[str, float]:
     """SSA age-band recipient counts as compiled into the calibration registry.
 
@@ -15188,12 +14996,10 @@ def _release_gate_failures(
 def _release_critical_target_fit_failures(
     result,
     *,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     target_registry: TargetRegistry | None = None,
 ) -> list[str]:
     """The critical targets calibration fits too loosely, or lacks."""
 
-    incumbent_diagnostics = incumbent_diagnostics or {}
     diagnostics_by_name = {
         getattr(diagnostic, "name", None): diagnostic
         for diagnostic in getattr(result, "diagnostics", ())
@@ -15250,262 +15056,15 @@ def _release_critical_target_fit_failures(
                 )
             max_abs = float(requirement.max_abs_relative_error)
             if abs(computed_relative_error) > max_abs:
-                incumbent_relative_error = _incumbent_relative_error(
-                    incumbent_diagnostics.get(row_name),
-                    current_target=float(getattr(diagnostic, "target", 0.0)),
-                )
-                improved_over_incumbent = incumbent_relative_error is not None and abs(
-                    computed_relative_error
-                ) < abs(incumbent_relative_error)
-                if (
-                    requirement.allow_incumbent_improvement
-                    and improved_over_incumbent
-                    and abs(computed_relative_error)
-                    <= US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR
-                ):
-                    continue
                 failures.append(
                     "Critical fiscal target "
                     f"{row_name!r} ({requirement.label}) has "
                     f"relative_error={computed_relative_error:.6g}, exceeding "
                     f"{max_abs:.6g}; target="
                     f"{getattr(diagnostic, 'target', None)!r}, final_estimate="
-                    f"{getattr(diagnostic, 'final_estimate', None)!r}"
-                    + (
-                        "."
-                        if incumbent_relative_error is None
-                        else (
-                            "; incumbent_relative_error="
-                            f"{incumbent_relative_error:.6g}; "
-                            "improvement_hard_stop="
-                            f"{US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR:.6g}."
-                        )
-                    )
+                    f"{getattr(diagnostic, 'final_estimate', None)!r}."
                 )
     return failures
-
-
-def _incumbent_relative_error(
-    row: Mapping[str, object] | None,
-    *,
-    current_target: float | None = None,
-) -> float | None:
-    if row is None:
-        return None
-    target_value = row.get("target")
-    final_estimate = row.get("final_estimate")
-    if not isinstance(target_value, int | float) or not isinstance(
-        final_estimate, int | float
-    ):
-        return None
-    target_value = float(target_value)
-    final_estimate = float(final_estimate)
-    if not math.isfinite(target_value) or not math.isfinite(final_estimate):
-        return None
-    if current_target is not None and not math.isclose(
-        target_value,
-        current_target,
-        rel_tol=1e-9,
-        abs_tol=1e-6,
-    ):
-        return None
-    if target_value == 0.0:
-        return final_estimate - target_value
-    return (final_estimate - target_value) / target_value
-
-
-def _exact_k_frozen_register_fit_gate(
-    result,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]],
-    *,
-    target_registry: TargetRegistry,
-    target_loss_weights: np.ndarray,
-    configured_loss_basis: Mapping[str, object],
-    incumbent_loss_basis: Mapping[str, object] | None,
-) -> GateResult:
-    """Require an exact-k candidate to beat the incumbent on one register.
-
-    The comparison re-scores both artifacts from their per-target rows with
-    the same capped, concept-budget-weighted loss used by the release solve.
-    The target names and values hashes are compared with the recorded
-    fingerprint and the incumbent's before this gate is called;
-    exact row-set, value, and loss-vector checks here make that binding
-    executable rather than trusting summary scalars from the incumbent file.
-    """
-
-    diagnostics = tuple(getattr(result, "diagnostics", ()) or ())
-    names = [str(getattr(row, "name", "")) for row in diagnostics]
-    failures: list[str] = []
-    try:
-        _assert_incumbent_loss_basis_matches(
-            configured_loss_basis,
-            incumbent_loss_basis,
-        )
-    except IncumbentLossBasisMismatchError as error:
-        failures.append(f"{type(error).__name__}: {error}")
-    if not names or any(not name for name in names):
-        failures.append(
-            "Exact-k frozen-register comparison has no complete candidate target rows."
-        )
-    if len(names) != len(set(names)):
-        failures.append(
-            "Exact-k frozen-register comparison found duplicate candidate target names."
-        )
-
-    incumbent_names = set(incumbent_diagnostics)
-    candidate_names = set(names)
-    missing = sorted(candidate_names - incumbent_names)
-    extra = sorted(incumbent_names - candidate_names)
-    if missing or extra:
-        failures.append(
-            "Exact-k incumbent target rows do not equal the frozen candidate "
-            f"register (missing={missing[:5]}, extra={extra[:5]})."
-        )
-
-    weights_by_name = {
-        _target_row_name(spec): float(weight)
-        for spec, weight in zip(
-            target_registry.specs,
-            np.asarray(target_loss_weights, dtype=np.float64),
-            strict=True,
-        )
-    }
-    missing_weights = sorted(candidate_names - set(weights_by_name))
-    if missing_weights:
-        failures.append(
-            "Exact-k frozen-register comparison has no loss weight for target "
-            f"row(s) {missing_weights[:5]}."
-        )
-
-    candidate_targets: list[float] = []
-    candidate_estimates: list[float] = []
-    incumbent_estimates: list[float] = []
-    aligned_weights: list[float] = []
-    for diagnostic in diagnostics:
-        name = str(getattr(diagnostic, "name", ""))
-        incumbent = incumbent_diagnostics.get(name)
-        target = getattr(diagnostic, "target", None)
-        estimate = getattr(diagnostic, "final_estimate", None)
-        incumbent_target = None if incumbent is None else incumbent.get("target")
-        incumbent_estimate = (
-            None if incumbent is None else incumbent.get("final_estimate")
-        )
-        values = (target, estimate, incumbent_target, incumbent_estimate)
-        if not all(
-            isinstance(value, int | float) and math.isfinite(float(value))
-            for value in values
-        ):
-            failures.append(
-                "Exact-k frozen-register comparison has non-finite target or "
-                f"estimate data for {name!r}."
-            )
-            continue
-        if not math.isclose(
-            float(target),
-            float(incumbent_target),
-            rel_tol=1e-9,
-            abs_tol=1e-6,
-        ):
-            failures.append(
-                "Exact-k incumbent target value changed for "
-                f"{name!r}: candidate={target!r}, incumbent={incumbent_target!r}."
-            )
-            continue
-        weight = weights_by_name.get(name)
-        if weight is None:
-            continue
-        candidate_targets.append(float(target))
-        candidate_estimates.append(float(estimate))
-        incumbent_estimates.append(float(incumbent_estimate))
-        aligned_weights.append(weight)
-
-    candidate_loss: float | None = None
-    incumbent_loss: float | None = None
-    if not failures:
-        target_vector = np.asarray(candidate_targets, dtype=np.float64)
-        weights = np.asarray(aligned_weights, dtype=np.float64)
-        candidate_loss = relative_error_loss(
-            np.asarray(candidate_estimates, dtype=np.float64),
-            target_vector,
-            target_loss_weights=weights,
-            target_loss_cap=US_FISCAL_TARGET_LOSS_CAP,
-        )
-        incumbent_loss = relative_error_loss(
-            np.asarray(incumbent_estimates, dtype=np.float64),
-            target_vector,
-            target_loss_weights=weights,
-            target_loss_cap=US_FISCAL_TARGET_LOSS_CAP,
-        )
-        reported_loss = float(getattr(result, "final_loss", math.nan))
-        if not math.isclose(
-            candidate_loss,
-            reported_loss,
-            rel_tol=1e-6,
-            abs_tol=1e-12,
-        ):
-            failures.append(
-                "Exact-k frozen-register candidate re-score does not match the "
-                f"solver loss: rescored={candidate_loss}, reported={reported_loss}."
-            )
-        elif not candidate_loss < incumbent_loss:
-            failures.append(
-                "Exact-k candidate did not beat the incumbent on the frozen "
-                f"target register: candidate_loss={candidate_loss}, "
-                f"incumbent_loss={incumbent_loss}."
-            )
-
-    return GateResult(
-        name="exact_k_frozen_register_fit",
-        passed=not failures,
-        failures=tuple(failures),
-        details={
-            "metric": "capped_concept_budget_weighted_mean_absolute_relative_error",
-            "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
-            "configured_loss_basis": dict(configured_loss_basis),
-            "incumbent_loss_basis": (
-                dict(incumbent_loss_basis) if incumbent_loss_basis is not None else None
-            ),
-            "n_targets": len(names),
-            "candidate_loss": candidate_loss,
-            "incumbent_loss": incumbent_loss,
-            "strict_improvement_required": True,
-            "improvement": (
-                None
-                if candidate_loss is None or incumbent_loss is None
-                else incumbent_loss - candidate_loss
-            ),
-        },
-    )
-
-
-def _incumbent_critical_target_payload(
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]],
-) -> dict[str, dict[str, float]]:
-    payload: dict[str, dict[str, float]] = {}
-    for name, row in incumbent_diagnostics.items():
-        if not any(
-            _critical_requirement_matches_target(
-                requirement,
-                row_name=name,
-                target=row,
-            )
-            for requirement in US_CRITICAL_TARGET_FIT_REQUIREMENTS
-        ):
-            continue
-        target_value = row.get("target")
-        final_estimate = row.get("final_estimate")
-        relative_error = _incumbent_relative_error(row)
-        if (
-            isinstance(target_value, int | float)
-            and isinstance(final_estimate, int | float)
-            and relative_error is not None
-        ):
-            payload[name] = {
-                "target": float(target_value),
-                "final_estimate": float(final_estimate),
-                "relative_error": float(relative_error),
-            }
-    return payload
 
 
 def _diagnostic_relative_error(diagnostic, failures: list[str]) -> float | None:
@@ -15580,9 +15139,6 @@ def _write_release_calibration_diagnostics(
     warm_start_calibration: Mapping[str, object] | None = None,
     selection_source: Mapping[str, object] | None = None,
     default_dataset: Mapping[str, object] | None = None,
-    incumbent_diagnostics_path: Path | None = None,
-    incumbent_diagnostics_sha256: str | None = None,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
     validation_input_coverage_gate: GateResult | None = None,
@@ -15605,20 +15161,6 @@ def _write_release_calibration_diagnostics(
     so a build without it writes what it wrote before.
     """
     failures = list(gate_failures)
-    incumbent_rows = incumbent_diagnostics or {}
-    incumbent_payload = (
-        {
-            "path": str(incumbent_diagnostics_path),
-            "sha256": (
-                incumbent_diagnostics_sha256
-                if incumbent_diagnostics_sha256 is not None
-                else _sha256(incumbent_diagnostics_path)
-            ),
-            "critical_targets": _incumbent_critical_target_payload(incumbent_rows),
-        }
-        if incumbent_diagnostics_path is not None
-        else None
-    )
     return write_calibration_diagnostics(
         result,
         release_dir / "calibration_diagnostics.json",
@@ -15800,7 +15342,6 @@ def _write_release_calibration_diagnostics(
                 "passed": not failures,
                 "failures": failures,
             },
-            "incumbent_diagnostics": incumbent_payload,
             "post_export_target_audit": bool(audit_export_targets),
             # How the written H5 will be scored after export (route A
             # remediation, microcosm#956): household batches, their count,
@@ -16518,7 +16059,6 @@ def _build_manifests(
     ssi_take_up_delivery_gate_result: GateResult | None = None,
     health_input_gate: GateResult | None = None,
     base_population_gate: GateResult | None = None,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     immigration_gate: GateResult | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
@@ -16672,11 +16212,7 @@ def _build_manifests(
             *_release_zero_support_target_failures(
                 result, dropped, target_registry=registry
             ),
-            *_release_critical_target_fit_failures(
-                result,
-                incumbent_diagnostics=incumbent_diagnostics,
-                target_registry=registry,
-            ),
+            *_release_critical_target_fit_failures(result, target_registry=registry),
             *_release_soi_table_1_4_national_dollar_fit_failures(
                 result, target_registry=registry
             ),
@@ -16785,9 +16321,6 @@ def _build_manifests(
             },
             **(
                 {
-                    "exact_k_frozen_register_fit": dict(
-                        exact_k_ladder["frozen_target_register"]["incumbent_fit"]
-                    ),
                     "exact_k_puf_capital_gains_tail": dict(
                         exact_k_ladder["invariant_battery"]["puf_capital_gains_tail"]
                     ),
@@ -17851,8 +17384,6 @@ def _exact_k_ladder_manifest_payload(
     ledger_artifact: Mapping[str, object],
     target_surface: Mapping[str, object],
     target_loss_basis: Mapping[str, object],
-    incumbent_diagnostics_sha256: str,
-    incumbent_fit_gate: GateResult,
     puf_tail_gate: GateResult,
 ) -> dict[str, object]:
     """Build the one receipt block shared by diagnostics and both manifests."""
@@ -17918,12 +17449,6 @@ def _exact_k_ladder_manifest_payload(
             "target_names_sha256": target_set_fingerprint["names_sha256"],
             "target_values_sha256": target_set_fingerprint["values_sha256"],
             "target_loss_basis": dict(target_loss_basis),
-            "incumbent_diagnostics_sha256": incumbent_diagnostics_sha256,
-            "incumbent_fit": {
-                "passed": incumbent_fit_gate.passed,
-                "failures": list(incumbent_fit_gate.failures),
-                "details": dict(incumbent_fit_gate.details),
-            },
         },
     )
     payload["invariant_battery"] = {
@@ -22067,15 +21592,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # A build stops at its record (microcosm#1585 item 11, PR 4a), so an
         # --out awaiting certification carries no release manifest yet.
         _refuse_overwriting_a_build_awaiting_certification(args.out.resolve())
-    pinned_incumbent_payload: dict[str, object] | None = None
-    pinned_incumbent_sha256: str | None = None
-    if args.exact_k is not None:
-        pinned_incumbent_payload, pinned_incumbent_sha256 = (
-            _load_verified_incumbent_diagnostics_payload(
-                args.incumbent_diagnostics,
-                expected_sha256=args.incumbent_diagnostics_sha256,
-            )
-        )
     pool_frame: Frame | None = None
     pool_original_household_ids: np.ndarray | None = None
     pool_original_household_weights: np.ndarray | None = None
@@ -24634,59 +24150,31 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "Release-gates telemetry crashed in degraded mode; recorded "
             f"instead of masking earlier failures: {error}"
         )
-    # The path travels separately so the fallback can null it: the
-    # diagnostics writer re-hashes any non-None incumbent path, which would
-    # replay the exact I/O failure the guard just caught (microcosm#547,
-    # confirm round 2 finding 2).
+    # The exact-k fingerprint: every exact-k build's target names and values
+    # must equal the hashes its run recorded (--frozen-target-names-sha256,
+    # --frozen-target-values-sha256), whatever its full target-set hash.
     current_target_surface: Mapping[str, object] | None = None
-    incumbent_diagnostics_path: Path | None = args.incumbent_diagnostics
-    incumbent_loss_basis: Mapping[str, object] | None = None
-    try:
-        incumbent_payload = (
-            pinned_incumbent_payload
-            if pinned_incumbent_payload is not None
-            else _load_incumbent_diagnostics_payload(args.incumbent_diagnostics)
-        )
-        if args.incumbent_diagnostics is not None:
+    if args.exact_k is not None:
+        try:
             current_target_surface = target_surface_payload(result)
-            if args.exact_k is not None:
-                _assert_exact_k_target_names_and_values_match(
-                    current_target_surface,
-                    recorded_names_sha256=args.frozen_target_names_sha256,
-                    recorded_values_sha256=args.frozen_target_values_sha256,
-                )
-            _assert_incumbent_target_surface_matches(
+            _assert_exact_k_target_names_and_values_match(
                 current_target_surface,
-                incumbent_payload,
-                path=args.incumbent_diagnostics,
+                recorded_names_sha256=args.frozen_target_names_sha256,
+                recorded_values_sha256=args.frozen_target_values_sha256,
             )
-        incumbent_diagnostics = (
-            _diagnostics_by_target_name(
-                incumbent_payload,
-                path=args.incumbent_diagnostics,
+        except Exception as error:
+            # Degraded-mode guard (microcosm#547): with earlier terminal
+            # failures pending, a refused fingerprint records a line instead
+            # of masking the failures and destroying the diagnostics
+            # artifact. Without earlier failures it raises.
+            if not (early_terminal_gate_failures or pending_terminal_blocks):
+                raise
+            early_terminal_gate_failures.append(
+                "Exact-k target names and values check failed in degraded "
+                "mode; recorded instead of masking earlier failures: "
+                f"{error}"
             )
-            if args.incumbent_diagnostics is not None
-            else {}
-        )
-        incumbent_loss_basis = _incumbent_target_loss_basis(incumbent_payload)
-    except Exception as error:
-        # Degraded-mode guard (microcosm#547): with earlier terminal failures
-        # pending, an incumbent load/validation crash must record a line and
-        # fall back to the no-incumbent gate shape, not mask the failures
-        # and destroy the diagnostics artifact. Green path raises as before.
-        if not (early_terminal_gate_failures or pending_terminal_blocks):
-            raise
-        incumbent_diagnostics = {}
-        incumbent_diagnostics_path = None
-        incumbent_loss_basis = None
-        early_terminal_gate_failures.append(
-            "Incumbent diagnostics could not be loaded/validated in "
-            f"degraded mode; recorded instead of masking earlier failures: "
-            f"{error}"
-        )
     exact_k_ladder_provenance: Mapping[str, object] | None = None
-    exact_k_incumbent_fit: _WaitingCheck | None = None
-    exact_k_incumbent_fit_gate: GateResult | None = None
     if args.exact_k is not None:
         if (
             ladder_outcome is None
@@ -24699,21 +24187,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         if current_target_surface is None:
             current_target_surface = target_surface_payload(result)
-        exact_k_incumbent_fit = _national_waiting_check(
-            "national.exact_k_frozen_register_fit",
-            EvidenceContext(
-                artifacts={
-                    "calibration_result": result,
-                    "incumbent_diagnostics": incumbent_diagnostics,
-                    "target_registry": registry,
-                    "target_loss_weights": target_loss_weights,
-                    "configured_loss_basis": target_loss_basis,
-                    "incumbent_loss_basis": incumbent_loss_basis,
-                }
-            ),
-            degraded=False,
-        )
-        exact_k_incumbent_fit_gate = exact_k_incumbent_fit.verdict
         exact_k_ladder_provenance = _exact_k_ladder_manifest_payload(
             args=args,
             outcome=ladder_outcome,
@@ -24722,8 +24195,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             ledger_artifact=ledger_artifact.provenance(),
             target_surface=current_target_surface,
             target_loss_basis=target_loss_basis,
-            incumbent_diagnostics_sha256=pinned_incumbent_sha256,
-            incumbent_fit_gate=exact_k_incumbent_fit_gate,
             puf_tail_gate=exact_k_puf_tail_gate,
         )
     # The summary the manifests' calibration gate block carries, recorded for
@@ -24743,7 +24214,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "target_profile_gate": target_profile_gate,
                         "health_input_gate": health_input_gate,
                         "base_population_gate": base_population_gate,
-                        "incumbent_diagnostics": incumbent_diagnostics,
                         "immigration_gate": enforced_final_immigration_gate,
                         "degenerate_input_gate": enforced_degenerate_input_gate,
                         "ecps_parity_gate": enforced_ecps_parity_gate,
@@ -24769,19 +24239,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # mode guard lines) ride the same list as every other gate group, so the
     # diagnostics artifact records them and the terminal batch aborts on
     # them (microcosm#547).
-    exact_k_fit_failures = (
-        []
-        if exact_k_incumbent_fit is None or not exact_k_incumbent_fit.blocks
-        else [
-            f"Exact-k frozen-register fit failed: {failure}"
-            for failure in exact_k_incumbent_fit.verdict.failures
-        ]
-    )
-    gate_failures = [
-        *early_terminal_gate_failures,
-        *exact_k_fit_failures,
-        *gate_failures,
-    ]
+    gate_failures = [*early_terminal_gate_failures, *gate_failures]
     # microcosm#956: how the written H5 will be scored. The baseline plans come
     # from engine-free dry runs of the post-export consumers, so they are
     # fixed here and recorded in the calibration diagnostics; the post-export
@@ -24821,9 +24279,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         audit_export_targets=bool(args.audit_export_targets),
         gate_failures=gate_failures,
         timing=timing,
-        incumbent_diagnostics_path=incumbent_diagnostics_path,
-        incumbent_diagnostics_sha256=pinned_incumbent_sha256,
-        incumbent_diagnostics=incumbent_diagnostics,
         default_dataset=default_dataset,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=ecps_parity_gate,
@@ -25917,8 +25372,6 @@ def _certify_us_build(
     reported_coverage_vintage_gate = gates["reported_coverage_vintage_gate"]
     snap_discretionary_exemption_gate = gates["snap_discretionary_exemption_gate"]
     infant_support_gate = gates["infant_support_gate"]
-    # Read only by the gate summary, which the build recorded.
-    incumbent_diagnostics = None
     current_target_surface = inputs["target_surface"]
     compilation = inputs["dropped"]
     warm_start_calibration = inputs["warm_start_calibration"]
@@ -26372,7 +25825,6 @@ def _certify_us_build(
         ssi_take_up_delivery_gate_result=ssi_take_up_delivery_gate_result,
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
-        incumbent_diagnostics=incumbent_diagnostics,
         immigration_gate=final_immigration_gate,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=enforced_ecps_parity_gate,
