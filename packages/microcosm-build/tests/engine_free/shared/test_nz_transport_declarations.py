@@ -1464,33 +1464,28 @@ def test_nz_export_slices_need_no_ids_because_compile_refuses_them():
         compose.compose_transport_graph(spec, config)
 
 
-def test_nz_converts_donor_capital_gains_but_neither_reads_nor_exports_them():
+def test_nz_neither_converts_reads_nor_exports_donor_capital_gains():
     """Donor gains carry US tail records at ordinary weights.
 
-    Their New Zealand total means nothing, so the export leaves them out. A
-    rule, target or income measure that starts to read them adds a resource
-    or a node here: give the column a New Zealand distribution first.
+    Their New Zealand total means nothing, so the column waits for a producer
+    and no graph, scenario or export row names it. Give it a New Zealand
+    distribution before anything reads it.
     """
-    column = "realized_capital_gains"
     resources = _spec()["resources"]
-    contract = resources["export_contract"]
-    assert column not in contract["optional"]
-    for roster in contract["entity_slices"].values():
-        assert not any(column in names for names in roster.values())
-    assert {name for name, item in resources.items() if column in json.dumps(item)} == {
+    named = {
+        name
+        for name, item in resources.items()
+        if "realized_capital_gains" in json.dumps(item)
+    }
+    assert named == {
         "concept_mapping",  # Excluded: rulespec-nz has no input for it.
         "income_measurements",  # The omission register.
-        "money_normalization",
-        "money_normalization_hold_fixed",
-        "scenarios",  # Repeats the hold-fixed normalization.
-        "transport_graph",
+        "money_normalization",  # Pending.
+        "money_normalization_hold_fixed",  # Pending.
     }
-    readers = {
-        row["id"]
-        for row in resources["transport_graph"]["nodes"]
-        if column in json.dumps(row)
-    }
-    assert readers == {"nz.money.normalize"}
+    for name in ("money_normalization", "money_normalization_hold_fixed"):
+        assert "realized_capital_gains" not in resources[name]["columns"]["person"]
+        assert "realized_capital_gains" in resources[name]["pending"]["person"]
 
 
 # ---------------------------------------------------------------------------

@@ -51,10 +51,6 @@ ROOT = Path(__file__).resolve().parents[1]
 NZ = ROOT / "packages/microcosm-build/src/microcosm/build/nz"
 ENTITIES = ("person", "household", "family")
 ENTITLED_PAYMENT = "accommodation_supplement_entitled_weekly_payment"
-#: Donor columns the build converts but the export leaves out. Realized gains
-#: carry US tail records at ordinary weights, so their New Zealand total means
-#: nothing; no New Zealand rule, target or income measure reads them.
-UNEXPORTED_COLUMNS = frozenset({"realized_capital_gains"})
 
 
 def read(name):
@@ -2019,19 +2015,15 @@ def documents():
                     "money.normalize@1",
                     "transport.quantile_map@2",
                 } or output.get("rewrite"):
-                    if output["column"] not in UNEXPORTED_COLUMNS:
-                        roster[output["entity"]].append(output["column"])
+                    roster[output["entity"]].append(output["column"])
     roster = {
         entity: sorted(set(names) - automatic_columns()[entity])
         for entity, names in roster.items()
     }
     export["optional"] = sorted(
-        (
-            set(export["optional"])
-            | {name for names in roster.values() for name in names}
-            - set(export["required"])
-        )
-        - UNEXPORTED_COLUMNS
+        set(export["optional"])
+        | {name for names in roster.values() for name in names}
+        - set(export["required"])
     )
     # The entitlement graph's gated payment is a formula output like the
     # engine's own; the closed export never carries it.
