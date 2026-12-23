@@ -225,6 +225,19 @@ _NATIONAL_TABLE_1_4_DEDUCTIONS = frozenset(
     }
 )
 
+# The district file uses the same measure ids. Only these four national
+# totals in Historic Table 2 supply education credits for the 2024 build.
+_EDUCATION_CREDIT_TABLE = "irs_soi.ty2023.historic_table_2.us"
+_EDUCATION_CREDIT_TOTALS = {
+    measure: f"{_EDUCATION_CREDIT_TABLE}.all.{measure}"
+    for measure in (
+        "nonrefundable_education_credit_amount",
+        "nonrefundable_education_credit_returns",
+        "refundable_education_credit_amount",
+        "refundable_education_credit_returns",
+    )
+}
+
 
 #: Declared in ``us/fiscal_target_registers.json`` (``soi_variables``), with the notes on its entries.
 SOI_VARIABLE_MAP: dict[str, str] = us_fiscal_target_register("soi_variables")
@@ -1301,6 +1314,9 @@ def us_fiscal_target_exclusion_receipt(
       carry a reviewed ``US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES`` entry
       (allowed).
 
+    For 2024 the receipt also lists any missing education credit totals.
+    Older feeds can omit them, so their absence does not stop a build.
+
     It replays the compiler's fact filter and latest-vintage selection, so pass
     the same ``target_period``, crosswalk and ``attainment_targets`` as the
     compile. Like the compile, it raises on a vintage bypass nobody reviewed.
@@ -1354,8 +1370,14 @@ def us_fiscal_target_exclusion_receipt(
         )
     ]
     allowed = _check_exclusion_vintage_scope(selected_ids)
+    missing_credits = set(_EDUCATION_CREDIT_TOTALS.values()).difference(selected_ids)
     return {
         "target_period": str(target_period),
+        **(
+            {"missing_education_credit_totals": sorted(missing_credits)}
+            if str(target_period) == "2024" and missing_credits
+            else {}
+        ),
         "rules": {
             "reviewed_exclusion": {
                 "action": "dropped",
@@ -5197,6 +5219,16 @@ def _soi_reference_from_fact(
         if congressional_district_geoid is None:
             return None
     measure_id = _measure_id(fact)
+    if measure_id in _EDUCATION_CREDIT_TOTALS and (
+        str(target_period) != "2024"
+        or str(_period_value(fact)) != "2023"
+        or geography_level != "country"
+        or _str_at(fact, "layout", "record_set_id") != _EDUCATION_CREDIT_TABLE
+        or _source_record_id(fact) != _EDUCATION_CREDIT_TOTALS[measure_id]
+        or _str_at(fact, "layout", "groupby_value_id") != "all"
+        or not _is_all_income_range(fact)
+    ):
+        return None
     if measure_id in _NATIONAL_TABLE_1_4_DEDUCTIONS:
         table = f"irs_soi.ty{_period_value(fact)}.table_1_4"
         if (
@@ -5359,6 +5391,12 @@ def _soi_reference_from_fact(
         metadata[_SOI_STATE_AGI_BAND_REBASE_FLAG] = "true"
     if itemized_agi_parent is not None:
         metadata["itemized_agi_parent"] = itemized_agi_parent
+    hierarchy = _us_hierarchy_seed("irs_soi", display_variable)
+    if measure_id in _EDUCATION_CREDIT_TOTALS:
+        unit = "returns" if is_count else "amount"
+        hierarchy = replace(
+            hierarchy, target_label=f"{hierarchy.category.label} ({unit})"
+        )
     return LedgerTargetReference(
         name=source_record_id,
         ledger_source_record_id=source_record_id,
@@ -5368,7 +5406,7 @@ def _soi_reference_from_fact(
         family="irs_soi",
         signed=_numeric_value(fact) < 0,
         metadata=metadata,
-        hierarchy=_us_hierarchy_seed("irs_soi", display_variable),
+        hierarchy=hierarchy,
     )
 
 

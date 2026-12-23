@@ -112,6 +112,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "count": "Individual income tax returns",
             "ctc": "CTC",
             "deductible_mortgage_interest": "Deductible mortgage interest",
+            "education_tax_credits": "Nonrefundable education credits",
             "eitc": "EITC",
             "employment_income": "Employment income",
             "estate_income": "Estate income",
@@ -143,6 +144,9 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
                 "Qualified business income deduction"
             ),
             "real_estate_taxes": "Real estate taxes",
+            "refundable_american_opportunity_credit": (
+                "Refundable American Opportunity credit"
+            ),
             "refundable_ctc": "Refundable CTC",
             "rent_and_royalty_net_income": "Rent and royalty net income",
             "rent_and_royalty_net_income_less_loss": (
