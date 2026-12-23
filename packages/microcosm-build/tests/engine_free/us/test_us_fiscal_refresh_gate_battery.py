@@ -156,9 +156,34 @@ def _end(release) -> StageBlockedError | None:
 
 
 def _injected(spec, entry_id: str, fault: str, line: str):
+    """The check's function with a fault for ``entry_id``. Where entries of
+    one stage share the check (the final Medicaid measurement's two), the
+    fault is only in the call that carries ``entry_id``'s own parameters;
+    the other entries' calls pass."""
+
     failing = GateResult(name=spec.legacy_name, passed=False, failures=(line,))
+    passing = GateResult(name=spec.legacy_name, passed=True, failures=())
+    entry = _ENTRIES[entry_id]
+    shares_its_check = any(
+        other.id != entry_id and other.gate == entry.gate and other.phase == entry.phase
+        for other in _ENTRIES.values()
+    )
+    own_parameters = {
+        key: value for key, value in entry.parameters.items() if key in spec.parameters
+    }
 
     def injected(*args, **kwargs):
+        if shares_its_check and any(
+            kwargs.get(key) != value for key, value in own_parameters.items()
+        ):
+            return {
+                "result": passing,
+                "failures": [],
+                "failures_and_details": ([], {}),
+                "result_and_details": (passing, {}),
+                "failure_or_none": None,
+                "mapping": {"passed": True, "failures": []},
+            }[spec.returns]
         if fault == "crashes":
             raise KeyError(f"{entry_id}: injected crash")
         if spec.refusals:

@@ -8749,6 +8749,20 @@ def test_finalize_records_both_decisions_passed(tmp_path, monkeypatch) -> None:
     assert outcomes["us_local_calibration"]["details"]["mass_tolerance"] == 0.001
 
 
+def test_the_calibration_check_defaults_to_the_entrys_mass_tolerance() -> None:
+    """A direct call of the calibration check, with no entry to pass its
+    parameters, uses the tolerance the entry declares."""
+    from microcosm.build.country_spec import load_country_spec
+
+    module = _load_tool_module()
+    (entry,) = [
+        entry
+        for entry in load_country_spec("us").gates.gates
+        if entry.id == "us_local_calibration"
+    ]
+    assert module.CALIBRATION_MASS_TOLERANCE == entry.parameters["mass_tolerance"]
+
+
 # ---------------------------------------------------------------------------
 # District ESS gate: report only
 # ---------------------------------------------------------------------------
