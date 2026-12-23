@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: doesn't check the tax-file share
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1723,7 +1723,7 @@
+             "housing-assistance receipt share",
+         ),
+     ):
+-        if summary[value_key] is None:
++        if summary[value_key] is None or "tax_file" in value_key:
+             continue
+         value = float(summary[value_key])
+         low, high = summary[band_key]

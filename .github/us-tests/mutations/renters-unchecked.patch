@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: lets a tax-file renter hold property tax
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1558,7 +1558,7 @@
+             _TAX_FILE_OWNER_TAX_SHARE_BAND
+         ),
+         "positive_real_estate_taxes_tax_file_nonowner_households": int(
+-            np.count_nonzero(tax_file_paying & ~tax_file_owners)
++            np.count_nonzero(tax_file_paying & ~tax_file_owners & False)
+         ),
+         "nonfinite_real_estate_taxes": int(
+             np.count_nonzero(survey & ~np.isfinite(taxes))

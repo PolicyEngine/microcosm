@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: draws property tax in 2022 dollars
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1415,7 +1415,7 @@
+         target=_DONOR_REAL_ESTATE_TAX_COLUMN,
+         tenure=_ACS_OWNER_TENURE_FILTER,
+         allocation=_DONOR_REAL_ESTATE_TAX_ALLOCATION_COLUMN,
+-        growth=growth,
++        growth=None,
+     )
+     return carried.with_columns(
+         "person", pre_subsidy_rent=rent, real_estate_taxes=taxes

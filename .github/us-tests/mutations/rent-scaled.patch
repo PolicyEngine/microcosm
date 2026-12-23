@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: scales the rent forest's rows too
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1402,7 +1402,7 @@
+     carried = derive_us_housing_inputs(frame)
+     heads = _recipient_head_features(carried)
+     rent = _draw_acs_head_amount(
+-        carried, acs_rent_donor, heads, seed=seed, n_estimators=n_estimators
++        carried, acs_rent_donor, heads, seed=seed, n_estimators=n_estimators, growth={k: v for k, v in growth.items() if k != _DONOR_REAL_ESTATE_TAX_COLUMN}
+     )
+     # Leave rent on the original build seed. Use a dedicated stream for #2242.
+     tax_seed = np.random.SeedSequence([int(seed), 2242]).generate_state(1)[0]

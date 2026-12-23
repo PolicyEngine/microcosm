@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: scales the tax and not the incomes
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1372,7 +1372,6 @@
+     income_growth = (income / households) / (donor_income / donor_households)
+     tax_growth = (tax / households) / (donor_tax / donor_households)
+     return {
+-        **dict.fromkeys(_ACS_DOLLAR_PREDICTORS, income_growth),
+         _DONOR_REAL_ESTATE_TAX_COLUMN: tax_growth,
+     }
+ 

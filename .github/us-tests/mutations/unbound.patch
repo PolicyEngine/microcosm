@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_stacked_spine.py
+# rule: the late check ignores the rule's identity
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/stacked_spine.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/stacked_spine.py
+@@ -6438,7 +6438,7 @@
+             puf_tax_detail_donor_level_pin_identity()
+         ):
+             raise ValueError(f"{boundary}: late primary-QRF donor-level pin changed.")
+-        if legacy_worker_authentication is None and qrf.get(
++        if False and qrf.get(
+             "owner_property_tax_carry"
+         ) != (puf_tax_detail_owner_property_tax_carry_identity()):
+             raise ValueError(

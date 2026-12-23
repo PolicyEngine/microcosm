@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: uses 2024 for a year without totals
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1362,6 +1362,8 @@
+     """
+ 
+     if time_period not in _ACS_OWNER_TOTALS:
++        time_period = 2024
++    if False:
+         raise ValueError(
+             "Property tax for owner households can be drawn for "
+             f"{sorted(_ACS_OWNER_TOTALS)}, not {time_period}. Add that year's "

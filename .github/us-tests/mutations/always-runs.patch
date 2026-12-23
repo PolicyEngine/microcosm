@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_owner_property_tax_carry.py
+# rule: carries when the chain draws no property tax
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -3181,7 +3181,7 @@
+                 person, "taxable_federal_pension_income", preserve_nulls=preserve_nulls
+             )
+         person.loc[person_puf_mask, "taxable_federal_pension_income"] = federal
+-    if _OWNER_PROPERTY_TAX in person_outputs:
++    if True:
+         _carry_survey_property_tax_to_owners(
+             tables,
+             source_person=frame.table("person"),
