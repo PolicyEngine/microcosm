@@ -72,6 +72,19 @@ The constructed units differ from Census's for 9,717 people in 2022 and 9,534 in
 The pins stay the build inputs. A rebuild of either year is a newer-schema file, not a replacement.
 
 
+## Family keys
+
+`receipts/family_keys.json`, from `scripts/count_family_keys.py`, run on 2026-12-23 at commit `c0596a60a` with a clean tree. It verifies each archive against its pin and counts how the loader's key, `FH_SEQ * 10 + FFPOS`, meets the (household, family) pairs. It records counts only.
+
+| Income year | Largest `FFPOS` | Pairs sharing a key | Family rows the key keeps without a person | Person pairs with no family row | Family rows with no person |
+|---|---|---|---|---|---|
+| 2022 | 8 | 0 | 0 | 0 | 2,082 |
+| 2023 | 8 | 0 | 0 | 0 | 2,000 |
+| 2024 | 10 | 0 | 0 | 0 | 2,050 |
+| 2025 | 11 | 2, sharing one key; both have persons | 0 | 0 | 1,871 |
+
+So the builder's family-key check refuses no Census year, and in every year the key keeps exactly the family rows whose pair has a person. Their number (`family_rows_with_a_person`) equals the `family` rows in each `receipts/build_YYYY.json`. The key matches none of the family rows with no person, so the loader dropped them, and so does the builder.
+
 ## Tax units against the archived construction
 
 `receipts/tax_unit_differential.json`, from `scripts/differential_tax_units.py`
@@ -128,6 +141,10 @@ uv run python tools/build_us_asec_processed_source.py --income-year 2024 \
 uv run python experiments/us-asec-processed-source-builder/scripts/characterize_older_pins.py \
     --year 2022 --rebuilt /tmp/census_cps_2022.h5 --pinned <pinned census_cps_2022.h5> \
     --receipt receipts/characterize_2022.json
+
+# Count how the loader's family key meets each year's files (counts only).
+uv run python experiments/us-asec-processed-source-builder/scripts/count_family_keys.py \
+    --archive-dir <dir> --receipt receipts/family_keys.json
 
 # Tax-unit differential and golden cases.
 uv run python experiments/us-asec-processed-source-builder/scripts/differential_tax_units.py \

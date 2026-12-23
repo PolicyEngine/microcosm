@@ -317,8 +317,11 @@ in the loader's order:
   46's family 11 share key 471. Where both families have persons, the key
   keeps the same rows as matching (household, family) pairs. Where only one
   has, the key would keep the other too, a family with no person, so the
-  builder refuses the records. The income-year 2025 file has one shared key,
-  and both of its families have persons.
+  builder refuses the records. In the Census files for income years
+  2022-2025, only the 2025 file has a shared key, one, and both of its
+  families have persons. No file has a family row that the key would keep
+  without a person, and every person's family has a family row
+  (`experiments/us-asec-processed-source-builder/receipts/family_keys.json`).
 - **Dtypes.** Text columns and a text index are stored as `object`, as the
   loader stored them. Before writing anything, the writer refuses a table
   the loader could not have written: a non-NumPy dtype (a nullable Boolean,
