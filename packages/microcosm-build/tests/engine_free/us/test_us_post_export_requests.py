@@ -698,7 +698,7 @@ _RECORDED_OUTPUT_SHA256 = {
         "0d59afba136684711ab1cf6f42a83c0c5a301f34a830c1a8b866abee7dc2f5a5"
     ),
     "reform_coverage_smoke": (
-        "37e0d384b1efe8d100de8832cd56254e60b5d36641b6c14435782d1d392fd939"
+        "53f25a40cb892fa0ab057a19afc50ed150352bd3fc5e1ca5c8f643e16a4e8e2e"
     ),
     # Every reform row now says whether it is scored only. The four JCT
     # comparisons also carry their scope notes. The IRS rows for the education
