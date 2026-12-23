@@ -90,6 +90,8 @@ def _frame() -> Frame:
             ),
             "tax_unit_role_input": ["HEAD"] * count,
             "employment_income_before_lsr": np.arange(count) * 5_000.0,
+            "farm_operations_income": 0.0,
+            "partnership_self_employment_net_earnings": 0.0,
             "self_employment_income_before_lsr": _SELF_EMPLOYMENT_VALUES,
             "sstb_self_employment_income_before_lsr": np.zeros(count),
             "social_security_retirement": np.zeros(count),
@@ -197,6 +199,8 @@ def _attribution_source(
     return pd.DataFrame(
         {
             _REPORTED: reported,
+            "farm_operations_income": 0.0,
+            "partnership_self_employment_net_earnings": 0.0,
             "self_employment_income_before_lsr": self_employment,
             "sstb_self_employment_income_before_lsr": (
                 sstb if sstb is not None else [0.0] * count

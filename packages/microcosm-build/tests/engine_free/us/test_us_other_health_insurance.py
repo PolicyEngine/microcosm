@@ -54,29 +54,29 @@ def test_stage_manifest_pins_residual_and_joint_puf_qrf() -> None:
     assert US_OTHER_HEALTH_INSURANCE_NONCONSTANT_PERSON_COLUMNS == (_OTHER,)
     assert [operation.kind for operation in spec.operations] == [
         "read_table",
+        "attribute_self_employed_health_premiums",
         "derive_other_health_insurance_premiums",
         "impute_other_health_insurance_premiums_to_puf_support",
-        "attribute_self_employed_health_premiums",
     ]
     assert spec.operations[0].parameters == {
         "table": "person",
         "weight": "person_weight",
     }
-    assert spec.operations[1].parameters == {
+    assert spec.operations[2].parameters == {
         "reported_source": _REPORTED,
         "chip_premium_source": "chip_premium",
         "marketplace_net_premium_source": "marketplace_net_premium",
         "medicaid_premium_source": "medicaid_premium",
         "output": _OTHER,
     }
-    assert spec.operations[2].parameters == {
+    assert spec.operations[3].parameters == {
         "predictors": list(_PREDICTORS),
         "max_train_samples": 5_000,
         "n_estimators": 100,
         "seed_from_build_config": True,
         "weight": "person_weight",
     }
-    assert spec.operations[3].parameters == {
+    assert spec.operations[1].parameters == {
         "reported_source": _REPORTED,
         "self_employment_income_sources": list(
             US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES
@@ -87,6 +87,11 @@ def test_stage_manifest_pins_residual_and_joint_puf_qrf() -> None:
         "employer_coverage_source": "has_esi",
         "output_premiums": US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS[0],
         "output_self_employed_flag": US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS[1],
+        "puf_deduction_source": "puf_se_health_deduction",
+        "earned_income_limit": "self_employed_health_insurance_earned_income_limit",
+        "income_band_edges": [25000, 50000, 100000, 200000, 500000],
+        "seed_from_build_config": True,
+        "weight": "tax_unit_weight",
     }
     assert "PUF-only residual-order exceedances remain diagnostics" in spec.notes
     assert "departs from that rule: it splits each modeled premium" in spec.notes
@@ -256,6 +261,8 @@ def _premium_frame(
             _REPORTED: np.concatenate(reported_by_unit).astype(np.float64),
             "age": 40,
             "has_esi": False,
+            "farm_operations_income": 0.0,
+            "partnership_self_employment_net_earnings": 0.0,
             "self_employment_income_before_lsr": self_employment,
             "sstb_self_employment_income_before_lsr": 0.0,
             "social_security_disability": 0.0,
@@ -684,6 +691,8 @@ def test_shared_units_supply_the_correct_residuals_to_puf_training(monkeypatch) 
         Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")})
     )
 
+    expanded = expanded.with_columns("tax_unit", puf_se_health_deduction=0.0)
+
     class PremiumEngine(_ZeroPremiumEngine):
         def premiums(self, batch):
             values = super().premiums(batch)
@@ -716,7 +725,9 @@ def test_joint_qrf_replaces_only_puf_and_does_not_invent_clipping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(module, "PolicyEngineUSEngine", _ZeroPremiumEngine)
-    expanded = clone_us_frame_for_puf_support(_frame())
+    expanded = clone_us_frame_for_puf_support(_frame()).with_columns(
+        "tax_unit", puf_se_health_deduction=0.0
+    )
     original = expanded.table("person").copy(deep=True)
     calls: dict[str, object] = {}
 

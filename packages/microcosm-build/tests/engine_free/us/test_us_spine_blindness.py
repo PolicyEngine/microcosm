@@ -228,6 +228,7 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "retirement_contributions.py",
     "retirement_distributions.py",
     "salt_refund_income.py",
+    "se_health_placement.py",
     "sipp_head_start.py",
     "ssdi_medicare_months.py",
     "ssi_disability_criteria.py",

@@ -892,8 +892,17 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
+      "earned_income_limit": {
+       "type": "string"
+      },
       "employer_coverage_source": {
        "type": "string"
+      },
+      "income_band_edges": {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
       },
       "kind": {
        "const": "attribute_self_employed_health_premiums"
@@ -913,26 +922,40 @@
       "output_self_employed_flag": {
        "type": "string"
       },
+      "puf_deduction_source": {
+       "type": "string"
+      },
       "reported_source": {
        "type": "string"
       },
+      "seed_from_build_config": {
+       "type": "boolean"
+      },
       "self_employment_income_sources": {
-       "type": "array",
        "items": {
         "type": "string"
-       }
+       },
+       "type": "array"
+      },
+      "weight": {
+       "type": "string"
       }
      },
      "required": [
+      "earned_income_limit",
       "employer_coverage_source",
+      "income_band_edges",
       "kind",
       "medicare_age_source",
       "medicare_age_threshold",
       "medicare_ssdi_source",
       "output_premiums",
       "output_self_employed_flag",
+      "puf_deduction_source",
       "reported_source",
-      "self_employment_income_sources"
+      "seed_from_build_config",
+      "self_employment_income_sources",
+      "weight"
      ]
     },
     {

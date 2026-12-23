@@ -241,6 +241,13 @@ shares the cells' source.
 `pre_tax_health_insurance_premiums` has no producer, and this stage does not
 add one.
 
+The [self-employed premium step](us-self-employed-health.md) leaves
+`has_esi` and employer premiums unchanged. On a tax-file copy, coverage
+for either filer blocks the deduction for both. A filer who holds a
+deduction uses its amount as the direct premium for medical expenses and
+Medicaid eligibility. The two survey premium columns stay in place.
+Schedule A excludes premiums already deducted for self-employment.
+
 PolicyEngine-US treats the premium inputs as disjoint: a premium paid by
 pre-tax payroll deduction belongs only in `pre_tax_health_insurance_premiums`,
 and `health_insurance_premiums_without_medicare_part_b`,

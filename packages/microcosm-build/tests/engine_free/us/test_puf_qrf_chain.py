@@ -25,6 +25,7 @@ from microcosm.build.serialization_dtypes import (
     canonicalize_frame_string_dtypes,
 )
 from microcosm.build.us_runtime.puf_qrf_chain import (
+    NATIONAL_QRF_TARGET_ORDER,
     PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
     PRIMARY_QRF_TARGET_ORDER,
     PRIMARY_QRF_TARGET_ORDER_SHA256,
@@ -37,8 +38,10 @@ from microcosm.build.us_runtime.puf_qrf_chain import (
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
     clone_us_frame_for_puf_support,
     finalize_us_puf_tax_detail_predictions,
     impute_us_puf_tax_detail_support,
@@ -181,6 +184,62 @@ def test_primary_qrf_production_target_order_is_locked() -> None:
         json.dumps(list(PRIMARY_QRF_TARGET_ORDER), separators=(",", ":")).encode()
     ).hexdigest()
     assert digest == PRIMARY_QRF_TARGET_ORDER_SHA256
+
+
+def test_national_health_draw_leaves_every_earlier_draw_bit_exact(monkeypatch) -> None:
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    assert NATIONAL_QRF_TARGET_ORDER == (
+        *PRIMARY_QRF_TARGET_ORDER,
+        "puf_se_health_deduction",
+    )
+    frame = _expanded_frame()
+    donor = _donor()
+    rng = np.random.default_rng(551)
+    for output in NATIONAL_QRF_TARGET_ORDER:
+        if output not in donor:
+            donor[output] = rng.integers(0, 5, size=len(donor)) * 100.0
+
+    def draw(tax_unit_outputs):
+        inputs = prepare_us_puf_tax_detail_chain_inputs(
+            frame,
+            donor,
+            predictors=_PREDICTORS,
+            tax_unit_outputs=tax_unit_outputs,
+        )
+        fitted = QRF(n_estimators=2, seed=17).fit(
+            inputs.donor_frame,
+            list(_PREDICTORS),
+            list(inputs.target_order),
+            weights="design",
+        )
+        return fitted.predict(inputs.recipient_features)
+
+    before = draw(PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS)
+    after = draw(PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS)
+    assert tuple(after) == NATIONAL_QRF_TARGET_ORDER
+    np.testing.assert_array_equal(
+        before.to_numpy().view(np.uint64),
+        after.drop(columns=PUF_SE_HEALTH_DEDUCTION).to_numpy().view(np.uint64),
+    )
+
+
+def test_only_copies_hold_the_pinned_health_draw() -> None:
+    donor = _donor()
+    donor[PUF_SE_HEALTH_DEDUCTION] = 325.0
+    result = impute_us_puf_tax_detail_support(
+        _expanded_frame(),
+        donor,
+        predictors=_PREDICTORS,
+        person_outputs=(),
+        tax_unit_outputs=(PUF_SE_HEALTH_DEDUCTION,),
+        n_estimators=2,
+        seed=17,
+        tail_bound_diagnostics=[],
+    )
+    np.testing.assert_allclose(
+        result.table("tax_unit")[PUF_SE_HEALTH_DEDUCTION], [0, 0, 325, 325]
+    )
 
 
 def test_primary_qrf_manifest_fsyncs_file_then_parent_directory_after_rename(

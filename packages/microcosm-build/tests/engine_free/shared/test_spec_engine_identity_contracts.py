@@ -219,6 +219,9 @@ def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     assert by_site["retirement_contributions_cps_joint_draw"].owners[0].id == (
         "retirement_contributions"
     )
+    assert by_site["puf_se_health_deduction"].owners[0].id == (
+        "other_health_insurance_premiums"
+    )
     for site in ("survey_rental_line_26", "puf_rental_carriers"):
         assert by_site[site].owners[0].id == "puf_tax_detail"
     assert by_site["puf_clone_attachment"].owners[0].id == (
@@ -282,6 +285,7 @@ def test_historical_legacy_v1_spine_with_joint_calibration_site_still_resolves(
             "child_disability_donor_draw",
             "child_disability_tie_draw",
             "retirement_contributions_cps_joint_draw",
+            "puf_se_health_deduction",
             "survey_rental_line_26",
             "puf_rental_carriers",
         }

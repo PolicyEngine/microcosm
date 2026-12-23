@@ -24,11 +24,10 @@ Index (ruling R4). AGI per return at the build year is Table 1.1's TY2023 AGI
 per return times the targets' AGI factor. A column that carries factor ``c``
 from TY2015 takes ``AGI_pr(build) / (AGI_pr(2015) * c)``.
 
-Gate. Before aging, each index leg's checks compare the donor's regular
-records with their TY2015 field times ``c`` (microcosm#1248's per-record
-test). A share below the declared minimum refuses the donor, so a processed
-file that carries another level cannot take the wrong index. The checks run
-when the donor is built, before the QRF fit.
+Gate. Every index leg and the self-employed health anchor check regular
+records against their TY2015 field times the carried factor. A share below
+the declared minimum refuses the donor before the QRF fit. For an anchor,
+this check verifies the source only. The SOI level sets the new amount.
 
 Rebuild (ruling R7). ``partnership_self_employment_net_earnings`` is the
 archived generator's gross Schedule SE income less Schedule C and Schedule F,
@@ -85,6 +84,7 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     processed_puf_tax_unit_partnership_s_corp_income,
     source_year_puf_partnership_s_corp_income,
 )
+from microcosm.build.us_runtime.puf_support import PUF_SE_HEALTH_DEDUCTION
 from microcosm.build.us_runtime.target_aging import TargetProjectionFactors
 
 __all__ = [
@@ -219,6 +219,16 @@ class UsPufDonorAgingDeclaration:
             if leg["basis"] == "index"
         )
 
+    def gated_legs(self) -> tuple[tuple[str, Mapping[str, Any]], ...]:
+        """Return all legs with a per-record check, including anchors."""
+
+        return tuple(
+            (str(group["name"]), leg)
+            for group in self.groups
+            for leg in group["legs"]
+            if "gate" in leg
+        )
+
     def anchored_legs(self) -> tuple[tuple[str, Mapping[str, Any]], ...]:
         """Return (group name, leg) for every anchor and residual leg."""
 
@@ -233,7 +243,7 @@ class UsPufDonorAgingDeclaration:
         """Return the TY2015 fields that the gate and the rebuilds read."""
 
         fields: list[str] = []
-        for _, leg in self.index_legs():
+        for _, leg in self.gated_legs():
             for check in leg["gate"]:
                 fields.append(str(check["field"]))
         if any(rule.get("rebuild") for rule in self.follows):
@@ -329,6 +339,15 @@ def _declaration_problems(payload: Mapping[str, Any]) -> list[str]:
                 problems.append(f"group {name!r} names an invalid related measure")
     if len(set(names)) != len(names):
         problems.append("group names must be unique")
+    if not any(
+        group.get("members") == [PUF_SE_HEALTH_DEDUCTION]
+        and any(
+            leg.get("basis") == "anchor" and leg.get("gate")
+            for leg in group.get("legs", [])
+        )
+        for group in payload["groups"]
+    ):
+        problems.append(f"{PUF_SE_HEALTH_DEDUCTION} needs its own checked anchor")
 
     rebuilds = 0
     for rule in payload["follows"]:
@@ -385,15 +404,12 @@ def _leg_problems(
             problems.append(f"{label} needs a pos or neg parent leg")
         if not leg.get("parent_members"):
             problems.append(f"{label} needs parent members")
-    if basis == "index":
+    if basis == "index" or "carried" in leg or "gate" in leg:
         if leg.get("carried") not in carried:
             problems.append(f"{label} names an unknown carried factor")
         checks = leg.get("gate") or []
         if not checks:
-            problems.append(
-                f"{label} has no gate check: an index needs the level its "
-                "column carries, verified record by record"
-            )
+            problems.append(f"{label} has no gate check for its carried factor")
         for check in checks:
             if not check.get("columns") or not check.get("field"):
                 problems.append(f"{label} has a gate check without columns or field")
@@ -844,7 +860,7 @@ class UsPufDonorAging:
         payload = self.declaration.payload["gate"]
         regular = slice(0, self.regular_count)
         results: list[dict[str, object]] = []
-        for group, leg in self.declaration.index_legs():
+        for group, leg in self.declaration.gated_legs():
             carried = leg["carried"]
             factor = self.declaration.carried_factor(carried)
             for check in leg["gate"]:

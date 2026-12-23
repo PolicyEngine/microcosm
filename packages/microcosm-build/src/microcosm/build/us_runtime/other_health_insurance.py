@@ -26,6 +26,7 @@ restored targets.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from importlib.resources import files
 from typing import Any
 
@@ -51,9 +52,19 @@ from microcosm.build.us_runtime.household_batches import (
     household_batch_plan,
     run_input_batches_here,
 )
+from microcosm.build.us_runtime.puf_support import PUF_SE_HEALTH_DEDUCTION
+from microcosm.build.us_runtime.se_health_placement import (
+    EARNED_INCOME_LIMIT,
+    INCOME_BAND_EDGES,
+    place_deductions,
+)
 from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
+)
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    tax_unit_filer_mask,
 )
 from microcosm.frame import (
     Frame,
@@ -80,14 +91,17 @@ __all__ = [
     "US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES",
     "attribute_us_se_health_premiums",
     "attribute_us_se_health_premiums_from_manifest",
+    "business_limit_batch",
     "derive_us_other_health_insurance_from_asec",
     "derive_us_other_health_insurance_from_manifest",
     "impute_us_other_health_insurance_to_puf_support_from_manifest",
     "modeled_premium_batch",
+    "require_se_health_draw",
     "us_other_health_insurance_signal_gate",
     "us_other_health_insurance_stage_spec",
     "us_other_health_insurance_summary",
     "with_us_other_health_insurance_inputs",
+    "with_us_se_health_inputs",
 ]
 
 QRF: Any | None = None
@@ -131,14 +145,7 @@ US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES: tuple[str, ...] = (
     "marketplace_net_premium",
     "medicaid_premium",
 )
-# Self-employed premium attribution (PolicyEngine/microcosm#451 item 2): the
-# section 162(l) ALD chain in PolicyEngine-US 2.2.1 reads person inputs
-# health_insurance_premiums (via the self_employed_health_insurance_premiums
-# adds-aggregation, gated by is_self_employed) and caps the deduction at
-# total_self_employment_income = self_employment_income +
-# sstb_self_employment_income. self_employed_health_insurance_premiums itself
-# is formula-owned (adds) and cannot ship as a column, so the stage ships the
-# two pure inputs the engine intends.
+# These two person inputs let the engine compute the deduction.
 US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS: tuple[str, ...] = (
     "health_insurance_premiums",
     "is_self_employed",
@@ -146,12 +153,13 @@ US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS: tuple[str, ...] = (
 US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES: tuple[str, ...] = (
     "self_employment_income_before_lsr",
     "sstb_self_employment_income_before_lsr",
+    "farm_operations_income",
+    "partnership_self_employment_net_earnings",
 )
-# Attribution is withheld from people on the Medicare proxy (age 65+ or any
-# Social Security disability income) so the statutory medical-expense premium
-# concept stays numerically invariant: for everyone attributed, the direct
-# premium input equals the decomposed reported premium because the modeled
-# Part B add-on is zero for non-enrollees.
+# Survey attribution copies the reported premium outside the Medicare proxy
+# (65+ or any SSDI). Copies with no deduction use the same survey fallback.
+# For a copy holding a deduction, the tax amount instead sets the medical
+# and Medicaid premium. Schedule A excludes premiums already deducted.
 US_SE_HEALTH_MEDICARE_AGE_THRESHOLD = 65
 US_OTHER_HEALTH_INSURANCE_STAGE_OUTPUT_COLUMNS: tuple[str, ...] = (
     *US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS,
@@ -493,6 +501,21 @@ def _finite_values(person: pd.DataFrame, column: str) -> np.ndarray:
     return values
 
 
+def _business_earnings(sources: list[np.ndarray]) -> np.ndarray:
+    ordinary, sstb, farm, partnership = sources
+    return np.maximum.reduce([ordinary + sstb, farm, partnership])
+
+
+def _copy_rows(person: pd.DataFrame) -> np.ndarray:
+    if not has_support_role_metadata(person, entity="person"):
+        return np.zeros(len(person), dtype=bool)
+    return (
+        support_role_series(person, entity="person")
+        .eq(_PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+        .to_numpy(dtype=bool)
+    )
+
+
 def attribute_us_se_health_premiums(
     person: pd.DataFrame,
     *,
@@ -506,28 +529,22 @@ def attribute_us_se_health_premiums(
     employer_coverage_source_column: str = _SE_EMPLOYER_COVERAGE_SOURCE,
     output_premiums_column: str = _SE_PREMIUMS_OUTPUT,
     output_flag_column: str = _SE_FLAG_OUTPUT,
+    tax_unit: pd.DataFrame | None = None,
+    seed: int = 0,
+    receipt: dict[str, object] | None = None,
 ) -> pd.DataFrame:
-    """Attribute reported premiums to self-employed people deterministically.
+    """Copy survey premiums on originals and place return amounts on copies.
 
-    The premium output copies the reported non-Part-B premium exactly for
-    people with strictly positive combined Schedule C income who are outside
-    the Medicare proxy AND outside measured employer-sponsored coverage, and
-    is zero elsewhere: attribution never invents premium mass. Section
-    162(l)(2)(B) disallows the deduction for months the taxpayer is eligible
-    to participate in a subsidized employer plan; the measured ``has_esi``
-    indicator (actual employer-sponsored coverage) is the conservative,
-    incomplete proxy for that eligibility — eligibility through a spouse's or
-    dependent's employer is not measured and remains documented residual
-    overbreadth. The flag marks every strictly-positive Schedule C person so
-    the engine's ``defined_for`` gate opens exactly where the section 162(l)
-    earned-income cap can bind. Schedule C losses are legitimate measured
-    signal and simply leave the flag off.
+    The ACS caller passes only survey inputs. National tax units also
+    carry a temporary deduction and typed weights for matching.
     """
-
     reported = _strict_nonnegative_values(person, reported_source_column)
-    self_employment = np.zeros(len(person), dtype=np.float64)
-    for column in self_employment_income_source_columns:
-        self_employment += _finite_values(person, column)
+    self_employment = _business_earnings(
+        [
+            _finite_values(person, column)
+            for column in self_employment_income_source_columns
+        ]
+    )
     age = _finite_values(person, medicare_age_source_column)
     ssdi = _strict_nonnegative_values(person, medicare_ssdi_source_column)
     employer_covered = _boolean_values(person, employer_coverage_source_column)
@@ -536,9 +553,28 @@ def attribute_us_se_health_premiums(
     medicare_proxy = (age >= float(medicare_age_threshold)) | (ssdi > 0.0)
 
     result = copy_for_pandas_writes(person)
-    result[output_premiums_column] = np.where(
-        self_employed & ~medicare_proxy & ~employer_covered, reported, 0.0
-    )
+    eligible = self_employed & ~medicare_proxy
+    premiums = np.where(eligible & ~employer_covered, reported, 0.0)
+    copies = _copy_rows(person)
+    if copies.any() and (
+        tax_unit is None
+        or PUF_SE_HEALTH_DEDUCTION not in tax_unit
+        or EARNED_INCOME_LIMIT not in person
+    ):
+        raise SourceRuntimeError("Copies need PUF deductions and earned income limits.")
+    if tax_unit is not None:
+        evidence = place_deductions(
+            person,
+            tax_unit,
+            copies=copies,
+            eligible=eligible,
+            covered=employer_covered,
+            premiums=premiums,
+            seed=seed,
+        )
+        if receipt is not None:
+            receipt.update(evidence)
+    result[output_premiums_column] = premiums
     result[output_flag_column] = self_employed
     return result
 
@@ -579,7 +615,7 @@ def _boolean_values(person: pd.DataFrame, column: str) -> np.ndarray:
 def attribute_us_se_health_premiums_from_manifest(
     frame: pd.DataFrame | None,
     operation: SourceOperationSpec,
-    _context: SourceRuntimeContext | None,
+    context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
     """Interpret the manifest's self-employed premium attribution operation."""
 
@@ -603,6 +639,11 @@ def attribute_us_se_health_premiums_from_manifest(
         "employer_coverage_source": _SE_EMPLOYER_COVERAGE_SOURCE,
         "output_premiums": _SE_PREMIUMS_OUTPUT,
         "output_self_employed_flag": _SE_FLAG_OUTPUT,
+        "puf_deduction_source": PUF_SE_HEALTH_DEDUCTION,
+        "earned_income_limit": EARNED_INCOME_LIMIT,
+        "income_band_edges": list(INCOME_BAND_EDGES),
+        "seed_from_build_config": True,
+        "weight": "tax_unit_weight",
     }
     parameters = dict(operation.parameters)
     if parameters != expected:
@@ -622,6 +663,9 @@ def attribute_us_se_health_premiums_from_manifest(
         employer_coverage_source_column=parameters["employer_coverage_source"],
         output_premiums_column=parameters["output_premiums"],
         output_flag_column=parameters["output_self_employed_flag"],
+        tax_unit=context.tables.get("tax_unit") if context else None,
+        seed=context.config.seed if context else 0,
+        receipt=context.config.extra.get("receipt") if context else None,
     )
 
 
@@ -932,6 +976,149 @@ def _materialize_modeled_premiums(
     return modeled
 
 
+_SE_HEALTH_LIMIT_PASS = "The self-employed health insurance earned income pass"
+
+
+def business_limit_batch(
+    batch_frame: Frame,
+    *,
+    period: int,
+    engine: PolicyEngineUSEngine,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Read Form 7206 line 13 for the people in one household batch."""
+    simulation = engine.build_microsimulation(batch_frame, period)
+    with checked_batch_engine(
+        simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_SE_HEALTH_LIMIT_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        result = engine.calculate_variables(
+            simulation, batch_frame, [EARNED_INCOME_LIMIT], period
+        )
+    return batch_frame.table("person")["person_id"].to_numpy(), result[
+        EARNED_INCOME_LIMIT
+    ]
+
+
+def _business_limits(
+    frame: Frame,
+    *,
+    time_period: int,
+    maximum_microsim_batch_size: int | None,
+    run_batches: InputBatchRunner | None,
+) -> np.ndarray:
+    """Cap engine limits at earnings computed in the release check's precision."""
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=True,
+        work=_SE_HEALTH_LIMIT_PASS,
+    )
+    person = frame.table("person")
+    ids = pd.Index(person["person_id"])
+    limits = np.full(len(ids), np.nan)
+
+    def place(result: tuple[np.ndarray, np.ndarray]) -> None:
+        keys, values = result
+        positions = ids.get_indexer(keys)
+        if (positions < 0).any() or not np.isnan(limits[positions]).all():
+            raise SourceRuntimeError("Unknown or repeated person in business limits.")
+        limits[positions] = values
+
+    (run_input_batches_here if run_batches is None else run_batches)(
+        frame,
+        plan,
+        business_limit_batch,
+        place,
+        period=int(time_period),
+        engine=PolicyEngineUSEngine(),
+    )
+    if not np.isfinite(limits).all() or (limits < 0).any():
+        raise SourceRuntimeError("Invalid or missing earned income limit.")
+    earnings = _business_earnings(
+        [
+            _finite_values(person, column)
+            for column in US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES
+        ]
+    )
+    return np.minimum(limits, np.maximum(earnings, 0.0))
+
+
+def require_se_health_draw(frame: Frame, *, pooled_base: bool = False) -> np.ndarray:
+    """Return the copy mask and refuse a base whose copies lack their draw."""
+    copies = _copy_rows(frame.table("person"))
+    if copies.any() and PUF_SE_HEALTH_DEDUCTION not in frame.table("tax_unit"):
+        if pooled_base:
+            raise SourceRuntimeError(
+                "Fiscal refresh can't take this stacked pool. Stacked pools don't "
+                f"draw tax_unit.{PUF_SE_HEALTH_DEDUCTION}, which its tax-file copies "
+                "need. Use the national PUF base."
+            )
+        raise SourceRuntimeError(
+            f"Rebuild the PUF base with tax_unit.{PUF_SE_HEALTH_DEDUCTION}."
+        )
+    return copies
+
+
+@fragmentation_warnings_silenced()
+def with_us_se_health_inputs(
+    frame: Frame,
+    *,
+    seed: int,
+    time_period: int,
+    maximum_microsim_batch_size: int | None = None,
+    run_batches: InputBatchRunner | None = None,
+) -> tuple[Frame, dict[str, object]]:
+    """Set direct premiums before eligibility runs. Consume the donor total."""
+    person = frame.table("person")
+    tax_unit = frame.table("tax_unit")
+    copies = require_se_health_draw(frame)
+    if PUF_SE_HEALTH_DEDUCTION in tax_unit:
+        frame = frame.replace_tables(
+            tax_unit=tax_unit.drop(columns=PUF_SE_HEALTH_DEDUCTION)
+        )
+    stage_person = copy_for_pandas_writes(person)
+    if copies.any():
+        limits = np.zeros(len(person))
+        if (tax_unit[PUF_SE_HEALTH_DEDUCTION] > 0).any():
+            limits[copies] = _business_limits(
+                frame.select(copies),
+                time_period=time_period,
+                maximum_microsim_batch_size=maximum_microsim_batch_size,
+                run_batches=run_batches,
+            )
+        stage_person[EARNED_INCOME_LIMIT] = limits
+    receipt: dict[str, object] = {}
+    kind = "attribute_self_employed_health_premiums"
+    output = run_source_stage(
+        us_other_health_insurance_stage_spec(),
+        tables={
+            "person": stage_person,
+            "tax_unit": tax_unit.assign(
+                tax_unit_weight=frame.resolve_weights("tax_unit").values
+            ),
+        },
+        operation_handlers={kind: attribute_us_se_health_premiums_from_manifest},
+        config=SourceRuntimeConfig(
+            seed=seed, target_year=time_period, extra={"receipt": receipt}
+        ),
+        stop_after=kind,
+    )
+    return frame.with_columns(
+        "person",
+        **{
+            column: output[column].to_numpy()
+            for column in US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS
+        },
+    ), receipt
+
+
 @fragmentation_warnings_silenced()
 def with_us_other_health_insurance_inputs(
     frame: Frame,
@@ -940,6 +1127,7 @@ def with_us_other_health_insurance_inputs(
     time_period: int,
     maximum_microsim_batch_size: int | None = None,
     allow_existing_without_source: bool = False,
+    se_health_already_attributed: bool = False,
     refuse_population_aggregates: bool | None = None,
     run_batches: InputBatchRunner | None = None,
 ) -> Frame:
@@ -972,6 +1160,21 @@ def with_us_other_health_insurance_inputs(
             f"without measured ASEC source column(s): {missing}."
         )
 
+    if se_health_already_attributed:
+        if PUF_SE_HEALTH_DEDUCTION in frame.table("tax_unit") or not set(
+            US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS
+        ).issubset(person):
+            raise SourceRuntimeError("The direct premium pass has not run.")
+    else:
+        frame, _ = with_us_se_health_inputs(
+            frame,
+            seed=seed,
+            time_period=time_period,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            run_batches=run_batches,
+        )
+        person = frame.table("person")
+
     modeled = _materialize_modeled_premiums(
         frame,
         time_period=int(time_period),
@@ -992,8 +1195,10 @@ def with_us_other_health_insurance_inputs(
         for column in _PREDICTORS:
             stage_person[_PREDICTOR_PREFIX + column] = predictors[column].to_numpy()
 
+    spec = us_other_health_insurance_stage_spec()
+    # Resume after attribution. Keep the original read_table operation.
     output = run_source_stage(
-        us_other_health_insurance_stage_spec(),
+        replace(spec, operations=(spec.operations[0], *spec.operations[2:])),
         tables={"person": stage_person},
         operation_handlers={
             "derive_other_health_insurance_premiums": (
@@ -1001,9 +1206,6 @@ def with_us_other_health_insurance_inputs(
             ),
             "impute_other_health_insurance_premiums_to_puf_support": (
                 impute_us_other_health_insurance_to_puf_support_from_manifest
-            ),
-            "attribute_self_employed_health_premiums": (
-                attribute_us_se_health_premiums_from_manifest
             ),
         },
         config=SourceRuntimeConfig(seed=int(seed), target_year=int(time_period)),
@@ -1018,9 +1220,8 @@ def with_us_other_health_insurance_inputs(
 
     output_columns: dict[str, np.ndarray] = {
         column: aligned[column].to_numpy(dtype=np.float64)
-        for column in (*US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS, _SE_PREMIUMS_OUTPUT)
+        for column in US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS
     }
-    output_columns[_SE_FLAG_OUTPUT] = aligned[_SE_FLAG_OUTPUT].astype(bool).to_numpy()
     return frame.with_columns("person", **output_columns)
 
 
@@ -1138,7 +1339,7 @@ def _se_attribution_summary(
     # any of them makes the recomputed identity meaningless, so it is a
     # failure in its own right, not a silently not-self-employed person.
     nonfinite_sources: dict[str, int] = {}
-    self_employment = np.zeros(len(person), dtype=np.float64)
+    sources = []
     for column in US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES:
         values = pd.to_numeric(person[column], errors="coerce").to_numpy(
             dtype=np.float64
@@ -1146,7 +1347,8 @@ def _se_attribution_summary(
         bad = int(np.count_nonzero(~np.isfinite(values)))
         if bad:
             nonfinite_sources[column] = bad
-        self_employment += values
+        sources.append(values)
+    self_employment = _business_earnings(sources)
     age = pd.to_numeric(person[_SE_MEDICARE_AGE_SOURCE], errors="coerce").to_numpy(
         dtype=np.float64
     )
@@ -1176,9 +1378,22 @@ def _se_attribution_summary(
     finite = np.isfinite(premiums)
     positive = finite & (premiums > 0.0)
     total_weight = float(weights.sum())
-    identity_violations = int(
-        np.count_nonzero(~np.isclose(premiums, expected, rtol=0.0, atol=1e-9))
-    )
+    copies = _copy_rows(person)
+    violations = ~copies & ~np.isclose(premiums, expected, rtol=0.0, atol=1e-9)
+    if copies.any():
+        # The donor total has been removed. Check the surviving holder
+        # constraints instead of comparing its amount to a survey draw.
+        filers = tax_unit_filer_mask(person[TAX_UNIT_ROLE_COLUMN])
+        units = person["person_tax_unit_id"]
+        barred = units.isin(units[filers & employer_covered]).to_numpy()
+        multiple = units[positive & copies].duplicated(keep=False)
+        violations[positive & copies] = multiple.to_numpy()
+        violations |= (
+            copies
+            & positive
+            & (~filers | medicare_proxy | barred | (premiums > self_employment))
+        )
+    identity_violations = int(np.count_nonzero(violations))
     flag_violations = int(np.count_nonzero(flag != self_employed))
     return {
         "positive_rows": int(np.count_nonzero(positive)),
@@ -1295,7 +1510,7 @@ def us_other_health_insurance_signal_gate(frame: Frame) -> GateResult:
                 "se_attribution identity broken: "
                 f"{int(attribution['identity_violations'])} premium and "
                 f"{int(attribution['flag_violations'])} flag value(s) diverge "
-                "from the deterministic reported-premium attribution."
+                "from the survey or tax-return rule."
             )
         if not attribution["positive_rows"]:
             failures.append(

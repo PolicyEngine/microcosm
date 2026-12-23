@@ -193,6 +193,7 @@ def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:
         pool_module.ACA_SOURCE_INPUT_RUN,
         pool_module.MEDICAID_ELIGIBILITY_RUN,
         pool_module.SNAP_ELIGIBILITY_RUN,
+        pool_module.SE_HEALTH_LIMIT_RUN,
         pool_module.OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
     )
     assert tuple(pool_module.INPUT_RUN_LABELS) == tuple(INPUT_RUN_STAGES)

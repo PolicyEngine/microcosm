@@ -497,6 +497,7 @@ from microcosm.build.us_runtime.input_run_pool import (
     INPUT_RUN_LABELS,
     MEDICAID_ELIGIBILITY_RUN,
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    SE_HEALTH_LIMIT_RUN,
     SNAP_ELIGIBILITY_RUN,
     InputRunUnit,
     InputRunUnitResult,
@@ -542,6 +543,12 @@ from microcosm.build.us_runtime.medicare_irmaa_holdout import (
     write_medicare_irmaa_holdout,
 )
 from microcosm.build.us_runtime.nonzero_shares import us_nonzero_shares
+from microcosm.build.us_runtime.other_health_insurance import (
+    US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS,
+    US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES,
+    require_se_health_draw,
+    with_us_se_health_inputs,
+)
 from microcosm.build.us_runtime.parity_reference import (
     EcpsParityReference,
     ParityKnownGap,
@@ -1052,7 +1059,13 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # calibration columns or mask semantics.
 # 17: CBO gains take the positive part after netting each tax unit's gains.
 # Table 1.4 loss rows use the engine's limited capital loss deduction.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 17
+# 17 was also used on another branch: the tax return sets self-employed
+# health premiums before eligibility passes. Older target rows can reflect
+# different deductions and claims.
+# 18: keep partial deductions and match displaced premiums to earnings
+# limits. Recompute target rows built under the old placement rule.
+# 19: the first version with both changes above.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 19
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 # The most selection solves an --l0-target-records search may spend: the
@@ -1363,6 +1376,7 @@ US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME = "us_cps_educational_attainment.
 US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS: dict[str, str] = {
     "us_cps_educational_attainment": US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME,
 }
+US_SE_HEALTH_RECEIPT_FILENAME = "us_se_health_premiums.json"
 US_ACA_APTC_TARGET_TABLE = "cms_aca_aptc_recipients_by_state"
 US_ACA_TARGET_ROLE_TABLES = {
     "aca_ptc_recipients": US_ACA_APTC_TARGET_TABLE,
@@ -5431,14 +5445,14 @@ _INPUT_RUN_TELEMETRY_STAGES: Mapping[str, str] = {
     ACA_SOURCE_INPUT_RUN: "source_inputs",
     MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
     SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
+    SE_HEALTH_LIMIT_RUN: "se_health_inputs",
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
     DECEMBER_SSI_RUN + _AFTER_CALIBRATION: "take_up_final_diagnostics",
     MEDICAID_ELIGIBILITY_RUN + _AFTER_CALIBRATION: "medicaid_final_diagnostics",
 }
 
-#: Each run's per-batch function in this tool, by name; the
-#: other-health-insurance premiums' is
-#: ``other_health_insurance.modeled_premium_batch``.
+#: The two health runs use batch functions from other_health_insurance.
+#: The rest are defined in this tool.
 _INPUT_RUN_BATCH_FUNCTIONS: Mapping[str, str] = {
     DECEMBER_SSI_RUN: "_december_ssi_batch",
     ACA_SOURCE_INPUT_RUN: "_aca_source_input_batch",
@@ -5451,6 +5465,8 @@ def _input_run_batch_function(run: str) -> Callable[..., Any]:
     """The run's per-batch function, looked up when this is called, so a
     stand-in a test installs in this process, or in a worker through
     ``worker_setup``, is the one that runs."""
+    if run == SE_HEALTH_LIMIT_RUN:
+        return us_other_health_insurance.business_limit_batch
     if run == OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
         return us_other_health_insurance.modeled_premium_batch
     return globals()[_INPUT_RUN_BATCH_FUNCTIONS[run]]
@@ -17362,6 +17378,18 @@ def _build_manifests(
             ),
             **(
                 {
+                    "us_se_health_premiums": _artifact_entry(
+                        US_SE_HEALTH_RECEIPT_FILENAME,
+                        _sha256(release_dir / US_SE_HEALTH_RECEIPT_FILENAME),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / US_SE_HEALTH_RECEIPT_FILENAME).is_file()
+                else {}
+            ),
+            **(
+                {
                     "us_aca_take_up": _artifact_entry(
                         "us_aca_take_up.json",
                         _sha256(release_dir / "us_aca_take_up.json"),
@@ -19769,7 +19797,10 @@ def _us_build_files_certification_reads(
     reform-coverage smoke) is not among them.
     """
 
-    files = {"us_ssi_take_up": release_dir / "us_ssi_take_up.json"}
+    files = {
+        "us_ssi_take_up": release_dir / "us_ssi_take_up.json",
+        "us_se_health_premiums": release_dir / US_SE_HEALTH_RECEIPT_FILENAME,
+    }
     files.update(
         (key, release_dir / filename)
         for key, filename in US_RELEASE_GATE_EVIDENCE_FILES.items()
@@ -20788,6 +20819,7 @@ def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) ->
         *US_RELEASE_GATE_EVIDENCE_FILES.values(),
         *US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS.values(),
         *US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.values(),
+        US_SE_HEALTH_RECEIPT_FILENAME,
         *US_FAILED_BUILD_WEIGHT_EVIDENCE,
         "calibration_diagnostics.json",
         "us_ssi_take_up.json",
@@ -22162,6 +22194,41 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
+def _se_health_columns(frame: Frame) -> pd.DataFrame:
+    """Keep only the person inputs and outputs that must stay fixed."""
+    person = frame.table("person")
+    columns = [
+        "person_id",
+        "has_esi",
+        *US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES,
+        *US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS,
+    ]
+    missing = sorted(set(columns) - set(person.columns))
+    if missing:
+        raise ValueError(f"Missing self-employed health columns {missing}.")
+    if not person["person_id"].is_unique or person["person_id"].isna().any():
+        raise ValueError("Self-employed health attribution requires unique person_id.")
+    return person[columns].set_index("person_id")
+
+
+def _check_se_health_columns(
+    frame: Frame, original: pd.DataFrame, *, allow_selection: bool = False
+) -> None:
+    """Refuse later changes, allowing calibration to select whole households."""
+    current = _se_health_columns(frame)
+    expected = original
+    if not current.index.equals(original.index):
+        lost_rows = len(current) != len(original) and not allow_selection
+        if lost_rows or not current.index.isin(original.index).all():
+            raise ValueError("person_id changed after health premium attribution.")
+        expected = original.reindex(current.index)
+    changed = [name for name in expected if not current[name].equals(expected[name])]
+    if changed:
+        raise ValueError(
+            f"Columns changed after self-employed health attribution {changed}."
+        )
+
+
 # Union of the columns used by the SIPP 2023 donor tables and the SNAP fill
 # measurement, which all read the full SIPP 2023 file.
 _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
@@ -22317,6 +22384,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # incomplete mark, so a pool the SNAP fill can't read stops here. A legacy
     # base is checked where it loads, below.
     if pool_frame is not None:
+        require_se_health_draw(pool_frame, pooled_base=True)
         _refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)
     digest = base_dataset_sha256[:7]
     build_timestamp = datetime.now(UTC)
@@ -22613,7 +22681,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         _ACTIVE_PROGRESS = telemetry
     # The build's target compilation, and its export audit's (tracker task
-    # 2.3 · 1), and its five population-wide input runs and their whole-frame
+    # 2.3 · 1), and its population-wide input runs and their whole-frame
     # reruns after calibration (2.3 · 2), run in the shared worker pool when
     # MICROCOSM_BUILD_ENGINE_WORKERS and the machine allow, with batch files
     # under --out. A value that is not a setting stops the build here. A dry
@@ -22660,6 +22728,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
     if pool_frame is None:
+        require_se_health_draw(base_frame)
         _refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)
     capital_gains_tail_presence = _national_tail_survival(
         "national.capital_gains_tail_presence",
@@ -23442,6 +23511,31 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="sipp_head_start_gate",
         telemetry_message="SIPP Head Start signal gate failed.",
     )
+    # The base supplies coverage and business income. QBI reconciliation
+    # and pension contributions are final. Set premiums before eligibility
+    # runs so take-up and target calculations see the same deductions.
+    base_frame, se_health_receipt = with_us_se_health_inputs(
+        base_frame,
+        seed=args.seed,
+        time_period=PERIOD,
+        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        run_batches=(
+            None
+            if first_input_run_request is None
+            else partial(
+                _run_input_batches,
+                run=SE_HEALTH_LIMIT_RUN,
+                input_run_workers=first_input_run_request,
+            )
+        ),
+    )
+    se_health_columns = _se_health_columns(base_frame).copy()
+    if dry_run is None:
+        (release_dir / US_SE_HEALTH_RECEIPT_FILENAME).write_text(
+            json.dumps(se_health_receipt, indent=2, sort_keys=True, allow_nan=False)
+            + "\n",
+            encoding="utf-8",
+        )
     if telemetry is not None:
         telemetry.stage(
             "child_disability",
@@ -23719,6 +23813,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Materializing ACA marketplace source outputs.",
         )
     aca_take_up_diagnostics: dict[str, object] = {}
+    _check_se_health_columns(base_frame, se_health_columns)
     base_frame = _with_aca_marketplace_source_outputs(
         base_frame,
         target_specs,
@@ -23813,6 +23908,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
+        se_health_already_attributed=True,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         run_batches=(
             None
@@ -23824,6 +23920,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
+    _check_se_health_columns(base_frame, se_health_columns)
     _national_check(
         "national.other_health_insurance",
         base_frame,
@@ -25449,6 +25546,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry=terminal_batch_telemetry,
         size_dependent_lines=size_dependent_lines,
     )
+    _check_se_health_columns(export_frame, se_health_columns, allow_selection=True)
+    del se_health_columns
     # The tail gate above is base_frame's last reader; the export frame and the
     # written H5 carry everything later stages read. Rebinding the name frees
     # the frame.

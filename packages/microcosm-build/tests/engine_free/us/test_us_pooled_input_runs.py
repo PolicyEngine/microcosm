@@ -1,12 +1,13 @@
 """The US release's population-wide input runs in the shared worker pool.
 
-Tracker task 2.3 · 2. With an ``_InputRunPooling`` request, each of the five
+Tracker task 2.3 · 2. With an ``_InputRunPooling`` request, each of the six
 input runs in ``tools/build_us_fiscal_refresh_release.py`` (December SSI
-amounts, the ACA source inputs, Medicaid and SNAP eligibility, and the
-other-health-insurance premiums through ``other_health_insurance``) writes its
+amounts, the ACA source inputs, Medicaid and SNAP eligibility, and, through
+``other_health_insurance``, the self-employed health limits and the
+other-health-insurance premiums) writes its
 household batches once to files under the build's ``--out``, starts one pool,
 runs its per-batch function on one batch per unit in spawned workers, and
-places each batch's values by ID in batch order. These tests replace the five
+places each batch's values by ID in batch order. These tests replace the six
 per-batch functions with engine-free stand-ins, in this process and in each
 worker (``test_support.microcosm_build.us_pool_stand_ins``), and require:
 
@@ -17,7 +18,8 @@ worker (``test_support.microcosm_build.us_pool_stand_ins``), and require:
   this process raises, the first one in batch order, and the batch files to
   be removed, also when placing a batch's values fails;
 - a batch whose worker ran out of memory to run again in a new worker;
-- each worker to keep one PolicyEngine-US adapter for every premium batch;
+- each worker to keep one PolicyEngine-US adapter for every batch of the two
+  health runs;
 - ``serial``, one household batch, a machine with no room for one worker,
   and every caller without a request to run in this process, as before;
 - each run's plan and pool report to be kept under the run's name (a
@@ -44,6 +46,7 @@ import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
 from microcosm.build import stage_cost_model, stage_cost_readings
+from microcosm.build.pool_planner import STAGES_PLANNED_WHEN_THEY_START
 from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFiles
 from microcosm.build.us_runtime.input_run_pool import (
@@ -51,6 +54,7 @@ from microcosm.build.us_runtime.input_run_pool import (
     DECEMBER_SSI_RUN,
     MEDICAID_ELIGIBILITY_RUN,
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    SE_HEALTH_LIMIT_RUN,
     SNAP_ELIGIBILITY_RUN,
     InputRunUnit,
 )
@@ -99,6 +103,7 @@ RUN_NAMES = (
     ACA_SOURCE_INPUT_RUN,
     MEDICAID_ELIGIBILITY_RUN,
     SNAP_ELIGIBILITY_RUN,
+    SE_HEALTH_LIMIT_RUN,
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
 )
 
@@ -140,8 +145,14 @@ def _run(builder, run: str, frame=None, *, input_run_workers=None, **options):
     """One input run over ``frame`` (the identity frame by default)."""
     frame = input_loop_identity_frame() if frame is None else frame
     options.setdefault("maximum_microsim_batch_size", BATCH_SIZE)
-    if run == OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
-        return other_health_insurance._materialize_modeled_premiums(
+    if run in (SE_HEALTH_LIMIT_RUN, OTHER_HEALTH_INSURANCE_PREMIUM_RUN):
+        function = other_health_insurance._materialize_modeled_premiums
+        if run == SE_HEALTH_LIMIT_RUN:
+            function = other_health_insurance._business_limits
+            # Earnings above every stand-in limit, so the limits show.
+            sources = other_health_insurance.US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES
+            frame = frame.with_columns("person", **dict.fromkeys(sources, 50_000.0))
+        return function(
             frame,
             time_period=builder.PERIOD,
             run_batches=(
@@ -210,7 +221,7 @@ def test_each_run_gives_this_process_s_bytes_at_one_and_three_workers(
         assert [event["batch"] for event in events] == [1, 2, 3]
         assert {event["batches"] for event in events} == {3}
         assert {event["refuse_population_aggregates"] for event in events} == {True}
-        if run == OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
+        if run in (SE_HEALTH_LIMIT_RUN, OTHER_HEALTH_INSURANCE_PREMIUM_RUN):
             # One adapter per worker, kept for every batch it ran.
             for worker_events in calls.values():
                 assert len({event["engine"] for event in worker_events}) == 1
@@ -563,10 +574,14 @@ def test_the_build_s_request_reports_each_run_at_its_stage(
         ACA_SOURCE_INPUT_RUN: "source_inputs",
         MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
         SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
+        SE_HEALTH_LIMIT_RUN: "se_health_inputs",
         OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
         f"{DECEMBER_SSI_RUN}_after_calibration": "take_up_final_diagnostics",
         f"{MEDICAID_ELIGIBILITY_RUN}_after_calibration": "medicaid_final_diagnostics",
     }
+    # The cost model refuses a refresh that reads one name both as a
+    # telemetry stage and as a pool.
+    assert not set(stages.values()) & set(STAGES_PLANNED_WHEN_THEY_START)
     planned = {"plan": {"mode": "pooled", "workers": 3}}
     finished = {**planned, "pool": {"units_completed": 3}}
     for name in stages:

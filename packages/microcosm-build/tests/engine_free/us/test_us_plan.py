@@ -59,8 +59,9 @@ from microcosm.build.us_runtime import (
     us_source_operation_handlers,
 )
 from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
 )
 from test_support.paths import paths_for
 
@@ -865,10 +866,12 @@ class TestUsSources:
         stage = US_SOURCE_MANIFEST.stage_map()["puf_tax_detail"]
         outputs = set(stage.outputs)
         runtime_outputs = set(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS) | set(
-            PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
+            PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS
         )
 
         assert outputs == runtime_outputs
+        assert stage.outputs[-1] == PUF_SE_HEALTH_DEDUCTION
+        assert stage.nonnegative_outputs[-1] == PUF_SE_HEALTH_DEDUCTION
         assert "educator_expense" in stage.outputs
         assert "educator_expense" in stage.nonnegative_outputs
         assert "educator_expense" in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS

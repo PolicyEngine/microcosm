@@ -105,7 +105,7 @@ def _stages_with_operation(
 def build_seed_site_bindings(
     source_document: Mapping[str, Any],
 ) -> list[dict[str, object]]:
-    """Bind all legacy-v1.1 sites to their concrete execution owners."""
+    """Bind each legacy-v1.1 site to its execution owners."""
 
     source_ids = _source_stage_ids(source_document)
     transfer_nodes = tuple(group.name for group in CANONICAL_US_LATE_TRANSFER_GROUPS)
@@ -223,6 +223,7 @@ def build_seed_site_bindings(
         "retirement_distributions_training_cap": source("retirement_distributions"),
         "child_support_training_cap": source("child_support_inputs"),
         "energy_subsidy_training_cap": source("energy_subsidy"),
+        "puf_se_health_deduction": source("other_health_insurance_premiums"),
         "other_health_insurance_training_cap": source(
             "other_health_insurance_premiums"
         ),
