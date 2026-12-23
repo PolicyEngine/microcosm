@@ -3072,13 +3072,16 @@
                    "properties": {}
                   },
                   "schema_version": {
-                   "type": "integer"
+                   "const": 4
                   },
                   "selection_comparison": {
                    "type": "string"
                   },
                   "selection_quantile": {
                    "type": "number"
+                  },
+                  "selection_rule": {
+                   "const": "min_of_quantile_and_recipient_topcode"
                   },
                   "top_k": {
                    "type": "integer"
@@ -3102,6 +3105,7 @@
                   "schema_version",
                   "selection_comparison",
                   "selection_quantile",
+                  "selection_rule",
                   "top_k",
                   "worsening_share_tolerance"
                  ]

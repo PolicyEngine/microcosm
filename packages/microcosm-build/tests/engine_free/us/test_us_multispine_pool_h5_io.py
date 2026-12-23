@@ -2152,6 +2152,50 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"].pop("recipient_share_bound")
     # It predates the donor-level pin too (microcosm#1248) and records none.
     config["qrf"].pop("donor_level_pin")
+    # The attested pool used the percentile alone to select tail donors.
+    # Its controls are written out here, so a key added to today's controls
+    # can't slip into the old pool as well.
+    tail = config["capital_gains_tail"]
+    tail["concentration_gate"] = {
+        "schema_version": 2,
+        "selection_quantile": 0.995,
+        "selection_comparison": "strictly_greater_than",
+        "reference_quantile": 0.999,
+        "recipient_capital_gains_topcode": 1_999_998.0,
+        "positive_mass_five_x_target": 1_270_900_000_000.0,
+        "worsening_share_tolerance": 1e-9,
+        "ordered_recipient_agi_proxy_columns": [
+            "employment_income_before_lsr",
+            "self_employment_income_before_lsr",
+            "taxable_interest_income",
+            "qualified_dividend_income",
+            "non_qualified_dividend_income",
+            "short_term_capital_gains",
+            "long_term_capital_gains_before_response",
+        ],
+        "ordered_joint_vector_columns": [
+            "short_term_capital_gains",
+            "long_term_capital_gains_before_response",
+            "long_term_capital_gains_on_collectibles",
+            "non_sch_d_capital_gains",
+            "unrecaptured_section_1250_gain",
+        ],
+        "recipient_owned_candidate_overlap": [
+            "domestic_production_ald",
+            "first_home_mortgage_balance",
+            "first_home_mortgage_origination_year",
+            "health_savings_account_ald",
+            "second_home_mortgage_balance",
+            "second_home_mortgage_origination_year",
+        ],
+        "top_k": 100,
+        "max_top_share": 0.75,
+        "min_nonzero_records": 500,
+        "reviewed_exclusions": {},
+    }
+    tail["support_contract"]["required_minimum"] = (
+        "selected_q99_5_tail_donor_count_in_filing_status"
+    )
     # A schema-9/16 pool predates the public-pension split (microcosm#1068).
     config["qrf"]["person_outputs"] = [
         column

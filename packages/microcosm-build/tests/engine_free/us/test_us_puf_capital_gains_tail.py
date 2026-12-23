@@ -18,6 +18,13 @@ import pytest
 
 import microcosm.build.us_runtime.puf_capital_gains_tail as tail_module
 import microcosm.build.us_runtime.puf_interest_components as interest_module
+from microcosm.build.donor_aging import (
+    LEG_POSITIVE,
+    AgingGroup,
+    AnchorLeg,
+    DonorAgingPlan,
+    age_donor,
+)
 from microcosm.build.us_runtime.capital_gain_distributions import (
     load_capital_gain_distribution_shares,
 )
@@ -613,6 +620,8 @@ def test_tail_selection_consumes_synthetic_eligibility() -> None:
     )
     assert eligible["tax_unit_id"].tolist() == [20, 1_000_001]
     assert receipt["comparison"] == "strictly_greater_than"
+    assert receipt["quantile_boundary"] == 100_000.0
+    assert receipt["boundary_source"] == "quantile"
     assert receipt["realized_boundary"] == 100_000.0
     assert receipt["next_reference_quantile"] == 0.999
     assert receipt["next_reference_boundary"] == 90_000_000.0
@@ -630,6 +639,114 @@ def test_tail_selection_consumes_synthetic_eligibility() -> None:
     assert regular_only["tax_unit_id"].tolist() == [20]
     assert not regular_receipt["synthetic_tail_support_eligible"]
     assert regular_receipt["synthetic_tail_record_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("percentile", "rows"), [(100_000.0, [1, 2]), (1_999_998.0, [1])]
+)
+def test_tail_keeps_exact_donors_when_percentile_sets_cutoff(
+    percentile: float, rows: list[int]
+) -> None:
+    donor = _donor()
+    donor.loc[0, "long_term_capital_gains_before_response"] = percentile
+    # Include a gain below the survey ceiling when the percentile allows it.
+    donor.loc[2, "short_term_capital_gains"] = 0.0
+    donor.loc[2, "long_term_capital_gains_before_response"] = 500_000.0
+    tail, receipt = select_puf_capital_gains_tail_donors(donor)
+
+    assert receipt["quantile_boundary"] == receipt["realized_boundary"] == percentile
+    assert receipt["boundary_source"] == "quantile"
+    pd.testing.assert_frame_equal(
+        tail[donor.columns], donor.iloc[rows].reset_index(drop=True), check_exact=True
+    )
+
+
+def _donor_above_topcode() -> pd.DataFrame:
+    donor = _donor()
+    donor["weight"] = [993.0, 3.0, 3.0]
+    donor.loc[0, "long_term_capital_gains_before_response"] = 1_999_998.0
+    # One gain lies strictly between the topcode and the percentile.
+    gap = donor.iloc[:1].assign(
+        tax_unit_id=30, weight=1.0, long_term_capital_gains_before_response=1_999_999.0
+    )
+    return pd.concat([donor, gap], ignore_index=True)
+
+
+def test_tail_selects_every_eligible_gain_strictly_above_topcode() -> None:
+    donor = _donor_above_topcode()
+    tail, receipt = select_puf_capital_gains_tail_donors(donor)
+
+    assert receipt["quantile_boundary"] == 80_000_000.0
+    assert receipt["realized_boundary"] == 1_999_998.0
+    assert receipt["boundary_source"] == "recipient_topcode"
+    pd.testing.assert_frame_equal(
+        tail[donor.columns],
+        donor.iloc[[1, 3, 2]].reset_index(drop=True),
+        check_exact=True,
+    )
+
+
+def test_tail_caps_the_percentile_after_aging_net_gains() -> None:
+    donor = _donor().assign(
+        short_term_capital_gains=[-100_000.0, 500_000.0, 0.0],
+        long_term_capital_gains_before_response=[1_600_000.0, 2_000_000.0, 2_500_000.0],
+    )
+    gains = ("short_term_capital_gains", "long_term_capital_gains_before_response")
+    group = AgingGroup(
+        "net_capital_gain", gains, (AnchorLeg(LEG_POSITIVE, 3_000_000.0),)
+    )
+    aged, _ = age_donor(
+        donor,
+        weights=donor["weight"],
+        plan=DonorAgingPlan("synthetic", 2024, (group,)),
+        columns=gains,
+    )
+    before, original = select_puf_capital_gains_tail_donors(donor)
+    assert original["realized_boundary"] == 1_500_000.0
+    assert before["tax_unit_id"].tolist() == [20, 1_000_001]
+
+    tail, receipt = select_puf_capital_gains_tail_donors(aged)
+    assert receipt["quantile_boundary"] == aged.loc[0, list(gains)].sum()
+    assert receipt["quantile_boundary"] > receipt["realized_boundary"] == 1_999_998.0
+    assert receipt["boundary_source"] == "recipient_topcode"
+    pd.testing.assert_frame_equal(tail[aged.columns], aged, check_exact=True)
+
+
+@pytest.mark.parametrize("reference", [1_999_997.0, 1_999_998.0])
+def test_tail_refuses_upper_reference_at_or_below_topcode(reference: float) -> None:
+    # The last record exceeds the ceiling but has too little weight to set q99.9.
+    donor = _donor()
+    donor.loc[1, "short_term_capital_gains"] = 0.0
+    donor.loc[1, "long_term_capital_gains_before_response"] = reference
+    with pytest.raises(ValueError, match=r"q0\.999=.*no longer exceeds"):
+        select_puf_capital_gains_tail_donors(donor)
+
+
+def test_tail_transfer_at_topcode_conserves_weights_and_validates_manifest() -> None:
+    frame = _expanded_recipient_frame()
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        frame, _donor_above_topcode(), seed=567
+    )
+    boundary = manifest["boundary"]
+    assert boundary["boundary_source"] == "recipient_topcode"
+    assert boundary["quantile_boundary"] == 80_000_000.0
+    assert boundary["realized_boundary"] == 1_999_998.0
+    assert {row["donor_source_id"] for row in manifest["records"]} == {
+        20,
+        30,
+        1_000_001,
+    }
+    assert sum(row["assigned_weight"] for row in manifest["records"]) == 7.0
+    assert manifest["weight_domain"]["assigned_tail_weight"] == 7.0
+    assert manifest["weight_domain"]["skipped_tail_weight"] == 0.0
+    frame.weights_for("household").assert_mass_conserved(
+        transferred.weights_for("household")
+    )
+    digest = tail_module.validate_puf_capital_gains_tail_manifest(manifest)
+    assert digest == manifest["manifest_sha256"]
+    terminal = tail_module.puf_capital_gains_tail_terminal_support_receipt(manifest)
+    assert terminal["tail_manifest_sha256"] == digest
+    tail_module.validate_puf_capital_gains_tail_terminal_support_receipt(terminal)
 
 
 def test_tail_transfer_splits_weights_and_copies_joint_vectors(
@@ -1420,8 +1537,10 @@ def test_tail_keeps_donors_and_signed_mass_on_loss_hosts() -> None:
 
 
 def test_the_spec_schemas_list_every_tail_control() -> None:
-    controls = set(tail_module.puf_capital_gains_tail_concentration_controls_identity())
+    live = tail_module.puf_capital_gains_tail_concentration_controls_identity()
+    controls = set(live)
     found = []
+    fixed = []
 
     def visit(node: object) -> None:
         if isinstance(node, dict):
@@ -1429,6 +1548,13 @@ def test_the_spec_schemas_list_every_tail_control() -> None:
                 block = node.get(name)
                 if isinstance(block, dict) and "additionalProperties" in block:
                     found.append((set(block["properties"]), set(block["required"])))
+                    fixed.append(
+                        {
+                            key: rule["const"]
+                            for key, rule in block["properties"].items()
+                            if "const" in rule
+                        }
+                    )
             for value in node.values():
                 visit(value)
         elif isinstance(node, list):
@@ -1439,3 +1565,6 @@ def test_the_spec_schemas_list_every_tail_control() -> None:
     for name in ("imputation.schema.json", "calibration.schema.json"):
         visit(json.loads((schemas / name).read_text(encoding="utf-8")))
     assert found == [(controls, controls)] * 2
+    # A value the schema fixes must be the live one, the version included.
+    assert all({"schema_version", "selection_rule"} <= set(rules) for rules in fixed)
+    assert all(rules == {key: live[key] for key in rules} for rules in fixed)

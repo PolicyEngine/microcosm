@@ -3655,6 +3655,15 @@ def _legacy_late_transfer_execution_contract_identity(
     return contract
 
 
+def _legacy_tail_support_contract() -> dict[str, object]:
+    """Keep the minimum label sealed in attested schema-9 pools."""
+
+    return {
+        **puf_capital_gains_tail_support_contract_identity(),
+        "required_minimum": "selected_q99_5_tail_donor_count_in_filing_status",
+    }
+
+
 def _legacy_stacked_authority_receipt() -> dict[str, object]:
     """Reconstruct the canonical v11 authority for attested schema-9 scoring."""
 
@@ -3698,6 +3707,7 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         metric_registry=legacy_metric_registry,
         joint_metric_registry=_CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY_ANCHOR,
         support_profile=_CANONICAL_ORIGIN_BATTERY_SUPPORT_PROFILE_ANCHOR,
+        puf_capital_gains_tail_support_contract=_legacy_tail_support_contract(),
         late_producer_schedule=legacy_us_late_producer_schedule_receipt(),
         declared_form=_CANONICAL_AUTHORITY_FORM,
     )
@@ -6311,6 +6321,20 @@ def _validate_late_resource_binding(
         }:
             raise ValueError(f"{boundary}: late primary-PUF audit sinks changed.")
         tail_inputs = puf_capital_gains_tail_execution_inputs_identity()
+        support_contract = puf_capital_gains_tail_support_contract_identity()
+        if legacy_worker_authentication is not None:
+            # Only attested schema-9 scoring reads the version 2 controls. They
+            # used the percentile alone and named no loss limits. Checkpoint
+            # resume always checks the current controls.
+            support_contract = _legacy_tail_support_contract()
+            controls = tail_inputs["concentration_gate"]
+            for added in (
+                "selection_rule",
+                "recipient_net_capital_loss_limit",
+                "recipient_separate_net_capital_loss_limit",
+            ):
+                controls.pop(added)
+            controls["schema_version"] = 2
         expected_tail_keys = {
             "enabled",
             "seed",
@@ -6324,8 +6348,7 @@ def _validate_late_resource_binding(
             or set(tail) != expected_tail_keys
             or tail.get("enabled") is not True
             or tail.get("seed") != qrf.get("seed")
-            or tail.get("support_contract")
-            != puf_capital_gains_tail_support_contract_identity()
+            or tail.get("support_contract") != support_contract
             or tail.get("spec") != puf_capital_gains_tail_spec_identity()
             or tail.get("soi_e19200_agi_bands") != tail_inputs["soi_e19200_agi_bands"]
             or tail.get("concentration_gate") != tail_inputs["concentration_gate"]
