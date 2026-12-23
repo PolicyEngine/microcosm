@@ -414,6 +414,16 @@
           "name": "fpb_gross_wages_and_salaries",
           "activation_status": "requires_holdout_measure",
           "reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18)."
+        },
+        {
+          "name": "rsz_people_with_pay",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Dependent diagnostic: compared, never fitted. RSZ table 7 counts employed people at the end of 2025-Q1, the unknown pay class included. It isn't independent of our inputs. Its counts by daily-wage class equal table 17's, which the pay surface reads. reuses_inputs is empty only because the two tables share no fact. RSZ includes people who work in Belgium and live abroad, and leaves out posted workers. people_with_pay has no producer. It waits for Max's answer to d4552: a yes would let a later node count the people whose mapped pay is above zero."
+        },
+        {
+          "name": "rsz_pay",
+          "activation_status": "requires_holdout_measure",
+          "reason": "Dependent diagnostic: compared, never fitted. RSZ's ordinary remuneration plus premiums for 2025. RSZ publishes both in thousands of euros, so each has weight 1,000. Severance and simple departure holiday pay are left out. It isn't independent of our inputs: both RSZ factors in reference_aging.json read the same ordinary total, as reuses_inputs says. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes."
         }
       ]
     }

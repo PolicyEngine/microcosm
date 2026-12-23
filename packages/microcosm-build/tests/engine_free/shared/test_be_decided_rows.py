@@ -725,6 +725,8 @@ def test_invented_status_is_refused(spec, decided, status):
         ("holdout_references", "onss_worker_personal_contributions"),
         ("holdout_references", "nbb_household_gross_disposable_income"),
         ("diagnostic_references", "fpb_gross_wages_and_salaries"),
+        ("diagnostic_references", "rsz_people_with_pay"),
+        ("diagnostic_references", "rsz_pay"),
     ],
 )
 def test_undecided_row_switched_on_is_refused(spec, decided, resource, name):
@@ -1357,8 +1359,11 @@ def _pay_group(rows):
     }
 
 
-def _pay_on(spec, run="main"):
-    """Turn the five pay rows on in memory, with one run's class rows."""
+def _pay_on(spec, run="main", noted=False):
+    """Turn the five pay rows on in memory, with one run's class rows.
+
+    With ``noted``, every row but the first gets a note of its own.
+    """
     names = [
         row["name"]
         for row in _rows(spec, "precal_references")
@@ -1366,6 +1371,11 @@ def _pay_on(spec, run="main"):
     ]
     for name in names:
         _switch_on(spec, "precal_references", name, "adopted_d4552")
+        # The packaged notes say that the row waits for d4552.
+        row = _row(spec, "precal_references", name)
+        del row["notes"]
+        if noted and name != names[0]:
+            row["notes"] = f"An invented note for {name}."
     if run != "main":
         scenarios = json.loads(generator.PAY_SCENARIOS.read_text())
         document, _ = builder.apply_pay_run(
@@ -1375,9 +1385,6 @@ def _pay_on(spec, run="main"):
             scenarios,
         )
         spec["resources"]["precal_references"] = document
-        for name in names:
-            metadata = _row(spec, "precal_references", name)["metadata"]
-            metadata["method_card_status"] = "adopted_d4552"
     return [_row(spec, "precal_references", name) for name in names]
 
 
@@ -1389,6 +1396,21 @@ _PAY_SETS = [
     "residents_low",
     "residents_high",
 ]
+
+
+@pytest.mark.parametrize("noted", [False, True])
+@pytest.mark.parametrize("run", _PAY_SETS)
+def test_a_runs_pay_rows_carry_the_main_rows_decision(spec, run, noted):
+    rows = _pay_on(spec, run, noted)
+    assert len(rows) == 5
+    for row in rows:
+        assert row["metadata"]["activation_status"] == "active"
+        assert row["metadata"]["method_card_status"] == "adopted_d4552"
+        assert "parking_reason" not in row["metadata"]
+        if noted and row is not rows[0]:
+            assert row["notes"] == f"An invented note for {row['name']}."
+        else:
+            assert "notes" not in row
 
 
 @pytest.mark.parametrize("run", _PAY_SETS)
