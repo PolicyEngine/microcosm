@@ -3706,13 +3706,14 @@ def _charity_partition(
         except (TypeError, ValueError) as exc:
             reason = f"Invalid Table 2.1 class. {exc}"
             continue
-        rows.append((lower, upper, fact))
-    rows.sort(key=lambda row: (row[0], row[1]))
+        # The count breaks ties, so the sort never compares two facts.
+        rows.append((lower, upper, len(rows), fact))
+    rows.sort()
     lower = -math.inf
     groups = []
     for label, edges in _CHARITY_BANDS:
         upper = float(edges[-1])
-        members = [(lo, hi, fact) for lo, hi, fact in rows if lower <= lo < upper]
+        members = [(lo, hi, fact) for lo, hi, _, fact in rows if lower <= lo < upper]
         # Exact edge pairs catch gaps and overlaps inside a merged band too.
         expected = list(zip((lower, *edges[:-1]), edges, strict=True))
         if [(lo, hi) for lo, hi, _ in members] != expected:
