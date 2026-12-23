@@ -891,8 +891,20 @@ the Chronicle artifact, the two older FRS years' UKDS zips among them, and
 passes each year's tab directory to the spine (`--frs-years`, one
 `--frs-raw-dir VINTAGE=PATH` per older year), then checks the checkout, the environment, the
 registers' expiry dates, the memory floor again and 400 GB of free disk
-(`--min-free-gb` changes it). It needs no emitter, comparison build or upload
-access, and its telemetry stays local. It builds the spine as a release
+(`--min-free-gb` changes it). It needs no comparison build or upload access.
+Its staged run files stay on this machine (`--staging-local-only`), but the
+spine build sends its telemetry to the collector when `microcosm-emitter` is
+installed. Without a working emitter it builds all the same and sends nothing.
+To make it refuse instead, set the variable in the same shell before the
+command:
+
+```bash
+export MICROCOSM_TELEMETRY_REQUIRED=1
+```
+
+The spine build then stops, before it reads any input, when the emitter is
+missing, too old or doesn't start
+([the setting](orrery-publication.md)). It builds the spine as a release
 candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |

@@ -523,9 +523,10 @@ changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
 the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
-`sources.yaml` pins. Its `dense-spine` command builds only the dense line's
-15-clone spine, with its memory profile, and prints the upload that hands the
-spine to a dense build elsewhere.
+`sources.yaml` pins. Its `dense-spine` command builds only the local-area
+build's spine, three FRS years at 5 copies of each household, records each
+step's memory and CPU figures, and prints the upload that hands the spine to
+a local-area build elsewhere.
 It needs no signing key, and its `--publish` publishes the build through the
 emitter (`microcosm-publish-release-build`) without making it current. It does
 not complete a cut today: the national step refuses until the degenerate-surface
