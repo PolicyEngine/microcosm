@@ -56,6 +56,7 @@ __all__ = [
     "UK_ROWWISE_POSTURES",
     "UK_ROWWISE_RELEASE_ROLES",
     "UKRowwisePosture",
+    "check_results_filename",
     "uk_rowwise_posture",
 ]
 
@@ -219,6 +220,16 @@ class UKRowwisePosture:
                 }
             )
         return bounds
+
+
+def check_results_filename(vintage: str, part: str) -> str:
+    """A national build's part file for one FRS release vintage and part of
+    ``uk/checks.json``: ``microcosm_uk_2024_25.calibration.check_results.json``
+    for the ``calibration`` part of ``2024_25``."""
+
+    if not part or "/" in part or part != part.strip():
+        raise ValueError(f"a check part reads as a plain name, got {part!r}.")
+    return f"microcosm_uk_{_vintage(vintage)}.{part}.check_results.json"
 
 
 def _vintage(vintage: str) -> str:

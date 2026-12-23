@@ -852,6 +852,26 @@ class CutPaths:
         return self.build_files / f"{CANDIDATE_NAME}.release_cut_gates.json"
 
     @property
+    def calibration_check_results(self) -> Path:
+        """The national build's ``calibration`` part of the check results, in
+        ``build/``."""
+        return self.build_files / f"{CANDIDATE_NAME}.calibration.check_results.json"
+
+    @property
+    def national_check_results(self) -> Path:
+        """Certification's ``national`` part of the check results, in
+        ``build/``."""
+        return self.build_files / f"{CANDIDATE_NAME}.national.check_results.json"
+
+    @property
+    def national_release_check_results(self) -> Path:
+        """Certification's own checks, the ``national_release`` part of the
+        check results, in ``build/``."""
+        return (
+            self.build_files / f"{CANDIDATE_NAME}.national_release.check_results.json"
+        )
+
+    @property
     def certification(self) -> Path:
         """Certification's record, in ``build/``, where the build record's
         ``certification.expected_artifact`` names it."""
@@ -1113,8 +1133,16 @@ def spine_sha256(paths: CutPaths, h5: Path | None = None) -> str | None:
         return None
 
 
+def spine_check_results(h5: Path) -> Path:
+    """The household base's own part file of check results, which the spine
+    build writes beside its H5 and binds in its build sidecar."""
+
+    return h5.with_suffix(".spine.check_results.json")
+
+
 def spine_done(paths: CutPaths, h5: Path | None = None) -> tuple[bool, str]:
-    """A complete spine: H5, sidecars, matching digest, shippable gate report.
+    """A complete spine: H5, sidecars, matching digest, and its own checks
+    finished without a stop, as its ``spine`` part file records them.
 
     ``h5`` names another spine of the cut (the dense spine's); by default the
     national cut's.
@@ -1131,9 +1159,18 @@ def spine_done(paths: CutPaths, h5: Path | None = None) -> tuple[bool, str]:
         return False, "spine .sha256 sidecar is missing"
     if _sha256_file(h5) != recorded:
         return False, "spine H5 does not match its .sha256 sidecar"
-    gates = _read_json(h5.with_suffix(".spine_gates.json")) or {}
-    if gates.get("shippable") is not True:
-        return False, "spine gate report is not shippable"
+    results = spine_check_results(h5)
+    if not results.exists():
+        return False, f"spine check results {results.name} are missing"
+    parts = (_read_json(results) or {}).get("parts") or []
+    part = next(
+        (row for row in parts if isinstance(row, dict) and row.get("part") == "spine"),
+        {},
+    )
+    if part.get("stopped_at") is not None:
+        return False, f"spine checks stopped at {part['stopped_at']}"
+    if part.get("finished") is not True:
+        return False, "spine checks did not finish"
     return True, f"spine {recorded}"
 
 
@@ -1144,7 +1181,7 @@ def national_done(paths: CutPaths) -> tuple[bool, str]:
     for path in (
         paths.candidate_h5,
         paths.build_files / "calibration_diagnostics.json",
-        paths.build_files / f"{CANDIDATE_NAME}.terminal_gates.json",
+        paths.calibration_check_results,
         paths.build_files / "national_target_registry.json",
         paths.build_files / "national_contract_registry.json",
     ):
@@ -1728,13 +1765,15 @@ def run_spine(runner: Runner, *, staging_local_only: bool, retry: bool = False) 
 
 _SPINE_STEM = SPINE_NAME.removesuffix(".h5")
 #: What a dense build binds from a spine it did not build: the H5
-#: (``--input-h5``), its digest (``--input-sha256``), its build sidecar and
-#: its gate report.
+#: (``--input-h5``), its digest (``--input-sha256``), its build sidecar, its
+#: gate report, and the part file of its own checks, which the sidecar binds
+#: and stage ``calibration.household_base`` reads beside it.
 DENSE_SPINE_BOUND_FILES = (
     SPINE_NAME,
     f"{SPINE_NAME}.sha256",
     f"{_SPINE_STEM}.build.json",
     f"{_SPINE_STEM}.spine_gates.json",
+    f"{_SPINE_STEM}.spine.check_results.json",
 )
 #: Handed over beside them when the spine wrote it: the HMRC replay report.
 DENSE_SPINE_EXTRA_FILES = (f"{_SPINE_STEM}.hmrc_replay.json",)
@@ -2116,7 +2155,14 @@ def run_certify(runner: Runner) -> dict[str, Any]:
     # Certification chains its Logbook row on the build's own row; refused
     # here before the step starts.
     national_logbook_row(paths)
-    _set_aside(runner, "certify", paths.release_cut_gates, paths.certification)
+    _set_aside(
+        runner,
+        "certify",
+        paths.release_cut_gates,
+        paths.national_release_check_results,
+        paths.national_check_results,
+        paths.certification,
+    )
     runner.run("certify", certify_argv(paths, python=runner.python))
     # tools/certify_build.py prints the assembly's summary last.
     summary = _last_json_object((paths.logs / "certify.log").read_text())
