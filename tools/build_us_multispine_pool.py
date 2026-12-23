@@ -45,6 +45,7 @@ validity-domain receipt, not a relaxed tolerance. Example (the committed
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -53,9 +54,9 @@ import re
 import subprocess
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass, fields, is_dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
 from importlib.metadata import PackageNotFoundError, version
@@ -66,18 +67,25 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build.check_registry import check_bindings
+from microcosm.build.check_run import (
+    CHECK_RESULTS_FILENAME,
+    STEP_CHECK_RESULTS_DIRECTORY,
+    CheckRun,
+    StageBlockedError,
+    StageResult,
+    open_check_run,
+    run_stage,
+)
 from microcosm.build.frame_checkpoint import (
     load_frame_checkpoint,
     write_frame_checkpoint,
 )
 from microcosm.build.frame_sampling import EXACT_COUNT_RULE
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.gate_battery import ReducedBuild
 from microcosm.build.gates import (
     FitWeightRecord,
     GateReport,
     GateResult,
-    weights_audit_gate,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.logbook import record_build_attempt
@@ -150,15 +158,6 @@ from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
-from microcosm.build.us_runtime.gate_shadow import (
-    GATE_BATTERY_SHADOW_DIRECTORY,
-    GateBatteryShadow,
-    active_gate_shadow,
-    shadow_file_paths,
-    shadow_gate,
-    shadow_not_run,
-    tool_gate_shadows_enabled,
-)
 from microcosm.build.us_runtime.h5_io import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
     POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
@@ -181,7 +180,13 @@ from microcosm.build.us_runtime.housing_inputs import (
     ACS_2022_RENT_ARTIFACT_SHA256,
     load_acs_2022_rent_donor,
 )
-from microcosm.build.us_runtime.immigration import us_immigration_composition_gate
+
+# The pool's end checks call this, by_origin_battery and
+# stacked_completeness_gate as ``tool:`` references: the check run looks them
+# up in this module's globals, where a test patches them.
+from microcosm.build.us_runtime.immigration import (
+    us_immigration_composition_gate,  # noqa: F401
+)
 from microcosm.build.us_runtime.multispine_pool import (
     POOL_CHECKPOINT_STAGE_ORDER,
     POOL_DERIVE_OPERATOR_ORDER,
@@ -191,6 +196,7 @@ from microcosm.build.us_runtime.multispine_pool import (
     POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
     POOL_RANDOM_SEED,
     POOL_SIMULATION_HOUSEHOLD_BATCH_SIZE,
+    POOL_SPINE_AGREEMENT_REGISTRY,
     POOL_TIME_PERIOD,
     MultispinePoolCheckpoint,
     MultispinePoolResult,
@@ -207,6 +213,12 @@ from microcosm.build.us_runtime.multispine_pool import (
 )
 from microcosm.build.us_runtime.operator_boundary import (
     assert_operator_free_source_frame,
+)
+from microcosm.build.us_runtime.pool_checks import (
+    US_POOL_PART,
+    pool_check_verdicts,
+    pool_end_verdicts,
+    raise_sealed_end_check_errors,
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
@@ -251,12 +263,12 @@ from microcosm.build.us_runtime.stacked_spine import (
     PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION,
     assemble_stacked_spine,
     assert_stacked_tail_cells_preserved,
-    by_origin_battery,
+    by_origin_battery,  # noqa: F401
     gap_fill_stacked_spine,
     prepare_stacked_tail_derivation,
     run_stacked_late_producer_dag,
     run_stacked_puf_pass,
-    stacked_completeness_gate,
+    stacked_completeness_gate,  # noqa: F401
     stacked_gap_fill_plan,
     stacked_gap_fill_producer_schedule_receipt,
     stacked_late_primary_checkpoint_input_binding,
@@ -2587,25 +2599,15 @@ def _assign_stacked_household_geography(
         household,
         boundary="stacked post-assembly geography assignment",
     )
-    gate = shadow_gate(
-        "us_pool_puma_ladder",
-        lambda: us_puma_ladder_gate(
-            household,
-            assigned.weights_for("household").values,
-            assign_tract=False,
-        ),
-        lambda: EvidenceContext(
-            artifacts={
-                "household": household,
-                "household_weights": assigned.weights_for("household").values,
-            }
-        ),
-    )
-    if not gate.passed:
-        raise ValueError(
-            "Stacked post-assembly PUMA-ladder gate failed:\n  "
-            + "\n  ".join(gate.failures)
+    # The pool's location stage (microcosm#1585 item 11): a failure stops the
+    # build here.
+    gate = pool_check_verdicts(
+        run_stage(
+            "pool.location",
+            household=household,
+            household_weights=assigned.weights_for("household").values,
         )
+    )["us_pool_puma_ladder"]
     receipt = {
         "artifact_kind": "populace_us_stacked_household_geography_assignment",
         "schema_version": 1,
@@ -2717,23 +2719,19 @@ def _block_location_gate_report(
     weights: np.ndarray,
     ladder: UsLocationLadder,
 ) -> GateReport:
-    return GateReport(
-        (
-            shadow_gate(
-                "us_pool_block_location",
-                lambda: us_block_location_gate(household, ladder),
-                lambda: EvidenceContext(
-                    artifacts={"household": household, "location_ladder": ladder}
-                ),
-            ),
-            shadow_gate(
-                "us_pool_puma_ladder",
-                lambda: us_puma_ladder_gate(household, weights, assign_tract=False),
-                lambda: EvidenceContext(
-                    artifacts={"household": household, "household_weights": weights}
-                ),
-            ),
+    """The block draw's location stage: its block check, then the PUMA
+    ladder's on the located households. A failure stops the build here."""
+
+    verdicts = pool_check_verdicts(
+        run_stage(
+            "pool.location",
+            household=household,
+            location_ladder=ladder,
+            household_weights=weights,
         )
+    )
+    return GateReport(
+        (verdicts["us_pool_block_location"], verdicts["us_pool_puma_ladder"])
     )
 
 
@@ -3201,16 +3199,6 @@ def _assign_stacked_household_block_location(
     gate_report = _block_location_gate_report(
         located, assigned.weights_for("household").values, ladder
     )
-    if not gate_report.passed:
-        failures = [
-            f"{gate.name}: {failure}"
-            for gate in gate_report.results
-            for failure in gate.failures
-        ]
-        raise ValueError(
-            "Stacked post-assembly block-location gates failed:\n  "
-            + "\n  ".join(failures)
-        )
     receipt = {
         "artifact_kind": "populace_us_stacked_household_geography_assignment",
         "schema_version": 1,
@@ -4503,12 +4491,11 @@ def _impute_pool(
         FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, primary_weight_kind),
         *transferred.fit_records,
     )
-    weights_audit = weights_audit_gate(fit_records)
-    if not weights_audit.passed:
-        raise ValueError(
-            "Pool imputation weights audit failed:\n  "
-            + "\n  ".join(weights_audit.failures)
-        )
+    # The pool's weights-audit stage, which the legacy two-spine path runs
+    # too: a failure stops the build here.
+    weights_audit = pool_check_verdicts(
+        run_stage("pool.weights_audit", fit_weight_records=list(fit_records))
+    )["us_pool_weights_audit"]
 
     qrf_manifest_path = _primary_qrf_manifest_path(primary_qrf_checkpoint_dir)
     qrf_binding_path = _primary_qrf_input_binding_path(primary_qrf_checkpoint_dir)
@@ -4548,6 +4535,34 @@ def _impute_pool(
             "weights_audit": GateReport((weights_audit,)).to_manifest(),
         },
     )
+
+
+def _pool_hours_worked_check(frame: Frame) -> GateResult:
+    """The pool's hours-worked stage, on the frame the pre-clone preparation's
+    hours-worked operator produced. A failure stops the build here.
+
+    ``prepare_multispine_source_inputs_for_clone`` takes it as an argument:
+    its module is in the shared checks' binding digest, which the check
+    runner's imports would grow.
+    """
+
+    return pool_check_verdicts(run_stage("pool.hours_worked", frame))[
+        "us_pool_hours_worked"
+    ]
+
+
+def _pool_legacy_spine_agreement(frame: Frame) -> GateResult:
+    """The legacy two-spine path's end stage, its spine agreement on the
+    simulated frame, which ``run_multispine_pool_path`` takes as an argument.
+    A failure marks the pool not ready."""
+
+    try:
+        end: StageResult | StageBlockedError = run_stage(
+            "pool.end", frame, spine_agreement_registry=POOL_SPINE_AGREEMENT_REGISTRY
+        )
+    except StageBlockedError as blocked:
+        end = blocked
+    return pool_end_verdicts(end)["us_pool_legacy_spine_agreement"]
 
 
 def build_multispine_pool(
@@ -4644,6 +4659,7 @@ def build_multispine_pool(
                 return prepare_multispine_source_inputs_for_clone(
                     frame,
                     acs_rent_donor=acs_rent_donor,
+                    hours_worked_check=_pool_hours_worked_check,
                     **(
                         {"acs_bedroom_donor": acs_bedroom_donor}
                         if acs_bedroom_donor is not None
@@ -4665,6 +4681,7 @@ def build_multispine_pool(
         derive=derive,
         seed=seed,
         simulate=simulate,
+        agreement_gate=_pool_legacy_spine_agreement,
         checkpoint=checkpoint,
         resume=resume,
     )
@@ -5033,13 +5050,6 @@ def build_stacked_pool(
         )
         resume_stage = resume.stage
         if resume_stage in {"transferred", "simulated"}:
-            for entry_id in ("us_pool_hours_worked", "us_pool_weights_audit"):
-                shadow_not_run(
-                    entry_id,
-                    f"resumed from the {resume_stage} checkpoint, which carries "
-                    "this gate's passing receipt",
-                )
-        if resume_stage in {"transferred", "simulated"}:
             _validate_stacked_post_puf_stage_receipt(
                 current,
                 receipts,
@@ -5084,6 +5094,7 @@ def build_stacked_pool(
         prepared = prepare_multispine_source_inputs_for_clone(
             current,
             acs_rent_donor=acs_rent_donor,
+            hours_worked_check=_pool_hours_worked_check,
             **(
                 {"acs_bedroom_donor": acs_bedroom_donor}
                 if acs_bedroom_donor is not None
@@ -5239,18 +5250,10 @@ def build_stacked_pool(
                 "Stacked late-producer DAG emitted no post-PUF transfer receipt."
             )
         fit_records.extend(late_stage.transfer_result.fit_records)
-        weights_audit = shadow_gate(
-            "us_pool_weights_audit",
-            lambda: weights_audit_gate(fit_records),
-            lambda: EvidenceContext(
-                artifacts={"fit_weight_records": list(fit_records)}
-            ),
-        )
-        if not weights_audit.passed:
-            raise ValueError(
-                "Stacked imputation weights audit failed:\n  "
-                + "\n  ".join(weights_audit.failures)
-            )
+        # The pool's weights-audit stage: a failure stops the build here.
+        weights_audit = pool_check_verdicts(
+            run_stage("pool.weights_audit", fit_weight_records=list(fit_records))
+        )["us_pool_weights_audit"]
         late_stage_preservation = assert_stacked_tail_cells_preserved(
             late_stage.frame,
             tail_manifest,
@@ -5406,30 +5409,26 @@ def build_stacked_pool(
         )
         assert_stacked_tail_cells_preserved(simulation_frame, tail_manifest)
 
-    terminal_evidence = EvidenceContext(
-        frame=simulation_frame, artifacts={"tail_manifest": tail_manifest}
+    # The pool's end stages: immigration composition on the persistent frame,
+    # which the end stage decides with completeness and the by-origin
+    # comparison on the simulated frame. A failure marks the pool not ready.
+    run_stage(
+        "pool.immigration",
+        current,
+        decide_at="pool.end",
+        time_period=POOL_TIME_PERIOD,
     )
-    completeness = shadow_gate(
-        "us_pool_stacked_completeness",
-        lambda: stacked_completeness_gate(
-            simulation_frame,
-            tail_manifest=tail_manifest,
-        ),
-        terminal_evidence,
-    )
-    battery = shadow_gate(
-        "us_pool_by_origin_battery",
-        lambda: by_origin_battery(
-            simulation_frame,
-            tail_manifest=tail_manifest,
-        ),
-        terminal_evidence,
-    )
-    immigration = shadow_gate(
-        "us_pool_immigration_composition",
-        lambda: us_immigration_composition_gate(current, time_period=POOL_TIME_PERIOD),
-        EvidenceContext(frame=current, artifacts={"time_period": POOL_TIME_PERIOD}),
-    )
+    try:
+        end: StageResult | StageBlockedError = run_stage(
+            "pool.end", simulation_frame, tail_manifest=tail_manifest
+        )
+    except StageBlockedError as blocked:
+        end = blocked
+    terminal = pool_end_verdicts(end)
+    raise_sealed_end_check_errors(terminal)
+    completeness = terminal["us_pool_stacked_completeness"]
+    battery = terminal["us_pool_by_origin_battery"]
+    immigration = terminal["us_pool_immigration_composition"]
     # Manifest conversion is itself the final canonical-authority check and
     # deliberately happens before publication or readiness is asserted.
     GateReport((completeness, battery, immigration)).to_manifest()
@@ -6454,6 +6453,13 @@ def _main_legacy(args: argparse.Namespace) -> int:
         base_identity_sha256=checkpoint_store.base_identity_sha256,
     )
     resume = checkpoint_store.load_deepest()
+    pool_checks = _open_pool_check_run(
+        args,
+        checkpoint_root=outputs.checkpoint_root,
+        resumed_from=None if resume is None else resume.stage,
+        conditions={"location_rule_block_v1": False, "legacy_two_spine": True},
+        reduced_build=None,
+    )
 
     loaded: _LoadedInputs | None = None
     asec: Frame | None = None
@@ -6493,9 +6499,10 @@ def _main_legacy(args: argparse.Namespace) -> int:
         checkpoint_identity=checkpoint_store.base_identity,
         checkpoint_input_binding=_checkpoint_input_binding(verified_inputs),
         source_native_inputs=source_native_inputs,
-        checkpoint=checkpoint_store.write,
+        checkpoint=pool_checks.saving(checkpoint_store.write),
         resume=resume,
     )
+    pool_checks.run.finish()
     checkpoint_provenance = checkpoint_store.provenance(
         primary_qrf_checkpoint_dir=outputs.primary_qrf_checkpoint_dir,
         acs_transfer_checkpoint_dir=outputs.acs_transfer_checkpoint_dir,
@@ -6890,12 +6897,6 @@ def _main_stacked(args: argparse.Namespace) -> int:
                     timestamp=started_ts,
                 )
                 _append_phase(state, "checkpoint_loaded")
-                for entry_id in ("us_pool_puma_ladder", "us_pool_block_location"):
-                    shadow_not_run(
-                        entry_id,
-                        f"resumed from the {resume.stage} checkpoint, which "
-                        "carries the geography assignment's receipt",
-                    )
                 if resume.stage == "assembled":
                     acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
                     acs_bedroom_donor = _load_acs_bedroom_donor(
@@ -6907,6 +6908,23 @@ def _main_stacked(args: argparse.Namespace) -> int:
                         checkpoint_store.input_receipts,
                     )
                     _append_phase(state, "resume_donors_loaded")
+
+        # The pool's check run, which carries the stages the checkpoints up to
+        # the resumed one saved (microcosm#1585 item 11).
+        pool_checks = _open_pool_check_run(
+            args,
+            checkpoint_root=outputs.checkpoint_root,
+            resumed_from=None if resume is None else resume.stage,
+            conditions={
+                "location_rule_block_v1": _is_block_location(args),
+                "legacy_two_spine": False,
+            },
+            reduced_build=(
+                ReducedBuild(sample_fraction=float(args.sample_fraction))
+                if args.sample_fraction < 1.0
+                else None
+            ),
+        )
 
         if resume is None:
             loaded = _load_inputs(args, acs_source_manifest=acs_source_manifest)
@@ -6927,10 +6945,6 @@ def _main_stacked(args: argparse.Namespace) -> int:
                 sample_seed=args.sample_seed,
             )
             if geography_contract is None:
-                shadow_not_run(
-                    "us_pool_block_location",
-                    "the legacy location rule draws no block",
-                )
                 puma_ladder = load_us_puma_ladder(args.puma_ladder)
                 (
                     stack_frame,
@@ -7020,10 +7034,11 @@ def _main_stacked(args: argparse.Namespace) -> int:
             checkpoint_identity=checkpoint_store.base_identity,
             clone_attachment_fraction=args.clone_attachment_fraction,
             clone_attachment_seed=args.clone_attachment_seed,
-            checkpoint=checkpoint_store.write,
+            checkpoint=pool_checks.saving(checkpoint_store.write),
             resume=resume,
             phase_reached=lambda phase: _append_phase(state, phase),
         )
+        pool_checks.run.finish()
         terminal_receipt_path = _write_stacked_terminal_gate_receipt(
             result,
             outputs=outputs,
@@ -7131,66 +7146,136 @@ def main(argv: list[str] | None = None) -> int:
 
     args = _parse_arguments(argv)
     _require_location_rule_arguments(args)
-    if args.legacy_two_spine:
-        if getattr(args, "config_authority", "constants") != "constants":
-            raise ValueError(
-                "--config-authority constants_adapter is available only for "
-                "the stacked pipeline and cannot be combined with "
-                "--legacy-two-spine."
-            )
-        return _main_legacy(args)
-    with _armed_pool_gate_shadow(args):
+    try:
+        if args.legacy_two_spine:
+            if getattr(args, "config_authority", "constants") != "constants":
+                raise ValueError(
+                    "--config-authority constants_adapter is available only for "
+                    "the stacked pipeline and cannot be combined with "
+                    "--legacy-two-spine."
+                )
+            return _main_legacy(args)
         return _main_stacked(args)
+    finally:
+        _POOL_CHECK_RUN_CONTEXT.close()
 
 
-#: This tool's part of us/checks.json, evaluated in shadow beside the stacked
-#: path's gates (microcosm#1585 item 11, PR 2 of 4). The legacy two-spine path
-#: runs without it.
-US_POOL_PART = "pool"
+#: Holds the pool's check run open until ``main`` returns or raises.
+_POOL_CHECK_RUN_CONTEXT = ExitStack()
+
+#: The file the run saves this process's stages to at a checkpoint, before
+#: the stages new since the previous checkpoint go to that checkpoint's file.
+_UNSAVED_CHECK_RESULTS = "unsaved.json"
 
 
-def _pool_gate_shadow_directory(args: argparse.Namespace) -> Path:
-    """``<out dir>/<pool stem>.gate_battery_shadow``, beside the pool's files."""
+def _pool_check_results_path(args: argparse.Namespace) -> Path:
+    """``<out dir>/<pool stem>.check_results.json``, beside the pool's files."""
 
     out = Path(args.out).resolve()
-    return out.parent / f"{out.stem}.{GATE_BATTERY_SHADOW_DIRECTORY}"
+    return out.parent / f"{out.stem}.{CHECK_RESULTS_FILENAME}"
 
 
-def _pool_gate_shadow(args: argparse.Namespace) -> GateBatteryShadow:
-    report_path, comparison_path = shadow_file_paths(
-        _pool_gate_shadow_directory(args), US_POOL_PART
-    )
-    gates = us_part_manifest(US_POOL_PART)
-    return GateBatteryShadow(
-        gates,
-        part=US_POOL_PART,
-        release_id=f"us-multispine-pool:{Path(args.out).name}",
-        report_path=report_path,
-        comparison_path=comparison_path,
-        registry=check_bindings(
-            "us", checks={entry.gate for entry in gates.gates}, tool=globals()
-        ),
-    )
+@dataclass
+class _PoolCheckResults:
+    """The pool's open check run, and the check results of its checkpoints.
 
-
-@contextmanager
-def _armed_pool_gate_shadow(
-    args: argparse.Namespace,
-) -> Iterator[GateBatteryShadow | None]:
-    """Arm the stacked path's shadow; finish it when the build returns.
-
-    It finishes after every file today's build writes, its Logbook row
-    included, and records a verdict difference without failing the run or
-    changing them. With the switch off (the test suite) the build runs
-    without one.
+    Each checkpoint's file, ``<checkpoint root>/check_results/<stage>.json``,
+    holds the stages this process decided since its previous checkpoint, so
+    a run that resumes from a checkpoint carries the files up to it, each
+    stage once.
     """
 
-    if not tool_gate_shadows_enabled():
-        yield None
-        return
-    shadow = _pool_gate_shadow(args)
-    with shadow, active_gate_shadow(shadow):
-        yield shadow
+    run: CheckRun
+    directory: Path
+    saved: set[str] = field(default_factory=set)
+
+    def save(self, checkpoint_stage: str) -> None:
+        document = self.run.save()
+        (part,) = document["parts"]
+        new = [row for row in part["stages"] if row["stage"] not in self.saved]
+        # Written as the runner writes its own files, not through the build
+        # receipts' JSON preparation, so a carried stage holds each outcome as
+        # the run decided it.
+        target = self.directory / f"{checkpoint_stage}.json"
+        temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+        temporary.write_text(
+            json.dumps(
+                {**document, "parts": [{**part, "stages": new}]},
+                indent=2,
+                allow_nan=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, target)
+        self.saved.update(row["stage"] for row in new)
+        (self.directory / _UNSAVED_CHECK_RESULTS).unlink(missing_ok=True)
+
+    def saving(
+        self, write: Callable[[MultispinePoolCheckpoint], None]
+    ) -> Callable[[MultispinePoolCheckpoint], None]:
+        """``write``, after saving the checkpoint's check results: a
+        checkpoint a later run resumes from has its stages saved. The
+        wrapper's ``__wrapped__`` is ``write``."""
+
+        @functools.wraps(write)
+        def checkpoint(stage_checkpoint: MultispinePoolCheckpoint) -> None:
+            self.save(stage_checkpoint.stage)
+            write(stage_checkpoint)
+
+        return checkpoint
+
+
+def _open_pool_check_run(
+    args: argparse.Namespace,
+    *,
+    checkpoint_root: Path,
+    resumed_from: str | None,
+    conditions: Mapping[str, bool],
+    reduced_build: ReducedBuild | None,
+) -> _PoolCheckResults:
+    """Open the ``pool`` part's check run for this process.
+
+    It is not a release candidate, and a stage that blocks stops the build:
+    the location, hours-worked and weights-audit stages raise there, and the
+    end stage marks the pool not ready. A cold run removes every checkpoint's
+    check results; a run resumed from a checkpoint carries the files up to
+    it and removes the later ones. The run's results go beside ``--out``'s
+    pool (:func:`_pool_check_results_path`).
+    """
+
+    directory = Path(checkpoint_root) / STEP_CHECK_RESULTS_DIRECTORY
+    reached = (
+        0
+        if resumed_from is None
+        else POOL_CHECKPOINT_STAGE_ORDER.index(resumed_from) + 1
+    )
+    run = _POOL_CHECK_RUN_CONTEXT.enter_context(
+        open_check_run(
+            us_part_manifest(US_POOL_PART),
+            US_POOL_PART,
+            release_id=f"us-multispine-pool:{Path(args.out).name}",
+            results_path=_pool_check_results_path(args),
+            release_candidate=False,
+            save_path=directory / _UNSAVED_CHECK_RESULTS,
+            carry_from=[
+                (stage, directory / f"{stage}.json")
+                for stage in POOL_CHECKPOINT_STAGE_ORDER[:reached]
+            ],
+            missing_file_advice=(
+                "a checkpoint written before the pool saved its check results; "
+                "a cold run records the stages it holds"
+            ),
+            discard=[
+                directory / f"{stage}.json"
+                for stage in POOL_CHECKPOINT_STAGE_ORDER[reached:]
+            ],
+            tool=globals(),
+            reduced_build=reduced_build,
+            conditions=conditions,
+        )
+    )
+    return _PoolCheckResults(run=run, directory=directory)
 
 
 if __name__ == "__main__":

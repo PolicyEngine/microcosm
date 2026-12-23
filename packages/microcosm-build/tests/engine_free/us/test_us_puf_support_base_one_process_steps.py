@@ -64,7 +64,7 @@ from test_support.microcosm_build.us_base_step_processes import (
     replace_step_processes,
     report_steps,
 )
-from test_support.microcosm_build.us_gate_shadow import stand_in_gates
+from test_support.microcosm_build.us_tool_checks import stand_in_gates
 from test_support.paths import paths_for
 
 _TOOL = (

@@ -4,7 +4,7 @@
 ``us_local_check_outcomes_before_stage_by_stage.json`` holds what the
 local-area tool's old runner decided for each local entry, in each of several
 cases, with the stand-in check functions of
-``test_support/microcosm_build/us_gate_shadow.py``. These tests run the same
+``test_support/microcosm_build/us_tool_checks.py``. These tests run the same
 cases through the tool's ``run_stage`` places, one check run per step process,
 and compare, entry by entry, the status, the failure lines, the details,
 whether the outcome blocks and whether a waiver excused it, and the step that
@@ -29,16 +29,16 @@ from types import SimpleNamespace
 import pytest
 
 from microcosm.diagnostics.check_results import CheckResultsV1
-from test_support.microcosm_build.us_gate_shadow import (
-    load_us_gate_tool,
-    stand_in_gates,
-)
 from test_support.microcosm_build.us_local_check_places import (
     US_LOCAL_PART,
     US_LOCAL_STEP_ENTRIES,
     run_step,
     us_local_entries,
     us_local_part_stages,
+)
+from test_support.microcosm_build.us_tool_checks import (
+    load_us_gate_tool,
+    stand_in_gates,
 )
 
 _RECORDED = json.loads(
