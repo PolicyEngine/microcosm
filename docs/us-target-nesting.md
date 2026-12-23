@@ -1626,10 +1626,10 @@ cure: run `--stage materialize` again.
 
 ## What runs in CI, and what does not
 
-CI has no feed, no ladder and no county facts file. So these proofs run only
-on a machine where `MICROCOSM_US_CHRONICLE_FACTS`,
+The Tests workflow has no feed, no ladder and no county facts file. So these
+proofs skip there. They run where `MICROCOSM_US_CHRONICLE_FACTS`,
 `MICROCOSM_US_PUMA_LADDER_ARTIFACT` and `MICROCOSM_US_CHRONICLE_COUNTY_FACTS`
-name the pinned files, and they skip in CI:
+name the pinned files:
 
 - the pinned bytes of the four surfaces (`test_us_acs_local_surface_bytes.py`);
 - the district rows of the pinned feed against the rule, with their counts
@@ -1647,8 +1647,23 @@ name the pinned files, and they skip in CI:
   `test_us_target_sets.py`), and the state bands of the pinned feed
   (`test_us_soi_state_agi_bands.py`).
 
-A commit that breaks one of them keeps CI green. Run these ten files with
-the three variables set before a merge. CI does run the old code against the
+The US facts feed workflow (`.github/workflows/us-chronicle-feed.yml`)
+rebuilds both facts files and runs these tests on them. It does so only for a
+pull request that changes a pin, a scope, the feed builder or the workflow.
+It has no ladder, so these tests skip even there:
+
+- `test_pinned_feed_local_surface_bytes_are_unchanged`
+  (`test_us_acs_local_surface_bytes.py`);
+- `test_the_pinned_county_rows_are_the_old_rows`,
+  `test_the_compiled_county_rows_are_the_tier_rows` and
+  `test_the_pinned_county_rows_have_their_pinned_bytes`
+  (`test_us_target_nesting_county.py`);
+- `test_pinned_feed_local_state_mode_with_ladder_population`
+  (`test_us_target_sets.py`).
+
+So a commit that breaks one of the ladder tests, or that breaks any of these
+proofs without changing a pin, keeps CI green. Run these ten files with the
+three variables set before a merge. CI does run the old code against the
 new code on seeded random county inputs, the district rule on seeded random
 district inputs, the bit-for-bit tests of the operator, and the
 national-to-state pass on small registries: the pass alone, the pass in the
