@@ -410,14 +410,14 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": 'dc472f7c480cff040fda0cad2e03b32b85552c081fd9d3b1e9a6a39164746266',
+    "authority": '5264bcd79bd103565ab5cecf5879e855f65e4021f921faff1448327e20bd5e62',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": 'ac48ff84ae5cd066d27b4144a6dd7e574014396156b292e22ddbfb2fbc2c2689',
+    "full_checkpoint": '4913ecc48818095dd8e798789a045429c5528adfb80d8103c518a28a94560b88',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
-    "graph_nodes": 'd3e6b40abae07f68947a1b180a705a7e4e13701f13cd6338d1e3b38f830c0544',
+    "graph_nodes": '1d0d55b9bc1d842250faa5ef4915f305f6ef9a62440a9bd1ffe4811c86f0ecc4',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": 'c479adc3fd15aa72d551a2089dee061944dee166d05a85eadef257a4612738bf',
+    "late_resource_semantics": '446a48e3ef2e7f8892030a9c1c20e8f4ca9187a4d826616e0546c304002f1b9c',
     "late_schedule": 'aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -562,11 +562,11 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
-    "seed_map": '92985e690dbeddd2b03a9265848c10c759920289d3febc1fd0db71bd3d38a8a6',
-    "seed_protocol": 'de608ad8bf3ff1f535b31dd3c49e30f362782f09e4bd2a09e7f0ae5de6fe7478',
+    "seed_map": '183a0172619be06c20a77e13afe9d80ceb18e28375df2c0ed125418b926a73d8',
+    "seed_protocol": 'abff8591561c92febfaae414ab5231782c4d1405c40085bc8762c3dedd054a8c',
     "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
-    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
+    "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -646,7 +646,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 939,
+    "tail_control_fields": 940,
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
@@ -1615,7 +1615,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 939,
+            "tail terminal field count differs": tail_count == 940,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1643,7 +1643,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 939, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 940, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(

@@ -70,7 +70,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "dc472f7c480cff040fda0cad2e03b32b85552c081fd9d3b1e9a6a39164746266"
+        "5264bcd79bd103565ab5cecf5879e855f65e4021f921faff1448327e20bd5e62"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
@@ -97,7 +97,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "141519684c72ab84a077ae0f5716a0416f1e19da57262948e459633cbe560576"
         ),
         "puf_capital_gains_tail_support_contract": (
-            "91bc9272cb7f28c6271fb9695ddf6ec05fe55b4458070fc47ae4a1d9607f3c89"
+            "f496a88c75b99a33adc9835f8dd1a1ddc7e9214107cf7c644a2beaa6ab377ea2"
         ),
         "support_profile": (
             "fd8b92353f53f7e562a829b4d7c82b888d3ce25a436195d3b334b14132b73e46"

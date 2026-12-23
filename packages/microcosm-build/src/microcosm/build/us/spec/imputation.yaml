@@ -5509,7 +5509,8 @@ producer_graph:
                 upper_bound: null
                 home_mortgage_share: 0.0396664121757123
           concentration_gate:
-            schema_version: 2
+            schema_version: 3
+            selection_rule: min_of_quantile_and_recipient_topcode
             selection_quantile: 0.995
             selection_comparison: strictly_greater_than
             reference_quantile: 0.999
