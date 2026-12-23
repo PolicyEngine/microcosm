@@ -140,31 +140,6 @@ _UK_TABLE_NAMES = {
 
 #: UK functions that still copy, under the conversion that removes the copies.
 _UK_WAITING: dict[str, frozenset[str]] = {
-    "row-adding and geography steps": frozenset(
-        {
-            "cgt_residential_split.split_cgt_residential_households",
-            "cgt_structure.anchor_cgt_incidence",
-            "cgt_structure.clone_cgt_incidence",
-            "cgt_support.split_cgt_support_households",
-            "geographic_expand._with_source_year_and_key",
-            "geographic_identity.key_uk_households_by_clone_path",
-            "geography_ladder.derive_uk_ladder_locations",
-            "high_value_home_support._with_tables",
-            "high_value_home_support.split_high_value_support_households",
-            "rowwise_geography._prepare_households",
-            "rowwise_geography.assign_household_geography",
-            "rowwise_geography.clone_entity_frame",
-            "spi_band_donors.stack_spi_income_band_donors",
-            "spine_council_tax.localise_uk_spine_council_tax",
-            "spine_geography._with_household",
-            "spine_geography.assign_uk_spine_areas",
-            "spine_geography.assign_uk_spine_brmas",
-            "spine_geography.flag_uk_spine_rfdr",
-            "spine_geography.place_uk_copies",
-            "spine_geography.resolve_uk_spine_local_authorities",
-            "spine_private_rent.localise_uk_spine_private_rents",
-        }
-    ),
     "calibration, its reports and the UK tools": frozenset(
         {
             "council_tax_collection_check.with_council_tax_after_reduction",
