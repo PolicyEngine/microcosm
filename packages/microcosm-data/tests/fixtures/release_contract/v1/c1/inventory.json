@@ -8,8 +8,7 @@
       "national.preflight",
       "national.end",
       "local.end",
-      "local_diagnostic.end",
-      "local_release.final"
+      "local_diagnostic.end"
     ],
     "kind": "uk_release_certification",
     "part_evidence_files": {
