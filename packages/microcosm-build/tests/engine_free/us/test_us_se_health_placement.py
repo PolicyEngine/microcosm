@@ -487,6 +487,25 @@ def test_last_pass_goes_past_a_return_that_is_too_heavy():
     assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 50000)
 
 
+def test_last_pass_refuses_heavy_returns_without_walking_every_draw():
+    class Line(list):
+        reads = 0
+
+        def __getitem__(self, key):
+            Line.reads += 1
+            return super().__getitem__(key)
+
+    n = 500
+    group = placement._Group(Line([(1000.0, 1 / 128)] * n), 0.0)
+    moved = np.zeros(n)
+    weights, limits = np.full(n, 800.0), np.full(n, 500.0)
+    placement._match_level(group, np.arange(n), weights, limits, moved, clip=True)
+    assert not moved.any()
+    assert len(group.remaining) == n
+    # One look at the top amount for each return, and the final slice.
+    assert Line.reads == n + 1
+
+
 def test_refuses_a_receipt_that_places_more_than_was_drawn(monkeypatch):
     original = placement._spread_extra
 

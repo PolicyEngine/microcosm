@@ -90,6 +90,7 @@ def _match_level(
         by_limit = later[np.argsort(-caps[later])].tolist()
     ranked_limits = caps.tolist()
     skipped = []
+    left = sum(width for _, width in line)
     cursor = 0
     i = 0
     while i < len(line) and (ready or cursor < len(by_limit)):
@@ -110,6 +111,10 @@ def _match_level(
 
         row = int(candidates[rank])
         weight = float(weights[row])
+        # The rule below would refuse a return this heavy. Say so without
+        # walking the line, which could otherwise repeat for every return.
+        if clip and weight > (1 + 1e-6) * max(left, 2 * (left - group.excess)):
+            continue
         # Integrate from this point across as many draws as the return spans.
         start = i
         needed = weight
@@ -135,6 +140,7 @@ def _match_level(
                     continue
                 break
             group.excess += needed
+        left -= weight - needed
         premium = min(amount, dollars / weight)
         if clip and premium > ranked_limits[rank]:
             premium = ranked_limits[rank]
