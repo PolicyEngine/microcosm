@@ -1405,9 +1405,25 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             parameters=frozenset({"quarantined"}),
             returns="failures",
         ),
-        # Certification's own checks (the national_release part), each on the
-        # evidence certification computed: the reform-coverage probes' verdict,
-        # the source-coverage gate and the take-up participation record.
+        USGateSpec(
+            check="us_stored_inputs_written",
+            legacy_name="stored_inputs_written",
+            gate="tool:_written_stored_input_verdict_mismatch",
+            positional=("dataset_path", "pre_export_stored_inputs"),
+            returns="failure_or_none",
+        ),
+    )
+
+
+def _us_national_release_specs() -> tuple[USGateSpec, ...]:
+    """Certification's own checks (the ``national_release`` part).
+
+    The national tool runs them when it certifies a build, each on the
+    evidence certification computed: the reform-coverage probes' verdict, the
+    source-coverage gate and the take-up participation record.
+    """
+
+    return (
         USGateSpec(
             check="us_reform_coverage_probes",
             legacy_name="us_reform_coverage_smoke",
@@ -1427,13 +1443,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             gate="tool:_stale_count_calibrated_failures",
             positional=("take_up_participation",),
             returns="failures",
-        ),
-        USGateSpec(
-            check="us_stored_inputs_written",
-            legacy_name="stored_inputs_written",
-            gate="tool:_written_stored_input_verdict_mismatch",
-            positional=("dataset_path", "pre_export_stored_inputs"),
-            returns="failure_or_none",
         ),
     )
 
@@ -1744,6 +1753,7 @@ def _check_specs() -> Mapping[str, USGateSpec]:
         *_us_base_specs(),
         *_us_pool_specs(),
         *_us_national_specs(),
+        *_us_national_release_specs(),
         *_us_local_specs(),
         *_us_promotion_specs(),
     ):
