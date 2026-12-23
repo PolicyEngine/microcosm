@@ -703,7 +703,7 @@ _RECORDED_OUTPUT_SHA256 = {
     # Every reform row now says whether it is scored only. The four JCT
     # comparisons also carry their scope notes.
     "reform_validation": (
-        "b88ceba9206ea767ac4e889b7fe95390a21dc699da6fdc099276063bf2b1e370"
+        "9a11cc718fa3b306d4398ad052a758f2048782ef845ceb07406586d40f1c910d"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"
