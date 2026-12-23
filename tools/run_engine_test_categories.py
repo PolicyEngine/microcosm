@@ -37,7 +37,7 @@ CATEGORY_GROUPS = reporting_groups_for_job(US_RUNNER_JOB)
 PYTEST_ARGUMENTS = (
     "-v",
     "--tb=short",
-    "--maxfail=1",
+    "--maxfail=40",
     "--durations=25",
     "-p",
     "no:cacheprovider",
