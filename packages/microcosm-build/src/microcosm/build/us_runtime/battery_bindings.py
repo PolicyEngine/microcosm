@@ -1668,6 +1668,29 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
+def _us_promotion_specs() -> tuple[USGateSpec, ...]:
+    """The promotion parts' check: a build against its release's current build.
+
+    Both US releases' promotion entries name it; each entry's ``release``
+    picks the reader of the two build folders.
+    """
+
+    return (
+        USGateSpec(
+            check="us_current_build_comparison",
+            legacy_name="current_build_comparison",
+            gate="microcosm.build.current_build_comparison:current_build_comparison",
+            arguments={
+                "candidate_folder": "candidate_build_folder",
+                "current_build_folder": "current_build_folder",
+            },
+            parameters=frozenset(
+                {"release", "tolerance", "strictly_lower", "same_target_rows"}
+            ),
+        ),
+    )
+
+
 def _check_specs() -> Mapping[str, USGateSpec]:
     """Every US check's spec by its name, from the checks each tool runs.
 
@@ -1682,6 +1705,7 @@ def _check_specs() -> Mapping[str, USGateSpec]:
         *_us_pool_specs(),
         *_us_national_specs(),
         *_us_local_specs(),
+        *_us_promotion_specs(),
     ):
         if spec.check in specs and specs[spec.check] != spec:
             raise ValueError(

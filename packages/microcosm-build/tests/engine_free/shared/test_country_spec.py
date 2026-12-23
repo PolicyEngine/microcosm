@@ -1748,6 +1748,13 @@ class TestUKGatesManifest:
             "national_release.final",
             "local.end",
             "local_diagnostic.end",
+            # 2.1 · 5: the promotion parts, run when a build is promoted.
+            "national_promotion.current_build",
+            "local_promotion.current_build",
+        )
+        assert manifest.promotion_phases == (
+            "national_promotion.current_build",
+            "local_promotion.current_build",
         )
 
     def test_declares_the_full_june_battery(self, manifest) -> None:
@@ -1870,6 +1877,9 @@ class TestUKGatesManifest:
             # microcosm#1240: the two report-only high-value homes gates.
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
+            # 2.1 · 5: each release's comparison with its current build.
+            "uk_national_current_build_comparison",
+            "uk_local_current_build_comparison",
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the

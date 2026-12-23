@@ -124,10 +124,18 @@ UK_CERTIFICATION_CHECK_FILES: Mapping[str, str] = {
 UK_CERTIFICATION_COMPARISON_REPORT_FILE = "score_vs_reference.json"
 UK_RELEASE_CUT_POSTURE = "release_cut"
 #: The parts of ``uk/checks.json`` a national certification leaves out: the
-#: local-area candidate's entries, certified on the local-area build, and the
+#: local-area candidate's entries, certified on the local-area build, the
 #: certifier's own checks (``national_release``), decided in their own part
-#: file before the record is composed.
-_CERTIFICATION_EXCLUDED_PARTS = ("local", "local_diagnostic", "national_release")
+#: file before the record is composed, and the promotion parts
+#: (``national_promotion``, ``local_promotion``), evaluated when a build is
+#: promoted, against the release's current build then.
+_CERTIFICATION_EXCLUDED_PARTS = (
+    "local",
+    "local_diagnostic",
+    "national_release",
+    "national_promotion",
+    "local_promotion",
+)
 
 #: Each certification part's part of ``uk/checks.json`` and posture. The
 #: part fixes the entries, stages and manifest policy, so the re-derived
@@ -165,7 +173,7 @@ def _uk_part(part: str) -> GatesManifest:
 
 
 #: The declared ids the national certification leaves out: the entries of
-#: the ``local``, ``local_diagnostic`` and ``national_release`` parts.
+#: the parts in :data:`_CERTIFICATION_EXCLUDED_PARTS`.
 UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
     entry.id for part in _CERTIFICATION_EXCLUDED_PARTS for entry in _uk_part(part).gates
 )

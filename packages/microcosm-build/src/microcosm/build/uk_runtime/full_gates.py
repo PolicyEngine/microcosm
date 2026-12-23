@@ -86,21 +86,22 @@ def uk_full_gate_manifest(
     explicitly inapplicable fit checks.
 
     The stages the build runs outside its graph, or that only the certifier
-    runs (:data:`_OUTSIDE_THE_FULL_BUILD`), and their entries are left out.
+    runs (:data:`_OUTSIDE_THE_FULL_BUILD`), the promotion stages, which no
+    build runs, and their entries are left out.
     """
     source = load_country_spec("uk").gates if source is None else source
     _, exclusions = _scope(selection_receipt)
+    outside = _OUTSIDE_THE_FULL_BUILD | frozenset(source.promotion_phases)
     return replace(
         source,
         policy=f"{source.policy}; full_build_scope",
-        phases=tuple(
-            stage for stage in source.phases if stage not in _OUTSIDE_THE_FULL_BUILD
-        ),
+        phases=tuple(stage for stage in source.phases if stage not in outside),
         gates=tuple(
             entry
             for entry in source.gates
-            if entry.id not in exclusions and entry.phase not in _OUTSIDE_THE_FULL_BUILD
+            if entry.id not in exclusions and entry.phase not in outside
         ),
+        promotion_phases=(),
     )
 
 

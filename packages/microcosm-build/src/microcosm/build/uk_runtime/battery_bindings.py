@@ -46,6 +46,10 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.country_spec import country_resource, load_country_spec
+from microcosm.build.current_build_comparison import (
+    CURRENT_BUILD_COMPARISON,
+    current_build_comparison,
+)
 from microcosm.build.gate_battery import (
     EvaluatorBinding,
     EvidenceContext,
@@ -2498,6 +2502,16 @@ def _ledger_compile_parity_required_artifacts(
     )
 
 
+def _evaluate_current_build_comparison(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return current_build_comparison(
+        candidate_folder=context.artifacts["candidate_build_folder"],
+        current_build_folder=context.artifacts["current_build_folder"],
+        **dict(parameters),
+    )
+
+
 # ---------------------------------------------------------------------------
 # The registry
 # ---------------------------------------------------------------------------
@@ -2859,6 +2873,18 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         evaluator=evaluate_score_receipt,
         artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_score_receipt"],
         needs_frame=False,
+    ),
+    # The promotion parts' check (2.1 · 5): the build against its release's
+    # current build, read from both builds' folders by the entry's release.
+    UKGateBinding(
+        name="uk_current_build_comparison",
+        evaluator=_evaluate_current_build_comparison,
+        parameter_keys=frozenset(
+            {"release", "tolerance", "strictly_lower", "same_target_rows"}
+        ),
+        artifact_keys=frozenset({"candidate_build_folder", "current_build_folder"}),
+        needs_frame=False,
+        legacy_names=frozenset({CURRENT_BUILD_COMPARISON}),
     ),
 )
 

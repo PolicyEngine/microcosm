@@ -328,9 +328,6 @@
       "name": "national.infant_support"
     },
     {
-      "name": "national.exact_k_frozen_register_fit"
-    },
-    {
       "name": "national.release_checks"
     },
     {
@@ -440,6 +437,14 @@
     },
     {
       "name": "local.reviewed_fill_consumers_package"
+    },
+    {
+      "name": "national_promotion.current_build",
+      "group": "promotion"
+    },
+    {
+      "name": "local_promotion.current_build",
+      "group": "promotion"
     }
   ],
   "checks": [
@@ -2640,20 +2645,6 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch: a failure still writes the H5 and build record, then exits with status 3. A sample build records it as information."
     },
     {
-      "id": "us_national_exact_k_frozen_register_fit",
-      "check": "us_exact_k_frozen_register_fit",
-      "stage": "national.exact_k_frozen_register_fit",
-      "criticality": "release_blocking",
-      "parameters": {
-        "us_fiscal_target_loss_cap": 1.0
-      },
-      "applies_when": {
-        "condition": "exact_k_arm",
-        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
-      },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): an exact-k candidate beats the incumbent on the frozen register. Exact-k arm only. Joins the terminal batch."
-    },
-    {
       "id": "us_national_release_gates",
       "check": "us_release_gate_failures",
       "stage": "national.release_checks",
@@ -3188,6 +3179,48 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_national_current_build_comparison",
+      "check": "us_current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-national",
+        "tolerance": 0.02
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). A comparison that finds no target row the two builds share records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "us_national_exact_k_frozen_register_fit",
+      "check": "us_current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-national",
+        "tolerance": 0.0,
+        "strictly_lower": true,
+        "same_target_rows": true
+      },
+      "applies_when": {
+        "condition": "exact_k_arm",
+        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion, exact-k arm only: the exact-k candidate's total capped loss on the frozen register is strictly lower than the current build's, on the same target rows. Until this check moved to promotion, the national build ran it against the file that --incumbent-diagnostics named; that option is gone."
+    },
+    {
+      "id": "us_local_current_build_comparison",
+      "check": "us_current_build_comparison",
+      "stage": "local_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-local",
+        "tolerance": 0.02
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US ACS local-area release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). A comparison that finds no target row the two builds share records evidence_absent, which blocks the promotion."
     }
   ]
 }

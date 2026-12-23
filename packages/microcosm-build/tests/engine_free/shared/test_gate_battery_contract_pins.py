@@ -230,17 +230,16 @@ def _exact_record_count_gates() -> GatesManifest:
     """The check file as an exact-record-count release's one
     ``terminal_gates.json`` declares it: every stage but
     ``calibration.household_base`` and ``national_release.final``, which run
-    outside the full build (2.1 · 1), and their entries."""
+    outside the full build (2.1 · 1), and the promotion stages, which run when
+    a build is promoted (2.1 · 5), and their entries."""
 
     gates = load_country_spec("uk").gates
+    outside = _OUTSIDE_THE_FULL_BUILD | frozenset(gates.promotion_phases)
     return replace(
         gates,
-        phases=tuple(
-            stage for stage in gates.phases if stage not in _OUTSIDE_THE_FULL_BUILD
-        ),
-        gates=tuple(
-            entry for entry in gates.gates if entry.phase not in _OUTSIDE_THE_FULL_BUILD
-        ),
+        phases=tuple(stage for stage in gates.phases if stage not in outside),
+        gates=tuple(entry for entry in gates.gates if entry.phase not in outside),
+        promotion_phases=(),
     )
 
 

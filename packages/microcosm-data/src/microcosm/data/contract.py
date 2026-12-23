@@ -718,10 +718,13 @@ _UK_CHECK_FILE_STAGES = (
     "national_release.final",
     "local.end",
     "local_diagnostic.end",
+    "national_promotion.current_build",
+    "local_promotion.current_build",
 )
 # The stages one full report of a build holds (``full_gates.uk_full_gate_manifest``):
 # the check file's, without ``calibration.household_base``, which a build
-# runs before its graph, and the certifier's ``national_release.final``.
+# runs before its graph, the certifier's ``national_release.final``, and the
+# two promotion stages, which run when a build is promoted.
 _UK_GATE_BATTERY_PHASES = (
     "spine.assembled",
     "spine.transferred",
@@ -758,13 +761,13 @@ _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
 # These three pin the whole check file, every stage of _UK_CHECK_FILE_STAGES,
 # which a certification record's spec names (_check_uk_certification_spec).
 _UK_CHECK_FILE_POLICY_SHA256 = (
-    "5d789e04ce15bff42bebc16e0149d63fdb457a62509d7f10206d595adda9f593"
+    "c9684b682524a6a90cb7b4d8b33a1d4e2990e13d8ea072e4ad468978fb51ceb9"
 )
 _UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
-    "77482bccafa3198dab49105455f690c677ab3d48561c3b73201f7c3a144f9b2b"
+    "9818bad2e100c6e3b7c0115d6c1186838b04df5b038076dcdc7b195a7c803641"
 )
 _UK_CHECK_FILE_SPEC_FINGERPRINT = (
-    "59c1407ff93332ac2f88fbd402fe1b492be8af315f8530d52ebf8ef3ab066371"
+    "1ce9b454eff4fe69a8096053e0ec60218d4cb2c15052c56aef45477176e67be2"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1062,9 +1065,10 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     ),
 }
 _UK_GATE_BATTERY_ENTRY_IDS = frozenset(_UK_GATE_BATTERY_ENTRY_GATES)
-#: Spec entry id -> (check, stage) for the entries of the two stages one
-#: full report leaves out: the household base's (``calibration.household_base``)
-#: and the certifier's own (``national_release.final``).
+#: Spec entry id -> (check, stage) for the entries of the stages one full
+#: report leaves out: the household base's (``calibration.household_base``),
+#: the certifier's own (``national_release.final``) and the promotion parts'
+#: (``national_promotion.current_build``, ``local_promotion.current_build``).
 _UK_CHECK_FILE_ENTRY_GATES = {
     "uk_household_base_spine_checks_passed": (
         "uk_household_base_spine_checks",
@@ -1100,6 +1104,14 @@ _UK_CHECK_FILE_ENTRY_GATES = {
     ),
     "uk_national_no_clone_index": ("uk_no_clone_index", "national_release.final"),
     "uk_national_score_receipt": ("uk_score_receipt", "national_release.final"),
+    "uk_national_current_build_comparison": (
+        "uk_current_build_comparison",
+        "national_promotion.current_build",
+    ),
+    "uk_local_current_build_comparison": (
+        "uk_current_build_comparison",
+        "local_promotion.current_build",
+    ),
 }
 #: Every entry id of ``uk/checks.json``: what a certification record counts
 #: and what its parts and exclusions must cover.
@@ -1457,6 +1469,10 @@ _UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
         "uk_national_reform_validation_complete",
         "uk_national_no_clone_index",
         "uk_national_score_receipt",
+        # The promotion parts' checks, which run when a build is promoted,
+        # after its certification.
+        "uk_national_current_build_comparison",
+        "uk_local_current_build_comparison",
     }
 )
 _UK_CERTIFICATION_PART_PHASES: Mapping[str, tuple[str, ...]] = {
