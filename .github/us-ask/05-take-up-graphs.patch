@@ -1,0 +1,67 @@
+--- a/packages/microcosm-build/tests/engine_contract/us/test_us_post_calibration_take_up_inputs.py
++++ b/packages/microcosm-build/tests/engine_contract/us/test_us_post_calibration_take_up_inputs.py
+@@ -8,7 +8,7 @@
+ branch and in any period) with the columns the stages between the two passes
+ write.
+ 
+-On policyengine-us 2.239.23:
++On policyengine-us 2.247.2:
+ 
+ * December ``uncapped_ssi``'s graph reaches twelve columns that stages
+   between the two SSI passes write, all through one variable: the Social
+@@ -35,7 +35,10 @@
+   that rule finds a caretaker's children through the claiming tax unit and,
+   since 2.239.23, through each child's parent ids, always inside one
+   household. The reuse digest includes ``takes_up_medicaid_if_eligible`` so
+-  households with modified flags are safely rerun. The other-health outputs also reach it
++  households with modified flags are safely rerun. Since 2.242.5 a child's
++  Basic Health Program enrollment also counts as coverage under that rule, so
++  ``takes_up_basic_health_program_if_eligible`` is an input too; no stage
++  between the passes writes it. The other-health outputs also reach it
+   through formulas that run in 2024.
+ 
+ ``engine_workflow/us/test_us_post_calibration_take_up_inputs.py`` runs the
+@@ -243,11 +246,11 @@
+     closure = metadata_index.variable_dependency_closure(SSI_PASS_VARIABLE)
+     # A new engine graph needs this review again.
+     assert _closure_identity(closure) == (
+-        "2.239.23",
+-        974,
+-        2851,
+-        11348,
+-        "7513c77ce3ca7f605fa04fba4b1681c15b18f3ad21ddac4eab232adf0dc5b529",
++        "2.247.2",
++        983,
++        2888,
++        11456,
++        "c69b227b46ac935579307048649d5b92395fa779ca4126e5cafe671f5afd5c26",
+     )
+ 
+     expected = {
+@@ -306,11 +309,11 @@
+ ) -> None:
+     closure = metadata_index.variable_dependency_closure(MEDICAID_PASS_VARIABLE)
+     assert _closure_identity(closure) == (
+-        "2.239.23",
+-        1107,
+-        3588,
+-        14289,
+-        "e8602a9be8fc1846eecc437e4b7d0be69b816209b4e6950170bb2cbf27980c95",
++        "2.247.2",
++        1117,
++        3627,
++        14413,
++        "4106133245269d2c71d72bdebdb00250b92b49b5917e0eff298e896601938a3c",
+     )
+ 
+     expected = {
+@@ -328,6 +331,9 @@
+         _listed_columns_written(MEDICAID_PASS_VARIABLE, stages, metadata_index)
+         == expected
+     )
++    # The adult group's child-coverage rule reads Basic Health Program
++    # enrollment, and with it this flag. No stage above writes it.
++    assert "takes_up_basic_health_program_if_eligible" in closure.input_leaves
+ 
+ 
+ def test_take_up_reaches_medicaid_eligibility_only_through_work_requirements(
