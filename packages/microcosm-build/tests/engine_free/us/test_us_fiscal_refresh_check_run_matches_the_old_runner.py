@@ -105,7 +105,6 @@ _NEVER_DEGRADED = {
     "national.exact_k_puf_capital_gains_tail",
     "national.ssi_take_up_final",
     "national.ssi_take_up_delivery",
-    "national.exact_k_frozen_register_fit",
     "national.spm_composition",
     "national.stored_inputs",
 }
@@ -126,9 +125,6 @@ _ADDED_SINCE_THE_RECORDING = {
     ),
     "us_national_qrf_tail_register_current": "us_national_qrf_tail_concentration",
 }
-#: Entries the recording holds that left the national part after it (2.1 · 5):
-#: the exact-k frozen-register fit is decided when a build is promoted.
-_MOVED_OUT_SINCE_THE_RECORDING = {"us_national_exact_k_frozen_register_fit"}
 
 
 @pytest.fixture
@@ -288,14 +284,9 @@ def _drive(release, settings: dict, run_arguments) -> dict:
 
 def _whole(case: str, key: str) -> dict[str, dict]:
     """A case's recorded rows; the recording leaves out those that are the
-    same as in the passing run. Rows of entries that have left the national
-    part are left out too."""
+    same as in the passing run."""
 
-    return {
-        entry_id: row
-        for entry_id, row in {**_RECORDED["passing"][key], **_CASES[case][key]}.items()
-        if entry_id not in _MOVED_OUT_SINCE_THE_RECORDING
-    }
+    return {**_RECORDED["passing"][key], **_CASES[case][key]}
 
 
 def _expected_entries(case: str) -> dict[str, dict]:
@@ -339,9 +330,9 @@ def _now_unreached(case: str) -> set[str]:
 
 
 def test_the_recording_covers_every_national_entry_and_names_each_stop() -> None:
-    assert sorted(
-        set(_RECORDED["passing"]["entries"]) - _MOVED_OUT_SINCE_THE_RECORDING
-    ) == sorted(set(us_national_entries()) - set(_ADDED_SINCE_THE_RECORDING))
+    assert sorted(_RECORDED["passing"]["entries"]) == sorted(
+        set(us_national_entries()) - set(_ADDED_SINCE_THE_RECORDING)
+    )
     for name, case in _CASES.items():
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
     assert set(_STOPPED_AT) <= set(_CASES)
@@ -390,11 +381,11 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         entry_id: row
         for entry_id, row in recorded["places"].items()
         if entry_id != "us_national_stored_inputs_written"
-        and entry_id not in _MOVED_OUT_SINCE_THE_RECORDING
     }
-    assert _leaving_out(
-        driven["absent_evidence"], _ADDED_SINCE_THE_RECORDING
-    ) == _leaving_out(recorded["absent_evidence"], _MOVED_OUT_SINCE_THE_RECORDING)
+    assert (
+        _leaving_out(driven["absent_evidence"], _ADDED_SINCE_THE_RECORDING)
+        == recorded["absent_evidence"]
+    )
     assert driven.get("release_checks") == recorded.get("release_checks")
     written = recorded["places"].get("us_national_stored_inputs_written")
     assert driven.get("written_file", []) == (
@@ -413,9 +404,9 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         assert driven["stop"]["at"] == stop["at"]
         # The old block named one phase's entries; this one names every
         # blocking entry, but none that is now ``unreached``.
-        assert set(stop["blocking"]) - _now_unreached(
-            case
-        ) - _MOVED_OUT_SINCE_THE_RECORDING <= set(blocked.blocking_gate_ids)
+        assert set(stop["blocking"]) - _now_unreached(case) <= set(
+            blocked.blocking_gate_ids
+        )
         assert blocked.report_path == results_path
 
     # The results file: the old runner wrote none where a crash left the run

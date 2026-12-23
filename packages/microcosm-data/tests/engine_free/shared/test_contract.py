@@ -2281,6 +2281,38 @@ def test_us_release_allows_bad_ctc_fit_when_it_improves_incumbent(
     validate_release_dir(release_dir)
 
 
+def test_us_release_without_incumbent_rows_refuses_a_miss_the_allowance_passes(
+    release_dir: Path,
+) -> None:
+    """The CTC miss the test above passes on its incumbent rows: a build that
+    records no incumbent diagnostics, as every build since 2.1 · 5 does, gets
+    no allowance, so its 19.8% miss against the register's 0.15 is refused."""
+    diagnostics = _calibration_diagnostics()
+    target = next(
+        row
+        for row in diagnostics["targets"]
+        if row["name"] == "irs_soi.ty2022.historic_table_2.us.all.ctc_amount@2024"
+    )
+    ctc_target = 82_863_353_000.0
+    ctc_final = 99_282_300_000.0
+    target["final_estimate"] = ctc_final
+    target["relative_error"] = (ctc_final - ctc_target) / ctc_target
+    assert "incumbent_diagnostics" not in diagnostics.get("build", {})
+    _write_json_and_refresh_manifest_hash(
+        release_dir,
+        filename="calibration_diagnostics.json",
+        artifact_key="calibration_diagnostics",
+        payload=diagnostics,
+    )
+
+    with pytest.raises(ReleaseContractError) as excinfo:
+        validate_release_dir(release_dir)
+
+    failures = "\n".join(excinfo.value.failures)
+    assert target["name"] in failures
+    assert "exceeding 0.15" in failures
+
+
 def test_us_release_rejects_incumbent_improvement_past_hard_stop(
     release_dir: Path,
 ) -> None:

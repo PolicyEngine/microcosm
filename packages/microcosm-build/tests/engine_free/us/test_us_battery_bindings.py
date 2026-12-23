@@ -140,16 +140,17 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
         # Moved by 2.1 · 5: the exact-k frozen-register fit left for the
-        # national promotion part, and the final Medicaid measurement's two
-        # guard lines and the QRF tail register's match became entries.
+        # national promotion part, the critical-target fit entry takes no
+        # parameter, and the final Medicaid measurement's two guard lines and
+        # the QRF tail register's match became entries.
         "gates_manifest_sha256": (
-            "20f858e157b93f365034faa31d3cfc1abcc37ad10090bd28b00134be3b5c521d"
+            "5f6e0830a3b112927483eafb8f9c96af6a592517b0027166ba475c9b969c4bd7"
         ),
         "policy_sha256": (
-            "8e2797add8e8df8cece09f146e79161fd6c4e3765d810e1ff1f614200ac861f2"
+            "b926969c7c7d963a43ca1807c5ead6a2c95ea4c414017b77dbeb5cd8826d175e"
         ),
         "spec_fingerprint": (
-            "d92f4da1125983c763389596e46cedee2ed0316ce3a37a9492bc4e8195f70029"
+            "08691fe23828008a16b0ca547e1389a6def4ccc9a8402a326f850ec922c1aa10"
         ),
     },
     "national_release": {

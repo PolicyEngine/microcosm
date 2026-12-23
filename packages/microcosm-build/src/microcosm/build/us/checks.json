@@ -2708,9 +2708,7 @@
       "check": "us_release_critical_target_fit",
       "stage": "national.release_checks",
       "criticality": "release_blocking",
-      "parameters": {
-        "us_critical_target_improvement_max_abs_relative_error": 0.25
-      },
+      "parameters": {},
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "Fit tolerances on targets whose sample estimates carry sampling error, fitted with about twenty times fewer households."

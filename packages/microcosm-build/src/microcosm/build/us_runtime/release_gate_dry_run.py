@@ -1685,10 +1685,6 @@ NOT_PREVIEWABLE_GATES: tuple[tuple[str, str], ...] = (
         "at calibrated weights (microcosm#1888)",
     ),
     (
-        "exact_k_frozen_register_fit",
-        "compares the solved loss with the incumbent's (exact-k builds)",
-    ),
-    (
         "post_export_scoring_plan",
         "is built from the solved result's in-sample estimates",
     ),

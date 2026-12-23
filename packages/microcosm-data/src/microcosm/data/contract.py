@@ -5680,6 +5680,16 @@ def _check_legacy_uk_calibration_diagnostics(
 
 
 def _check_us_critical_target_fit(diagnostics: Mapping, failures: list[str]) -> None:
+    """Refuse critical targets outside their tolerance in the register.
+
+    A target outside its tolerance passes only when the build's diagnostics
+    record an earlier release's row for it (``build.incumbent_diagnostics``),
+    its requirement allows an improvement, it improved on that row and it stays
+    within ``US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR``. Only a
+    build made before 2.1 · 5 records such rows: the national tool reads no
+    earlier release's diagnostics since then, so a build without them gets no
+    allowance.
+    """
     targets = diagnostics.get("targets")
     if not isinstance(targets, list):
         return

@@ -37,7 +37,6 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--ledger-facts", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--congressional-district-vintage-crosswalk", type=Path)
-    parser.add_argument("--incumbent-diagnostics", type=Path)
     parser.add_argument("--target-materialization-cache-dir", type=Path)
     parser.add_argument(
         "--json-output",
@@ -53,7 +52,6 @@ def inspect_checkpoints(
     ledger_facts: Path,
     out: Path,
     congressional_district_vintage_crosswalk: Path | None = None,
-    incumbent_diagnostics: Path | None = None,
     target_materialization_cache_dir: Path | None = None,
     h5_attr_reader: H5AttrReader = lambda path: read_h5_provenance(path),
 ) -> dict[str, object]:
@@ -71,11 +69,6 @@ def inspect_checkpoints(
         "congressional_district_vintage_crosswalk": (
             _file_status(congressional_district_vintage_crosswalk, sha256=True)
             if congressional_district_vintage_crosswalk is not None
-            else None
-        ),
-        "incumbent_diagnostics": (
-            _file_status(incumbent_diagnostics, sha256=True)
-            if incumbent_diagnostics is not None
             else None
         ),
         "out": _directory_status(release_root, required=False),
@@ -493,7 +486,6 @@ def main() -> None:
         congressional_district_vintage_crosswalk=(
             args.congressional_district_vintage_crosswalk
         ),
-        incumbent_diagnostics=args.incumbent_diagnostics,
         target_materialization_cache_dir=args.target_materialization_cache_dir,
     )
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"

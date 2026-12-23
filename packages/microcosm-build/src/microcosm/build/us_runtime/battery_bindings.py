@@ -1237,19 +1237,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_exact_k_frozen_register_fit",
-            legacy_name="exact_k_frozen_register_fit",
-            gate="tool:_exact_k_frozen_register_fit_gate",
-            positional=("calibration_result", "incumbent_diagnostics"),
-            arguments={
-                "target_registry": "target_registry",
-                "target_loss_weights": "target_loss_weights",
-                "configured_loss_basis": "configured_loss_basis",
-                "incumbent_loss_basis": "incumbent_loss_basis",
-            },
-            pinned=_tool_pins("US_FISCAL_TARGET_LOSS_CAP"),
-        ),
-        USGateSpec(
             check="us_release_gate_failures",
             legacy_name="release_gate_failures",
             gate="tool:_release_gate_failures",
@@ -1286,13 +1273,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             legacy_name="release_critical_target_fit",
             gate="tool:_release_critical_target_fit_failures",
             positional=("calibration_result",),
-            arguments={
-                "incumbent_diagnostics": "release_gates_incumbent_diagnostics",
-                "target_registry": "release_gates_target_registry",
-            },
-            # The cap on a critical target that improves on the incumbent. Each
-            # target's own tolerance sits in the critical-target register.
-            pinned=_tool_pins("US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR"),
+            arguments={"target_registry": "release_gates_target_registry"},
             returns="failures",
         ),
         USGateSpec(

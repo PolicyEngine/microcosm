@@ -1604,7 +1604,6 @@ def build_selection_contract() -> dict[str, object]:
             "required_authenticated_bindings": [
                 "pool_manifest_sha256",
                 "pool_release_id",
-                "incumbent_diagnostics_sha256",
                 "frozen_target_names_sha256",
                 "frozen_target_values_sha256",
                 "ledger_facts_sha256",
