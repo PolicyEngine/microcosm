@@ -285,7 +285,8 @@ us_immigration_composition_gate
    late-producer registry schema version 18, including execution-receipt
    contract 4, transition authority 2, resource-semantics receipt 2, and the
    signed static and derivation-mode semantics of every virtual DAG resource.
-   Primary execution config version 10 preserves long-term capital losses.
+   Primary execution config version 11 preserves long-term capital losses
+   and Schedule C losses.
    It binds the recipient-share bound and the donor-level pin. It assigns a
    drawn total to the unit's head and spouse. The portable worker identity
    and checkpoint input sidecar use version 2. The companion pool manifest
@@ -1157,7 +1158,7 @@ The compatibility flag keeps the previous assemble-first pool path for
 lineage comparisons. Fresh runs use manifest schema 4 and checkpoint
 materializer version 10. They use the joint retirement draw on survey rows.
 They assign a tax unit's drawn totals to its head and spouse, keep long-term
-losses and place education credits on students. Published schema-4 pools
+capital and Schedule C losses and place education credits on students. Published schema-4 pools
 remain readable at versions 3 through 10. The loader uses the complete
 schema/envelope surface and rejects a stacked artifact whose pipeline markers
 were stripped, so schema lowering cannot bypass late-DAG validation:

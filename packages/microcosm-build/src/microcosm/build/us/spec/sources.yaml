@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 47632fe62eabf354f0bb74b41bead85a7609ef7d52f5c1577160998d122bf2f5
+  sha256: 905f5075bbc1d3b0aeb02480cd5b1976e76f1a463e0822d8a8774a861c8b0cca
 stage_manifest:
   version: 1
   country: us
@@ -329,7 +329,6 @@ stages:
   - puf_se_health_deduction
   nonnegative_outputs:
   - employment_income_before_lsr
-  - self_employment_income_before_lsr
   - taxable_interest_income
   - qualified_dividend_income
   - non_qualified_dividend_income
@@ -386,27 +385,29 @@ stages:
     to the aged donor''s. Before fitting, the build checks donor selection and gains concentration. The
     capital gains tail copies the selected donor''s cash and noncash gifts to the head. Other members
     of the copy hold zero gifts. The receipt reports gift concentration without applying the gains limits.
-    Both short-term and long-term capital gains keep their signs. Collectibles and section 1250 gains
-    can coexist with a net long-term loss. The finalization receipt measures each term and their sum by
-    sign on copied returns. For rent and royalties the national base first thins excess PUF carriers by
-    sign, then maps the pinned Schedule E line 26 distribution to survey filers ranked by RNT_VAL within
-    income groups. The processed deduction is checked against source E03230. The credit cap is fixed,
-    so the donor uses source E87521 without aging. Educator expense reproduces the retired direct mapping
-    educator_expense = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py
-    lines 636-649, with filer/spouse allocation by earnings share at lines 617-620 and export at lines
-    804-815; the processed 1.8.0 artifact carries the leaf. Microcosm places this PUF-only detail on its
-    dedicated PUF support channel and sparsifies to the donor positive rate, rather than reproducing the
-    retired both-half override. Form 4952 elected investment income reproduces the archived direct mapping
-    investment_income_elected_form_4952 = E58990 at puf.py line 708, its export at lines 804-850, and
-    its retired QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed
-    1.8.0 artifact carries nondefault source signal. SALT refund income reproduces the archived direct
-    mapping salt_refund_income = E00700 at puf.py line 707, its export at lines 804-850, and its retired
-    QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed 1.8.0
-    artifact carries nondefault source signal. The retired processed person array embodies a randomized
-    EARNSPLIT filer/spouse allocation (puf.py lines 477-546 and 1513-1601), but the hermetic ASEC target
-    has no EARNSPLIT. Microcosm aggregates each processed donor person leaf to a tax-unit QRF target and
-    sparsifies only the PUF support channel to the donor positive rate. A predicted person-output total
-    is the return''s, so it is split between the unit''s head and spouse by their copied ASEC amounts,
+    Both Schedule C columns keep profits and losses. The draw reports weighted returns and dollars by
+    sign of their sum before and after finalization. Qualified service losses retain their classification
+    for the QBI phaseout. Both short-term and long-term capital gains keep their signs. Collectibles and
+    section 1250 gains can coexist with a net long-term loss. The finalization receipt measures each term
+    and their sum by sign on copied returns. For rent and royalties the national base first thins excess
+    PUF carriers by sign, then maps the pinned Schedule E line 26 distribution to survey filers ranked
+    by RNT_VAL within income groups. The processed deduction is checked against source E03230. The credit
+    cap is fixed, so the donor uses source E87521 without aging. Educator expense reproduces the retired
+    direct mapping educator_expense = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
+    datasets/puf/puf.py lines 636-649, with filer/spouse allocation by earnings share at lines 617-620
+    and export at lines 804-815; the processed 1.8.0 artifact carries the leaf. Microcosm places this
+    PUF-only detail on its dedicated PUF support channel and sparsifies to the donor positive rate, rather
+    than reproducing the retired both-half override. Form 4952 elected investment income reproduces the
+    archived direct mapping investment_income_elected_form_4952 = E58990 at puf.py line 708, its export
+    at lines 804-850, and its retired QRF target/override entries at calibration/puf_impute.py lines 90-198;
+    the pinned processed 1.8.0 artifact carries nondefault source signal. SALT refund income reproduces
+    the archived direct mapping salt_refund_income = E00700 at puf.py line 707, its export at lines 804-850,
+    and its retired QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned
+    processed 1.8.0 artifact carries nondefault source signal. The retired processed person array embodies
+    a randomized EARNSPLIT filer/spouse allocation (puf.py lines 477-546 and 1513-1601), but the hermetic
+    ASEC target has no EARNSPLIT. Microcosm aggregates each processed donor person leaf to a tax-unit
+    QRF target and sparsifies only the PUF support channel to the donor positive rate. A predicted person-output
+    total is the return''s, so it is split between the unit''s head and spouse by their copied ASEC amounts,
     else by a leaf-specific allocation basis, else it goes to the head, or to the spouse where the head
     may not hold it; this preserves person-sensitive caps and eligibility where a defensible allocation
     basis exists. A dependent keeps the copied ASEC amount of the 18 leaves the survey asks each person

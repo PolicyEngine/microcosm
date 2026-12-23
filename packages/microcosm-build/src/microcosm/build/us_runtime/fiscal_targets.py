@@ -5244,6 +5244,21 @@ def _soi_reference_from_fact(
         return None
 
     lower, upper = _agi_bounds(fact)
+    if variable in {"business_net_profits", "business_net_losses"}:
+        # Only the national all-returns row binds, even in the build year.
+        # Historic Table 2 and district rows keep their signed net concept.
+        dimensions = _dimensions(fact)
+        if (
+            geography_level != "country"
+            or _soi_record_set_family_token(_str_at(fact, "layout", "record_set_id"))
+            != "table_1_4"
+            or _soi_return_universe_from_fact(fact) != "all_returns"
+            or _str_at(fact, "layout", "groupby_value_id") not in ("all", "total")
+            or dimensions.get("income_range", "all") not in ("all", "total")
+            or _filing_status_label(dimensions.get("filing_status")) != "All"
+            or (lower, upper) != ("-inf", "inf")
+        ):
+            return None
     cross_period_agi_slice = _is_untransformed_cross_period_agi_slice(
         fact,
         agi_lower_bound=lower,

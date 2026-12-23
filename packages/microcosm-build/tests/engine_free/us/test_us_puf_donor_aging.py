@@ -39,6 +39,8 @@ from microcosm.build.donor_aging import (
     DONOR_AGING_ATTR,
     LEG_SIGNED,
     DonorAgingError,
+    DonorAgingPlan,
+    age_donor,
     record_leg_masks,
     weighted_leg_level,
 )
@@ -684,6 +686,37 @@ def test_join_ignores_the_processed_credit(synthetic, deduction) -> None:
     assert not donor[[credit, tuition]].iloc[_REGULAR:].any().any()
 
 
+def test_schedule_c_ages_both_columns_by_the_sign_of_the_return() -> None:
+    declaration = _declaration()
+    facts = _synthetic_facts(declaration)
+    levels = {
+        "business_net_income_amount": 600,
+        "business_net_income_returns": 3,
+        "business_net_loss_amount": 800,
+        "business_net_loss_returns": 2,
+    }
+    for fact in facts:
+        measure = fact["layout"].get("measure_id")
+        if measure in levels:
+            assert fact["layout"]["record_set_id"] == "irs_soi.ty2023.table_1_4"
+            fact["value"] = levels[measure]
+    plan, _ = resolve_us_puf_donor_aging_plan(declaration, facts, build_year=2024)
+    group = next(group for group in plan.groups if group.name == "schedule_c")
+    main = "self_employment_income_before_lsr"
+    service = "sstb_self_employment_income_before_lsr"
+    table = pd.DataFrame({main: [150.0, 50.0, -25.0], service: [-50.0, -100.0, 25.0]})
+    aged, _ = age_donor(
+        table,
+        weights=[1, 2, 3],
+        plan=DonorAgingPlan(plan.plan_id, 2024, (group,)),
+        columns=(main, service),
+    )
+    # Profit grows from 100 to 600 / 3 * 1.12. Loss grows from 50 to
+    # 800 / 2 * 1.12. Opposite amounts still cancel on the last return.
+    np.testing.assert_allclose(aged[main], [336, 448, -56])
+    np.testing.assert_allclose(aged[service], [-112, -896, 56])
+
+
 def test_business_legs_take_net_business_income(synthetic) -> None:
     declaration, _, _, table, aging = synthetic
     summary: dict[str, object] = {}
@@ -695,10 +728,9 @@ def test_business_legs_take_net_business_income(synthetic) -> None:
         for leg in group["legs"]
         if leg["basis"] == "anchor"
     }
-    for name in ("partnership", "s_corporation"):
+    for name in ("schedule_c", "partnership", "s_corporation"):
         assert sources[(name, "pos")] == "net_business_income"
         assert sources[(name, "neg")] == "net_business_income"
-    assert sources[("schedule_c", LEG_SIGNED)] == "net_business_income"
 
 
 def test_only_regular_records_count_toward_the_receipt_floor(
@@ -796,15 +828,23 @@ def test_aging_refuses_a_table_out_of_processed_order(synthetic) -> None:
         aging.apply(table.iloc[::-1].reset_index(drop=True), columns=_DEFAULT_OUTPUTS)
 
 
-def test_resolution_refuses_a_feed_without_an_anchor_line(synthetic) -> None:
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "partnership_net_loss_amount",
+        "business_net_income_amount",
+        "business_net_income_returns",
+        "business_net_loss_amount",
+        "business_net_loss_returns",
+    ],
+)
+def test_resolution_refuses_a_feed_without_an_anchor_line(synthetic, missing) -> None:
     declaration, _, facts, _, _ = synthetic
     kept = [
-        fact
-        for fact in facts
-        if fact.get("layout", {}).get("measure_id") != "partnership_net_loss_amount"
+        fact for fact in facts if fact.get("layout", {}).get("measure_id") != missing
     ]
 
-    with pytest.raises(ValueError, match="partnership_net_loss_amount"):
+    with pytest.raises(ValueError, match=missing):
         resolve_us_puf_donor_aging_plan(declaration, kept, build_year=_BUILD_YEAR)
 
 

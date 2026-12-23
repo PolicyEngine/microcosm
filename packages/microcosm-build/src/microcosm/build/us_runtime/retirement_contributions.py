@@ -549,7 +549,7 @@ def postprocess_us_retirement_contribution_predictions(
 ) -> pd.DataFrame:
     """Clip predictions at zero and require wages for workplace deferrals.
 
-    A predicted self-employed pension requires self-employment income.
+    A predicted self-employed pension requires positive self-employment income.
     The national copies and ACS local lane pass only the two workplace
     plans and Roth IRA. The engine caps a kept pension using the person's
     own Schedule C income.
@@ -573,7 +573,7 @@ def postprocess_us_retirement_contribution_predictions(
                 "The self-employed pension's earnings gate needs "
                 "self_employment_income."
             )
-        no_self_employment = np.asarray(self_employment_income, dtype=np.float64) == 0
+        no_self_employment = np.asarray(self_employment_income, dtype=np.float64) <= 0
         result.loc[no_self_employment, self_employment_gated] = 0.0
     return result
 

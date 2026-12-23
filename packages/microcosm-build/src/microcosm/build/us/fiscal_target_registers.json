@@ -562,6 +562,14 @@
           "variable": "business_net_income_less_loss"
         },
         {
+          "measure_id": "business_net_income_amount",
+          "variable": "business_net_profits"
+        },
+        {
+          "measure_id": "business_net_loss_amount",
+          "variable": "business_net_losses"
+        },
+        {
           "measure_id": "tax_exempt_interest_amount",
           "variable": "tax_exempt_interest_income"
         },
@@ -842,6 +850,14 @@
         {
           "measure_id": "schedule_c_income_returns",
           "variable": "business_net_income_less_loss"
+        },
+        {
+          "measure_id": "business_net_income_returns",
+          "variable": "business_net_profits"
+        },
+        {
+          "measure_id": "business_net_loss_returns",
+          "variable": "business_net_losses"
         },
         {
           "measure_id": "tax_exempt_interest_returns",

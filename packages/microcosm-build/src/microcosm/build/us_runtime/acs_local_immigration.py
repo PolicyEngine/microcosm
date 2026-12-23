@@ -163,10 +163,10 @@ YEARS_SINCE_US_ENTRY_COLUMN = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
 #: pooled delivered count, floored at zero. The microcosm#1052 review set the
 #: rule for the worker and student controls; v2 (microcosm#767) measures their
 #: delivered counts in Pew's broad unauthorized universe and gives every
-#: humanitarian stock draw its own residual. A staging receipt with another
-#: method predates one of the two and is refused.
+#: humanitarian stock draw its own residual. Version 3 counts a business
+#: loss as evidence of work when labor-force status is missing.
 ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD = (
-    "national_control_minus_donor_pooled_delivered_v2"
+    "national_control_minus_donor_pooled_delivered_v3"
 )
 #: Statuses the engine's five-year bar applies to: policyengine-us 2.2.1
 #: ``gov.hhs.medicaid.eligibility.eligible_immigration_statuses`` (the
@@ -247,7 +247,7 @@ _CONTROLLED_STATUSES: tuple[str, ...] = (
 _DONOR_LABOR_FORCE_COLUMN = "A_LFSR"
 _LABOR_FORCE_MIN_AGE = 16
 #: Earnings-proxy donor columns for the worker test (positive wages or
-#: self-employment), used when the donor carries no ``A_LFSR``: the raw ASEC
+#: nonzero self-employment), used when the donor carries no ``A_LFSR``: the raw ASEC
 #: fields first, then harmonized inputs with the same sign. Prior-year
 #: earnings and current labor-force status differ at the margins (a worker
 #: laid off this year, a new entrant without last year's earnings), so the
@@ -257,6 +257,10 @@ _DONOR_WORKER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("employment_income_before_lsr", "self_employment_income_before_lsr"),
     ("employment_income", "self_employment_income"),
 )
+_DONOR_SERVICE_COLUMNS = {
+    "self_employment_income_before_lsr": "sstb_self_employment_income_before_lsr",
+    "self_employment_income": "sstb_self_employment_income",
+}
 #: Donor columns for the kernel's student test: the raw ASEC ``A_HSCOL == 2``
 #: the kernel reads, else the harmonized full-time college flag (``A_HSCOL ==
 #: 2`` and full time, so narrower: the donor count can only be understated).
@@ -268,6 +272,7 @@ _DONOR_DELIVERED_COLUMNS: tuple[str, ...] = (
     _DONOR_LABOR_FORCE_COLUMN,
     _AGE,
     *(column for pair in _DONOR_WORKER_COLUMNS for column in pair),
+    *_DONOR_SERVICE_COLUMNS.values(),
     *_DONOR_STUDENT_COLUMNS,
     *US_IMMIGRATION_OUTPUT_COLUMNS,
 )
@@ -626,10 +631,16 @@ def _donor_status_masks(
             f"{_LABOR_FORCE_MIN_AGE}"
         )
     else:
-        worker = _positive(person[worker_columns[0]]) | _positive(
-            person[worker_columns[1]]
-        )
-        worker_test = f"{worker_columns[0]} > 0 or {worker_columns[1]} > 0"
+        wages, business = worker_columns
+        worker = _positive(person[wages])
+        worker_test = f"{wages} > 0"
+        # A loss is evidence of work. A blank is not. Raw survey earnings
+        # already include service businesses, but mapped earnings can split them.
+        for column in (business, _DONOR_SERVICE_COLUMNS.get(business)):
+            if column is not None and column in person:
+                amounts = _numeric(person[column])
+                worker |= np.isfinite(amounts) & (amounts != 0)
+                worker_test += f" or {column} != 0"
     if student_column == "A_HSCOL":
         student = _is_any(person["A_HSCOL"], (_CPS_COLLEGE,))
         student_test = "A_HSCOL == 2"

@@ -34,7 +34,7 @@ Factor policy (priority order):
    ratio ``projected_amount(series, build) / projected_amount(series,
    source)``. Every row of one concept takes one series: Schedule C and the
    partnership and S corporation rows (the Historic Table 2 total and the
-   Table 1.4 entity legs) take net business income (v1.3).
+   Table 1.4 profit and loss rows) take net business income.
 2. **Chained observed growth (v1.1).** When the CBO series does not cover
    the source year (the published projection detail starts at TY2023), the
    observed span is bridged with national SOI actuals for the same series
@@ -93,7 +93,7 @@ __all__ = [
 # Bump the version whenever the factor policy changes; no Ledger fact and no
 # consumer-artifact hash changes when it does — only Microcosm build outputs.
 AGING_MODEL_ID = "cbo_growth_factor_aging"
-AGING_MODEL_VERSION = "1.3.0"
+AGING_MODEL_VERSION = "1.4.0"
 
 FIXED_LOSS_LIMIT_ALIGNMENT = "fixed_capital_loss_limit_per_return"
 
@@ -121,7 +121,7 @@ _CBO_INCOME_SOURCE_GROUPBY_DIMENSION = "cbo.income_source"
 # the AGI series. Qualified dividends map to the CBO qualified-dividend series;
 # ordinary/taxable interest and non-qualified dividends have no clean
 # single-series CBO analogue, so they take the AGI default. One concept takes
-# one series: the Table 1.4 partnership and S corporation legs take net
+# one series: the Table 1.4 business, partnership and S corporation legs take net
 # business income, as the Historic Table 2 total of the same income does
 # (v1.3, microcosm#1248 ruling R6), so the donor anchor of an entity leg and
 # every target of that income carry one projection.
@@ -131,6 +131,8 @@ _SOI_MEASURE_TO_CBO_INCOME_SOURCE: dict[str, str] = {
     "net_capital_gains_amount": "net_capital_gain",
     "qualified_dividends_amount": "qualified_dividend_income",
     "schedule_c_income_amount": "net_business_income",
+    "business_net_income_amount": "net_business_income",
+    "business_net_loss_amount": "net_business_income",
     "partnership_scorp_income_amount": "net_business_income",
     "partnership_net_income_amount": "net_business_income",
     "partnership_net_loss_amount": "net_business_income",

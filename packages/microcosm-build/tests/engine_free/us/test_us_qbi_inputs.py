@@ -472,7 +472,42 @@ def test_qbi_seed_receipt_rejects_non_contract_person_output() -> None:
         )
 
 
-def test_sstb_requires_a_positive_qualified_mapped_source() -> None:
+@pytest.mark.parametrize(
+    ("main", "service", "classified", "qualified", "expected"),
+    [
+        (-500, 200, False, True, (-300, 0)),
+        (200, -500, True, True, (0, -300)),
+        (-200, 500, True, True, (0, 300)),
+        (200, -500, True, False, (-300, 0)),
+        (200, -200, True, True, (0, 0)),
+    ],
+)
+def test_mixed_business_draw_keeps_net_and_qualification(
+    main, service, classified, qualified, expected
+):
+    person = _qbi_person()
+    person.loc[100, "business_is_sstb"] = classified
+    person.loc[100, "self_employment_income_before_lsr"] = main
+    person.loc[100, "sstb_self_employment_income_before_lsr"] = service
+    person.loc[100, "self_employment_income_would_be_qualified"] = False
+    person.loc[100, "sstb_self_employment_income_would_be_qualified"] = qualified
+    result = with_us_qbi_input_reconciliation(_frame(person))
+    row = result.person.loc[100]
+    assert (
+        row["self_employment_income_before_lsr"],
+        row["sstb_self_employment_income_before_lsr"],
+    ) == expected
+    assert row["business_is_sstb"] == bool(expected[1])
+    assert row["self_employment_income_would_be_qualified"] == (
+        qualified and not expected[1]
+    )
+    assert row["sstb_self_employment_income_would_be_qualified"] == bool(expected[1])
+    pd.testing.assert_frame_equal(
+        result.person, with_us_qbi_input_reconciliation(result).person
+    )
+
+
+def test_sstb_requires_a_qualified_mapped_source() -> None:
     person = _qbi_person(200)
     row = 100
     person.loc[row, "business_is_sstb"] = True

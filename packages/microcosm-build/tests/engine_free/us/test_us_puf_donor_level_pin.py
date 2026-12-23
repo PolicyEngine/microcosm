@@ -734,3 +734,171 @@ def test_signed_capital_gains_survive_bounds_placement_and_pin() -> None:
                 },
                 "zero": {"weighted_returns": 0, "withheld": False},
             }
+
+
+_MAIN = "self_employment_income_before_lsr"
+_SERVICE = "sstb_self_employment_income_before_lsr"
+
+
+def test_schedule_c_survives_placement_bounds_and_pin() -> None:
+    from microcosm.build.us_runtime import US_SOURCE_MANIFEST
+
+    stage = US_SOURCE_MANIFEST.stage_map()["puf_tax_detail"]
+    assert {_MAIN, _SERVICE}.isdisjoint(stage.nonnegative_outputs)
+    assert "employment_income_before_lsr" in stage.nonnegative_outputs
+    frame = _two_person_frame(21)
+    own = np.tile([-3.0, -1.0], len(frame.person) // 2)
+    frame = frame.with_columns("person", age=40, **{_MAIN: own})
+    index = _predictions(frame).index
+    loss = np.arange(len(index)) < 10
+    wages = "employment_income_before_lsr"
+    draws = pd.DataFrame(
+        {
+            _MAIN: np.where(loss, -400, 500),
+            _SERVICE: np.where(loss, 100, -100),
+            wages: -50.0,
+        },
+        index=index,
+        dtype=float,
+    )
+    draws.loc[index[-1], _MAIN] = 100
+    donor = draws.copy()
+    donor[_MAIN] = np.where(loss, -700, 900)
+    donor[wages] = 0
+    donor["weight"] = 1.0
+    donor["tax_unit_id"] = np.arange(len(index)) + 1
+    # One draw hits the donor floor. The pin then scales by the sign of
+    # the combined amount. The last draw breaks even.
+    draws.loc[index[0], _MAIN] = -1_000
+    diagnostics = []
+    result = finalize_us_puf_tax_detail_predictions(
+        frame,
+        donor,
+        draws,
+        person_outputs=tuple(draws),
+        tax_unit_outputs=(),
+        tail_bound_diagnostics=diagnostics,
+        # Leave wages outside the donor bounds to test their own clip.
+        recipient_share_bound_outputs=(_MAIN, _SERVICE),
+        donor_level_pin_outputs=(_MAIN,),
+    )
+    people = result.person
+    copies = people[support_channel_column("person")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    np.testing.assert_array_equal(people.loc[~copies, _MAIN], own[~copies])
+    placed = people.loc[copies]
+    assert placed[wages].eq(0).all()
+    weights = frame.resolve_weights("tax_unit").values[-len(index) :]
+    losses, profits = weights[:10].sum(), weights[10:20].sum()
+    factor = 600 * losses / (300 * losses + 300 * weights[0])
+    expected_main = np.where(loss, -400 * factor, 1_000)
+    expected_main[0] = -700 * factor
+    expected_main[-1] = 100
+    np.testing.assert_allclose(
+        placed[_MAIN].to_numpy().reshape(-1, 2), expected_main[:, None] * [0.75, 0.25]
+    )
+    receipt = next(d for d in diagnostics if d["rule"] == "schedule_c_by_sign")
+    for stage, negative, positive in (
+        ("before", -300 * losses - 600 * weights[0], 400 * profits),
+        ("after", -600 * losses, 800 * profits),
+    ):
+        for sign, count, dollars in (
+            ("positive", profits, positive),
+            ("negative", losses, negative),
+            ("zero", weights[-1], 0),
+        ):
+            assert receipt[stage][sign] == {
+                "weighted_returns": pytest.approx(count),
+                "weighted_dollars": pytest.approx(dollars),
+                "withheld": False,
+            }
+
+
+@pytest.mark.parametrize(("main", "service"), [(-200, 0), (0, -200), (-250, 50)])
+def test_business_activity_and_flags_follow_the_spouse_with_a_loss(main, service):
+    frame = _two_person_frame(2)
+    # The spouse alone reported a business, once a profit and once a loss.
+    frame = frame.with_columns(
+        "person", age=40, **{_SIGNED: 0.0, _MAIN: np.tile([0.0, 60.0, 0.0, -60.0], 2)}
+    )
+    flags = (
+        "self_employment_income_would_be_qualified",
+        "sstb_self_employment_income_would_be_qualified",
+        "business_is_sstb",
+    )
+    pools = ("unadjusted_basis_qualified_property", "w2_wages_from_qualified_business")
+    draws = pd.DataFrame(
+        {
+            _MAIN: main,
+            **dict.fromkeys(flags, 1),
+            _SERVICE: service,
+            **dict.fromkeys(pools, 70),
+        },
+        index=_predictions(frame).index,
+        dtype=float,
+    )
+    donor = draws.assign(weight=1.0, tax_unit_id=[1, 2])
+    diagnostics = []
+    result = finalize_us_puf_tax_detail_predictions(
+        frame,
+        donor,
+        draws,
+        person_outputs=tuple(draws),
+        tax_unit_outputs=(),
+        tail_bound_diagnostics=diagnostics,
+    )
+    placed = _arm_rows(result, "person")
+    for column, amount in draws.iloc[0].items():
+        np.testing.assert_allclose(
+            placed[column], [0, amount, 0, amount], err_msg=column
+        )
+    receipt = next(d for d in diagnostics if d["rule"] == "schedule_c_by_sign")
+    for stage in ("before", "after"):
+        for cell in receipt[stage].values():
+            assert cell == {
+                "withheld": True,
+                "weighted_returns": None,
+                "weighted_dollars": None,
+            }
+
+
+def test_schedule_c_receipt_requires_regular_donors_and_both_raw_signs():
+    values = np.repeat([-1.0, 1.0], 10)
+    for disclosed, raw in ((False, values), (True, np.abs(values))):
+        receipt = puf_support_module._schedule_c_receipt(
+            raw, values, np.ones(20), disclosed=disclosed
+        )
+        for stage in ("before", "after"):
+            assert all(cell["withheld"] for cell in receipt[stage].values())
+
+
+def test_service_amount_follows_a_loss_without_a_service_flag():
+    frame = _two_person_frame(1).with_columns(
+        "person", age=40, **{_MAIN: [0.0, -10.0, 0.0, -10.0]}
+    )
+    draws = pd.DataFrame(
+        {_MAIN: [-150.0], _SERVICE: [-50.0]}, index=_predictions(frame).index
+    )
+    result = finalize_us_puf_tax_detail_predictions(
+        frame,
+        draws.assign(weight=1.0, tax_unit_id=1),
+        draws,
+        person_outputs=tuple(draws),
+        tax_unit_outputs=(),
+        tail_bound_diagnostics=[],
+    )
+    np.testing.assert_array_equal(_arm_rows(result, "person")[_SERVICE], [0, -50])
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        "casualty_loss",
+        "traditional_ira_contributions_desired",
+        "self_employed_pension_contributions_desired",
+    ],
+)
+def test_business_losses_supply_no_positive_earnings_basis(column):
+    weights = puf_support_module._nonnegative_allocation_basis_values(
+        pd.Series([-10, 0, 50]), output_column=column, basis_column=_MAIN
+    )
+    np.testing.assert_array_equal(weights, [0, 0, 50])

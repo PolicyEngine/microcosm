@@ -6139,7 +6139,9 @@ def _late_virtual_resource_kind(column: str) -> str:
 #: Two branches each used schema 9: one keeps signed long-term capital gains
 #: through finalization, the other draws two education totals in the tuition
 #: slot. Schema 10 is the first with both.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 10
+#: Schema 11 also keeps Schedule C losses and uses them to place business
+#: inputs.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 11
 
 
 def _late_resource_binding_schema_version(

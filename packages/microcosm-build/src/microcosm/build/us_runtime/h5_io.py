@@ -279,7 +279,7 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 9: Survey totals use one SCF contributor's proportions. The copy model
 # learns its three predictions from those amounts.
 # 10: Copies place education credits on students. Tuition carries the facts of
-# one credit.
+# one credit. Signed Schedule C income stays, with its qualification flags.
 US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 10
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps

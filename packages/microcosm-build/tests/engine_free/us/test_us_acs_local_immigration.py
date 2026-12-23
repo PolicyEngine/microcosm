@@ -638,7 +638,7 @@ def test_acs_rows_target_the_donor_residual() -> None:
     assert controls["method"] == ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD
     assert controls["acs_person_weight_share"] == pytest.approx(2 / 3)
     assert controls["donor_status_columns"] == {
-        "worker": "WSAL_VAL > 0 or SEMP_VAL > 0",
+        "worker": "WSAL_VAL > 0 or SEMP_VAL != 0",
         "student": "A_HSCOL == 2",
     }
     workers = controls["statuses"]["undocumented_workers"]
@@ -789,6 +789,23 @@ def test_a_residual_over_the_acs_capacity_records_the_shortfall(monkeypatch):
     assert workers["pooled_relative_error"] == pytest.approx(-10 / 30)
 
 
+def test_losses_show_work_only_when_labor_force_status_is_missing():
+    person = pd.DataFrame(
+        {
+            "age": 40,
+            "A_HSCOL": 0,
+            "employment_income_before_lsr": [0, 0, 0, 0, 10],
+            "self_employment_income_before_lsr": [-50, 0, np.nan, 0, 0],
+            "sstb_self_employment_income_before_lsr": [0, -20, np.nan, 0, 0],
+        }
+    )
+    worker, _, tests = acs_local_immigration._donor_status_masks(person)
+    assert worker.tolist() == [True, True, False, False, True]
+    assert tests["worker"].endswith("or sstb_self_employment_income_before_lsr != 0")
+    worker, _, _ = acs_local_immigration._donor_status_masks(person.assign(A_LFSR=7))
+    assert not worker.any()
+
+
 def test_donor_status_columns_fall_back_to_harmonized_inputs() -> None:
     frame = _frame()
     person = frame.table("person").rename(
@@ -804,7 +821,7 @@ def test_donor_status_columns_fall_back_to_harmonized_inputs() -> None:
     )
     controls = receipt["controls"]
     assert controls["donor_status_columns"]["worker"] == (
-        "employment_income_before_lsr > 0 or self_employment_income_before_lsr > 0"
+        "employment_income_before_lsr > 0 or self_employment_income_before_lsr != 0"
     )
     assert controls["donor_status_columns"]["student"].startswith(
         "is_full_time_college_student (full time only"

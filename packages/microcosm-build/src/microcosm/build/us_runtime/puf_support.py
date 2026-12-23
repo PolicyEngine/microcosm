@@ -706,6 +706,11 @@ PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE = "donor_level_per_carrier"
 # Version 3 exempts the tentative American Opportunity credit.
 _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_SCHEMA_VERSION = 3
 
+_SCHEDULE_C_COLUMNS = (
+    "self_employment_income_before_lsr",
+    "sstb_self_employment_income_before_lsr",
+)
+
 # Outputs that the build splits again after the draw keep one level as a total.
 # Finalization splits the drawn Social Security and pension totals by CPS
 # shares, and the QBI reconciliation moves the self-employment total between
@@ -716,13 +721,7 @@ _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS: tuple[
 ] = (
     ("social_security", PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS),
     ("taxable_pensions", PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS),
-    (
-        "self_employment",
-        (
-            "self_employment_income_before_lsr",
-            "sstb_self_employment_income_before_lsr",
-        ),
-    ),
+    ("self_employment", _SCHEDULE_C_COLUMNS),
 )
 
 # A pin receipt gives no donor level or donor carrier rate: the donor-aging
@@ -813,11 +812,12 @@ PUF_TAX_DETAIL_FORMULA_OWNED_OUTPUTS = frozenset(
 
 # Both Schedule D terms are signed. A long-term loss offsets short-term
 # gains before the engine limits the net loss deduction.
+# Schedule C reports net profit or loss. Both business columns must keep
+# their signs so the pin and QBI reconciliation see the full net amount.
 _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS = frozenset(
     {
         "employment_income",
         "employment_income_before_lsr",
-        "self_employment_income_before_lsr",
         "taxable_interest_income",
         "qualified_dividend_income",
         "non_qualified_dividend_income",
@@ -932,20 +932,32 @@ _PERSON_OUTPUT_DISTRIBUTION_BASIS: Mapping[str, tuple[str, ...]] = {
     "sstb_unadjusted_basis_qualified_property": ("business_is_sstb",),
     "sstb_w2_wages_from_qualified_business": ("business_is_sstb",),
     "unadjusted_basis_qualified_property": (
-        "self_employment_income_before_lsr",
+        *_SCHEDULE_C_COLUMNS,
         "partnership_income",
         "s_corp_income",
         "rental_income",
         "estate_income",
     ),
     "w2_wages_from_qualified_business": (
-        "self_employment_income_before_lsr",
+        *_SCHEDULE_C_COLUMNS,
         "partnership_income",
         "s_corp_income",
         "rental_income",
         "estate_income",
     ),
 }
+# A loss identifies the person with the business. It supplies no positive
+# compensation for a contribution or an earnings-based allocation.
+_SCHEDULE_C_ACTIVITY_OUTPUTS = frozenset(
+    {
+        "self_employment_income_would_be_qualified",
+        "sstb_self_employment_income_would_be_qualified",
+        "business_is_sstb",
+        "sstb_self_employment_income_before_lsr",
+        "unadjusted_basis_qualified_property",
+        "w2_wages_from_qualified_business",
+    }
+)
 # Outputs that are a signed subset of their distribution basis's sum. Their
 # fallback weight is the magnitude of each person's own signed basis total, so a
 # person whose line 32 is a loss carries a share of the passive subset and a
@@ -2663,6 +2675,13 @@ def finalize_us_puf_tax_detail_predictions(
         )
     tax_unit_ids = frame.table("tax_unit").loc[puf_mask, "tax_unit_id"].to_numpy()
     recipient_weights = _tax_unit_household_weights(frame, tax_unit_ids)
+    business_before = None
+    if tail_bound_diagnostics is not None and set(_SCHEDULE_C_COLUMNS).issubset(
+        person_outputs
+    ):
+        business_before = (
+            predictions[list(_SCHEDULE_C_COLUMNS)].sum(axis=1).to_numpy(dtype=float)
+        )
     gains_before = None
     if tail_bound_diagnostics is not None and set(
         PUF_SCHEDULE_D_JOINT_COLUMNS
@@ -2908,6 +2927,22 @@ def finalize_us_puf_tax_detail_predictions(
         )
         for column in person_outputs
     }
+    # A service-only draw would erase the survey evidence of who ran the
+    # business before the flags and the service amount are placed. Use that
+    # evidence as the service column's own basis until its draw replaces it.
+    main, service = _SCHEDULE_C_COLUMNS
+    person = tables["person"]
+    if main in person and {main, service}.issubset(person_outputs):
+        service_only = predictions[main].eq(0) & predictions[service].ne(0)
+        if service_only.any():
+            _ensure_float_output_column(person, service, preserve_nulls=preserve_nulls)
+            units = tax_unit_ids[service_only.to_numpy()]
+            use_survey = (
+                filers
+                & person["person_tax_unit_id"].isin(units)
+                & person[service].fillna(0).eq(0)
+            )
+            person.loc[use_survey, service] = person.loc[use_survey, main]
     for column in person_outputs:
         is_boolean_column = (
             column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls
@@ -3104,6 +3139,24 @@ def finalize_us_puf_tax_detail_predictions(
         source_person=frame.table("person"),
         requested_components=person_outputs,
     )
+    if business_before is not None and tail_bound_diagnostics is not None:
+        business_after = (
+            tables["person"]
+            .loc[filers, ["person_tax_unit_id", *_SCHEDULE_C_COLUMNS]]
+            .groupby("person_tax_unit_id", sort=False)
+            .sum()
+            .reindex(tax_unit_ids, fill_value=0.0)
+            .sum(axis=1)
+            .to_numpy(dtype=float)
+        )
+        tail_bound_diagnostics.append(
+            _schedule_c_receipt(
+                business_before,
+                business_after,
+                recipient_weights,
+                disclosed="self_employment" in disclosed_terms,
+            )
+        )
     if gains_before is not None and tail_bound_diagnostics is not None:
         # Count each copy once. Dependents keep their own survey amounts.
         gains_after = (
@@ -3126,6 +3179,43 @@ def finalize_us_puf_tax_detail_predictions(
             }
         )
     return frame.replace_tables(**tables)
+
+
+def _schedule_c_receipt(
+    before: np.ndarray, after: np.ndarray, weights: np.ndarray, *, disclosed: bool
+) -> dict[str, object]:
+    """Report signed dollars and weighted copies only for well-supported legs."""
+
+    # Bounds can change the sign of a mixed draw. Check the raw counts too.
+    floor = _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
+    show = disclosed and all(
+        np.count_nonzero(mask & (weights > 0)) >= floor
+        for values in (before, after)
+        for mask in (values < 0, values > 0)
+    )
+
+    def by_sign(values: np.ndarray) -> dict[str, object]:
+        return {
+            sign: {
+                "weighted_returns": float(weights[mask].sum()) if show else None,
+                "weighted_dollars": float(weights[mask] @ values[mask])
+                if show
+                else None,
+                "withheld": not show,
+            }
+            for sign, mask in (
+                ("negative", values < 0),
+                ("zero", values == 0),
+                ("positive", values > 0),
+            )
+        }
+
+    return {
+        "rule": "schedule_c_by_sign",
+        "output": "total_self_employment_income",
+        "before": by_sign(before),
+        "after": by_sign(after),
+    }
 
 
 def _outputs_need_filers(
@@ -5078,18 +5168,20 @@ def _nonnegative_allocation_basis_values(
     basis_column: str,
     allow_legacy_numeric_boolean: bool = False,
 ) -> np.ndarray:
-    """Return the basis values clipped at zero (see ``_allocation_basis_values``)."""
+    """Use business activity for QBI placement and positive earnings elsewhere."""
 
-    return np.clip(
-        _allocation_basis_values(
-            values,
-            output_column=output_column,
-            basis_column=basis_column,
-            allow_legacy_numeric_boolean=allow_legacy_numeric_boolean,
-        ),
-        0.0,
-        None,
+    amounts = _allocation_basis_values(
+        values,
+        output_column=output_column,
+        basis_column=basis_column,
+        allow_legacy_numeric_boolean=allow_legacy_numeric_boolean,
     )
+    if (
+        basis_column in _SCHEDULE_C_COLUMNS
+        and output_column in _SCHEDULE_C_ACTIVITY_OUTPUTS
+    ):
+        return np.abs(amounts)
+    return np.maximum(amounts, 0.0)
 
 
 def _allocation_basis_values(
@@ -5279,7 +5371,7 @@ def _write_person_tax_unit_totals(
     everybody in ``mask`` may. Retirement deductions use the earnings basis
     directly. Other splits follow the holders' current values of
     ``column``, those on the total's side of zero first. Where a unit has none,
-    it follows ``fallback_basis_columns`` (clipped at zero), and otherwise the
+    it follows the nonnegative weights from ``fallback_basis_columns``. Otherwise the
     head takes the total, or the spouse where ``mask`` leaves the head out (see
     :func:`~microcosm.build.us_runtime.unit_placement.split_unit_totals`).
 
