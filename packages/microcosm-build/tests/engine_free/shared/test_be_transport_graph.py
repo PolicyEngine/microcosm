@@ -3,8 +3,10 @@
 import json
 import runpy
 import shutil
+from collections import UserDict
 from copy import deepcopy
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -1205,6 +1207,7 @@ def _carriers(resource):
         "listed-fact-key": {"keys": [selector["aggregate_fact_key"]]},
         "semantic-key": {"keys": [semantic["semantic_fact_key"]]},
         "operand-key": {"keys": {operand["aggregate_fact_key"]: 1}},
+        "key-inside-text": {"seed_stream": f"see {selector['aggregate_fact_key']}."},
         # The parameters themselves name the row or its document.
         "row-name": {"name": row["name"]},
         "reference-set": {"reference_set": _COMPARED[resource]["reference_set"]},
@@ -1308,6 +1311,16 @@ def test_calibration_never_selects_part_of_an_approved_file(monkeypatch):
                 ValueError, match=f"{name} selects part of an approved reference file"
             ):
                 _check_ancestry(graph)
+
+
+@pytest.mark.parametrize("mapping", [UserDict, MappingProxyType])
+def test_a_graph_holds_nothing_but_plain_json(mapping):
+    """Composition reads any mapping, and the checks read only dictionaries."""
+    graph = _read("transport_graph")
+    params = _node(graph, "be.targets.compile")["params"]
+    params["references"] = mapping(builder.select("mass_references", "json", "other"))
+    with pytest.raises(ValueError, match="The graph must be plain JSON"):
+        _check_ancestry(graph)
 
 
 def test_an_approved_file_never_names_a_compared_fact():

@@ -1359,7 +1359,7 @@ def _pay_group(rows):
     }
 
 
-def _pay_on(spec, run="main"):
+def _pay_on(spec, run="main", notes=None):
     """Turn the five pay rows on in memory, with one run's class rows."""
     names = [
         row["name"]
@@ -1368,6 +1368,11 @@ def _pay_on(spec, run="main"):
     ]
     for name in names:
         _switch_on(spec, "precal_references", name, "adopted_d4552")
+        # The packaged notes say that the row waits for d4552.
+        row = _row(spec, "precal_references", name)
+        del row["notes"]
+        if notes:
+            row["notes"] = notes
     if run != "main":
         scenarios = json.loads(generator.PAY_SCENARIOS.read_text())
         document, _ = builder.apply_pay_run(
@@ -1390,14 +1395,14 @@ _PAY_SETS = [
 ]
 
 
+@pytest.mark.parametrize("notes", [None, "Adopted by an invented d4552."])
 @pytest.mark.parametrize("run", _PAY_SETS)
-def test_a_runs_pay_rows_carry_the_main_rows_decision(spec, run):
-    main = {row["name"]: row["notes"] for row in _pay_on(copy.deepcopy(spec))}
-    for row in _pay_on(spec, run):
+def test_a_runs_pay_rows_carry_the_main_rows_decision(spec, run, notes):
+    for row in _pay_on(spec, run, notes):
         assert row["metadata"]["activation_status"] == "active"
         assert row["metadata"]["method_card_status"] == "adopted_d4552"
         assert "parking_reason" not in row["metadata"]
-        assert row["notes"] == main[row["name"]]
+        assert row.get("notes") == notes
 
 
 @pytest.mark.parametrize("run", _PAY_SETS)

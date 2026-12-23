@@ -14,7 +14,7 @@ import numpy as np
 STRATUM = "donor_support_stratum"
 PAY = "employment_income"
 PEOPLE_LABEL = (
-    "The US donor puts some tax-return income on children and other dependents "
+    "The US donor puts some tax-return income on children and likely dependents "
     "(microcosm#2105)."
 )
 RENTAL_LABEL = (

@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 DONOR = (
-    "The US donor gives some children and other dependents self-employment income, "
+    "The US donor gives some children and likely dependents self-employment income, "
     "mostly in its tax-return half. microcosm#2105 describes the same fault for "
     "other income. We haven't compared the donor's total with a US one."
 )
@@ -35,7 +35,7 @@ ROWS = {
         "overlaps": "None. Its fact is not read by any input.",
         "caveats": [
             DONOR,
-            "FPB's figure is national accounts net mixed income, for households and non-profit institutions. Ours is US tax-return profit, converted and aged. No Belgian rule touches it.",
+            "FPB's figure is national accounts net mixed income, for households and non-profit institutions. Ours is self-employment income from a US survey and US tax returns, converted and aged. No Belgian rule touches it.",
             "From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap.",
         ],
     },
@@ -48,7 +48,7 @@ ROWS = {
             "ONSS counts the contributions that employers declare for the workers it covers. Ours are worked out for residents who have pay. The two groups differ.",
             "One rate for everyone. Civil servants pay about 3.55% on this line, which makes the total too high.",
             "Manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. Leaving that out makes the total too low.",
-            "The special social security contribution is a separate liability, and ours leaves it out. ONSS lists it under its own heading, apart from ordinary personal contributions. We haven't confirmed whether ONSS's figure includes it, so its effect on the comparison is unconfirmed.",
+            "The special social security contribution is in neither figure. ONSS gives it a line of its own: EUR 1,333.3m in 2025. ONSS's figure also leaves out students' solidarity contributions, civil servants' pension contributions and deductions from double holiday pay.",
             "ONSS has published 2025, EUR 21,567.4m, but the pinned feed doesn't hold it. It is 0.5% below the grown figure.",
         ],
     },
@@ -68,7 +68,7 @@ ROWS = {
         "overlaps": "Both facts enter the pay map's 224.1 factor. The ordinary total is in both RSZ wage factors too.",
         "caveats": [
             "RSZ counts pay for work in Belgium, wherever the worker lives, and leaves out posted workers. Ours is residents' pay, and its total also depends on how many people the donor gives pay to.",
-            "The pinned RSZ figures are a pre-publication version. They predate the 2025 wage statistics that ONSS published on 3 December 2026, and we haven't compared the two.",
+            "The pinned RSZ figures are a pre-publication version. The 2025 wage statistics that ONSS published on 3 December 2026 give the same figures.",
             "Double holiday pay, severance, departure holiday pay and manual workers' holiday pay from a holiday fund are outside both figures.",
         ],
     },
@@ -111,7 +111,7 @@ TOTALS = {
         "label": "work bonus",
         "caveats": [
             "No part-time fraction applies, so expect it to be too high.",
-            "The pinned feed has no published bonus total to compare.",
+            "ONSS publishes a total, EUR 1,684.3m for 2025, but the pinned feed doesn't hold it. ONSS says that series isn't final.",
         ],
     },
     "self_employed_contributions": {
@@ -154,8 +154,9 @@ PART_TIME = "part-time and part-year work"
 UNKNOWN_PAY = "the 5.0% of workers with unknown pay"
 LIVE_ABROAD = "people who work in Belgium and live abroad"
 PER_1_PERCENT = (
-    "Read it per 1% of the 3,926,862 workers with known pay. We haven't found ONSS's "
-    "count of employees who live abroad."
+    "Read it per 1% of the 3,926,862 workers with known pay. ONSS counted 73,630 "
+    "employees with a known home abroad on 31 March 2025, 1.8% of 4,133,126. It "
+    "publishes no pay classes for them."
 )
 # The ten runs of build_be_transport_graph.run_documents. weak_spot is the one
 # that card d4552 names and the run covers, or None.

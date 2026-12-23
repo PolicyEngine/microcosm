@@ -434,9 +434,8 @@ def test_each_comparator_names_its_accounts_and_its_people():
     assert "residents who have pay" in contributions
     # As in be_work_income.json: a condition on the 108%, and an open question.
     assert "holiday pay comes through a holiday fund pay on 108%" in contributions
-    assert "special social security contribution is a separate" in contributions
-    assert "apart from ordinary personal contributions" in contributions
-    assert "its effect on the comparison is unconfirmed" in contributions
+    assert "a line of its own: EUR 1,333.3m in 2025" in contributions
+    assert "special social security contribution is in neither figure" in contributions
     assert "we don't expect it" not in contributions
     mixed = text("fpb_net_mixed_income")
     assert "From an equal 2024 base" in mixed
@@ -448,7 +447,7 @@ def test_each_comparator_names_its_accounts_and_its_people():
         assert "non-profit institutions" in text(name)
     pay = text("rsz_pay")
     assert "pinned RSZ figures are a pre-publication version" in pay
-    assert "ONSS published on 3 December 2026" in pay
+    assert "published on 3 December 2026 give the same figures" in pay
 
 
 @pytest.mark.parametrize("column", ["employment_income", "people_with_pay"])
@@ -654,10 +653,10 @@ def test_each_run_has_its_text():
         "residents_high": "people who work in Belgium and live abroad",
     }
     for name in ("residents_low", "residents_high"):
-        assert (
-            "1% of the 3,926,862 workers with known pay"
-            in (report.RUNS[name]["caveat"])
-        )
+        caveat = report.RUNS[name]["caveat"]
+        assert "1% of the 3,926,862 workers with known pay" in caveat
+        assert "73,630" in caveat and "1.8% of 4,133,126" in caveat
+        assert round(100 * 73_630 / 4_133_126, 1) == 1.8
     uneven = report.RUNS["uneven_work_time"]
     assert "bonus is too high" in uneven["caveat"]
     assert "regroups the half-time workers into whole pay bands" in uneven["change"]

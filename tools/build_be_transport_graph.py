@@ -999,6 +999,10 @@ def calibration_ancestors(graph):
     return ancestors
 
 
+#: A Chronicle fact key, wherever it stands in a text.
+FACT_KEY = re.compile(r"ledger\.\w+\.v\d+:[0-9a-f]+")
+
+
 def from_json(value):
     """Parse JSON text until it is no longer JSON text."""
     while isinstance(value, str):
@@ -1018,7 +1022,7 @@ def carries_compared_rows(value, resource, references, facts):
     """
     value = from_json(value)
     if isinstance(value, str):
-        return value in facts
+        return not facts.isdisjoint(FACT_KEY.findall(value))
     if isinstance(value, dict):
         rows = references["target_references"]
         if (
@@ -1090,7 +1094,14 @@ def check_comparison_ancestry(graph, documents):
     references only from CALIBRATION_REFERENCES, by selecting the whole file or as
     content equal to it. Any other resource it selects is opened and must hold
     none. check_calibration_reads then checks what the approved files hold.
+
+    The checks read plain JSON, which is all a graph file can hold. Composition
+    takes any mapping, so a graph with another kind of object is refused.
     """
+    try:
+        graph = json.loads(json.dumps(graph))
+    except TypeError as error:
+        raise ValueError(f"The graph must be plain JSON: {error}.") from error
     reads = read("reference_inventory")["resolved_reads"]
     facts = {
         resource: set().union(
@@ -1405,8 +1416,9 @@ def apply_pay_run(name, references, selection, scenarios):
 
     It starts from the packaged pay rows, the main run's, so no run builds on
     another run's classes. A run's rows take their decision labels and notes from
-    the main rows. Their selectors differ, so test_be_decided_rows still wants a
-    decision for each run. Returns copies; its arguments don't change.
+    the main rows. Five runs change the rows' selectors, so test_be_decided_rows
+    still wants a decision for each of those. Returns copies; its arguments don't
+    change.
     """
     if not pay_step_released(references, selection):
         raise ValueError(f"Pay run {name!r} is refused while the pay switch is off.")
@@ -1430,11 +1442,13 @@ def apply_pay_run(name, references, selection, scenarios):
         for index, row in enumerate(rows):
             if row["name"] in changed:
                 made = rows[index] = changed[row["name"]]
-                made["notes"] = row["notes"]
-                for key in PAY_DECISION:
-                    made["metadata"].pop(key, None)
-                    if key in row["metadata"]:
-                        made["metadata"][key] = row["metadata"][key]
+                pairs = [(made, row, "notes")] + [
+                    (made["metadata"], row["metadata"], key) for key in PAY_DECISION
+                ]
+                for changes, main, key in pairs:
+                    changes.pop(key, None)
+                    if key in main:
+                        changes[key] = main[key]
     bands = deepcopy({"map_bands": run["map_bands"], "tail": run["tail"]})
     return references, bands
 
