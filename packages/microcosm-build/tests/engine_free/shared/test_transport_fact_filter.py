@@ -194,7 +194,8 @@ def _money(tmp_path, *, rate=None, projections=False, twin=None, keyed=False):
 
     ``twin`` names the fact that is published twice. The factors are resolved
     from the clean facts and carry this feed's identity, so only the read can
-    notice the second one. ``keyed`` pins each factor operand to its fact.
+    notice the second one. ``keyed`` pins every factor's first operand to its
+    fact, so only the duplicate check's wider selector can find the twin.
     """
 
     clean = money_feed_facts(
@@ -214,12 +215,10 @@ def _money(tmp_path, *, rate=None, projections=False, twin=None, keyed=False):
     entries = resolve(identity, loaded.facts[: len(clean)])["factors"]
     declared = rate_feed_form(identity, "1.25") if rate else DECIMAL_RATE
     if keyed:
-        (slot,) = [
-            slot
-            for slot in entries[0]["declaration"]["source_schedule"]
-            if slot["selector"]["period_value"] == "2024-H1"
-        ]
-        slot["selector"]["aggregate_fact_key"] = "source-0"
+        for entry in entries:
+            for slot in entry["declaration"]["source_schedule"]:
+                if slot["selector"]["period_value"] == "2024-H1":
+                    slot["selector"]["aggregate_fact_key"] = "source-0"
     context = SimpleNamespace(
         params={"chronicle_feed_pin": canonical_json(pin).decode()},
         sources={"money_facts": path},
