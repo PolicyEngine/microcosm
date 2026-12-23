@@ -216,7 +216,11 @@ def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
             continue
         func = node.func
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-        if name not in _HELPERS:
+        # A check run's own method, where a tool runs a named stage itself
+        # (certification's ``national_release.final``, 2.1 · 5); a tool's
+        # function of that name, called bare, decides stages run elsewhere.
+        runs_its_stage = isinstance(func, ast.Attribute) and name == "run_stage"
+        if name not in _HELPERS and not runs_its_stage:
             continue
         first = node.args[0]
         # A site that evaluates several entries together names them in a
@@ -248,7 +252,9 @@ def shadow_wiring(part: str) -> list[tuple[str, str | None, str]]:
     lambda calls at a shadow site, as a binding names it (``tool:<name>`` in
     the tool, ``<module>:<name>`` in a runtime module), when the site has
     one; a check run place has none, since the entry's binding calls the
-    gate.
+    gate. Where two parts share a tool (``national`` and
+    ``national_release``), a place that runs the other part's stage is that
+    part's, not this one's.
     """
 
     from microcosm.build.us_runtime.battery_bindings import us_part_manifest
@@ -256,12 +262,19 @@ def shadow_wiring(part: str) -> list[tuple[str, str | None, str]]:
     stages: dict[str, list[str]] = {}
     for entry in us_part_manifest(part).gates:
         stages.setdefault(entry.phase, []).append(entry.id)
+    other_parts_stages = {
+        entry.phase
+        for other, tool in US_GATE_PART_TOOLS.items()
+        if other != part and tool == US_GATE_PART_TOOLS[part]
+        for entry in us_part_manifest(other).gates
+    } - set(stages)
     sites = _sites(us_gate_tool_path(part), "tool")
     for module in US_GATE_PART_RUNTIME_SITES.get(part, ()):
         sites.extend(_sites(_module_path(module), module))
     return [
         (entry_id, reference, where)
         for name, reference, where in sites
+        if name not in other_parts_stages
         for entry_id in stages.get(name, [name])
     ]
 

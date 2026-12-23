@@ -2006,6 +2006,10 @@ class TestUKGatesManifest:
             # 2.1 · 1: a household base whose own check results are missing
             # is refused, whatever the build.
             "uk_household_base_spine_checks_passed",
+            # 2.1 · 5: a build with no target row to compare with the
+            # release's current build is not promoted.
+            "uk_national_current_build_comparison",
+            "uk_local_current_build_comparison",
         ]
         assert all(g.not_applicable is None for g in manifest.gates)
 
