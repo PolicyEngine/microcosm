@@ -816,3 +816,138 @@ def test_the_auxiliary_columns_are_flagged_and_registered():
         US_STORED_NON_VARIABLE_COLUMNS[column].startswith("Auxiliary")
         for column in non_auxiliary
     )
+
+
+_OLD_SOCIAL_SECURITY_NAMES = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+    "social_security_dependents",
+)
+#: An engine that defines both names of each amount, as policyengine-us 2.180.7
+#: does: an old name is refused by Microcosm's rule, not by the engine's.
+_ENGINE_WITH_BOTH_NAMES = (
+    *_STRUCTURAL,
+    *_OLD_SOCIAL_SECURITY_NAMES,
+    *(f"{name}_reported" for name in _OLD_SOCIAL_SECURITY_NAMES),
+)
+
+
+def _load_local_release_tool():
+    path = _TEST_PATHS.repository / "tools" / "build_us_acs_local_release.py"
+    spec = importlib.util.spec_from_file_location("build_us_acs_local_release", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_release_with_an_old_name(path: Path) -> Path:
+    """A release H5 in the table layout, storing one old Social Security name."""
+
+    with pd.HDFStore(path, mode="w") as store:
+        store.put(
+            "person",
+            pd.DataFrame(
+                {
+                    "person_id": [1, 2],
+                    "person_household_id": [1, 2],
+                    "social_security_retirement": [18_000.0, 0.0],
+                    "social_security_disability_reported": [0.0, 9_600.0],
+                }
+            ),
+            format="table",
+        )
+        store.put(
+            "household",
+            pd.DataFrame({"household_id": [1, 2], "household_weight": [1.0, 2.0]}),
+            format="table",
+        )
+        store.put("_time_period", pd.Series([2024]), format="table")
+    return path
+
+
+@pytest.mark.parametrize("check", ["national", "local"])
+def test_an_old_social_security_name_is_refused(builder, monkeypatch, tmp_path, check):
+    """The national release's check of its written H5 and the local-area
+    release's package step refuse a file storing an old Social Security name,
+    naming the ``_reported`` column to store, though the engine defines both."""
+
+    from microcosm.data import stored_inputs
+
+    path = _write_release_with_an_old_name(tmp_path / "release.h5")
+    engine = _engine(*_ENGINE_WITH_BOTH_NAMES)
+    if check == "national":
+        monkeypatch.setattr(builder, "installed_us_engine", lambda: engine)
+        mismatch = builder._written_stored_input_verdict_mismatch(
+            path, {"evaluated": True, "refused": []}
+        )
+        assert mismatch is not None
+        assert mismatch.startswith("Stored-input gate premise failed")
+        assert "social_security_retirement" in mismatch
+        assert "social_security_disability_reported" not in mismatch
+    else:
+        local = _load_local_release_tool()
+        monkeypatch.setattr(stored_inputs, "installed_us_engine", lambda: engine)
+        with pytest.raises(SystemExit) as refusal:
+            local._require_stored_inputs(path)
+        message = str(refusal.value)
+        assert message.startswith("Refusing to package:")
+        assert "'social_security_retirement' (person table)" in message
+        assert "'social_security_retirement_reported'" in message
+
+
+def test_the_gate_refuses_an_old_name_outside_the_person_table(builder, monkeypatch):
+    """The writer renames the four amounts on the person table only; the gate
+    refuses an old name stored on another table, with one line that quotes it,
+    as the publisher's check of the evidence file requires."""
+
+    monkeypatch.setattr(
+        builder, "installed_us_engine", lambda: _engine(*_ENGINE_WITH_BOTH_NAMES)
+    )
+    frame = _frame(social_security_survivors=[0.0, 7_200.0])
+    frame = Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "household": frame.table("household").assign(
+                social_security_dependents=[0.0, 1.0]
+            ),
+        },
+        US_SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+
+    failures, details = builder._stored_input_gate_failures(frame, stage="export frame")
+
+    assert details["refused"] == ["social_security_dependents"]
+    assert len(failures) == 1
+    assert failures[0].startswith(
+        "Stored model inputs failed (export frame): stored column "
+        "'social_security_dependents' (household table)"
+    )
+    assert "'social_security_dependents_reported'" in failures[0]
+    assert (
+        "social_security_survivors_reported"
+        in builder._export_stored_tables(frame)["person"]
+    )
+
+
+def test_the_build_lists_of_the_four_social_security_names_hold_the_same_names():
+    """Three build modules list the four amounts in the order their outputs
+    use; each holds exactly the names Microcosm stores as ``_reported``."""
+
+    from microcosm.build.us_runtime import puf_support
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.social_security_erasure_check import (
+        US_SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
+
+    for names in (
+        SOCIAL_SECURITY_COMPONENTS,
+        US_SOCIAL_SECURITY_COMPONENTS,
+        puf_support.PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
+    ):
+        assert sorted(names) == sorted(REPORTED_SOCIAL_SECURITY_NAMES)

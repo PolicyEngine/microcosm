@@ -652,6 +652,65 @@ _SOCIAL_SECURITY_COMPONENTS = (
 )
 
 
+def _stored_person_columns(path) -> list[str]:
+    """The person table's column names, as the H5 stores them."""
+
+    from microcosm.data.stored_inputs import h5_stored_tables
+
+    return list(h5_stored_tables(path)["person"])
+
+
+def _write_tables(tables: dict[str, pd.DataFrame], path, *, period: int) -> None:
+    """Write entity tables under their own names, as an earlier release did."""
+
+    from microcosm.frame.materialize import put_frame_table
+
+    with pd.HDFStore(path, mode="w") as store:
+        for name, table in tables.items():
+            put_frame_table(
+                store, name, table, preferred_format="table", data_columns=True
+            )
+        store.put("_time_period", pd.Series([period]), format="table")
+
+
+def _three_household_bundle() -> Frame:
+    """A retired couple, a widow and a disabled parent with a child, each
+    household receiving a different Social Security amount."""
+
+    person = pd.DataFrame(
+        {
+            "person_id": [1, 2, 3, 4, 5],
+            "person_household_id": [1, 1, 2, 3, 3],
+            "person_tax_unit_id": [1, 1, 2, 3, 3],
+            "person_spm_unit_id": [1, 1, 2, 3, 3],
+            "person_family_id": [1, 1, 2, 3, 3],
+            "person_marital_unit_id": [1, 1, 2, 3, 4],
+            "age": [68.0, 66.0, 74.0, 48.0, 12.0],
+            "employment_income_before_lsr": [0.0, 12_000.0, 0.0, 0.0, 0.0],
+            "social_security_retirement": [21_000.0, 9_000.0, 0.0, 0.0, 0.0],
+            "social_security_disability": [0.0, 0.0, 0.0, 16_800.0, 0.0],
+            "social_security_survivors": [0.0, 0.0, 19_200.0, 0.0, 0.0],
+            "social_security_dependents": [0.0, 0.0, 0.0, 0.0, 4_200.0],
+        }
+    )
+    tables = {
+        "person": person,
+        "household": pd.DataFrame(
+            {"household_id": [1, 2, 3], "state_fips": [6, 36, 48]}
+        ),
+        "tax_unit": pd.DataFrame({"tax_unit_id": [1, 2, 3]}),
+        "spm_unit": pd.DataFrame({"spm_unit_id": [1, 2, 3]}),
+        "family": pd.DataFrame({"family_id": [1, 2, 3]}),
+        "marital_unit": pd.DataFrame({"marital_unit_id": [1, 2, 3, 4]}),
+    }
+    weights = {
+        "household": Weights(
+            values=np.array([1_200.0, 800.0, 400.0]), kind=WeightKind.DESIGN
+        )
+    }
+    return Frame(tables, US_SCHEMA, weights)
+
+
 def _with_person_columns(bundle: Frame, columns: dict[str, list[float]]) -> Frame:
     person = bundle.person.copy()
     for name, values in columns.items():
@@ -667,21 +726,24 @@ def _with_person_columns(bundle: Frame, columns: dict[str, list[float]]) -> Fram
 
 
 class TestMigratedSocialSecurityInputs:
-    """policyengine-us migrates the four public components to ``_reported``.
+    """Microcosm's build code names the four Social Security amounts by their
+    old names; every table the adapter hands policyengine-us, and every file it
+    writes, names them ``<name>_reported``
+    (:mod:`microcosm.data.us_stored_names`).
 
-    The component names have formulas now, but the engine's constructor moves
-    a stored component to its pure ``<name>_reported`` input, so either name
-    is a storable input and the engine rejects a dataset storing both.
+    The old names have formulas in policyengine-us, so the adapter lists them
+    as storable inputs from Microcosm's own list, not from the engine's.
     """
 
-    def test_the_engine_declares_the_four_components(self, adapter) -> None:
+    def test_the_adapter_lists_microcosm_s_four_names(self, adapter) -> None:
+        from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
         from microcosm.frame.adapters.policyengine_us import (
             PolicyEngineUSVariableMetadataIndex,
         )
 
         migrated = adapter._migrated_inputs()
+        assert migrated == set(REPORTED_SOCIAL_SECURITY_NAMES)
         assert migrated == set(_SOCIAL_SECURITY_COMPONENTS)
-        # The import-free index reads the same declaration from source.
         assert PolicyEngineUSVariableMetadataIndex()._migrated_inputs == migrated
 
     def test_components_and_their_sources_are_storable_inputs(self, adapter) -> None:
@@ -707,11 +769,11 @@ class TestMigratedSocialSecurityInputs:
     def test_a_component_stored_under_its_public_name_reaches_the_engine(
         self, adapter, us_bundle, tmp_path
     ) -> None:
-        stored = [10_000.0, 0.0, 5_000.0]
+        amounts = [10_000.0, 0.0, 5_000.0]
         bundle = _with_person_columns(
             us_bundle,
             {
-                "social_security_retirement": stored,
+                "social_security_retirement": amounts,
                 "social_security_disability": [0.0, 2_000.0, 0.0],
                 "social_security_survivors": [0.0, 0.0, 0.0],
                 "social_security_dependents": [0.0, 0.0, 0.0],
@@ -720,16 +782,18 @@ class TestMigratedSocialSecurityInputs:
 
         path = tmp_path / "components.h5"
         adapter.write_dataset(bundle, path, period=2024)
-        assert path.exists()
+        stored = _stored_person_columns(path)
+        assert "social_security_retirement_reported" in stored
+        assert "social_security_retirement" not in stored
 
         values = adapter.materialize(
             bundle,
             ["social_security_retirement", "social_security_retirement_reported"],
             2024,
         )
-        np.testing.assert_allclose(values["social_security_retirement"], stored)
+        np.testing.assert_allclose(values["social_security_retirement"], amounts)
         np.testing.assert_allclose(
-            values["social_security_retirement_reported"], stored
+            values["social_security_retirement_reported"], amounts
         )
 
     def test_a_component_stored_under_both_names_blocks_the_write(
@@ -746,10 +810,97 @@ class TestMigratedSocialSecurityInputs:
         path = tmp_path / "both_names.h5"
         with pytest.raises(
             ValueError,
-            match=r"both the migrated name .* \['social_security_retirement'\]",
+            match=(
+                "both 'social_security_retirement' and "
+                "'social_security_retirement_reported'"
+            ),
         ):
             adapter.write_dataset(bundle, path, period=2024)
         assert not path.exists()
+
+    def test_write_dataset_stores_the_reported_social_security_names(
+        self, adapter, us_bundle, tmp_path
+    ) -> None:
+        amounts = {
+            "social_security_retirement": [10_000.0, 0.0, 5_000.0],
+            "social_security_disability": [0.0, 2_000.0, 0.0],
+            "social_security_survivors": [0.0, 0.0, 1_500.0],
+            "social_security_dependents": [250.0, 0.0, 0.0],
+        }
+        bundle = _with_person_columns(us_bundle, amounts)
+
+        path = tmp_path / "reported_names.h5"
+        adapter.write_dataset(bundle, path, period=2024)
+
+        from microcosm.frame.materialize import read_frame_table
+
+        with pd.HDFStore(path, mode="r") as store:
+            person = read_frame_table(store, "person")
+        for old_name, values in amounts.items():
+            assert old_name not in person.columns
+            stored = person[f"{old_name}_reported"]
+            assert stored.dtype == bundle.person[old_name].dtype
+            assert stored.tolist() == values
+        assert _stored_person_columns(path)[-4:] == [
+            f"{name}_reported" for name in amounts
+        ]
+
+    def test_both_stored_names_give_the_same_values(self, adapter, tmp_path) -> None:
+        """policyengine-us 2.180.7 calculates the same arrays from a dataset
+        storing the ``_reported`` names as from one storing the old names,
+        whether the dataset is a written file or ``build_microsimulation``'s."""
+
+        from policyengine_us import Microsimulation
+        from policyengine_us.data import USSingleYearDataset
+
+        from microcosm.frame.adapters.policyengine_us import us_dataset_through
+        from microcosm.frame.materialize import engine_tables
+
+        bundle = _three_household_bundle()
+        # The tables as the adapter handed them to policyengine-us before it
+        # renamed the four amounts.
+        old_name_tables = engine_tables(bundle, weighted_entities=("household",))
+        variables = [
+            "social_security",
+            *_SOCIAL_SECURITY_COMPONENTS,
+            *(f"{name}_reported" for name in _SOCIAL_SECURITY_COMPONENTS),
+            "household_net_income",
+        ]
+
+        def arrays(simulation) -> dict[str, np.ndarray]:
+            return {
+                name: np.asarray(simulation.calculate(name, 2024)) for name in variables
+            }
+
+        def assert_identical(found, expected) -> None:
+            for name in variables:
+                assert found[name].dtype == expected[name].dtype, name
+                assert np.array_equal(found[name], expected[name]), name
+
+        written = tmp_path / "reported.h5"
+        adapter.write_dataset(bundle, written, period=2024)
+        assert "social_security_retirement_reported" in _stored_person_columns(written)
+        old_names_file = tmp_path / "old_names.h5"
+        _write_tables(old_name_tables, old_names_file, period=2024)
+        assert "social_security_retirement" in _stored_person_columns(old_names_file)
+        assert_identical(
+            arrays(
+                Microsimulation(dataset=USSingleYearDataset(file_path=str(written)))
+            ),
+            arrays(
+                Microsimulation(
+                    dataset=USSingleYearDataset(file_path=str(old_names_file))
+                )
+            ),
+        )
+
+        old_names_dataset = us_dataset_through(
+            USSingleYearDataset(**old_name_tables, time_period=2024), 2024
+        )
+        assert_identical(
+            arrays(adapter.build_microsimulation(bundle, 2024)),
+            arrays(Microsimulation(dataset=old_names_dataset)),
+        )
 
 
 class TestEndToEnd:

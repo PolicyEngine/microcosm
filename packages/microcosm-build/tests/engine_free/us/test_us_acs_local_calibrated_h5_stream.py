@@ -1142,6 +1142,57 @@ def test_a_staging_file_replaced_since_materialize_hashed_it_is_refused(
     assert not Path(args.out_h5).exists()
 
 
+def test_the_calibrated_artifact_stores_the_reported_social_security_names(
+    tmp_path, monkeypatch
+) -> None:
+    """The staging H5 names the four Social Security amounts as the build
+    does; the calibrated H5 stores them under their ``_reported`` names, at the
+    end of the person table, with the staging values."""
+
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
+    from microcosm.frame import Frame
+    from microcosm.frame.materialize import read_frame_table
+
+    module = _load_tool_module()
+    staged = _staging_frame()
+    person = staged.table("person")
+    generator = np.random.default_rng(5)
+    amounts = {
+        name: np.round(generator.uniform(0, 20_000, len(person)), 2)
+        for name in REPORTED_SOCIAL_SECURITY_NAMES
+    }
+    frame = Frame(
+        {
+            **{entity: staged.table(entity) for entity in staged.entities},
+            "person": person.assign(**amounts),
+        },
+        staged.schema,
+        {"household": staged.weights_for("household")},
+    )
+    inputs = {**_INPUTS, **dict.fromkeys(REPORTED_SOCIAL_SECURITY_NAMES, (0.0, float))}
+    _install_stand_ins(module, monkeypatch, inputs=inputs)
+    args, weights = _run_inputs(module, tmp_path, frame)
+
+    module._write_calibrated_artifact(
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
+    )
+
+    with pd.HDFStore(args.out_h5, mode="r") as store:
+        written = read_frame_table(store, "person")
+    stored_names = list(REPORTED_SOCIAL_SECURITY_NAMES.values())
+    assert list(written.columns)[-4:] == stored_names
+    assert not set(REPORTED_SOCIAL_SECURITY_NAMES) & set(written.columns)
+    rows = written["person_id"].to_numpy() - 1
+    for build_name, stored_name in REPORTED_SOCIAL_SECURITY_NAMES.items():
+        np.testing.assert_array_equal(
+            written[stored_name].to_numpy(dtype=np.float64), amounts[build_name][rows]
+        )
+
+
 def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -> None:
     """Steps that check a person column's presence through ``table.columns``
     are not caught by the narrow table's guard, so their columns must be
@@ -1158,6 +1209,7 @@ def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -
         RETIRED_WIC_INPUT,
     )
     from microcosm.build.us_runtime.take_up import _SOURCE_IDENTITY_COLUMNS
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
 
     module = _load_tool_module()
     listed = set(module.CALIBRATED_EXPORT_PERSON_COLUMNS)
@@ -1165,6 +1217,8 @@ def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -
         RETIRED_WIC_INPUT,
         LIVE_WIC_INPUT,
         RETIRED_PART_B_INPUT,
+        # The rename to the stored names, after the retired-input step.
+        *REPORTED_SOCIAL_SECURITY_NAMES,
         *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
         *_SOURCE_IDENTITY_COLUMNS,
         _AGE_COLUMN,
