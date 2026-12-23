@@ -38,6 +38,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -70,7 +71,7 @@ from microcosm.build.uk_runtime.spine_private_rent import (
     load_committed_private_rent_resources,
     localise_uk_spine_private_rents,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, SharedColumnChangedError
 from test_support.microcosm_build.fragmented_tables import (
     fragmentation_warning_messages,
     fragmented_table,
@@ -486,6 +487,24 @@ def _traced_bytes(tables) -> int:
         for _, column in table.items()
         for array in column_arrays(column)
     )
+
+
+def test_spi_band_donors_refuse_a_raw_write_into_a_shared_column() -> None:
+    """The band donors join their input's values into new tables, where no later
+    comparison of shared columns can see a raw write made before the step, so
+    the step compares its input's shared columns first, as ``engine_tables``
+    did for it.
+    """
+
+    source = STEPS["spi_band_donors.stack_spi_income_band_donors"].input()
+    shared = source.replace_tables()
+    # np.add.at writes into the read-only memory the two frames share.
+    np.add.at(source.table("person")["age"].to_numpy(), [0], 1)
+
+    with pytest.raises(SharedColumnChangedError) as raised:
+        STEPS["spi_band_donors.stack_spi_income_band_donors"].run(shared)
+
+    assert ("person", "age") in raised.value.changed_columns
 
 
 def test_capital_gains_clone_holds_its_result_and_a_fifth_of_its_input_at_its_peak() -> (
