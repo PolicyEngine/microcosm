@@ -43,7 +43,6 @@
       "interest_income",
       "dividend_income",
       "rental_income",
-      "realized_capital_gains",
       "private_pension_income",
       "liquid_financial_assets"
     ],
@@ -76,7 +75,7 @@
         "central": "donor_cy2024_to_ty2027_central",
         "high": "donor_cy2024_to_ty2027_high"
       },
-      "disclosure": "Interest, dividends, rental income and realized capital gains age by AWE growth. Max's ruling d1981 (2026-10-26) adopts this as an interim convention and pre-declares a hold-fixed sensitivity (factor 1), which no profile here carries yet (G8-w3). No asset-return or price index applies."
+      "disclosure": "Interest, dividends and rental income age by AWE growth. Max's ruling d1981 (2026-10-26) adopts this as an interim convention and pre-declares a hold-fixed sensitivity (factor 1), which no profile here carries yet (G8-w3). No asset-return or price index applies."
     },
     "pensions": {
       "factors": {
@@ -119,6 +118,14 @@
     }
   },
   "pending": {
+    "person": {
+      "realized_capital_gains": {
+        "awaits": [
+          "a New Zealand distribution of realized gains, or a rule for the US donor's tail records"
+        ],
+        "reason": "The US donor's extreme-gains records carry very small weights there, but the build starts every source household at the same weight, so their New Zealand total means nothing. No New Zealand rule, target or income measure reads the column. While it waits, the build neither converts nor exports it."
+      }
+    },
     "household": {
       "mortgage_principal": {
         "awaits": [
