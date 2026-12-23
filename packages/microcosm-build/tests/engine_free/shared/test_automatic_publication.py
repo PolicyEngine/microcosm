@@ -448,3 +448,146 @@ def test_the_reason_is_sent_and_checked(
         assert exit_code == 1
         assert "forced_reason" in capsys.readouterr().err
         assert client.release_requests == []
+
+
+# --- Review round 1 ---------------------------------------------------------
+
+
+def test_the_load_check_runs_only_once_the_hub_check_passed(
+    tmp_path, monkeypatch
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    load_checks: list[tuple] = []
+
+    def check_promotion(*args, **kwargs):
+        load_checks.append(args)
+        return release_publication.CheckAfterHandOver("load", True, "loads the build")
+
+    monkeypatch.setattr(release_publication, "_check_promotion", check_promotion)
+    monkeypatch.setattr(
+        release_publication,
+        "_check_hub_copies",
+        lambda _prepared, _receipt: release_publication.CheckAfterHandOver(
+            "hub_sha256", False, f"{DATASET} differs on the Hub"
+        ),
+    )
+
+    outcome = release_publication.publish_release_build(
+        release_dir, client=_client(BUILD)
+    )
+
+    assert load_checks == []
+    assert outcome.check_after_hand_over.check == "hub_sha256"
+    assert not outcome.succeeded
+
+
+def test_an_upload_of_the_current_build_again_keeps_it_current(
+    tmp_path, monkeypatch
+) -> None:
+    """A repeated upload, after a pending or expired one that landed later,
+    finds the build already current."""
+    release_dir = _publish(tmp_path, monkeypatch, current=BUILD)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    client = _client(BUILD)
+
+    outcome = release_publication.publish_release_build(release_dir, client=client)
+
+    (publication,) = client.release_requests
+    assert publication.make_current is True
+    assert outcome.current and outcome.succeeded
+    assert outcome.as_json()["not_current_reason"] is None
+
+
+def test_make_current_refused_after_the_simulation_names_the_next_steps(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch, current=NEWER)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    client = _client(BUILD)
+    monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: client)
+
+    exit_code = release_publication.main([str(release_dir), "--make-current"])
+
+    error = capsys.readouterr().err
+    assert exit_code == 1
+    assert "Nothing was uploaded" in error
+    assert "without --make-current" in error
+    assert (
+        f"microcosm-promote-release-build {REPOSITORY} {RELEASE} {BUILD} "
+        "--forced-reason" in error
+    )
+    assert client.release_requests == []
+
+
+def test_promote_through_the_publish_command_takes_a_reason(
+    tmp_path, monkeypatch
+) -> None:
+    client = _promote(tmp_path, monkeypatch, promotion="failed")
+    monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: client)
+
+    exit_code = release_publication.main(
+        [str(tmp_path / RELEASE), "--promote", "--forced-reason", REASON]
+    )
+
+    assert exit_code == 0
+    (promotion,) = client.release_requests
+    assert promotion.forced_reason == REASON
+
+
+def test_a_reason_without_promote_is_refused(tmp_path, monkeypatch, capsys) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+
+    with pytest.raises(SystemExit) as refusal:
+        release_publication.main([str(release_dir), "--forced-reason", REASON])
+
+    assert refusal.value.code == 2
+    assert "--forced-reason is given only with --promote" in capsys.readouterr().err
+
+
+def test_the_current_build_is_read_again_after_the_simulation(
+    tmp_path, monkeypatch
+) -> None:
+    """Another build made current while this one was downloaded and
+    simulated keeps it from being promoted."""
+    client = _promote(tmp_path, monkeypatch)
+    reads = iter([CURRENT])
+    monkeypatch.setattr(
+        release_publication,
+        "_releases_record",
+        lambda _repo: _releases_record(next(reads, NEWER)),
+    )
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+
+    assert str(refusal.value) == (
+        f"build {BUILD} was compared with {CURRENT}, but the current build of "
+        f"{RELEASE} is now {NEWER}; verify it again, or give --forced-reason"
+    )
+    assert client.release_requests == []
+
+
+def test_the_advice_after_a_failed_load_check_gives_a_reason(
+    tmp_path, monkeypatch
+) -> None:
+    """Making the previous current build current again is a promotion its
+    report no longer allows, so the advice names --forced-reason."""
+    client = _promote(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        release_publication,
+        "_check_promotion",
+        lambda *_args, **_kwargs: release_publication.CheckAfterHandOver(
+            "load", False, "microcosm.data.load returned another build"
+        ),
+    )
+
+    outcome = release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client
+    )
+
+    assert not outcome.succeeded
+    assert (
+        f"microcosm-promote-release-build {REPOSITORY} {RELEASE} {CURRENT} "
+        "--forced-reason" in outcome.explanation()
+    )
