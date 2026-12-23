@@ -11466,15 +11466,19 @@ def _base_simulation_household_columns(
                 0.0,
             )
 
+    # Older feeds omit these rows. Only ask the engine for them when needed.
+    optional_soi = {
+        "limited_capital_loss",
+        "education_tax_credits",
+        "refundable_american_opportunity_credit",
+    }
+    requested_soi = {
+        spec.metadata.get("source_variable", spec.metadata["variable"])
+        for spec in soi_specs
+    }
     variable_cache: dict[str, np.ndarray] = {}
     for source_name, pe_name in SOI_VARIABLE_MAP.items():
-        # The loss rows can arrive independently of engine updates. Keep
-        # this deduction out of the simulation until a row requests it.
-        if source_name == "limited_capital_loss" and not any(
-            spec.metadata.get("source_variable", spec.metadata["variable"])
-            == source_name
-            for spec in soi_specs
-        ):
+        if source_name in optional_soi and source_name not in requested_soi:
             continue
         if source_name == "ctc":
             if pe_name not in system.variables:
@@ -11500,6 +11504,13 @@ def _base_simulation_household_columns(
             continue
         variable_cache[source_name] = _soi_tax_unit_values(
             frame=frame, simulation=simulation, system=system, variable=pe_name
+        )
+    if "education_tax_credits" in variable_cache:
+        # The engine limits both components in order. Apply the baseline
+        # ceiling to supplied values too, before counting positive returns.
+        variable_cache["education_tax_credits"] = np.minimum(
+            variable_cache["education_tax_credits"],
+            variable_cache["income_tax_before_credits"],
         )
     for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
         if minuend not in system.variables or subtrahend not in system.variables:

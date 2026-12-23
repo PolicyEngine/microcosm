@@ -168,6 +168,32 @@ shows how well the survey rows' joint IRA and workplace-plan draw fits.
 requests both IRA rows and the national pension return count.
 District rows supply none of these targets.
 
+### National education credits
+
+The 2024 build uses only the all-returns rows in
+`irs_soi.ty2023.historic_table_2.us`. It skips income bands, states and
+districts. The exclusion receipt lists any missing totals under
+`missing_education_credit_totals`. The build continues with the rows it has.
+
+| Historic Table 2 measure | 2023 total | What each filer contributes |
+|---|---:|---|
+| `nonrefundable_education_credit_amount` | $7,517,401,000 | `education_tax_credits` used against tax |
+| `nonrefundable_education_credit_returns` | 7,188,150 | One if the amount used is positive |
+| `refundable_education_credit_amount` | $5,030,108,000 | `refundable_american_opportunity_credit` |
+| `refundable_education_credit_returns` | 5,788,640 | One if the refundable amount is positive |
+
+The engine limits the nonrefundable American Opportunity credit to tax left
+after earlier credits. It then limits the Lifetime Learning credit to the
+balance. The target also caps their sum at `income_tax_before_credits` on
+each return, as the baseline check does. The target applies no tax cap to
+the refundable amount. Each row has its own loss budget. A return can count
+in both rows, so the counts are never added.
+
+The dollar targets grow with CBO projected adjusted gross income from 2023
+to 2024 even though the credits are not indexed. Both counts stay at their
+2023 levels. Publication 1304 Table 3.3 gives slightly higher totals because
+it uses another tabulation, so the build never mixes the two tables.
+
 ### National itemized deductions by income
 
 For 2024, the national targets include AGI bands for medical expenses,
