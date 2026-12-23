@@ -291,8 +291,8 @@ says so and advises repeating it.
 
 ### Promotion
 
-Publication lists a build without making it current. A build becomes
-current in one of three ways:
+Publication of a release whose builds are not verified lists a build without
+making it current. Such a build becomes current in one of three ways:
 
 - `microcosm-promote-release-build <repository> <release> <build>`
   (`promote_main`, `promote_build`);

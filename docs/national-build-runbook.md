@@ -73,7 +73,8 @@ cd <clean checkout of main>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
 uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and certify
-# add --publish to upload the build without making it current (step 2)
+# add --publish to upload the build; it becomes current only when its
+# verification report allows it (step 2)
 ```
 
 `tools/run_uk_cut.py all` runs these steps in order:
@@ -723,7 +724,8 @@ uv run microcosm-publish-release-build <build folder>/releases/<release> \
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts
 
-# later, after review: make an uploaded build current
+# later, after review: make an uploaded build current; a build whose report
+# kept it from becoming current needs --forced-reason "<why>"
 uv run microcosm-promote-release-build <repository> <release> <build>
 ```
 
@@ -741,8 +743,9 @@ which `releases.json` still names; otherwise it uploads it only, and
 The repository is `policyengine/populace-us` for the US and
 `policyengine/populace-uk-private` for the UK. The builders print the exact
 commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
-of a run (with `--publish` it uploads the build itself, never making it
-current; a rerun uploads nothing once `releases.json` lists the build).
+of a run (with `--publish` it uploads the build itself, which becomes current
+only when its verification report allows it; a rerun uploads nothing once
+`releases.json` lists the build).
 
 Upload a UK build from a checkout at the build's own commit. A UK build
 that finished before a change to its parts' checks merged is also certified
