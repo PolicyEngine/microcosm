@@ -520,12 +520,14 @@ empty-array placeholder, one whose `shape` attribute has a zero), datetime
 or timedelta column labels, a block with no label, or a values dataset with
 a `shape` attribute, which pandas would read as an empty array of that
 shape instead of its data. It also refuses a store in which any node holds
-an attribute PyTables cannot read (opaque, enumerated, reference, or
-variable-length other than text), which PyTables reads as `None`, or a
-user attribute with no value at all (a null dataspace), which PyTables
-reads as zero; either way two different ones would compare equal. (PyTables
-writes its own empty `TITLE` with no value; system attributes are not
-compared.)
+an attribute PyTables cannot read (an opaque, enumerated, reference, or
+variable-length one that is not text, for example), which PyTables reads
+as `None`, or a user attribute that is not text and has no value at all (a
+null dataspace), which PyTables reads as zero; either way two different
+ones would compare equal. Text with no value is allowed: PyTables writes
+every empty text attribute that way, its own `TITLE` and the `name` pandas
+gives an axis named `""` among them, and reads it back as empty text.
+System attributes are not compared.
 
 The tool exits with status 1 when the stores differ. It refuses:
 - an existing output without `--overwrite`, and even with it one that holds

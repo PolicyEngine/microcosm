@@ -2377,10 +2377,10 @@ def test_comparator_refuses_attributes_pytables_cannot_read(
             compare_asec_processed_stores(*pair)
 
 
-@pytest.mark.parametrize("node", ["/", "/frame", "/frame/axis1", "/frame/block0_values"])
-def test_comparator_refuses_attributes_with_no_value(
-    tmp_path: Path, node: str
-) -> None:
+@pytest.mark.parametrize(
+    "node", ["/", "/frame", "/frame/axis1", "/frame/block0_values"]
+)
+def test_comparator_refuses_attributes_with_no_value(tmp_path: Path, node: str) -> None:
     """PyTables reads an attribute with a null dataspace as zero, so it would
     compare equal to a real zero; the comparator refuses the store."""
 
@@ -2396,6 +2396,25 @@ def test_comparator_refuses_attributes_with_no_value(
     for pair in ((empty, zero), (zero, empty)):
         with pytest.raises(ValueError, match="with no value"):
             compare_asec_processed_stores(*pair)
+
+
+def test_comparator_accepts_text_with_no_value(tmp_path: Path) -> None:
+    """PyTables writes every empty text attribute with a null dataspace, the
+    ``name`` pandas gives an axis named ``""`` among them, and reads it back
+    as empty text; such a store is compared, not refused."""
+
+    import h5py
+
+    frame = pd.DataFrame({"x": [1.0, 2.0]}).rename_axis("").rename_axis("", axis=1)
+    named = _frame_store(tmp_path / "named.h5", frame)
+    with h5py.File(named, "a") as handle:
+        handle["/frame"].attrs["payload"] = h5py.Empty("S1")
+        for node in ("/frame/axis0", "/frame/axis1", "/frame"):
+            attribute = "payload" if node == "/frame" else "name"
+            stored = handle[node].attrs.get_id(attribute)
+            assert stored.get_space().get_simple_extent_type() == h5py.h5s.NULL
+    copy = _copy_store(named, tmp_path / "copy.h5")
+    assert compare_asec_processed_stores(named, copy)["equal"]
 
 
 def test_comparator_refuses_datetime_column_labels(tmp_path: Path) -> None:
@@ -3372,7 +3391,8 @@ def test_characterization_requires_a_sound_store_structure(
     schema change: an outside node, a named datatype, differing attributes on
     a frame's group or above the frames, a shared column other than TAX_ID
     or the person index stored differently, labels that do not cover a
-    frame's columns, or a frame pandas cannot read."""
+    frame's columns, a repeated label or stray node in a frame, or a frame
+    pandas cannot read."""
 
     import copy
 
@@ -3433,32 +3453,46 @@ def test_characterization_requires_a_sound_store_structure(
         )
         assert not structure["sound"], change.__name__
 
-    # What the design changes (TAX_ID's storage, the tax_unit index) is
-    # left out; label cover and a failed pandas read are not.
+    # What the design changes (TAX_ID's storage, the person column labels,
+    # the tax_unit column labels and index) is left out; every other
+    # condition is checked in both frames.
     comparison = compare_asec_processed_stores(reference, reference)
     for key in ("person", "tax_unit"):
         comparison["tables"][key]["hdf5"]["mismatched_columns"] = ["TAX_ID"]
         comparison["tables"][key]["hdf5"]["axes_equal"]["axis0"] = False
-    for part in (comparison["tables"]["person"], comparison["tables"]["person"]["hdf5"]):
+    for part in (
+        comparison["tables"]["person"],
+        comparison["tables"]["person"]["hdf5"],
+    ):
         part["only_candidate"] = ["CENSUS_TAX_ID"]
-    for part in (comparison["tables"]["tax_unit"], comparison["tables"]["tax_unit"]["hdf5"]):
+    for part in (
+        comparison["tables"]["tax_unit"],
+        comparison["tables"]["tax_unit"]["hdf5"],
+    ):
         part["only_reference"] = ["AGI"]
     comparison["tables"]["tax_unit"]["hdf5"]["axes_equal"]["axis1"] = False
     assert script.store_structure(comparison)["sound"]
-    for key, field, value in (
-        ("person", "labels_cover_axis", {"candidate": False, "reference": True}),
-        (
-            "person",
-            "frame_read_error",
-            {"candidate": "OSError: unreadable", "reference": None},
-        ),
-        ("tax_unit", "mismatched_columns", ["TAX_ID", "AGI"]),
-        ("tax_unit", "labels_cover_axis", {"candidate": True, "reference": False}),
-    ):
-        broken = copy.deepcopy(comparison)
-        table = broken["tables"][key]
-        (table if field == "frame_read_error" else table["hdf5"])[field] = value
-        assert not script.store_structure(broken)["sound"], (key, field)
+    shared = "SHARED"  # a column both stores hold, not TAX_ID
+    for key in ("person", "tax_unit"):
+        for field, value in (
+            ("group_attrs_equal", False),
+            ("labels_cover_axis", {"candidate": False, "reference": True}),
+            ("labels_cover_axis", {"candidate": True, "reference": False}),
+            ("duplicate_labels", {"candidate": [shared], "reference": []}),
+            ("unexpected_nodes", {"candidate": [], "reference": [f"/{key}/spare"]}),
+            (
+                "frame_read_error",
+                {"candidate": "OSError: unreadable", "reference": None},
+            ),
+            ("mismatched_columns", ["TAX_ID", shared]),
+        ):
+            broken = copy.deepcopy(comparison)
+            table = broken["tables"][key]
+            (table if field == "frame_read_error" else table["hdf5"])[field] = value
+            assert not script.store_structure(broken)["sound"], (key, field, value)
+    broken = copy.deepcopy(comparison)
+    broken["tables"]["person"]["hdf5"]["axes_equal"]["axis1"] = False
+    assert not script.store_structure(broken)["sound"]
 
 
 def test_count_family_keys_counts_both_directions() -> None:

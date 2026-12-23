@@ -50,7 +50,7 @@ HDF5 files are not byte-deterministic, so a rebuilt file's SHA-256 (`output.sha2
 
 "Equal" means two checks pass:
 - the tables are equal as pandas frames (`assert_frame_equal(check_exact=True)`);
-- they are equal column by column in HDF5 storage: dataset class, atom (an enumeration's members and its default to the bit included), filters, chunk shape, byte order, user attributes, block variety, bit-identical values, axes and frame attributes, with block labels that label the columns exactly once, no repeated label, no node or named datatype outside the frames, and the same attributes on the root and any group outside the frames. A store holding an attribute PyTables cannot read, or a user attribute with no value, is refused.
+- they are equal column by column in HDF5 storage: dataset class, atom (an enumeration's members and its default to the bit included), filters, chunk shape, byte order, user attributes, block variety, bit-identical values, axes and frame attributes, with block labels that label the columns exactly once, no repeated label, no node or named datatype outside the frames, and the same attributes on the root and any group outside the frames. A store holding an attribute PyTables cannot read, or a user attribute that is not text and has no value, is refused.
 
 Only pandas' grouping of same-dtype columns into blocks differs, for `household` and `spm_unit`. pandas 3 orders the blocks differently from pandas 2.3, and readers place columns by label.
 

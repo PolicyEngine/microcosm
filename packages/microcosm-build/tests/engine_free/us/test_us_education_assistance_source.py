@@ -226,8 +226,9 @@ def test_fetch_gives_the_kept_files_the_mode_open_would(
 def test_fetch_keeps_working_where_the_mode_cannot_be_changed(
     pinned_archive, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A file system that refuses ``fchmod`` leaves the files with
-    ``mkstemp``'s mode; the fetch still completes."""
+    """Where ``fchmod`` is refused, the files keep the mode they were created
+    with (here ``mkstemp``'s, as the refusal is simulated); the fetch still
+    completes."""
 
     import stat
 
