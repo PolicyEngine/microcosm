@@ -25,6 +25,7 @@ from microcosm.build.us_runtime.acs_local_weeks_deferrals import (
     ACS_LOCAL_WEEKS_UNEMPLOYED_FAMILY,
     acs_local_weeks_deferrals_target_families,
     require_acs_local_weeks_deferrals_donor,
+    with_acs_local_weeks_deferrals,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE, AcsPumsSource
 from microcosm.build.us_runtime.acs_transfer import (
@@ -464,10 +465,13 @@ def test_the_fit_receipt_counts_the_people_each_fit_learned_from(
         if item["column"] == _TRADITIONAL_401K
     ]
     # The ACS children's wages are blank, so they get a fit of their own.
-    assert len(imputed["patterns"]) == 2
-    for pattern in imputed["patterns"]:
+    assert len(imputed["patterns"]) == len(fits) == 2
+    for pattern, fit in zip(imputed["patterns"], fits, strict=True):
         wages = any("employment" in name for name in pattern["predictors"])
-        assert fits[pattern["name"]] == {
+        assert fit == {
+            "family": imputed["family"],
+            "pattern": pattern["name"],
+            "columns": list(ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS),
             "donor_rows": pattern["donor_rows"],
             "rows_with_an_unknown_account": 1,
             "ira_only": 200.0,
@@ -475,6 +479,59 @@ def test_the_fit_receipt_counts_the_people_each_fit_learned_from(
             "both": 100.0,
         }
         assert pattern["donor_rows"] == (58 if wages else 59)
+
+
+@pytest.mark.parametrize("size,filled", [(1, ()), (8, (_TRADITIONAL_401K,))])
+def test_the_fit_receipt_follows_split_and_partial_fits(
+    monkeypatch, tmp_path, size, filled
+) -> None:
+    """Each fit has its own rows: those that know the columns it draws."""
+
+    donor = _support_donor()
+    person = donor.table("person")
+    for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS:
+        person[column] = 0.0
+    person.loc[:4, _TRADITIONAL_401K] = 500.0
+    person.loc[:1, _ROTH_IRA] = np.nan
+    person.loc[2, _TRADITIONAL_401K] = np.nan
+    given = []
+
+    def recorded(frame, donor, **kwargs):
+        given.append((frame, donor))
+        return with_acs_local_weeks_deferrals(frame, donor, **kwargs)
+
+    monkeypatch.setattr(acs_multispine, "with_acs_local_weeks_deferrals", recorded)
+    _multispine(
+        monkeypatch,
+        tmp_path,
+        weeks_deferrals=True,
+        calls=[],
+        donor=donor.replace_tables(person=person),
+    )
+    ((acs, donor),) = given
+    recipient = acs.table("person").assign(**dict.fromkeys(filled, 0.0))
+    result = with_acs_local_weeks_deferrals(
+        acs.replace_tables(person=recipient),
+        donor,
+        seed=0,
+        n_estimators=4,
+        max_targets_per_fit=size,
+    )
+    drawn = [
+        item
+        for item in result.imputed_inputs
+        if item.column in ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS
+    ]
+    fits = result.receipt["deferral_fit_participation"]
+    columns = [column for fit in fits for column in fit["columns"]]
+    assert set(columns) == {item.column for item in drawn}
+    assert set(columns).isdisjoint(filled)
+    patterns = {(item.family, p.name): p for item in drawn for p in item.patterns}
+    assert len(fits) == len(patterns)
+    for fit in fits:
+        rows = patterns[fit["family"], fit["pattern"]].donor_rows
+        assert fit["donor_rows"] == rows
+        assert len(fit["columns"]) <= size
 
 
 def test_a_donor_without_a_column_or_the_asec_role_is_refused() -> None:

@@ -196,7 +196,7 @@ def test_typed_imputation_reconstructs_all_constants_authority_components(
     assert len(payloads["overlap_ownership"]["ownership"]) == 60
     assert (
         payloads["overlap_ownership"]["sha256"]
-        == "29572f0b36704f71fbadd839d807dfd6105c0bbfdbf4d41befd3d141091477bd"
+        == "f32b049bb0bda019c83a96cb1747ff5a933bd618907f786b253baf941072ec85"
     )
 
 

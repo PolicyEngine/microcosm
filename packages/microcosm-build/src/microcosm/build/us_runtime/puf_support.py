@@ -3056,11 +3056,15 @@ def finalize_us_puf_tax_detail_predictions(
         # subsets, memo lines and self-employment earnings counted elsewhere.
         income = [c for c in _EDUCATION_INCOME if c in predictions]
         units["total_income"] = predictions[income].sum(axis=1).to_numpy()
-        before = _credit_before_placement(donor, units)
+        draw = _credit_draw_ratios(donor, units)
         placed, receipt = place_education_tuition(copied, units, seed=seed)
-        receipt = disclosed_placement(receipt, before)
         tail_bound_diagnostics.append(
-            {"output": TUITION, "rule": "education_placement", **receipt}
+            {
+                "output": TUITION,
+                "rule": "education_placement",
+                "aotc_draw_to_donor": draw,
+                **disclosed_placement(receipt),
+            }
         )
         tables["tax_unit"].drop(columns=list(EDUCATION_TOTALS), inplace=True)
         _ensure_float_output_column(people, TUITION, preserve_nulls=preserve_nulls)
@@ -5726,25 +5730,29 @@ def _donor_level_pin_legs(
     return legs
 
 
-def _credit_before_placement(
+def _credit_draw_ratios(
     donor: pd.DataFrame, copies: pd.DataFrame
-) -> dict[str, object]:
-    """Withhold both sides when either has too few positive-weight carriers."""
-    receipt: dict[str, object] = {"withheld": False}
-    for name, frame in (("donor", donor), ("copies", copies)):
+) -> dict[str, float] | None:
+    """Return the copies' drawn credit over the donors', to two decimals.
+
+    Ratios only: the donors' own totals are not public. There are none when
+    either side has too few positive-weight carriers.
+    """
+    sides = []
+    for frame in (donor, copies):
         credit = frame[AOTC_TOTAL].to_numpy(dtype=float)
         weight = frame["weight"].to_numpy(dtype=float)
         positive = (credit > 0) & (weight > 0)
         if positive.sum() < _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS:
-            return {"withheld": True, "donor": None, "copies": None}
+            return None
         w = weight[positive]
-        amounts = credit[positive]
-        receipt[name] = {
-            "weighted_returns": float(w.sum()),
-            "weighted_students": float(w @ credit_student_counts(amounts)),
-            "average_credit": float(np.average(amounts, weights=w)),
-        }
-    return receipt
+        students = credit_student_counts(credit[positive])
+        sides.append((w.sum(), w @ students, w @ credit[positive]))
+    names = ("returns", "students", "credit")
+    return {
+        name: round(float(copy / own), 2)
+        for name, own, copy in zip(names, *sides, strict=True)
+    }
 
 
 def _donor_level_pin_units(

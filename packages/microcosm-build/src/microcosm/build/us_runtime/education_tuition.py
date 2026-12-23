@@ -37,18 +37,23 @@ EDUCATION_FACTS = (
 )
 _INCOME_CUTS = (25_000, 50_000, 100_000, 200_000, 500_000)
 _CREDIT_LIMIT = 2_500.0
-_MOVE_TOTALS = (
+_MOVE_COUNTS = (
     "displaced_returns",
     "receiving_returns",
     "displaced_weight",
     "receiver_weight",
+)
+_MOVE_TOTALS = (
+    *_MOVE_COUNTS,
     "displaced_credit",
     "moved_credit",
-    "unplaced_credit",
-    "unplaced_returns",
     "weighted_students_in",
     "weighted_students_out",
 )
+# A share needs this many returns, so that one is about 1% of it, and only the
+# highest of these that it reaches is shown.
+_SHARE_MIN_RETURNS = 100
+_PLACED_SHARES = (0.0, 0.5, 0.75, 0.9, 0.95, 0.99)
 
 
 def credit_student_counts(credit: np.ndarray) -> np.ndarray:
@@ -124,7 +129,8 @@ def _whole_students(
 
     ``goal`` is the donors' running total of weighted students at the end of
     each return. The final total is above the goal by half of one return at
-    most. It can fall further below where the returns have too few students.
+    most, apart from rounding in the last digit. It can fall further below
+    where the returns have too few students.
     """
     held = np.zeros(len(weight))
     total = 0.0
@@ -262,8 +268,6 @@ def _move_credit(
                 "receiver_weight": receiver_weight,
                 "moved_credit": moved,
                 "unplaced_credit": unplaced,
-                # The returns whose credit this is. Less than a cent is rounding.
-                "unplaced_returns": len(donors) if unplaced >= 0.01 else 0,
                 "weight_difference": receiver_weight - count,
             }
         )
@@ -275,55 +279,67 @@ def _too_few(*counts: int) -> bool:
 
 
 def disclosed_share_bound(record: dict[str, object]) -> dict[str, object]:
-    """Return the share bound's record without any one return's credit or tuition.
-
-    The largest draw is one return's. The clipped dollars go too when fewer
-    returns than the floor were clipped.
-    """
-    hidden = ["largest_weighted_draw_before", "largest_weighted_draw_after"]
-    if _too_few(record["clipped_row_count"]):
-        hidden += ["clipped_mass_before", "clipped_mass_after"]
+    """Return the share bound's record without its dollar amounts."""
+    hidden = [
+        "clipped_mass_before",
+        "clipped_mass_after",
+        "largest_weighted_draw_before",
+        "largest_weighted_draw_after",
+    ]
     return {**record, **dict.fromkeys(hidden)}
 
 
-def disclosed_placement(
-    receipt: dict[str, object], before: dict[str, object]
-) -> dict[str, object]:
-    """Return the receipt without any figure on fewer returns than the floor.
+def _disclosed_move(row: dict[str, object]) -> dict[str, object]:
+    """Return a row's counts and weights, and coarse shares on many returns."""
+    shown = {name: row[name] for name in _MOVE_COUNTS}
+    shown |= {"student_ratio": None, "placed_credit_at_least": None}
+    if row["displaced_returns"] >= _SHARE_MIN_RETURNS:
+        students = row["weighted_students_out"] / row["weighted_students_in"]
+        shown["student_ratio"] = round(students, 2)
+        shown["placed_credit_at_least"] = max(
+            share
+            for share in _PLACED_SHARES
+            if share * row["displaced_credit"] <= row["moved_credit"]
+        )
+    return shown
 
+
+def disclosed_placement(receipt: dict[str, object]) -> dict[str, object]:
+    """Return the part of the receipt that a build may publish.
+
+    It names what to show, and shows no dollar amount. The finished file is
+    public, so an amount beside it can give away one return by subtraction.
     One small group hides every group, because the others and the total would
-    give it away by subtraction. The total stays if the returns behind each of
-    its amounts pass the floor, those with unplaced credit included. The credit
-    before placement goes with the total, and when a few returns kept theirs:
-    set beside the finished amounts, it would give either away.
+    give it away too.
     """
 
     def withhold(row: dict[str, object]) -> bool:
-        return _too_few(
-            row["displaced_returns"], row["receiving_returns"], row["unplaced_returns"]
-        )
+        return _too_few(row["displaced_returns"], row["receiving_returns"])
 
-    result = dict(receipt)
     moves = receipt["aotc_moves"]
     total = {name: sum(row[name] for row in moves) for name in _MOVE_TOTALS}
-    result["aotc_moves_withheld"] = any(map(withhold, moves))
-    if result["aotc_moves_withheld"]:
-        result["aotc_moves"] = None
-    result["aotc_moves_total_withheld"] = withhold(total)
-    if withhold(total):
-        total = None
-        result["unplaced_aotc_credit"] = None
-    result["aotc_moves_total"] = total
-    kept = result.pop("kept_aotc_returns")
-    if total is None or _too_few(kept):
-        before = {"withheld": True, "donor": None, "copies": None}
-    result["aotc_before_placement"] = before
+    hide_groups = any(map(withhold, moves))
+    hide_total = withhold(total)
+    result = {
+        "aotc_moves_withheld": hide_groups,
+        "aotc_moves": None
+        if hide_groups
+        else [
+            {
+                "income_band": row["income_band"],
+                "joint": row["joint"],
+                **_disclosed_move(row),
+            }
+            for row in moves
+        ],
+        "aotc_moves_total_withheld": hide_total,
+        "aotc_moves_total": None if hide_total else _disclosed_move(total),
+    }
     for kind in ("separate_llc", "unplaced_llc"):
         withheld = _too_few(receipt[f"{kind}_returns"])
         result[f"{kind}_withheld"] = withheld
-        if withheld:
-            for name in ("returns", "weight", "tuition"):
-                result[f"{kind}_{name}"] = None
+        for name in ("returns", "weight"):
+            result[f"{kind}_{name}"] = None if withheld else receipt[f"{kind}_{name}"]
     return result
 
 
@@ -357,8 +373,6 @@ def place_education_tuition(
     ids = people["person_id"].to_numpy()
     students = np.bincount(unit[student], minlength=len(units))
     weights = units["weight"].to_numpy(dtype=float)
-    kept = (units[AOTC_TOTAL].to_numpy(dtype=float) > 0) & (weights > 0)
-    kept &= (students > 0) & ~units["separate"].to_numpy(dtype=bool)
     credit, holding, moves = _move_credit(units, students, seed=seed)
     ordered = np.lexsort((ids, ages, unit))
     ordered = ordered[student[ordered]]
@@ -397,7 +411,6 @@ def place_education_tuition(
     return outputs, {
         "aotc_moves": moves,
         "unplaced_aotc_credit": sum(row["unplaced_credit"] for row in moves),
-        "kept_aotc_returns": int(kept.sum()),
         "separate_llc_returns": int(separate_llc.sum()),
         "separate_llc_weight": float(weights[separate_llc].sum()),
         "separate_llc_tuition": float(weights[separate_llc] @ lifetime[separate_llc]),

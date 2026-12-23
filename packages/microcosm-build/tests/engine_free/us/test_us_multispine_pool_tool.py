@@ -593,7 +593,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 9
+    assert current["materializer_version"] == 10
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -1070,7 +1070,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
     checkpoint_store = keywords["checkpoint"].__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 9
+    assert checkpoint_store.base_identity["materializer_version"] == 10
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
@@ -1081,11 +1081,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 9
+    assert manifest["stage_checkpoints"]["materializer_version"] == 10
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {9}
+    } == {10}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -1154,7 +1154,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # before the copies kept long-term capital losses rebuild on resume. The
         # late registry it binds also gains the tax record's two retirement
         # deductions as inputs. pool_h5 and agreement remain unchanged.
-        "manifest": "89c587b8977860316bd499c9a2c819bf604e5281a0c6c15b6a2eb2597bdd3dc6",
+        # Legacy materializer versions 9 and 10 move it again, so checkpoints
+        # written before survey retirement totals took one contributor's
+        # proportions, or before the copies placed education credits on
+        # students, rebuild on resume. pool_h5 and agreement remain unchanged.
+        "manifest": "6463b7154d4962f898bb884d908556dd777da4ac4681cbe78d8d24745e0dcff5",
     }
 
 

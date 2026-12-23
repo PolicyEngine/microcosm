@@ -240,13 +240,14 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
 
 def _deferral_fit_participation(
     donor: Frame, imputed: Sequence[AcsImputedInput]
-) -> dict[str, dict[str, float]] | None:
+) -> list[dict[str, Any]] | None:
     """The accounts of the people each deferral fit learned from.
 
-    The rows are the fit's own complete rows. Someone with an account the fit
-    doesn't need, and doesn't know, is counted apart. A donor built before the
-    joint retirement draw has nobody with only a workplace plan. This only
-    reports: nothing is refused.
+    One fit covers the columns that the transfer drew together, for one set of
+    predictors, and learns from the rows where all of them are known. Someone
+    with an account the fit doesn't need, and doesn't know, is counted apart.
+    A donor built before the joint retirement draw has nobody with only a
+    workplace plan. This only reports: nothing is refused.
     """
 
     donor, _ = resolve_acs_donor_channel(donor, ACS_LOCAL_WEEKS_DEFERRALS_DONOR_CHANNEL)
@@ -257,9 +258,6 @@ def _deferral_fit_participation(
     amounts = {column: _amounts(person, column) for column in accounts}
     known = np.isfinite(np.column_stack(tuple(amounts.values()))).all(axis=1)
     weights = np.asarray(donor.resolve_weights("person").values, dtype=np.float64)
-    answered = _complete_target_mask(
-        person, targets=ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS
-    )
     features = pd.concat(
         [
             _required_person_features(donor, role="donor"),
@@ -267,19 +265,29 @@ def _deferral_fit_participation(
         ],
         axis=1,
     )
-    fits = {}
-    for item in imputed:
-        if item.column != ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS[0]:
-            continue
-        for pattern in item.patterns:
+    drawn = [
+        item for item in imputed if item.column in ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS
+    ]
+    fits = []
+    for family in dict.fromkeys(item.family for item in drawn):
+        together = [item for item in drawn if item.family == family]
+        targets = tuple(item.column for item in together)
+        answered = _complete_target_mask(person, targets=targets)
+        # Columns drawn together share their patterns.
+        for pattern in together[0].patterns:
             rows = answered & _complete_predictor_mask(
                 features, predictors=pattern.predictors
             )
-            fits[pattern.name] = {
-                "donor_rows": int(rows.sum()),
-                "rows_with_an_unknown_account": int((rows & ~known).sum()),
-                **retirement_participation(amounts, weights * (rows & known)),
-            }
+            fits.append(
+                {
+                    "family": family,
+                    "pattern": pattern.name,
+                    "columns": list(targets),
+                    "donor_rows": int(rows.sum()),
+                    "rows_with_an_unknown_account": int((rows & ~known).sum()),
+                    **retirement_participation(amounts, weights * (rows & known)),
+                }
+            )
     return fits
 
 

@@ -36,7 +36,7 @@ from microcosm.build.us_runtime.education_tuition import (
 )
 from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE,
-    _credit_before_placement,
+    _credit_draw_ratios,
     _sparsify_tax_unit_output_to_donor_positive_rate,
     finalize_us_puf_tax_detail_predictions,
 )
@@ -534,7 +534,7 @@ def test_placement_survives_education_and_preserves_survey(policy):
         tail_bound_diagnostics=records,
         absent_cells=policy,
     )
-    assert records[-1]["unplaced_aotc_credit"] == 0
+    assert records[-1]["rule"] == "education_placement"
     # The bound's own record would show the one draw that carries each total.
     bounds = {
         row["output"]: row
@@ -692,19 +692,11 @@ def test_thinning_and_level_gap_keep_whole_credits():
     lifetime = tuition.loc[people[_EXPECTED_LLC_COLUMNS[0]]]
     assert len(lifetime) == 19
     np.testing.assert_allclose(lifetime, (1_750 + 36_000) / 19.75)
-    receipt = records[-1]["aotc_before_placement"]
-    assert receipt == {
-        "withheld": False,
-        "donor": {
-            "weighted_returns": 19.75,
-            "weighted_students": 37.75,
-            "average_credit": (4_375 + 90_000) / 19.75,
-        },
-        "copies": {
-            "weighted_returns": 20,
-            "weighted_students": 30,
-            "average_credit": 3_750,
-        },
+    # 20 of 19.75 returns, 30 of 37.75 students and 75,000 of 94,375 dollars.
+    assert records[-1]["aotc_draw_to_donor"] == {
+        "returns": 1.01,
+        "students": 0.79,
+        "credit": 0.79,
     }
 
 
@@ -727,16 +719,12 @@ def test_thinning_can_drop_every_credit_near_a_zero_share():
         assert sorted(units[AOTC_TOTAL])[-4:] == [0] * (4 - kept) + [2_500] * kept
 
 
-def test_credit_receipt_withholds_both_sides_below_carrier_floor():
+def test_credit_ratios_need_ten_carriers_on_both_sides():
     enough = pd.DataFrame({AOTC_TOTAL: [2_500] * 10, "weight": 1})
     small = enough.copy()
     small.loc[0, "weight"] = 0
     for donor, copies in ((small, enough), (enough, small)):
-        assert _credit_before_placement(donor, copies) == {
-            "withheld": True,
-            "donor": None,
-            "copies": None,
-        }
+        assert _credit_draw_ratios(donor, copies) is None
 
 
 def test_separate_filing_status_reaches_placement():
@@ -768,7 +756,7 @@ def test_separate_filing_status_reaches_placement():
         4_000,
     ]
     assert records[-1]["separate_llc_withheld"]
-    assert records[-1]["separate_llc_tuition"] is None
+    assert records[-1]["separate_llc_returns"] is None
 
 
 def _with_raw_source_ids(frame):

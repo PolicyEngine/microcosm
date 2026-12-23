@@ -423,28 +423,43 @@ def _receipt(displaced, receivers, kept=0, weight=1.0, separate=0):
     return place_education_tuition(_people(units.index, students), units, seed=2)[1]
 
 
-_BEFORE = {"withheld": False, "donor": {"weighted_returns": 11.0}, "copies": {}}
-
-
-def _numbers(value):
-    if isinstance(value, dict):
-        value = list(value.values())
-    if isinstance(value, list):
-        return [x for item in value for x in _numbers(item)]
-    number = isinstance(value, int | float) and not isinstance(value, bool)
-    return [value] if number else []
+_SHOWN = {
+    "displaced_returns",
+    "receiving_returns",
+    "displaced_weight",
+    "receiver_weight",
+    "student_ratio",
+    "placed_credit_at_least",
+}
 
 
 def test_receipt_shows_groups_and_total_when_every_group_has_ten_returns():
     full = _receipt([10, 12], [10, 12], kept=10, separate=10)
-    shown = disclosed_placement(full, _BEFORE)
-    assert shown["aotc_moves"] == full["aotc_moves"]
+    shown = disclosed_placement(full)
+    assert [row["displaced_returns"] for row in shown["aotc_moves"]] == [10, 12]
     assert not shown["aotc_moves_withheld"]
     assert shown["aotc_moves_total"]["displaced_returns"] == 22
-    assert shown["aotc_moves_total"]["displaced_credit"] == 55_000
-    assert shown["aotc_before_placement"] == _BEFORE
     assert not shown["separate_llc_withheld"] and shown["separate_llc_returns"] == 10
-    assert "kept_aotc_returns" not in shown
+
+
+def test_receipt_names_only_counts_weights_and_shares():
+    # An amount beside the finished file could give one return away.
+    shown = disclosed_placement(_receipt([10, 12], [10, 12], kept=10, separate=10))
+    assert set(shown) == {
+        "aotc_moves",
+        "aotc_moves_withheld",
+        "aotc_moves_total",
+        "aotc_moves_total_withheld",
+        *(
+            f"{kind}_llc_{name}"
+            for kind in ("separate", "unplaced")
+            for name in ("returns", "weight", "withheld")
+        ),
+    }
+    assert set(shown["aotc_moves_total"]) == _SHOWN
+    for row in shown["aotc_moves"]:
+        assert set(row) == {"income_band", "joint", *_SHOWN}
+    json.dumps(shown, allow_nan=False)
 
 
 def test_one_small_group_hides_every_group_but_not_the_total():
@@ -452,27 +467,40 @@ def test_one_small_group_hides_every_group_but_not_the_total():
     # total would give away the one by subtraction.
     full = _receipt([10, 1], [10, 1])
     assert [row["displaced_returns"] for row in full["aotc_moves"]] == [10, 1]
-    shown = disclosed_placement(full, _BEFORE)
+    shown = disclosed_placement(full)
     assert shown["aotc_moves_withheld"] and shown["aotc_moves"] is None
-    assert shown["aotc_moves_total"]["displaced_credit"] == 27_500
-    assert shown["unplaced_aotc_credit"] == 0
-    assert not {25_000, 2_500, 1, 10} & set(_numbers(shown))
+    assert shown["aotc_moves_total"]["displaced_returns"] == 11
 
 
-def test_one_return_that_found_no_place_hides_the_total():
-    # Ten returns move in full. The total less what moved is the credit of the
-    # one that found no receiver.
-    full = _receipt([10, 1], [10, 0])
-    assert [row["unplaced_returns"] for row in full["aotc_moves"]] == [0, 1]
-    shown = disclosed_placement(full, _BEFORE)
-    assert shown["aotc_moves"] is None and shown["aotc_moves_total"] is None
-    assert shown["unplaced_aotc_credit"] is None
-    assert shown["aotc_before_placement"]["withheld"]
-    assert "kept_aotc_returns" not in shown
+@pytest.mark.parametrize(
+    "displaced,receivers,share,ratio",
+    [
+        (99, 99, None, None),
+        (100, 100, 0.99, 1.0),
+        # One return's credit found no place, then six, then most of them.
+        (200, 199, 0.99, 0.99),
+        (100, 94, 0.9, 0.94),
+        (100, 40, 0.0, 0.4),
+    ],
+)
+def test_shares_are_coarse_and_need_a_hundred_returns(
+    displaced, receivers, share, ratio
+):
+    total = disclosed_placement(_receipt([displaced], [receivers]))["aotc_moves_total"]
+    assert total["displaced_returns"] == displaced
+    assert total["placed_credit_at_least"] == share
+    assert total["student_ratio"] == ratio
 
 
-@pytest.mark.parametrize("clipped,shown", [(0, True), (9, False), (10, True)])
-def test_share_bound_record_leaves_out_one_returns_draw(clipped, shown):
+def test_nothing_displaced_leaves_no_shares():
+    shown = disclosed_placement(_receipt([0], [10]))
+    assert shown["aotc_moves"] == []
+    assert shown["aotc_moves_total"]["displaced_returns"] == 0
+    assert shown["aotc_moves_total"]["placed_credit_at_least"] is None
+
+
+@pytest.mark.parametrize("clipped", [0, 9, 10, 10_000])
+def test_share_bound_record_leaves_out_every_amount(clipped):
     record = {
         "output": AOTC_TOTAL,
         "clipped_row_count": clipped,
@@ -482,12 +510,15 @@ def test_share_bound_record_leaves_out_one_returns_draw(clipped, shown):
         "largest_weighted_draw_after": 1_700.0,
         "recipient_count": 40,
     }
-    result = disclosed_share_bound(record)
-    assert result["largest_weighted_draw_before"] is None
-    assert result["largest_weighted_draw_after"] is None
-    assert result["clipped_mass_before"] == (5.0 if shown else None)
-    assert result["clipped_mass_after"] == (4.0 if shown else None)
-    assert result["clipped_row_count"] == clipped and result["recipient_count"] == 40
+    assert disclosed_share_bound(record) == {
+        "output": AOTC_TOTAL,
+        "clipped_row_count": clipped,
+        "clipped_mass_before": None,
+        "clipped_mass_after": None,
+        "largest_weighted_draw_before": None,
+        "largest_weighted_draw_after": None,
+        "recipient_count": 40,
+    }
 
 
 @pytest.mark.parametrize(
@@ -496,21 +527,13 @@ def test_share_bound_record_leaves_out_one_returns_draw(clipped, shown):
 )
 def test_a_small_total_is_withheld_too(displaced, receivers, weight):
     shown = disclosed_placement(
-        _receipt(displaced, receivers, weight=weight, separate=9), _BEFORE
+        _receipt(displaced, receivers, weight=weight, separate=9)
     )
     assert shown["aotc_moves"] is None and shown["aotc_moves_total"] is None
     assert shown["aotc_moves_withheld"] and shown["aotc_moves_total_withheld"]
-    assert shown["unplaced_aotc_credit"] is None
-    assert shown["separate_llc_withheld"] and shown["separate_llc_tuition"] is None
+    assert shown["separate_llc_withheld"] and shown["separate_llc_returns"] is None
+    assert shown["separate_llc_weight"] is None
     assert not shown["unplaced_llc_withheld"] and shown["unplaced_llc_returns"] == 0
-
-
-@pytest.mark.parametrize("kept,hidden", [(0, False), (3, True), (10, False)])
-def test_credit_before_placement_hides_when_few_returns_keep_theirs(kept, hidden):
-    # The credit before placement less the credit moved is the credit kept.
-    shown = disclosed_placement(_receipt([10], [10], kept=kept), _BEFORE)
-    assert shown["aotc_before_placement"]["withheld"] is hidden
-    assert (shown["aotc_before_placement"]["donor"] is None) is hidden
 
 
 def test_returns_without_weight_do_not_count_toward_the_floor():
@@ -523,7 +546,7 @@ def test_returns_without_weight_do_not_count_toward_the_floor():
         _people(units.index, [False] * 10 + [True] * 10), units, seed=2
     )[1]
     assert full["aotc_moves"][0]["displaced_returns"] == 9
-    assert disclosed_placement(full, _BEFORE)["aotc_moves_total"] is None
+    assert disclosed_placement(full)["aotc_moves_total"] is None
 
 
 def test_swap_must_fit_the_weight_budget():

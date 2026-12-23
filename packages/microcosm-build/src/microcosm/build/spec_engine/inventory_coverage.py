@@ -370,6 +370,7 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
     "other_direct_stochastic_sites": (
         "adult_care_weighted_prefix_assignment",
         "capital_gains_tail_random_rank",
+        "retirement_contributions_cps_joint_draw",
         "torch_calibration_reseed",
         "exact_k_pcg64_selection",
     ),

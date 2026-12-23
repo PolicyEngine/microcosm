@@ -64,7 +64,7 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "7cd544cc7ab9cf47d141ec822f3468da81225fef4c6abebdcdbdc87850f82718"
+        "f370947937e42910236f244b206676ec91a21f637813a324eda2d4a172858f8f"
     ),
     # The returns with itemized deductions joined it with microcosm#1731
     # (7f1b84c2... before), beside the signed measures of microcosm#1228, and
@@ -72,10 +72,10 @@ PINNED_REGISTERS = {
     # merge of main with microcosm#2121 (bb0e67fa... before; ba5b252b... on
     # main).
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "e1c66459c9287afe8286c64a2dbca4954f02ebb4af1d8258b8994d02e7b5e167"
+        "fc0683d485d3abfec5a2910e930d0b808aa6538bd97250dedd28743a080b1887"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "026cb281ce12f063df9fcb388de2e1f3a3c988894da3c9c0fcbbee93ed2b7f4d"
+        "67f2f5c198c150d8a2822b58cbab213decc9796b87372fa3466b44fcc1460b59"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"

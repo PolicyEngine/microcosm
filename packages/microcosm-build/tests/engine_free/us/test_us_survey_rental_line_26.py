@@ -643,6 +643,11 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
 
     monkeypatch.setattr(builder, "_base_check", pass_gate)
     monkeypatch.setattr(builder, "finalize_primary_puf_qrf_chain", finalize)
+    monkeypatch.setattr(
+        builder,
+        "primary_qrf_target_order",
+        lambda path: builder.NATIONAL_QRF_TARGET_ORDER,
+    )
     staged, metadata = builder._qrf_finalization_stage(args, frame)
     assert metadata["survey_rental_map"]["donor_rates"]["negative"] == pytest.approx(
         1 / 3

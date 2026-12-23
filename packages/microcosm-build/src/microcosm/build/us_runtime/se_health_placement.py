@@ -94,6 +94,9 @@ def _match_level(
     # The weight after each draw, added up from the end. Taking each match off
     # one running total would leave rounding error as large as a small weight.
     after = [*accumulate((width for _, width in reversed(line)), initial=0.0)][-2::-1]
+    # Adding or taking off each draw rounds once, by half an epsilon at most.
+    # Twice the bound for both sums keeps every closer case for the walk.
+    margin = 1 + (4 * len(line) + 16) * np.finfo(float).eps
     refused = set()
     cursor = 0
     i = 0
@@ -119,7 +122,7 @@ def _match_level(
         # walking the line, which could otherwise repeat for every return.
         if clip:
             left = first + after[i]
-            if weight in refused or weight > (1 + 1e-6) * max(
+            if weight in refused or weight > margin * max(
                 left, 2 * (left - group.excess)
             ):
                 continue

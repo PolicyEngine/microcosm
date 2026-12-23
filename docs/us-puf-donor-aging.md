@@ -190,18 +190,22 @@ number of students that keeps the running weighted total nearest to the
 donors' own. The move then adds half of one receiver's weight at most. It loses
 more when the receivers have too few students, or weigh less in total than the
 donors. The receiver splits its credit among that number of students, even when
-the credit would fit fewer. One exception remains: when no other return is left,
-one that weighs more than twice the donors takes a single student. Cap the
+the credit would fit fewer. One exception remains: when the walk finds a group no
+return at all, the free return nearest its weight takes a single student,
+however much it weighs. Cap the
 credit at $2,500 per student and leave the rest unplaced.
 
-The receipt reports weighted students before and after the move, unplaced
-credit and tuition, and tuition on separate returns. Each amount needs ten
-returns with a weight behind it, or none. Unplaced credit counts the returns of
-the groups that lost some. If one group falls short, the receipt leaves out
-every group and gives the total alone, if that passes. It leaves out the credit
-before placement with the total, and when one to nine returns kept theirs. The
-record of the recipient share bound leaves out the largest draw of both totals,
-and the clipped dollars when it clipped one to nine returns.
+The receipt shows no dollar amount, because the finished file is public and an
+amount beside it could give one return away. It counts and weighs the returns
+that lost credit, those that received it, and the separate and unplaced
+returns with Lifetime Learning tuition. Each count needs ten returns with a
+weight, or none. If one group falls short, the receipt leaves out every group
+and gives the total alone, if that passes. From 100 returns up it adds two
+shares: weighted students after the move over those before it, to two decimals,
+and the highest of 0, 0.5, 0.75, 0.9, 0.95 and 0.99 that the placed share of the
+credit reaches. The copies' drawn returns, students and credit appear only as
+ratios to the donors'. The record of the recipient share bound counts the
+clipped returns of both totals and leaves out their amounts.
 
 Place all Lifetime Learning tuition on the youngest remaining full-time
 student, else the head, else the spouse. Never use a holder of American

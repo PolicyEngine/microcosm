@@ -524,6 +524,18 @@ def test_last_pass_refuses_heavy_returns_without_walking_every_draw():
     assert line.reads == (n + 1) + 256 + 1
 
 
+def test_last_pass_refuses_different_weights_just_over_the_limit():
+    # Every return weighs a little over twice the line, each by another amount.
+    n = 500
+    line = _CountedLine([(1000.0, 1.0)] * n)
+    group, moved = _last_pass(
+        line, 2.0 * n + 1e-6 * np.arange(1, n + 1), np.full(n, 500.0)
+    )
+    assert not moved.any()
+    assert len(group.remaining) == n
+    assert line.reads == n + 1
+
+
 def test_last_pass_walks_once_for_returns_of_one_weight_that_tie():
     # Each return weighs twice the whole line, so taking it is a tie.
     n = 500

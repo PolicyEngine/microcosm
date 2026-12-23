@@ -179,5 +179,5 @@ def test_only_the_active_protocol_adds_a_survey_draw_and_keeps_the_training_cap(
         "microcosm.build.us_runtime.joint_retirement",
         "microcosm.build.us_runtime.scf_retirement",
     } <= set(kernel.source_modules)
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 84
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 85
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
