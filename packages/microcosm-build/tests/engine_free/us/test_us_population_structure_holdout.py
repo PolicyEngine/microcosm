@@ -504,13 +504,13 @@ def test_only_visibly_missing_native_ids_count_as_fallbacks():
 def _homes(**changes):
     # Household 1: a married couple and their son, 10.
     # Household 2: a woman, her unmarried partner and his daughter, 12.
-    # Household 3: a woman with her daughter, 7, and her own mother, 70.
+    # Household 3: a woman with her son, 7, and her own mother, 70.
     # Household 4: a man living alone.
-    # Household 5: a woman whose only child at home is 25.
+    # Household 5: a man whose only child at home, a daughter, is 25.
     n = 12
     values = dict(
         age=np.array([40, 38, 10, 35, 36, 12, 30, 7, 70, 50, 60, 25]),
-        is_female=np.array([0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0], dtype=bool),
+        is_female=np.array([0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1], dtype=bool),
         household_id=np.array([1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 5, 5]),
         marital_unit_id=np.array([1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
         marital_code=np.array([1, 1, 7, 7, 7, 7, 7, 7, 4, 7, 5, 7]),
@@ -547,8 +547,8 @@ def test_household_types_at_starting_and_final_weights():
         # type: (starting, final), then the same with own children under 18
         "married_couple": ((6, 4), (6, 4)),
         "cohabiting_couple": ((1, 2), (0, 0)),
-        "man_no_spouse_or_partner": ((2, 1), (0, 0)),
-        "woman_no_spouse_or_partner": ((11, 13), (1, 3)),
+        "man_no_spouse_or_partner": ((12, 11), (0, 0)),
+        "woman_no_spouse_or_partner": ((1, 3), (1, 3)),
     }
     assert set(types) == set(want)
     for name, (everyone, parents) in want.items():
