@@ -176,25 +176,25 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-5 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "1e33c50d17b8e3e9cae4c34e5fa2a10f88ac8e668f0ad034ced2dd1fe932e28e"
+    "59068e21c833fbc2d2ea90723275b1f8a8ed468cf89413a325169121af00c732"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "cee01b77bc87a709da6fd67949cc24a044b152a0e50bd9cf50bc948a8427d1be"
+    "08a95efaff3d4c732de905bbed9f8e36daee776341112aa6c8ef6db0d53af2de"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "58109449b5ee095924ef8f4177309c1f9dcabd6365854ec67570e15b9ddd137a"
+    "bf0ab9077884245273aead6b06a75a68e133cedc7441483fcd4a5a878275702b"
 )
 #: The whole check file's pins, which a certification record's spec names
 #: (2.1 · 1); the three above pin the stages an exact-record-count release's
 #: one terminal_gates.json declares.
 UK_CHECK_FILE_POLICY_SHA256 = (
-    "c9684b682524a6a90cb7b4d8b33a1d4e2990e13d8ea072e4ad468978fb51ceb9"
+    "fef22b02ef7636cbd93a7a4b9d45476b8a5a459d23dce39ad8850b6e0ea2351b"
 )
 UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
-    "9818bad2e100c6e3b7c0115d6c1186838b04df5b038076dcdc7b195a7c803641"
+    "ef6b47da1ad4eacc368bd1f5e9b924db54afc18bba266616d26bdb57ba8205a5"
 )
 UK_CHECK_FILE_SPEC_FINGERPRINT = (
-    "1ce9b454eff4fe69a8096053e0ec60218d4cb2c15052c56aef45477176e67be2"
+    "aed2311d95aa47220c2adf7925c78b49b9fa1d0abaa5b6d43682e691b4dc250e"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -7177,11 +7177,12 @@ def test_uk_release_certification_refusals() -> None:
 
 
 def test_a_uk_certification_declares_every_check_file_stage() -> None:
-    """A UK certification declares the check file's nine stages and counts
+    """A UK certification declares the check file's ten stages and counts
     its entries, the household-base and the certifier's own among them: a
     record that lists today's seven stages, or counts the entries without
     the ten 2.1 · 1 added, is refused, and the record leaves out the
-    certifier's own entries, which are decided in their own part file."""
+    certifier's own entries, which are decided in their own part file, and
+    the candidate pre-flight's (``local_release``)."""
     assert contract._UK_CHECK_FILE_STAGES == (
         "spine.assembled",
         "spine.transferred",
@@ -7192,6 +7193,7 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         "national_release.final",
         "local.end",
         "local_diagnostic.end",
+        "local_release.final",
         "national_promotion.current_build",
         "local_promotion.current_build",
     )
@@ -7217,7 +7219,7 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         if entry_id.startswith("uk_national_")
         and entry_id != "uk_national_area_basis_exclusion_signed"
     }
-    assert certification["parts"]["calibration_seam"]["statuses"] == {"passed": 13}
+    assert certification["parts"]["calibration_seam"]["statuses"] == {"passed": 14}
 
     certification = _green_uk_certification()
     certification["spec"]["declared_phases"] = [

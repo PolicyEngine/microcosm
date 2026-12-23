@@ -54,6 +54,18 @@ from microcosm.build.uk_runtime.nts_bus_travel import (
     single_fare_shares_from_donor,
 )
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 
 
 def _committed_stage():
@@ -1173,3 +1185,74 @@ def test_bus_travel_facts_gate_recomputes_the_published_values() -> None:
             check="bus_travel_facts",
             parameters={**parameters, "trip_rates_period_value": 2023},
         )
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    frame, _rng = _recipient_frame(n=60)
+    return with_receipts(with_platform_independent_floats(frame))
+
+
+def _impute_bus_travel(frame):
+    committed = _committed_stage()
+    stage = dataclasses.replace(
+        committed,
+        operations=tuple(
+            SourceOperationSpec(
+                kind=operation.kind,
+                parameters={**operation.parameters, "n_estimators": 4},
+            )
+            if operation.kind == IMPUTE_BUS_USE_BAND_KIND
+            else operation
+            for operation in committed.operations
+        ),
+    )
+    household, individual, trip, nts_stage, nts_ticket = _synthetic_nts_with_tickets()
+    return UKNTSBusTravelStageTransform(
+        stage=stage,
+        engine=_Engine(np.random.default_rng(3)),
+        nts_household=household,
+        nts_individual=individual,
+        nts_trip=trip,
+        nts_stage=nts_stage,
+        nts_ticket=nts_ticket,
+    )(frame)
+
+
+#: The committed stage with its band forest shrunk to four trees. It fits a
+#: model, so its digest is recorded per machine. It adds the band, journeys,
+#: eligibility and fare share to the person table and the household's
+#: journeys to the household table.
+_SHARING_STEPS = {
+    "nts_bus_travel.UKNTSBusTravelStageTransform.__call__": SharingStep(
+        run=_impute_bus_travel,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "356c4d4d4d84a28bccde1a97a03fd6f6e8fdad8d8ca67b131b56f3e85167d5b3"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

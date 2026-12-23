@@ -11,14 +11,18 @@ Each refusal is now an entry of ``uk/checks.json`` whose check is bound here:
   geography-first (``uk_household_base_roster``), it has the national
   build's clone count and FRS years (``uk_household_base_national_shape``),
   its savings columns are the producer's layout
-  (``uk_household_base_isa_income_contract``), and the area-basis exclusion
-  is signed for the national build (``uk_national_area_basis_exclusion_signed``);
+  (``uk_household_base_isa_income_contract``), the area-basis exclusion
+  is signed for the national build (``uk_national_area_basis_exclusion_signed``),
+  and a local-area release candidate's household base is one a release can
+  build on (``uk_household_base_release_candidate``, 2.1 · 2);
 * stage ``national_release.final``, which the certifier runs before it checks
   its commits and reads the Ledger: the household base's geography binding
   (``uk_household_base_geography``) and package pins
   (``uk_household_base_package``), the complete reform validation
   (``uk_reform_validation_complete``), no clone index in the candidate
-  (``uk_no_clone_index``) and the score receipt (``uk_score_receipt``).
+  (``uk_no_clone_index``) and the score receipt (``uk_score_receipt``);
+  the geography check also decides a local-area release candidate's binding
+  in the candidate pre-flight's stage ``local_release.final``.
 
 Each check's failure is today's refusal message, without the ``error: `` a
 command's refusal starts with. The checks read the evidence
@@ -40,12 +44,14 @@ from microcosm.build.uk_runtime import spine_posture
 __all__ = [
     "HOUSEHOLD_BASE_CHECK_ARTIFACTS",
     "HOUSEHOLD_BASE_PART",
+    "HOUSEHOLD_BASE_SIDECAR",
     "HOUSEHOLD_BASE_STAGE",
     "NATIONAL_RELEASE_PART",
     "NATIONAL_RELEASE_STAGE",
     "household_base_evidence",
     "household_base_geography",
     "household_base_package",
+    "household_base_release_candidate",
     "household_base_spine_check_failures",
     "national_release_evidence",
     "no_clone_index",
@@ -69,7 +75,12 @@ _ROLES = ("national", "dense")
 _SIDECAR = "household_base_sidecar"
 _SPINE_CHECK_RESULTS = "household_base_check_results"
 _ROLE = "household_base_role"
+_FROM_FILE = "household_base_from_file"
 _REVIEW_DATE = "household_base_review_date"
+_RELEASE_CANDIDATE = "household_base_release_candidate"
+#: The evidence the geography check reads: a household base's sidecar, or a
+#: record in its form (``geography`` and ``geographic_clone_count``).
+HOUSEHOLD_BASE_SIDECAR = _SIDECAR
 # The certifier's evidence.
 _SPINE_SUPPORTS = "household_base_spine_supports"
 _REFORM_VALIDATION = "reform_validation_path"
@@ -87,27 +98,80 @@ def household_base_evidence(
     spine_check_results: Mapping[str, Any] | None,
     role: str,
     review_date: date | None,
+    local_release_candidate: bool,
+    spine_binding: Mapping[str, Any] | None = None,
+    doctrine_clone_count: int | None = None,
+    doctrine_frs_vintages: Sequence[str] | None = None,
+    conditioned_supports: Mapping[str, bytes] | None = None,
+    from_file: bool = True,
 ) -> EvidenceContext:
     """The evidence of stage ``calibration.household_base``.
 
     Args:
         frame: The household base's frame; only its savings declaration is
-            read.
-        sidecar: Its authenticated build sidecar.
+            read. ``None`` on a spine request, whose frame the build's graph
+            composes later.
+        sidecar: Its authenticated build sidecar; on a spine request, the
+            ``stages`` and ``operations`` of the spine the request composes,
+            as a sidecar records them.
         spine_check_results: Its household-base (``spine``) part file, as
             JSON reads it, authenticated against ``sidecar``
             (``calibration_run.load_household_base_check_results``); ``None``
             when the sidecar binds none, which the checks entry records as
-            absent evidence.
+            absent evidence, and on a spine request.
         role: ``"national"`` or ``"dense"``: which build's roster message
             the roster check gives.
         review_date: The national build's review date, for its exclusion
             check; ``None`` for the local-area build, which doesn't run it.
+        local_release_candidate: Whether the build is a local-area release
+            candidate (``--release-role dense --release-candidate``); the
+            national build's is false. Only then does the release-candidate
+            check read the four arguments that follow.
+        spine_binding: What the household base binds the build to: its K,
+            FRS years, release posture and geography block
+            (``full_build_cli._bound_spine_binding`` or
+            ``_requested_spine_binding``).
+        doctrine_clone_count, doctrine_frs_vintages: The local-area
+            doctrine's clone count and FRS years.
+        conditioned_supports: The conditioned supports a release candidate on
+            a household-base file recomputes its area definition from, by
+            system; ``None`` on a spine request.
+        from_file: Whether the household base is read from a file
+            (``--input-h5``, and every national build) or composed by a spine
+            request. A spine request's roster is read as the request's, and
+            the release-candidate check reads no sidecar of it.
+
+    Raises:
+        ValueError: A local-area release candidate's evidence without the
+            household base's binding or the doctrine's clone count.
     """
 
     if role not in _ROLES:
         raise ValueError(f"household base role must be one of {_ROLES}; got {role!r}.")
-    artifacts: dict[str, object] = {_SIDECAR: sidecar, _ROLE: role}
+    release_candidate: dict[str, object] = {
+        "local_release_candidate": bool(local_release_candidate)
+    }
+    if local_release_candidate:
+        if spine_binding is None or doctrine_clone_count is None:
+            raise ValueError(
+                "A local-area release candidate's household-base evidence needs "
+                "the household base's binding and the doctrine's clone count."
+            )
+        release_candidate.update(
+            binding=spine_binding,
+            clone_count=int(doctrine_clone_count),
+            frs_vintages=(
+                None if doctrine_frs_vintages is None else tuple(doctrine_frs_vintages)
+            ),
+            sidecar=sidecar if from_file else None,
+            supports=conditioned_supports,
+        )
+    artifacts: dict[str, object] = {
+        _SIDECAR: sidecar,
+        _ROLE: role,
+        _FROM_FILE: bool(from_file),
+        _RELEASE_CANDIDATE: release_candidate,
+    }
     if spine_check_results is not None:
         artifacts[_SPINE_CHECK_RESULTS] = spine_check_results
     if review_date is not None:
@@ -242,13 +306,24 @@ def household_base_spine_check_failures(
     return _failures(require_household_base_checks_passed, sidecar, spine_check_results)
 
 
-def household_base_roster(sidecar: Mapping[str, Any], *, role: str) -> tuple[str, ...]:
+def household_base_roster(
+    sidecar: Mapping[str, Any], *, role: str, from_file: bool = True
+) -> tuple[str, ...]:
     """What the household base's roster lacks, in the message of the build
-    that reads it: the national build's, or the local-area build's."""
+    that reads it: the national build's, or the local-area build's. A spine
+    request's roster (``from_file`` false) has no geography block to read,
+    and its message names the request's stage roster."""
 
     if role == "national":
         _, roster = spine_posture.national_spine_problems(sidecar)
         return (spine_posture.national_spine_refusal(roster),) if roster else ()
+    if not from_file:
+        return _failures(
+            spine_posture.require_geography_first_spine,
+            sidecar.get("stages"),
+            sidecar.get("operations"),
+            from_sidecar=False,
+        )
     return _failures(
         spine_posture.require_geography_first_spine,
         sidecar.get("stages"),
@@ -278,6 +353,106 @@ def household_base_isa_income_contract(
     return _failures(require_uk_producer_isa_income_contract, frame, label=label)
 
 
+#: The lead of a local-area release candidate's refusal of its household base.
+_RELEASE_CANDIDATE_LEAD = (
+    "--release-candidate builds only on a release-candidate spine (microcosm#931): "
+)
+
+
+def household_base_release_candidate(
+    *,
+    local_release_candidate: bool,
+    binding: Mapping[str, Any] | None = None,
+    clone_count: int | None = None,
+    frs_vintages: Sequence[str] | None = None,
+    sidecar: Mapping[str, Any] | None = None,
+    supports: Mapping[str, bytes] | None = None,
+) -> tuple[str, ...]:
+    """The local-area build's refusal of a release candidate on a household
+    base a release cannot build on; no failures for any other build.
+
+    A local-area release builds on a household base of the doctrine's
+    ``clone_count`` geographic clones over its ``frs_vintages``
+    (microcosm#1765), which the spine build made as a release candidate (its
+    ``release_posture``), whose areas are the release's: its geography
+    binding passes
+    :func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_geography_binding_failures`
+    (microcosm#931). ``binding`` is what the household base binds the build
+    to, read off its sidecar or a spine request alike, so both are held to
+    the same check; a household base that runs no area draw records no
+    block, and is refused as recording no geography binding.
+
+    A household base read from a file may have been built at another
+    commit, so it is held to this checkout's package as well: its
+    authenticated build ``sidecar``'s ``resource_pins`` and
+    ``stage_artifact_pins`` must be the package's for the stages it ran
+    (:func:`~microcosm.build.uk_runtime.spine_build.uk_spine_package_pin_failures`),
+    and its block's ``definition_sha256`` must name the definition the
+    conditioned ``supports`` compose
+    (:func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_definition_failures`).
+    A spine request composes both from the package and its supports, and
+    hands neither. The refusal names every failure, with K, never a value.
+    """
+
+    if not local_release_candidate:
+        return ()
+    from microcosm.build.uk_runtime.country_adapter import (
+        uk_spine_definition_failures,
+        uk_spine_geography_binding_failures,
+    )
+    from microcosm.build.uk_runtime.frs_release import uk_frs_anchor_vintage
+
+    if binding is None or clone_count is None:
+        raise ValueError(
+            "A local-area release candidate's check needs the household base's "
+            "binding and the doctrine's clone count."
+        )
+    clones = int(binding["geographic_clone_count"])
+    failures: list[str] = []
+    if clones != clone_count:
+        failures.append(
+            f"its geographic clone count is K = {clones}, not the doctrine's "
+            f"K = {clone_count}"
+        )
+    bound_years = list(binding.get("frs_vintages") or [uk_frs_anchor_vintage()])
+    if frs_vintages is not None and bound_years != list(frs_vintages):
+        failures.append(
+            f"its FRS years are {bound_years}, not the doctrine's {list(frs_vintages)}"
+        )
+    if binding.get("release_posture") != "release_candidate":
+        failures.append("it was not built as a release candidate")
+    geography = binding.get("geography") or {}
+    if set(geography) <= {"geographic_clone_count"}:
+        failures.append(
+            "it records no geography binding (a spine that runs no area draw "
+            "writes none)"
+        )
+    else:
+        failures.extend(
+            f"its geography binding's {failure}"
+            for failure in uk_spine_geography_binding_failures(
+                geography, clone_count=clones
+            )
+        )
+        if supports is not None:
+            failures.extend(
+                f"its geography binding's {failure}"
+                for failure in uk_spine_definition_failures(geography, supports)
+            )
+    if sidecar is not None:
+        from microcosm.build.uk_runtime.spine_build import (
+            uk_spine_package_pin_failures,
+        )
+
+        failures.extend(
+            f"its sidecar's {failure}"
+            for failure in uk_spine_package_pin_failures(sidecar)
+        )
+    if failures:
+        return (_RELEASE_CANDIDATE_LEAD + "; ".join(failures) + ".",)
+    return ()
+
+
 def national_area_basis_exclusion_signed(review_date: date) -> tuple[str, ...]:
     """The refusal of a national build whose area-basis exclusion is not
     signed for it on ``review_date``."""
@@ -288,18 +463,34 @@ def national_area_basis_exclusion_signed(review_date: date) -> tuple[str, ...]:
 # -- the certifier's own checks ------------------------------------------------------
 
 
-#: The lead of the geography check's refusals.
+#: The lead of the geography check's refusals: the national release's, at
+#: one geographic clone, and a local-area release's, at the doctrine's K.
 _GEOGRAPHY_LEAD = (
     "a national release certifies only a spine of one geographic clone "
     "whose geography binding is a release's (microcosm#931); "
 )
 
 
+def _geography_lead(clone_count: int) -> str:
+    from microcosm.build.uk_runtime.spine_posture import NATIONAL_CLONE_COUNT
+
+    if clone_count == NATIONAL_CLONE_COUNT:
+        return _GEOGRAPHY_LEAD
+    return (
+        f"a local-area release builds only on a spine of K = {clone_count} "
+        "geographic clones whose geography binding is a release's "
+        "(microcosm#931); "
+    )
+
+
 def household_base_geography(
     sidecar: Mapping[str, Any], *, clone_count: int
 ) -> tuple[str, ...]:
-    """The refusal of a household base whose areas a national release cannot
-    certify.
+    """The refusal of a household base whose areas a release cannot build
+    on: the national release's, at ``clone_count`` one, or the local-area
+    release's, at the doctrine's K, whose candidate pre-flight hands the
+    binding its manifest records as ``geography.assignment`` in a sidecar's
+    form (2.1 · 2).
 
     The household base's build sidecar must record ``clone_count`` geographic
     clones (``geographic_clone_count``, an int; a sidecar that records none
@@ -323,14 +514,14 @@ def household_base_geography(
         )
         if type(clones) is not int or clones != clone_count:
             refusal += f", and its geographic_clone_count is not K = {clone_count}"
-        return (_GEOGRAPHY_LEAD + refusal + ".",)
+        return (_geography_lead(clone_count) + refusal + ".",)
     failures = country_adapter.uk_spine_geography_binding_failures(
         {**geography, "geographic_clone_count": clones},
         clone_count=clone_count,
     )
     if failures:
         return (
-            _GEOGRAPHY_LEAD
+            _geography_lead(clone_count)
             + "the spine sidecar's binding fails: "
             + "; ".join(failures)
             + ".",
@@ -513,10 +704,11 @@ def _result(name: str, failures: Sequence[str]) -> GateResult:
 #: check whose artifact is missing is ``evidence_absent``.
 HOUSEHOLD_BASE_CHECK_ARTIFACTS: Mapping[str, frozenset[str]] = {
     "uk_household_base_spine_checks": frozenset({_SIDECAR, _SPINE_CHECK_RESULTS}),
-    "uk_household_base_roster": frozenset({_SIDECAR, _ROLE}),
+    "uk_household_base_roster": frozenset({_SIDECAR, _ROLE, _FROM_FILE}),
     "uk_household_base_national_shape": frozenset({_SIDECAR}),
     "uk_household_base_isa_income_contract": frozenset(),
     "uk_national_area_basis_exclusion_signed": frozenset({_REVIEW_DATE}),
+    "uk_household_base_release_candidate": frozenset({_RELEASE_CANDIDATE}),
     "uk_household_base_geography": frozenset({_SIDECAR}),
     "uk_household_base_package": frozenset({_SIDECAR, _SPINE_SUPPORTS}),
     "uk_reform_validation_complete": frozenset(
@@ -549,7 +741,9 @@ def evaluate_household_base_roster(
     return _result(
         "uk_household_base_roster",
         household_base_roster(
-            context.artifacts[_SIDECAR], role=str(context.artifacts[_ROLE])
+            context.artifacts[_SIDECAR],
+            role=str(context.artifacts[_ROLE]),
+            from_file=bool(context.artifacts[_FROM_FILE]),
         ),
     )
 
@@ -578,6 +772,15 @@ def evaluate_national_area_basis_exclusion_signed(
     return _result(
         "uk_national_area_basis_exclusion_signed",
         national_area_basis_exclusion_signed(context.artifacts[_REVIEW_DATE]),
+    )
+
+
+def evaluate_household_base_release_candidate(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return _result(
+        "uk_household_base_release_candidate",
+        household_base_release_candidate(**context.artifacts[_RELEASE_CANDIDATE]),
     )
 
 

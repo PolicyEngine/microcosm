@@ -124,14 +124,16 @@ UK_CERTIFICATION_CHECK_FILES: Mapping[str, str] = {
 UK_CERTIFICATION_COMPARISON_REPORT_FILE = "score_vs_reference.json"
 UK_RELEASE_CUT_POSTURE = "release_cut"
 #: The parts of ``uk/checks.json`` a national certification leaves out: the
-#: local-area candidate's entries, certified on the local-area build, the
-#: certifier's own checks (``national_release``), decided in their own part
-#: file before the record is composed, and the promotion parts
-#: (``national_promotion``, ``local_promotion``), evaluated when a build is
-#: promoted, against the release's current build then.
+#: local-area candidate's entries, certified on the local-area build; its
+#: release checks (``local_release``), which the candidate preflight decides
+#: on the finished build; the certifier's own checks (``national_release``),
+#: decided in their own part file before the record is composed; and the
+#: promotion parts (``national_promotion``, ``local_promotion``), evaluated
+#: when a build is promoted, against the release's current build then.
 _CERTIFICATION_EXCLUDED_PARTS = (
     "local",
     "local_diagnostic",
+    "local_release",
     "national_release",
     "national_promotion",
     "local_promotion",

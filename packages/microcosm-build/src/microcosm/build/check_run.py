@@ -43,7 +43,7 @@ import hashlib
 import json
 import os
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources as importlib_resources
 from pathlib import Path
@@ -526,6 +526,50 @@ class CheckRun:
     ) -> StageResult:
         """Evaluate ``stage``'s entries on ``evidence``; see :func:`run_stage`."""
 
+        def evaluate(entry_ids: tuple[str, ...]) -> None:
+            if entry_ids:
+                self._run.evaluate_entries(entry_ids, _context(evidence, artifacts))
+
+        return self._take_stage(stage, decide_at, evaluate)
+
+    def record_stage(self, stage: str, outcomes: Iterable[GateOutcome]) -> StageResult:
+        """Record ``stage`` from outcomes another process evaluated, and
+        decide it, as :meth:`run_stage` decides a stage it evaluates.
+
+        The outcomes are exactly the stage's entries', each once; the run
+        holds them as it holds a carried stage's
+        (:meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`).
+
+        Raises:
+            ValueError: The outcomes are not the stage's entries', or as
+                :meth:`run_stage` and
+                :meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`
+                raise.
+        """
+
+        recorded = tuple(outcomes)
+
+        def carry(entry_ids: tuple[str, ...]) -> None:
+            given = [outcome.entry.id for outcome in recorded]
+            if sorted(given) != sorted(entry_ids):
+                raise ValueError(
+                    f"the outcomes recorded for stage {stage!r} name entries "
+                    f"{sorted(given)}, not the stage's entries {sorted(entry_ids)}."
+                )
+            if recorded:
+                self._run.carry_outcomes(recorded)
+
+        return self._take_stage(stage, None, carry)
+
+    def _take_stage(
+        self,
+        stage: str,
+        decide_at: str | None,
+        hold: Callable[[tuple[str, ...]], None],
+    ) -> StageResult:
+        """Hold ``stage``'s outcomes through ``hold`` and decide what it
+        decides: the body :meth:`run_stage` and :meth:`record_stage` share."""
+
         with self._lock:
             if self._closed is not None:
                 raise RuntimeError(
@@ -551,8 +595,7 @@ class CheckRun:
                     f"{self._part!r} than {stage!r}."
                 )
             entry_ids = tuple(entry.id for entry in self._entries[stage])
-            if entry_ids:
-                self._run.evaluate_entries(entry_ids, _context(evidence, artifacts))
+            hold(entry_ids)
             self._stages[stage] = _Stage(
                 name=stage,
                 entry_ids=entry_ids,

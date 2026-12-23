@@ -25,6 +25,17 @@ from microcosm.build.uk_runtime.hmrc_isa_statistics import (
 )
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+)
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_isa_statistics import (
     isa_stage_spec,
@@ -1064,3 +1075,56 @@ def test_no_calibration_target_reads_an_isa_fact():
         for name in (*prefixes, *record_sets):
             # As the start of a JSON string: a concept or record-set id.
             assert f'"{name}' not in text, (resource, name)
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    return with_receipts(with_platform_independent_floats(_stage_frame()))
+
+
+def _impute_subscriptions(frame):
+    statistics = load_hmrc_isa_statistics(
+        payload=synthetic_isa_statistics_payload(), verify_feed_identity=False
+    )
+    return _transform(statistics)(frame)
+
+
+#: The stage, which adds its columns to the person table and passes the
+#: benefit unit and household tables on. It fits no model, but the cash and
+#: stocks and shares parts of a subscriber to both types, and the amounts
+#: within each subscription band, go through ``np.exp`` and ``np.log``, whose
+#: last bit can differ between machines, so the result's floats are rounded
+#: before they are digested.
+_SHARING_STEPS = {
+    "isa_subscriptions.UKISASubscriptionsStageTransform.__call__": SharingStep(
+        run=_impute_subscriptions,
+        source=_sharing_frame,
+        digest="acd102cf36d62778eb3a25a6377aefc38ed960aa32d0ee3c775e50553e80e6e2",
+        digest_rounded=True,
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

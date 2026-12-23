@@ -239,6 +239,7 @@ def test_compose_green_certification(green_certification_inputs):
     assert uk_part["spec"]["certification_excluded_gate_ids"] == sorted(
         set(uk_part_ids("local"))
         | set(uk_part_ids("local_diagnostic"))
+        | set(uk_part_ids("local_release"))
         | set(uk_part_ids("national_release"))
         | set(uk_part_ids("national_promotion"))
         | set(uk_part_ids("local_promotion"))
@@ -251,6 +252,36 @@ def test_compose_green_certification(green_certification_inputs):
         green_certification_inputs["certification_path"].read_text(encoding="utf-8")
     )
     assert written["certified"] is True
+
+
+def test_the_local_release_part_is_left_out_like_the_local_parts(
+    green_certification_inputs, monkeypatch
+):
+    """The candidate preflight decides the ``local_release`` part's entries on
+    the local-area build, and no national part evaluates one, so a national
+    certification leaves the part out as it leaves out the local parts. Left
+    in, its entries are a certification gap."""
+
+    assert "local_release" in load_country_spec("uk").gates.parts
+    release_ids = uk_part_ids("local_release")
+    assert release_ids
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["certified"] is True
+    excluded = certification["uk"]["spec"]["certification_excluded_gate_ids"]
+    assert set(release_ids) <= set(excluded)
+    assert not set(release_ids) & {
+        entry_id
+        for part in certification["uk"]["parts"].values()
+        for entry_id in part["entry_ids"]
+    }
+    monkeypatch.setattr(
+        release_certification,
+        "UK_CERTIFICATION_EXCLUDED_GATE_IDS",
+        frozenset(uk_part_ids("local")) | frozenset(uk_part_ids("local_diagnostic")),
+    )
+    with pytest.raises(UKReleaseCertificationError, match="certification gap") as gap:
+        compose_uk_release_certification(**green_certification_inputs)
+    assert all(entry_id in str(gap.value) for entry_id in release_ids)
 
 
 def test_compose_accepts_parts_that_carry_floats(green_certification_inputs):
@@ -1460,6 +1491,7 @@ def test_the_national_release_part_is_left_out_like_the_local_parts():
     assert set(release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS) == (
         set(uk_part_ids("local"))
         | set(uk_part_ids("local_diagnostic"))
+        | set(uk_part_ids("local_release"))
         | set(uk_part_ids("national_release"))
         | set(uk_part_ids("national_promotion"))
         | set(uk_part_ids("local_promotion"))
@@ -1529,7 +1561,10 @@ def test_manifest_digests_do_not_depend_on_condition_values():
             report_path=Path("/dev/null"),
             release_candidate=False,
             registry=check_bindings("uk"),
-            conditions={"uk_national_role": national_role},
+            conditions={
+                "uk_national_role": national_role,
+                "uk_household_base_from_file": national_role,
+            },
         )
         return {
             "gates_manifest_sha256": run.gates_manifest_sha256,

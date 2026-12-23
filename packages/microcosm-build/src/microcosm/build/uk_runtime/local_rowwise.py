@@ -67,7 +67,12 @@ from microcosm.calibrate.solve import (
     relative_error_loss,
 )
 from microcosm.calibrate.target import Target, TargetSet
-from microcosm.frame import Frame, WeightKind
+from microcosm.frame import (
+    Frame,
+    WeightKind,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "UK_LOCAL_BINDING_ADJUDICATION_REGISTER_RESOURCE",
@@ -1683,7 +1688,7 @@ def finish_uk_full_solve(
             .isin(expected_ids)
             .to_numpy()
         )
-        clean_result = Frame(
+        clean_result = Frame.adopt(
             {entity: clean_subset.table(entity) for entity in clean_subset.entities},
             clean_subset.schema,
             {
@@ -1717,10 +1722,11 @@ def finish_uk_full_solve(
             "prepared slash-named measure columns survived the rowwise solve "
             f"restore and cannot reach an H5 writer: {slash_columns}."
         )
-    calibrated_household = clean_result.table("household").copy()
-    calibrated_household["household_weight"] = np.asarray(
-        result.weights, dtype=np.float64
-    )
+    calibrated_household = copy_for_pandas_writes(clean_result.table("household"))
+    with fragmentation_warnings_silenced():
+        calibrated_household["household_weight"] = np.asarray(
+            result.weights, dtype=np.float64
+        )
     finished = uk_national_frame(
         person=clean_result.table("person"),
         benunit=clean_result.table("benunit"),

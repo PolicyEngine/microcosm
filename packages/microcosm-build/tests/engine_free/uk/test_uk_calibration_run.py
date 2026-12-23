@@ -70,14 +70,15 @@ def test_strict_checkpoint_binds_the_recorded_output_digest(tmp_path):
 def test_the_seam_battery_is_the_calibration_part():
     """The seam's part holds the entries the check file declares at
     ``calibration.household_base`` and ``calibration.end``, in declared
-    order, and no other."""
+    order, and no other: 14, with 2.1 · 2's
+    ``uk_local_household_base_release_candidate``."""
     declared = load_country_spec("uk").gates
     manifest = calibration_run._calibration_gate_manifest()
     assert manifest.phases == ("calibration.household_base", "calibration.end")
     assert [entry.id for entry in manifest.gates] == [
         entry.id for entry in declared.gates if entry.phase in manifest.phases
     ]
-    assert len(manifest.gates) == 13
+    assert len(manifest.gates) == 14
 
 
 def test_a_bound_checkpoint_keeps_its_authentication_only(tmp_path):
@@ -127,12 +128,22 @@ def test_the_household_base_part_file_is_authenticated_against_its_sidecar(
 @pytest.mark.parametrize(
     ("release_candidate", "reduced_build", "conditions"),
     [
-        pytest.param(False, None, {"uk_national_role": True}, id="national"),
-        pytest.param(True, None, {"uk_national_role": False}, id="local-area"),
+        pytest.param(
+            False,
+            None,
+            {"uk_national_role": True, "uk_household_base_from_file": True},
+            id="national",
+        ),
+        pytest.param(
+            True,
+            None,
+            {"uk_national_role": False, "uk_household_base_from_file": True},
+            id="local-area",
+        ),
         pytest.param(
             False,
             {"sample_fraction": 0.5},
-            {"uk_national_role": False},
+            {"uk_national_role": False, "uk_household_base_from_file": False},
             id="local-area-sample",
         ),
     ],

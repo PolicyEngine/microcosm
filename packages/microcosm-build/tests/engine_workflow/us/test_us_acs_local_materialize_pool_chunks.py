@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import os
 
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    materialize_chunked_from_staging,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_local_materialize_chunks import (
     assert_same_surface,
@@ -35,16 +38,26 @@ def test_pooled_chunks_give_the_serial_target_matrix_with_the_real_engine(
     module = load_tool_module()
     summary = _summary(tmp_path)
     hh_chunk, batch, chunk_sizes = 2, 2, (2, 2, 2)
-    serial = module.materialize_chunked(
-        _frame(), _specs(), hh_chunk=hh_chunk, batch=batch, summary_path=summary
+    # The chunks read their columns from the frame written as the staging H5
+    # (tracker task 3.1 · 8).
+    serial = materialize_chunked_from_staging(
+        module,
+        _frame(),
+        _specs(),
+        tmp_path,
+        hh_chunk=hh_chunk,
+        batch=batch,
+        summary_path=summary,
     )
     assert [stat["households"] for stat in serial.chunk_stats] == list(chunk_sizes)
 
     def run(workers: int) -> dict:
         batch_parent = tmp_path / f"chunks-{workers}"
-        materialized = module.materialize_chunked(
+        materialized = materialize_chunked_from_staging(
+            module,
             _frame(),
             _specs(),
+            tmp_path,
             hh_chunk=hh_chunk,
             batch=batch,
             summary_path=summary,
