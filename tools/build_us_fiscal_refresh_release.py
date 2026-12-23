@@ -414,9 +414,11 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    ITEMIZED_AGI_BANDS,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     require_complete_us_s1501_attainment_cells,
+    require_national_pension_deduction,
 )
 from microcosm.build.us_runtime.fsa_student_loan_targets import (
     FSA_BOUND_TABLES,
@@ -663,6 +665,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS,
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
+    is_scored_only_jct,
     parse_target_family_loss_multipliers,
     parse_target_loss_multipliers,
 )
@@ -672,6 +675,7 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
+from microcosm.build.us_runtime.target_nesting import last_pass_receipt, nesting_record
 from microcosm.build.us_runtime.target_row_cache import (
     read_target_rows,
     write_target_rows,
@@ -705,6 +709,7 @@ from microcosm.calibrate import (
     without_constraint_matrix,
 )
 from microcosm.calibrate.diagnostics import (
+    target_fit_counts,
     target_surface_payload,
     write_calibration_diagnostics,
 )
@@ -1076,8 +1081,8 @@ US_SOCIAL_SECURITY_COMPONENT_TARGET_ROLES = {
 US_CRITICAL_TARGET_FIT_REQUIREMENTS = US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS
 
 #: Blanket within-tolerance blocking for every national SOI Pub 1304 Table 1.4
-#: dollar row (microcosm#462). The exact-name register above only blocks rows
-#: someone enumerated; Build M shipped the Table 1.4 capital-gain-distributions
+#: dollar row whose name ends in `_amount` (microcosm#462). The exact-name
+#: register above only blocks rows someone enumerated; Build M shipped the Table 1.4 capital-gain-distributions
 #: dollar row at +634.8% relative error (and net capital gains at -25.6%) with
 #: both recorded in its own calibration_diagnostics.json, because no register
 #: named them. 0.25 is the established broad-fit bound (the per-family hard
@@ -1792,7 +1797,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Multiply the compiled loss weight of one target, named by its "
             "diagnostic row name (e.g. irs_soi.ty2022.historic_table_2.us.all."
             "income_tax_liability_amount@2024=4), by MULTIPLIER before "
-            "calibration (repeatable). Applied after the family multipliers, "
+            "calibration (repeatable). A total also scales its itemized income "
+            "bands. Scored-only rows carry no weight. Applied after family multipliers, "
             "after which the weight vector is renormalized to mean 1. Both "
             "stages of the L0+refit arm, and the dense arm, use the weights. "
             "The build fails if NAME@PERIOD matches no compiled target; "
@@ -14503,9 +14509,18 @@ def _fiscal_target_loss_basis(
             "Fiscal target loss basis vector shape does not match the compiled "
             f"registry: got {weights.shape}, expected {(len(registry.specs),)}."
         )
-    if not np.isfinite(weights).all() or (weights <= 0.0).any():
+    comparisons = np.asarray(
+        [is_scored_only_jct(spec) for spec in registry.specs], dtype=bool
+    )
+    if (
+        not np.isfinite(weights).all()
+        or (weights[~comparisons] <= 0.0).any()
+        or (weights[comparisons] != 0.0).any()
+        or comparisons.all()
+    ):
         raise ValueError(
-            "Fiscal target loss basis weights must be finite and positive."
+            "Fiscal target loss basis weights must be finite and positive "
+            "for training rows and zero for scored-only JCT rows."
         )
     loss_vector = [
         {
@@ -15197,6 +15212,8 @@ def _release_zero_support_target_failures(
         **_diagnostic_targets_by_name(result),
         **_critical_target_specs_by_row_name(target_registry),
     }
+    # Zero support can reveal a missing input even for a scored-only reform
+    # or an income band. Check both regardless of their loss weights.
     zero_support = [
         diagnostic.name
         for diagnostic in result.diagnostics
@@ -15231,8 +15248,8 @@ def _release_soi_table_1_4_national_dollar_fit_failures(
         **_diagnostic_targets_by_name(result),
         **_critical_target_specs_by_row_name(target_registry),
     }
-    # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row is
-    # within-tolerance-blocking, by name pattern rather than enumeration, so
+    # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row whose
+    # name ends in `_amount` is within-tolerance-blocking, not enumerated, so
     # rows the exact-name register never listed (the +634.8%
     # capital-gain-distributions defect) cannot certify. No incumbent-
     # improvement escape: a national dollar row beyond broad fit never ships.
@@ -16357,9 +16374,8 @@ def _calibration_runtime() -> dict[str, object]:
 def _in_sample_estimates(result) -> dict[str, float]:
     """Calibrated final estimate per JCT target, keyed by target name.
 
-    The in-sample reform validation rows reuse the calibration's own fit (the
-    JCT tax-expenditure targets *are* calibration targets), so no extra
-    simulation is run for them.
+    Training and scored-only JCT rows both reuse these estimates. This
+    avoids another simulation for the same reform.
     """
     estimates: dict[str, float] = {}
     for diagnostic, target in zip(
@@ -16374,8 +16390,8 @@ def _in_sample_estimates(result) -> dict[str, float]:
 def _in_sample_targets(result) -> dict[str, float]:
     """Calibration target value (the JCT figure) per target, keyed by name.
 
-    In-sample reforms are JCT tax-expenditure calibration targets, so their JCT
-    figure is the target's own value the calibration fit against.
+    The diagnostics carry the JCT figure for both training and scored-only
+    reforms.
     """
     targets: dict[str, float] = {}
     for diagnostic, target in zip(
@@ -16936,6 +16952,11 @@ def _build_manifests(
                 "initial_loss": _finite_or_none(result.initial_loss),
                 "final_loss": _finite_or_none(result.final_loss),
                 "fraction_within_10pct": _finite_or_none(result.fraction_within_10pct),
+                **(
+                    result.target_fit
+                    if isinstance(result, _RecordedCalibrationResult)
+                    else target_fit_counts(result)
+                ),
             },
             **(
                 {
@@ -19708,11 +19729,13 @@ class _RecordedCalibrationResult:
         initial_loss: float | str,
         final_loss: float | str,
         fraction_within_10pct: float | str,
+        target_fit: Mapping[str, object] | None = None,
         in_sample_fit: Sequence[Sequence[object]],
     ) -> None:
         self.initial_loss = float(initial_loss)
         self.final_loss = float(final_loss)
         self.fraction_within_10pct = float(fraction_within_10pct)
+        self.target_fit = dict(target_fit or {})
         self.diagnostics = [
             SimpleNamespace(final_estimate=estimate, target=target)
             for _, estimate, target in in_sample_fit
@@ -19911,6 +19934,7 @@ def _us_build_record(
             "result": {
                 "initial_loss": _build_record_loss(result.initial_loss),
                 "final_loss": _build_record_loss(result.final_loss),
+                "target_fit": target_fit_counts(result),
                 "fraction_within_10pct": _build_record_loss(
                     result.fraction_within_10pct
                 ),
@@ -22433,22 +22457,24 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     fsa_target_plan = _check_us_feed_carries_fsa_facts(
         ledger_artifact.facts, scf_education_debt=args.scf_education_debt
     )
-    target_registry = compile_us_fiscal_target_registry(
-        ledger_artifact.facts,
-        target_period=PERIOD,
-        congressional_district_vintage_crosswalk=(
-            congressional_district_vintage_crosswalk
-        ),
-        age_targets=args.age_targets,
-        allow_unaged_dollar_targets=args.allow_unaged_dollar_targets,
-        # FSA's portfolio binds the stage's balances, so only a build that
-        # imputes them compiles the targets (microcosm#1074).
-        student_loan_targets=args.scf_education_debt,
-        # Likewise the ACS S1501 cells bind the attainment stage's column, so
-        # only a build that runs the stage compiles them, whatever its base
-        # carries (microcosm#297).
-        attainment_targets=args.cps_educational_attainment,
-    )
+    with nesting_record() as receipts:
+        target_registry = compile_us_fiscal_target_registry(
+            ledger_artifact.facts,
+            target_period=PERIOD,
+            congressional_district_vintage_crosswalk=(
+                congressional_district_vintage_crosswalk
+            ),
+            age_targets=args.age_targets,
+            allow_unaged_dollar_targets=args.allow_unaged_dollar_targets,
+            # FSA's portfolio binds the stage's balances, so only a build that
+            # imputes them compiles the targets (microcosm#1074).
+            student_loan_targets=args.scf_education_debt,
+            # Likewise the ACS S1501 cells bind the attainment stage's column, so
+            # only a build that runs the stage compiles them, whatever its base
+            # carries (microcosm#297).
+            attainment_targets=args.cps_educational_attainment,
+        )
+    require_national_pension_deduction(target_registry.specs)
     if args.cps_educational_attainment:
         # None, or every reviewed S1501 cell: the parity family id cannot
         # tell one compiled cell from 357 (microcosm#297).
@@ -22478,6 +22504,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # reads an S1501 fact here either (microcosm#297).
         attainment_targets=args.cps_educational_attainment,
     )
+    itemized_bands = last_pass_receipt(receipts, ITEMIZED_AGI_BANDS)
+    if itemized_bands:
+        fiscal_target_exclusion_receipt[ITEMIZED_AGI_BANDS] = itemized_bands
     # Reviewed CMS Medicaid enrollment substitutions (microcosm#386): a state
     # whose point-in-time snapshot is unreported at source ships its cited
     # nearest-prior-month count instead of failing the take-up gate closed.

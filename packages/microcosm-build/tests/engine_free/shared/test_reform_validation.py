@@ -731,6 +731,7 @@ def test_baseline_levels_null_without_simulate():
         (), period=2024, simulate=None, baseline_levels=(level,)
     )
     assert payload["reforms"][0]["microcosm"]["budget_effect"] is None
+    assert payload["reforms"][0]["scored_only"] is False
     # An unsimulated backtest must mark itself, same as skipped OBBBA rows.
     assert payload["out_of_sample_simulated"] is False
 

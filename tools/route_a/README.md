@@ -884,7 +884,8 @@ diagnostics, and passes each to the release as `--target-loss-multiplier`, in
 place of any the dense release set. The release multiplies that target's loss
 weight after the standard weighting and any family multipliers, renormalizes
 the weights to mean 1, and records the multipliers in the calibration
-diagnostics; both stages of the L0+refit arm calibrate with those weights.
+diagnostics. Both stages of the L0+refit arm calibrate with those weights.
+A multiplier on an itemized deduction total also scales its income bands.
 Before anything runs, the script checks each name against the dense build's
 `calibration_diagnostics.json` when the dense run kept one. For example,
 `SPARSE_CUT_TARGET_LOSS_MULTIPLIERS=irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024=4`

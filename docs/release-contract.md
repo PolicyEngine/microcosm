@@ -546,7 +546,8 @@ Then each country part gets its own checks:
   `evidence_failure_owners` (present at the evidence tier, `null`
   otherwise) and `comparison_summary` (each build's weighted loss and how
   many targets each fits more closely), which the shape check requires
-  exactly when the record names a comparison.
+  exactly when the record names a comparison. The counts cover training rows.
+  `zero_weight` holds the same counts for rows with no weight.
 - **UK** (`_check_uk_part_of_release_certification`): `checks` are exactly
   the three reports, `spine`, `calibration_seam` and `release_cut`, each with
   its SHA-256; `reform_validation` names `reform_validation.json`;

@@ -124,6 +124,14 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 ## What the declarations select
 
+Both national modes now include [itemized deductions by AGI
+band](us-fact-to-target.md#national-itemized-deductions-by-income).
+Those bands add 63 rows for 2024. Both modes also bind the
+[national self-employed pension deduction](us-fact-to-target.md#national-schedule-1-deductions)
+from IRS Table 1.4. Four JCT rows remain
+visible with zero loss weight. The counts and versions below describe
+the earlier compiles.
+
 On the `00151520` feed (10 December 2026, microcosm#1760), with the
 SOI rows of tax year 2023, the national-to-state pass of decision 2 of
 microcosm#1760 (twenty-five pairs, the four of rows 1 and 2, the two of

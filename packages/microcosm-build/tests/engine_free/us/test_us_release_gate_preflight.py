@@ -1280,6 +1280,13 @@ def test__load_ledger_target_specs__hands_fact_rows_to_the_compiler(
             measure="income",
             source="ledger",
         ),
+        TargetSpec(
+            name="irs_soi.ty2023.table_1_4.all.self_employed_pension_contribution_ald",
+            entity="household",
+            value=1.0,
+            measure="pension",
+            source="irs",
+        ),
     )
     captured: dict[str, object] = {}
 
@@ -1313,6 +1320,52 @@ def test__load_ledger_target_specs__hands_fact_rows_to_the_compiler(
         load_congressional_district_vintage_crosswalk(crosswalk_path),
     )
     assert specs == expected_specs
+
+
+@pytest.mark.parametrize("period", (2024, 2023))
+def test_preflight_needs_the_pension_target_for_2024_only(
+    monkeypatch, tmp_path, period
+) -> None:
+    import hashlib
+    from types import SimpleNamespace
+
+    import microcosm.build.us_runtime.fiscal_targets as fiscal_targets
+    from microcosm.build.us_runtime.release_gate_preflight import (
+        _load_ledger_target_specs,
+    )
+
+    feed = tmp_path / "consumer_facts.jsonl"
+    feed.write_text('{"aggregate_fact_key": "ledger.aggregate_fact.v2:abc123"}\n')
+    specs = (
+        TargetSpec(
+            name="ledger.aggregate_fact.v2:abc123",
+            entity="household",
+            value=1.0,
+            measure="income",
+            source="ledger",
+        ),
+    )
+    monkeypatch.setattr(
+        fiscal_targets,
+        "compile_us_fiscal_target_registry",
+        lambda facts, **options: SimpleNamespace(specs=specs),
+    )
+
+    def load():
+        return _load_ledger_target_specs(
+            feed,
+            target_period=period,
+            ledger_facts_sha256=hashlib.sha256(feed.read_bytes()).hexdigest(),
+            congressional_district_vintage_crosswalk=(
+                default_congressional_district_vintage_crosswalk_path()
+            ),
+        )
+
+    if period == 2024:
+        with pytest.raises(ValueError, match="all-returns pension deduction for 2024"):
+            load()
+    else:
+        assert load() == specs
 
 
 def test__run_preflight__compiles_through_the_release_tools_default_crosswalk(

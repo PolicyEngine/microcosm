@@ -389,12 +389,46 @@ def _run(builds, *extra):
     return code, out
 
 
+def test_a_blocking_subset_without_loss_prints_na(tmp_path, monkeypatch, capsys):
+    tool = _tool()
+    payload = {
+        "surface": {"compared": 2},
+        "comparison": {
+            "weighted_loss": {"candidate": 0.0, "reference": 0.1},
+            "blocking_subset": {
+                "totals": {
+                    "target_count": 1,
+                    "weighted_loss": {"candidate": None, "reference": None},
+                }
+            },
+        },
+    }
+    monkeypatch.setattr(tool, "compare_builds", lambda *a, **kw: (payload, ""))
+    args = [
+        "--candidate",
+        "a",
+        "--reference",
+        "b",
+        "--out-prefix",
+        str(tmp_path / "out"),
+    ]
+    assert tool.main(args) == 0
+    output = capsys.readouterr().out
+    assert "candidate 0.000000, reference 0.100000" in output
+    assert "blocking subset 1 rows, candidate n/a, reference n/a" in output
+
+
 def test_compares_the_shared_rows_and_lists_the_rest(builds):
     code, out = _run(builds, "--limit", "The candidate predates a fix.")
     assert code == 0
     payload = json.loads(out.with_name("scorecard.json").read_text())
     markdown = out.with_name("scorecard.md").read_text()
 
+    assert payload["schema_version"] == 2
+    assert (
+        payload["yardstick"]["weighting"]["weighting"]
+        == weighting.US_ACS_LOCAL_TARGET_LOSS_WEIGHTING
+    )
     surface = payload["surface"]
     assert surface["compared"] == 9
     assert surface["left_out"]["by_reason"] == {"target_value_differs": 1}

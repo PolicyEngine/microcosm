@@ -9424,6 +9424,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "compile_us_fiscal_target_registry", fake_compile_registry
     )
+    # This fixture compiles a single payment row without any IRS facts.
+    monkeypatch.setattr(
+        builder, "require_national_pension_deduction", lambda specs: None
+    )
     mark_build_incomplete = builder._mark_build_incomplete
 
     def recorded_mark_build_incomplete(*args, **kwargs):
@@ -20633,6 +20637,7 @@ def test_main_runs_cross_register_and_take_up_contract_preflights() -> None:
         "assert_release_input_coverage_manifest_current",
         "assert_take_up_contract_current",
         "assert_take_up_treatments_consistent",
+        "require_national_pension_deduction",
     ):
         assert preflight in called, f"main() no longer calls {preflight}"
     # The register-consistency preflight is a stage (microcosm#1585 item 11):

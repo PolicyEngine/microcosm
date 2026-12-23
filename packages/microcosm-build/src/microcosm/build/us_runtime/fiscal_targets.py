@@ -37,6 +37,7 @@ from microcosm.build.ledger_targets import (
     compile_ledger_target_references,
     constraint_bound_shadowing_dimensions,
     hierarchy_seed_from_catalog,
+    target_spec_from_ledger_reference,
 )
 from microcosm.build.target_adjustments import (
     PublishedTotal,
@@ -47,6 +48,7 @@ from microcosm.build.target_adjustments import (
     saved,
     with_period,
 )
+from microcosm.build.target_holdouts import ROLE_SCORED_ONLY
 from microcosm.build.target_invariants import Block, require_target_invariants
 from microcosm.build.us_runtime.congressional_district_vintage import (
     CENSUS_DELEGATE_DISTRICT,
@@ -134,6 +136,7 @@ __all__ = [
     "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
+    "ITEMIZED_AGI_BANDS",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
     "US_JCT_TAX_EXPENDITURE_TARGET_SPECS",
     "US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES",
@@ -151,6 +154,7 @@ __all__ = [
     "compile_us_fiscal_target_registry",
     "is_us_state_age_band_fact",
     "require_complete_us_s1501_attainment_cells",
+    "require_national_pension_deduction",
     "soi_difference_concept_values",
     "us_fiscal_target_exclusion_receipt",
     "us_state_age_band_population_totals",
@@ -204,6 +208,21 @@ SOI_AMOUNT_MEASURE_VARIABLES: dict[str, str] = us_fiscal_target_register(
 #: Declared in ``us/fiscal_target_registers.json`` (``soi_return_measure_variables``), with the notes on its entries.
 SOI_RETURN_MEASURE_VARIABLES: dict[str, str] = us_fiscal_target_register(
     "soi_return_measure_variables"
+)
+
+# The district files also carry health and IRA measures. Only the national
+# Table 1.4 totals can bind here. An IRA count needs survey records that
+# capture joint IRA and workplace-plan participation. A 2024 build takes
+# tax year 2023, the latest published. Move the year when 2024 arrives.
+_PENSION_DEDUCTION = "self_employed_pension_contribution_ald"
+_PENSION_TOTAL_2023 = f"irs_soi.ty2023.table_1_4.all.{_PENSION_DEDUCTION}"
+_NATIONAL_TABLE_1_4_DEDUCTIONS = frozenset(
+    {
+        _PENSION_DEDUCTION,
+        "self_employed_health_insurance_ald",
+        "self_employed_health_insurance_ald_returns",
+        "ira_deduction_amount",
+    }
 )
 
 
@@ -304,6 +323,28 @@ _SOI_STATE_AGI_BAND_MEASURES = frozenset(_SOI_STATE_AGI_BANDS.measures)
 _SOI_STATE_AGI_BAND_RECORD_SET_PREFIX = _SOI_STATE_AGI_BANDS.member_record_set_prefix
 #: The flag of a band that binds. A release requirement reads it.
 _SOI_STATE_AGI_BAND_REBASE_FLAG = "requires_state_agi_band_rebase"
+# Only these national Schedule A measures use the published income shares.
+# The amount decides which bands also support a return count.
+_ITEMIZED_AGI_COUNTS = {
+    "medical_dental_expense_amount": "medical_dental_expense_returns",
+    "charitable_amount": "charitable_returns",
+    "real_estate_taxes_amount": "real_estate_taxes_claims",
+    "itemized_deductions_amount": "itemized_deductions_returns",
+    "limited_state_local_taxes_amount": "limited_state_local_taxes_returns",
+}
+# The data holds no gambling losses or other miscellaneous deductions, which the
+# published totals include. Dollar bands of the total would make other lines
+# rise to fill that gap. Only return counts bind by income band. The
+# national and state dollar totals still bind.
+_ITEMIZED_AGI_AMOUNTS_LEFT_OUT = {
+    "itemized_deductions_amount": (
+        "The data lacks gambling losses and other miscellaneous deductions, "
+        "which this amount includes."
+    ),
+}
+_ITEMIZED_AGI_MIN_SHARE = 0.02
+_ITEMIZED_AGI_TOTAL_RTOL = 0.005
+ITEMIZED_AGI_BANDS = "national_itemized_agi_bands"
 _SOI_FORM_W2_ITEM_LAYOUT_DIMENSION = "irs_soi.form_w2_item"
 _SOI_FORM_W2_SOCIAL_SECURITY_TIP_ITEMS = frozenset(
     {
@@ -393,8 +434,9 @@ class SimpleTaxExpenditureReform:
 
     The builder implementation should construct a PolicyEngine reform that
     calls ``neutralize_variable(neutralized_variable)``, calculate
-    ``income_tax`` under both baseline and reform, and calibrate to the
-    household-level delta ``reform - baseline``.
+    ``income_tax`` under both baseline and reform, and measure the
+    household-level delta ``reform - baseline``. A scored-only row has
+    no weight in calibration.
     """
 
     target_name: str
@@ -405,6 +447,7 @@ class SimpleTaxExpenditureReform:
     kind: TaxExpenditureReformKind = "neutralize_variable"
     output_variable: str = "income_tax"
     matrix_row: TaxExpenditureMatrixRow = "reform_minus_baseline_income_tax"
+    scored_only_reason: str = ""
 
     @classmethod
     def from_target_reference(
@@ -420,6 +463,11 @@ class SimpleTaxExpenditureReform:
             kind=reference.metadata.get("kind", ""),
             output_variable=reference.metadata.get("output_variable", ""),
             matrix_row=reference.metadata.get("matrix_row", ""),
+            scored_only_reason=(
+                reference.metadata["concept_note"]
+                if reference.metadata.get("role") == ROLE_SCORED_ONLY
+                else ""
+            ),
         )
 
     def __post_init__(self) -> None:
@@ -463,7 +511,7 @@ class SimpleTaxExpenditureReform:
             ),
             notes=(
                 "Must be computed as a simple neutralize_variable reform and "
-                "calibrated to income_tax(reform) - income_tax(baseline)."
+                "measured as income_tax(reform) - income_tax(baseline)."
             ),
         )
 
@@ -806,6 +854,11 @@ def compile_us_fiscal_target_registry(
             materialized_facts,
             target_period=target_period,
         )
+    # Only the binding national totals age. Divide their final values among
+    # the published bands before checking the period and column contracts.
+    registry = _with_itemized_agi_bands(
+        registry, materialized_facts, target_period=target_period
+    )
     registry = enforce_period_contract(
         registry,
         target_period=target_period,
@@ -821,27 +874,28 @@ def compile_us_fiscal_target_registry(
     # two values, at any level and from any pass, refuse the compile, and
     # targets of one cell with one value are one target (reviews of
     # microcosm#1791).
-    specs = one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters)
-    # The same rule over the column that each target binds (fix 4 of the
-    # quantities bound twice): two cells of one quantity, such as the
-    # itemized deductions of Tables 1.2 and 2.1, are one target where they
-    # give one value, and refuse where they give two. A row that another row
-    # names as its parent stays.
+    parents = {
+        spec.metadata[key]
+        for spec in registry.specs
+        for key in ("cross_grain_parent", "itemized_agi_parent")
+        if spec.metadata.get(key)
+    }
+
+    def prefer(spec: TargetSpec) -> tuple[bool, ...]:
+        # Keep the named total so its bands still share its loss budget.
+        return (spec.name not in parents, *_dropped_by_solve_filters(spec))
+
+    specs = one_target_per_ledger_cell(registry.specs, prefer=prefer)
+    # Apply the same preference when distinct cells bind the same column.
     from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
 
-    parents = {
-        spec.metadata["cross_grain_parent"]
-        for spec in specs
-        if spec.metadata.get("cross_grain_parent")
-    }
-    specs = one_target_per_ledger_cell(
-        specs,
-        prefer=lambda spec: (
-            spec.name not in parents,
-            *_dropped_by_solve_filters(spec),
-        ),
-        cell=us_target_quantity,
-    )
+    specs = one_target_per_ledger_cell(specs, prefer=prefer, cell=us_target_quantity)
+    # Partial feeds can omit pensions. If the series is present, neither
+    # an income band nor an earlier year can replace the required total.
+    if str(target_period) == "2024" and any(
+        _measure_id(fact) == _PENSION_DEDUCTION for fact in reference_facts
+    ):
+        require_national_pension_deduction(specs)
     # The invariants of the registry, with one error for all (review of
     # microcosm#1791, step 5): each value is its source value times its
     # factors; each nested district, county (SOI and ACS households) or
@@ -1143,6 +1197,16 @@ def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:
     from microcosm.data.us_critical_targets import is_congressional_district_target
 
     return (is_congressional_district_target(spec.name, spec.metadata),)
+
+
+def require_national_pension_deduction(specs: Sequence[TargetSpec]) -> None:
+    """The national 2024 build requires the pension total even if the series is absent."""
+
+    if not any(spec.name == _PENSION_TOTAL_2023 for spec in specs):
+        raise ValueError(
+            "Missing the IRS Table 1.4 all-returns pension deduction for 2024 "
+            f"calibration. Expected {_PENSION_TOTAL_2023}."
+        )
 
 
 def require_complete_us_s1501_attainment_cells(
@@ -3437,6 +3501,180 @@ def _national_rebase_keys(
     }
 
 
+def _with_itemized_agi_bands(
+    registry: TargetRegistry, facts: tuple[object, ...], *, target_period: int | str
+) -> TargetRegistry:
+    """Allocate each national Schedule A total using its TY2023 income shares.
+
+    As for the state bands, the denominator includes every published band.
+    Counts can differ from the published total by rounding. Use that total
+    to check the partition, then normalize the shares by the sum of the bands.
+    The slice already requires a filer who itemizes, including below $100,000.
+    """
+    from microcosm.build.us_runtime import target_nesting
+
+    def skipped(reason: str) -> TargetRegistry:
+        target_nesting.record_pass_receipt(
+            ITEMIZED_AGI_BANDS, {"bands": [], "status": "skipped", "reason": reason}
+        )
+        return registry
+
+    if str(target_period) != "2024":
+        return skipped(f"Build period {target_period} differs from the required 2024.")
+    record_set = "irs_soi.ty2023.historic_table_2.us"
+    measures = set(_ITEMIZED_AGI_COUNTS) | set(_ITEMIZED_AGI_COUNTS.values())
+    published: dict[str, float] = {}
+    bands: dict[str, list[object]] = {}
+    for fact in facts:
+        if _str_at(fact, "layout", "record_set_id") != record_set:
+            continue
+        measure = _measure_id(fact)
+        if (
+            measure not in measures
+            or _source_name(fact) != "irs_soi"
+            or _geography_level(fact) != "country"
+            or str(_period_value(fact)) != "2023"
+            or _filing_status_label(_dimensions(fact).get("filing_status")) != "All"
+        ):
+            continue
+        if _is_all_income_range(fact):
+            published[measure] = _numeric_value(fact)
+        else:
+            bands.setdefault(measure, []).append(fact)
+    if not bands:
+        return skipped("No national Historic Table 2 income bands for tax year 2023.")
+
+    # Use the existing national pairs, including the distinct measure ids
+    # for total deductions and returns. Medical has its own HT2 control.
+    nesting = us_national_soi_nesting()
+    pairs = {pair.lower_measure: pair for pair in nesting.pairs}
+    _, totals = _soi_rows_and_totals(registry.specs)
+    added = []
+    receipt = []
+    for amount, count in _ITEMIZED_AGI_COUNTS.items():
+        # Bands whose amount passes every check. Their return counts can bind.
+        large_amounts = set()
+        for measure in (amount, count):
+            if measure not in bands:
+                continue
+            pair = pairs.get(measure)
+            # A partial feed can leave the HT2 total itself binding.
+            # Look only at surviving totals, never a raw control value.
+            keys = [("country", nesting.lower_record_set_family, measure, "")]
+            if pair:
+                keys.append(
+                    (
+                        "country",
+                        pair.control_record_set_family,
+                        pair.control_measure,
+                        pair.control_universe,
+                    )
+                )
+            indices = [index for key in keys for index in totals.get(key, ())]
+            parent = registry.specs[indices[0]] if len(indices) == 1 else None
+            rows = {_source_record_id(fact): fact for fact in bands[measure]}
+            members = tuple(sorted(rows))
+            tiling = _state_agi_band_tiling(
+                ("US", measure, "2023", record_set),
+                (
+                    (
+                        _source_record_id(fact),
+                        (*map(float, _agi_bounds(fact)), _parsed_value_or_none(fact)),
+                    )
+                    for fact in bands[measure]
+                ),
+            )
+            total = published.get(measure, 0.0)
+            denominator = math.fsum(_numeric_value(fact) for fact in rows.values())
+            refusal = ""
+            if parent is None or parent.value <= 0:
+                refusal = "No unique national target binds."
+            elif total <= 0:
+                refusal = "Historic Table 2 has no positive national total."
+            elif not tiling:
+                refusal = "National Historic Table 2 bands do not cover the whole income range."
+            elif abs(denominator - total) > _ITEMIZED_AGI_TOTAL_RTOL * total:
+                refusal = "The band sum differs from the national row by over 0.5%."
+
+            for name in members:
+                fact = rows[name]
+                bounds = _agi_bounds(fact)
+                value = _numeric_value(fact)
+                share = value / denominator if denominator > 0 else None
+                reason = US_FISCAL_TARGET_SUPPORT_EXCLUSIONS.get(name) or refusal
+                if not reason and _is_all_vintage_support_exclusion(name):
+                    reason = "A reviewed exclusion covers all years of this band."
+                if (
+                    not reason
+                    and measure == amount
+                    and value < _ITEMIZED_AGI_MIN_SHARE * total
+                ):
+                    reason = "The band holds less than 2% of the national amount."
+                if not reason and measure == count and bounds not in large_amounts:
+                    reason = "The amount in this band is too small or left out."
+                if not reason and measure == amount:
+                    large_amounts.add(bounds)
+                    reason = _ITEMIZED_AGI_AMOUNTS_LEFT_OUT.get(amount, "")
+                receipt.append(
+                    {
+                        "source_record_id": name,
+                        "share": share,
+                        "target": parent.value * share
+                        if parent and share is not None
+                        else None,
+                        "status": "skipped" if reason else "bound",
+                        "reason": reason,
+                    }
+                )
+                if reason:
+                    continue
+                assert parent is not None
+                added.append(_itemized_agi_band(fact, parent, denominator, members))
+    _check_exclusion_vintage_scope(spec.name for spec in added)
+    target_nesting.record_pass_receipt(ITEMIZED_AGI_BANDS, {"bands": receipt})
+    return TargetRegistry([*registry.specs, *added], country=registry.country)
+
+
+def _itemized_agi_band(
+    fact: object, parent: TargetSpec, denominator: float, members: tuple[str, ...]
+) -> TargetSpec:
+    """Record the one rescale from the published band to the national level."""
+
+    reference = _soi_reference_from_fact(
+        fact, target_period=parent.period, itemized_agi_parent=parent.name
+    )
+    if reference is None:
+        raise ValueError(f"Cannot map itemized band {_source_record_id(fact)}.")
+    spec = target_spec_from_ledger_reference(fact, reference, country="us")
+    if _soi_pair_quantity(spec) != _soi_pair_quantity(parent):
+        raise ValueError(f"{spec.name} and {parent.name} measure different quantities.")
+    factor = parent.value / denominator
+    # A diagnostic build can waive aging. Its shares stay at that same level
+    # and must pass the same period check as the parent.
+    period = as_adjusted(parent).value_period(parent.metadata["source_period"])
+    return adjust(
+        spec,
+        Rescale(
+            rule=ITEMIZED_AGI_BANDS,
+            factor=factor,
+            control=parent.name,
+            denominator=SumOfRows(ITEMIZED_AGI_BANDS, denominator, members),
+            to_period=period,
+        ),
+        value=parent.value * (spec.value / denominator),
+        record={
+            "uprating_index": ITEMIZED_AGI_BANDS,
+            "uprating_from_period": spec.metadata["source_period"],
+            "uprating_to_period": period,
+            "uprating_index_source_record_id": parent.name,
+            "uprating_index_source_period": period,
+            "uprating_factor": _format_float(factor),
+            "itemized_agi_share": _format_float(spec.value / denominator),
+            "itemized_agi_band_sum": _format_float(denominator),
+        },
+    )
+
+
 def _is_state_agi_band_member(spec: TargetSpec) -> bool:
     """Whether a spec is a band of the declared partition that binds (#940)."""
 
@@ -3747,22 +3985,23 @@ def _state_agi_band_tiling(
     """
 
     state_fips, measure_id, period, record_set = key
+    scope = "National Historic Table 2" if state_fips == "US" else "State"
     unique: dict[str, tuple[float, float, float]] = {}
     for source_record_id, row in rows:
         lower, upper, value = row
         if math.isnan(lower) or math.isnan(upper):
             raise ValueError(
-                f"State AGI band {source_record_id} has a NaN bound: {row} "
+                f"{scope} AGI band {source_record_id} has a NaN bound: {row} "
                 "(microcosm#940)."
             )
         if value is None or not math.isfinite(value):
             raise ValueError(
-                f"State AGI band {source_record_id} has a value that is not a "
+                f"{scope} AGI band {source_record_id} has a value that is not a "
                 f"finite number: {row} (microcosm#940)."
             )
         if unique.get(source_record_id, row) != row:
             raise ValueError(
-                f"State AGI band {source_record_id} appears twice with different "
+                f"{scope} AGI band {source_record_id} appears twice with different "
                 f"bounds or values: {unique[source_record_id]} and {row} "
                 "(microcosm#940)."
             )
@@ -3771,9 +4010,11 @@ def _state_agi_band_tiling(
     complete = True
     for lower, upper, _ in sorted(unique.values()):
         if lower < cursor or upper <= lower:
+            location = "US" if state_fips == "US" else f"state {state_fips}"
+            label = scope if state_fips == "US" else "state"
             raise ValueError(
-                f"Overlapping state AGI bands in {record_set} ({period}) "
-                f"for state {state_fips} {measure_id}: a band starting at "
+                f"Overlapping {label} AGI bands in {record_set} ({period}) "
+                f"for {location} {measure_id}: a band starting at "
                 f"{_format_bound(lower)} overlaps the one ending at "
                 f"{_format_bound(cursor)}. One vintage's bands must tile the "
                 "AGI line (microcosm#940)."
@@ -4945,6 +5186,7 @@ def _soi_reference_from_fact(
     fact: object,
     *,
     target_period: int | str,
+    itemized_agi_parent: str | None = None,
 ) -> LedgerTargetReference | None:
     geography_level = _geography_level(fact)
     if geography_level not in {"country", "state", "congressional_district"}:
@@ -4955,6 +5197,16 @@ def _soi_reference_from_fact(
         if congressional_district_geoid is None:
             return None
     measure_id = _measure_id(fact)
+    if measure_id in _NATIONAL_TABLE_1_4_DEDUCTIONS:
+        table = f"irs_soi.ty{_period_value(fact)}.table_1_4"
+        if (
+            geography_level != "country"
+            or _str_at(fact, "layout", "record_set_id") != table
+            or _source_record_id(fact) != f"{table}.all.{measure_id}"
+            or not _is_all_income_range(fact)
+            or (str(target_period) == "2024" and str(_period_value(fact)) != "2023")
+        ):
+            return None
     # The filer count (individuals on returns) compiles at every level like
     # every other SOI measure, so its district rows nest in its Historic
     # Table 2 state rows (ruled 7 December 2026, microcosm#1760). Until then
@@ -5036,6 +5288,7 @@ def _soi_reference_from_fact(
         and not requires_total_soi_uprating
         and not requires_state_agi_band_rebase
         and not requires_district_agi_class_nesting
+        and itemized_agi_parent is None
     ):
         return None
     status = _filing_status_label(_dimensions(fact).get("filing_status"))
@@ -5089,6 +5342,8 @@ def _soi_reference_from_fact(
         metadata["requires_total_soi_uprating"] = "true"
     if requires_state_agi_band_rebase:
         metadata[_SOI_STATE_AGI_BAND_REBASE_FLAG] = "true"
+    if itemized_agi_parent is not None:
+        metadata["itemized_agi_parent"] = itemized_agi_parent
     return LedgerTargetReference(
         name=source_record_id,
         ledger_source_record_id=source_record_id,

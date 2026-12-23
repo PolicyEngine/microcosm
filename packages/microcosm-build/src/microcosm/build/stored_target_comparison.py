@@ -49,11 +49,10 @@ The rules, in order:
    ``max(|target|, 1)`` scale, and their statistics and shares leave out
    zero-target rows as in rule 3.
 
-What this cannot show (each scorecard lists it under ``limits``): the rows are
-the builds' own calibration targets, so the comparison is in-sample for both;
-each build's estimates come from its own run, engine and target compilation,
-not from one register scored by one engine; and rows only one build has are
-not compared at all.
+Training rows are in-sample for both builds. The scorecard reports rows
+with zero weight separately. Each build's estimates come from its own run,
+engine and target compilation. The comparison leaves out rows that appear
+in only one build.
 """
 
 from __future__ import annotations
@@ -93,7 +92,7 @@ __all__ = [
     "signed_relative_error",
 ]
 
-STORED_TARGET_COMPARISON_SCHEMA_VERSION = 1
+STORED_TARGET_COMPARISON_SCHEMA_VERSION = 2
 #: The relative margins on the reference's total loss that the candidate
 #: rules record: the candidate's loss at most ``(1 + margin)`` times it.
 DEFAULT_LOSS_MARGINS = (0.01, 0.02, 0.05, 0.10)
@@ -385,6 +384,48 @@ def _relative_rows(targets: np.ndarray, idx: np.ndarray) -> np.ndarray:
     return idx[targets[idx] != 0.0]
 
 
+def _row_fit(
+    compared: _Compared,
+    idx: np.ndarray,
+    lower: Sequence[str],
+    candidate_errors: np.ndarray,
+    reference_errors: np.ndarray,
+) -> dict[str, Any]:
+    """Closer counts include zero targets. Relative shares need a nonzero target."""
+    relative = _relative_rows(compared.targets, idx)
+    counts = Counter(lower[i] for i in idx)
+
+    def share(errors: np.ndarray) -> float | None:
+        if not len(relative):
+            return None
+        return float((np.abs(errors[relative]) <= WITHIN_TOLERANCE).mean())
+
+    return {
+        "target_count": len(idx),
+        "within_tolerance_target_count": len(relative),
+        "candidate_within_tolerance_share": share(candidate_errors),
+        "reference_within_tolerance_share": share(reference_errors),
+        "candidate_lower_count": counts[LOWER_CANDIDATE],
+        "reference_lower_count": counts[LOWER_REFERENCE],
+        "equal_count": counts[LOWER_EQUAL],
+    }
+
+
+def _fit_by_weight(
+    compared: _Compared,
+    idx: np.ndarray,
+    lower: Sequence[str],
+    candidate_errors: np.ndarray,
+    reference_errors: np.ndarray,
+) -> dict[str, Any]:
+    training = compared.weights[idx] > 0
+    args = (lower, candidate_errors, reference_errors)
+    fit = _row_fit(compared, idx[training], *args)
+    fit["training_target_count"] = fit.pop("target_count")
+    fit["zero_weight"] = _row_fit(compared, idx[~training], *args)
+    return fit
+
+
 def _group_measures(
     compared: _Compared,
     indices: Sequence[int],
@@ -404,20 +445,22 @@ def _group_measures(
     reference_capped = compared.reference_capped[idx]
     candidate_sum = float((weights * candidate_capped).sum())
     reference_sum = float((weights * reference_capped).sum())
-    counts = Counter(lower[i] for i in idx)
-    relative = _relative_rows(compared.targets, idx)
+    fit = _fit_by_weight(compared, idx, lower, candidate_errors, reference_errors)
+    relative = _relative_rows(compared.targets, idx[weights > 0])
     m = len(relative)
     candidate_abs = np.abs(candidate_errors[relative])
     reference_abs = np.abs(reference_errors[relative])
-    candidate_loss = candidate_sum / group_weight if group_weight else math.nan
-    reference_loss = reference_sum / group_weight if group_weight else math.nan
+    candidate_loss = candidate_sum / group_weight if group_weight else None
+    reference_loss = reference_sum / group_weight if group_weight else None
     return {
         "target_count": n,
-        "zero_target_count": n - m,
+        "zero_target_count": int(np.count_nonzero(compared.targets[idx] == 0)),
         "weight_share": group_weight / total_weight if total_weight else 0.0,
         "candidate_loss": candidate_loss,
         "reference_loss": reference_loss,
-        "candidate_minus_reference_loss": candidate_loss - reference_loss,
+        "candidate_minus_reference_loss": (
+            candidate_loss - reference_loss if group_weight else None
+        ),
         "candidate_loss_contribution": candidate_sum / total_weight
         if total_weight
         else 0.0,
@@ -427,26 +470,14 @@ def _group_measures(
         "loss_contribution_delta": (candidate_sum - reference_sum) / total_weight
         if total_weight
         else 0.0,
-        "candidate_within_tolerance_share": float(
-            (candidate_abs <= WITHIN_TOLERANCE).mean()
-        )
-        if m
-        else math.nan,
-        "reference_within_tolerance_share": float(
-            (reference_abs <= WITHIN_TOLERANCE).mean()
-        )
-        if m
-        else math.nan,
+        **fit,
         "candidate_median_absolute_relative_error": float(np.median(candidate_abs))
         if m
-        else math.nan,
+        else None,
         "reference_median_absolute_relative_error": float(np.median(reference_abs))
         if m
-        else math.nan,
-        "candidate_lower_count": counts[LOWER_CANDIDATE],
-        "reference_lower_count": counts[LOWER_REFERENCE],
-        "equal_count": counts[LOWER_EQUAL],
-        "candidate_loss_higher": bool(candidate_loss > reference_loss),
+        else None,
+        "candidate_loss_higher": bool(group_weight and candidate_loss > reference_loss),
     }
 
 
@@ -490,37 +521,33 @@ def _scope_totals(
     idx = np.asarray(indices, dtype=np.int64)
     weights = compared.weights[idx]
     targets = compared.targets[idx]
-    candidate_loss = _weighted_loss(
-        compared.candidate_estimates[idx], targets, weights, compared.cap
-    )
-    reference_loss = _weighted_loss(
-        compared.reference_estimates[idx], targets, weights, compared.cap
-    )
-    counts = Counter(lower[i] for i in idx)
+    # A blocking subset made up of measured rows has no loss.
+    candidate_loss = reference_loss = difference = None
+    if weights.any():
+        candidate_loss = _weighted_loss(
+            compared.candidate_estimates[idx], targets, weights, compared.cap
+        )
+        reference_loss = _weighted_loss(
+            compared.reference_estimates[idx], targets, weights, compared.cap
+        )
+        difference = candidate_loss - reference_loss
+    fit = _fit_by_weight(compared, idx, lower, candidate_errors, reference_errors)
     relative = _relative_rows(compared.targets, idx)
-    candidate_abs = np.abs(candidate_errors[relative])
-    reference_abs = np.abs(reference_errors[relative])
     totals = {
         "target_count": len(idx),
         "zero_target_count": len(idx) - len(relative),
         "weighted_loss": {
             _CANDIDATE: candidate_loss,
             _REFERENCE: reference_loss,
-            "candidate_minus_reference": candidate_loss - reference_loss,
+            "candidate_minus_reference": difference,
         },
         "within_tolerance_share": {
             "tolerance": WITHIN_TOLERANCE,
-            _CANDIDATE: float((candidate_abs <= WITHIN_TOLERANCE).mean())
-            if len(relative)
-            else math.nan,
-            _REFERENCE: float((reference_abs <= WITHIN_TOLERANCE).mean())
-            if len(relative)
-            else math.nan,
+            _CANDIDATE: fit.pop("candidate_within_tolerance_share"),
+            _REFERENCE: fit.pop("reference_within_tolerance_share"),
         },
         "rows_beyond_cap": compared.beyond_cap(idx, compared.cap),
-        "candidate_lower_count": counts[LOWER_CANDIDATE],
-        "reference_lower_count": counts[LOWER_REFERENCE],
-        "equal_count": counts[LOWER_EQUAL],
+        **fit,
     }
     if by_family is not None:
         totals["families_with_candidate_loss_higher"] = sorted(
@@ -539,10 +566,12 @@ def _candidate_rules(
     """What each candidate rule would have decided on one scope; none applied.
 
     Each rule records in ``judged_on_rows`` the compared rows its verdict
-    rests on: all of them, but for the share within tolerance only the rows
-    with a nonzero target (:func:`_relative_rows`).
+    rests on. Only training rows count. The share within tolerance also
+    requires a nonzero target (:func:`_relative_rows`).
     """
 
+    if not totals["training_target_count"]:
+        return []
     loss = totals["weighted_loss"]
     candidate = float(loss[_CANDIDATE])
     reference = float(loss[_REFERENCE])
@@ -576,8 +605,11 @@ def _candidate_rules(
                     "the candidate's share of rows within "
                     f"{WITHIN_TOLERANCE:.0%} of target is not lower"
                 ),
-                "judged_on_rows": totals["target_count"] - totals["zero_target_count"],
-                "would_pass": bool(share[_CANDIDATE] >= share[_REFERENCE]),
+                "judged_on_rows": totals["within_tolerance_target_count"],
+                "would_pass": bool(
+                    totals["within_tolerance_target_count"]
+                    and share[_CANDIDATE] >= share[_REFERENCE]
+                ),
             },
             {
                 "rule": "majority_of_rows_closer",
@@ -605,7 +637,8 @@ def _candidate_rules(
             }
         )
     for rule in rules:
-        rule.setdefault("judged_on_rows", totals["target_count"])
+        rule.setdefault("judged_on_rows", totals["training_target_count"])
+        rule["zero_weight_rows"] = totals["zero_weight"]["target_count"]
     return rules
 
 
@@ -892,7 +925,7 @@ def compare_stored_builds(
 ) -> dict[str, Any]:
     """The scorecard of ``candidate`` against ``reference`` (module docstring).
 
-    ``weigh`` returns one positive finite weight per compared row, from those
+    ``weigh`` returns one nonnegative finite weight per compared row, from those
     rows alone. ``weighting`` describes it for the scorecard (its name and
     rule); a callable is called once the weights are computed, for a weight
     function whose description depends on the rows it was given.
@@ -904,7 +937,7 @@ def compare_stored_builds(
     Raises:
         ValueError: If a build stores a target twice or a non-finite value,
             if no row can be compared, or if ``weigh`` returns weights that
-            are not one positive finite weight per compared row.
+            are misaligned, negative, nonfinite or all zero.
     """
 
     if not (math.isfinite(loss_cap) and loss_cap > 0):
@@ -980,10 +1013,11 @@ def compare_stored_builds(
     reference_compared = tuple(reference_rows[key] for key in compared_keys)
     weights = np.asarray(weigh(rows), dtype=np.float64)
     if weights.shape != (len(rows),) or not (
-        np.isfinite(weights).all() and (weights > 0).all()
+        np.isfinite(weights).all() and (weights >= 0).all() and weights.any()
     ):
         raise ValueError(
-            "The weight function must return one positive finite weight per "
+            "The weight function must return a positive total and one "
+            "nonnegative finite weight per "
             f"compared row ({len(rows)}), got shape {weights.shape}."
         )
     weighting_description = dict(weighting() if callable(weighting) else weighting)
@@ -1165,7 +1199,7 @@ def compare_stored_builds(
                 "rows_beyond_cap": compared.beyond_cap(np.arange(len(rows)), cap),
             },
         }
-        if blocking_indices:
+        if blocking_compared.weights.any():
             bc = _weighted_loss(
                 blocking_compared.candidate_estimates,
                 blocking_compared.targets,
@@ -1222,9 +1256,8 @@ def compare_stored_builds(
         )
 
     module_limits = [
-        "In-sample for both builds: every compared row is a calibration target "
-        "of both, so the comparison shows how each build fits what it was "
-        "fitted to, not how it does on rows neither was fitted to.",
+        "Training rows are in-sample for both builds. Rows with zero weight "
+        "are reported separately.",
         "Each build's estimates come from its own run, engine and target "
         "compilation; the two are not one register scored by one engine and "
         "one scorer.",
@@ -1252,7 +1285,8 @@ def compare_stored_builds(
                 "(estimate - target) / target; when target is zero, the raw "
                 "estimate-minus-target delta, which the within-tolerance shares "
                 "and the median errors leave out (each scope and group counts "
-                "these rows as zero_target_count)"
+                "these rows as zero_target_count). The medians use training rows only. "
+                "`zero_target_count` covers every row, zero-weight rows included."
             ),
             "held_out_error_rule": (
                 "|estimate - target| / max(|target|, 1), the scale of the build's "
@@ -1303,9 +1337,11 @@ def compare_stored_builds(
             },
             "entire_compared_surface": everything,
             "per_target_absolute_relative_error": {
-                "candidate_lower_count": head_to_head.counts["candidate_lower_count"],
-                "equal_count": head_to_head.counts["equal_count"],
-                "reference_lower_count": head_to_head.counts["reference_lower_count"],
+                "target_count": everything["training_target_count"],
+                "candidate_lower_count": everything["candidate_lower_count"],
+                "equal_count": everything["equal_count"],
+                "reference_lower_count": everything["reference_lower_count"],
+                "zero_weight": everything["zero_weight"],
                 "targets": per_target,
             },
             "by_level": by_level,
@@ -1394,14 +1430,15 @@ def _group_table(
 ) -> list[str]:
     labels = labels or {}
     lines = [
-        f"| {heading} | Rows | Weight share | Candidate loss | Reference loss | "
+        f"| {heading} | Training rows | Rows for 10% | Weight share | Candidate loss | Reference loss | "
         "Difference | Candidate within 10% | Reference within 10% | "
         "Candidate closer | Reference closer |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for key, value in groups.items():
         lines.append(
-            f"| {_cell(labels.get(key, key))} | {value['target_count']:,} | "
+            f"| {_cell(labels.get(key, key))} | {value['training_target_count']:,} | "
+            f"{value['within_tolerance_target_count']:,} | "
             f"{_pct(value['weight_share'])} | {_num(value['candidate_loss'])} | "
             f"{_num(value['reference_loss'])} | "
             f"{_signed(value['candidate_minus_reference_loss'])} | "
@@ -1422,13 +1459,17 @@ def _beyond_cap_text(beyond: Mapping[str, Any]) -> str:
 def _totals_lines(totals: Mapping[str, Any]) -> list[str]:
     loss = totals["weighted_loss"]
     share = totals["within_tolerance_share"]
-    zero_targets = totals["zero_target_count"]
+    zero_targets = (
+        totals["training_target_count"] - totals["within_tolerance_target_count"]
+    )
+    measured = totals["zero_weight"]
     return [
         f"- Rows compared: {totals['target_count']:,}",
         f"- Weighted loss: candidate {_num(loss['candidate'])}, reference "
         f"{_num(loss['reference'])} (difference "
         f"{_signed(loss['candidate_minus_reference'])})",
-        f"- Within 10% of target: candidate {_pct(share['candidate'])}, reference "
+        f"- Within 10% on {totals['within_tolerance_target_count']:,} training rows: "
+        f"candidate {_pct(share['candidate'])}, reference "
         f"{_pct(share['reference'])}"
         + (
             " (of the rows with a nonzero target; zero-target rows left out: "
@@ -1436,8 +1477,15 @@ def _totals_lines(totals: Mapping[str, Any]) -> list[str]:
             if zero_targets
             else ""
         ),
-        f"- Closer on: candidate {totals['candidate_lower_count']:,} rows, reference "
+        f"- Closer on {totals['training_target_count']:,} training rows: "
+        f"candidate {totals['candidate_lower_count']:,}, reference "
         f"{totals['reference_lower_count']:,}, equal {totals['equal_count']:,}",
+        f"- Closer on {measured['target_count']:,} zero-weight rows: "
+        f"candidate {measured['candidate_lower_count']:,}, reference "
+        f"{measured['reference_lower_count']:,}, equal {measured['equal_count']:,}. "
+        f"Within 10% on {measured['within_tolerance_target_count']:,} of these rows: "
+        f"candidate {_pct(measured['candidate_within_tolerance_share'])}, "
+        f"reference {_pct(measured['reference_within_tolerance_share'])}.",
         f"- {_beyond_cap_text(totals['rows_beyond_cap']).capitalize()}",
     ]
 
@@ -1450,12 +1498,14 @@ def _rules_lines(
     lines = []
     for rule in rules:
         judged = rule["judged_on_rows"]
-        zero_targets = base["compared"] - judged
+        zero_weight = rule["zero_weight_rows"]
+        zero_targets = base["compared"] - judged - zero_weight
         lines.append(
             f"- `{rule['rule']}`: "
             f"{'would pass' if rule['would_pass'] else 'would not pass'}, judged on "
             f"{judged:,} of the {base['rows']:,} {rows_of} "
             f"({_pct(judged / base['rows'])}"
+            + (f", zero-weight rows left out: {zero_weight:,}" if zero_weight else "")
             + (f"; zero-target rows left out: {zero_targets:,}" if zero_targets else "")
             + f"). It passes when {rule['description']}."
         )
@@ -1579,7 +1629,7 @@ def render_markdown(
         rules["blocking_subset"],
         base["blocking_subset"],
         "rows of the declared set that either build has",
-    ) or ["- (no compared row)"]
+    ) or ["- No training rows in this subset."]
     lines += ["", "On the entire compared surface:", ""]
     lines += _rules_lines(
         rules["entire_compared_surface"],
@@ -1628,14 +1678,14 @@ def render_markdown(
             "losses (over all groups, the contributions add up to that "
             "difference):",
             "",
-            "| Family and group | Rows | Candidate loss | Reference loss | "
+            "| Family and group | Training rows | Candidate loss | Reference loss | "
             "Contribution to the difference | Candidate closer | "
             "Reference closer |",
             "|---|---:|---:|---:|---:|---:|---:|",
         ]
         for row in shown:
             lines.append(
-                f"| {_cell(row['group'])} | {row['target_count']:,} | "
+                f"| {_cell(row['group'])} | {row['training_target_count']:,} | "
                 f"{_num(row['candidate_loss'])} | {_num(row['reference_loss'])} | "
                 f"{_signed(row['loss_contribution_delta'])} | "
                 f"{row['candidate_lower_count']:,} | {row['reference_lower_count']:,} |"
@@ -1664,7 +1714,9 @@ def render_markdown(
             level = key.split("|", 1)[0]
             counter = per_level.setdefault(level, Counter())
             counter["areas"] += 1
-            if value["candidate_loss"] < value["reference_loss"]:
+            if value["candidate_loss"] is None or value["reference_loss"] is None:
+                counter["no_loss"] += 1
+            elif value["candidate_loss"] < value["reference_loss"]:
                 counter["candidate_lower"] += 1
             elif value["candidate_loss"] > value["reference_loss"]:
                 counter["reference_lower"] += 1
@@ -1672,9 +1724,10 @@ def render_markdown(
                 counter["equal"] += 1
         for level, counter in sorted(per_level.items()):
             lines.append(
-                f"- {level}: {counter['areas']:,} areas; candidate's loss lower in "
+                f"- {level}: {counter['areas']:,} areas. Candidate's loss lower in "
                 f"{counter['candidate_lower']:,}, reference's in "
-                f"{counter['reference_lower']:,}, equal in {counter['equal']:,}."
+                f"{counter['reference_lower']:,}, equal in {counter['equal']:,}, "
+                f"no loss in {counter['no_loss']:,}."
             )
     held_out = payload["held_out"]
     lines += ["", "## Held-out rows (report only)", ""]

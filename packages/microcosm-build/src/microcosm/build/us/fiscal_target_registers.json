@@ -21,6 +21,14 @@
       "value": "reason",
       "entries": [
         {
+          "source_record_id": "irs_soi.ty2023.table_1_4.all.self_employed_health_insurance_ald",
+          "reason": "The data holds this deduction for too few people until the tax records' own amounts are carried. Bind it with that change."
+        },
+        {
+          "source_record_id": "irs_soi.ty2023.table_1_4.all.self_employed_health_insurance_ald_returns",
+          "reason": "The data holds this deduction for too few people until the tax records' own amounts are carried. Bind it with that change."
+        },
+        {
           "source_record_id": "irs_soi.ty2023.table_1_4.all.other_income_net_loss_amount",
           "reason": "The PUF pipeline maps miscellaneous_income = E01200 (policyengine-us- data datasets/puf/puf.py), but E01200 is Form 4797 / Form 1040 line 14 business-property net gain or loss (IRS Research Bulletin 2017 Table A1), not the 'other income' line concept SOI Table 1.4 reports (Form 1040 line 21 in ty2015; Schedule 1 in later years) — microcosm#393's remedy experiments reached this final determination and the export-parity registry already carries it for the miscellaneous_income column. Both signs are therefore concept- mismatched, and the measured legs bear the 4797 reading: ty2015 E01200 as the pipeline ingests it (aggregate records removed) is two-sided ($22.84B positive on 1.09M returns vs $21.55B negative on 1.18M; $33.42B/$21.95B on the full raw file) while SOI ty2015 other income is heavily positive ($46.77B on 6.12M income returns vs $6.69B on 332,708 loss returns, with NOL a separate item at $197.5B on 1,138,112 returns; ty2023 keeps the concepts separate as items 91-94 vs 95-96, raw loss $12.21B on 318,839 returns before feed aging). Build P attempts 9/10 (microcosm#507) measured the consequence: the solve must crush truthful business-property loss mass to fit the loss rows ($34.3B design-weight truth vs $13.3B aged target), and the income row's historical +0.005% fit was free reweighting, not concept agreement. All four rows are excluded until the microcosm#393 remedy lands in full: remap E01200 to other_net_gain AND separately source or impute true miscellaneous income — a remap-only rebuild leaves miscellaneous_income zero/absent, so these exclusions lift only when both halves land."
         },
@@ -226,6 +234,7 @@
         "period tokens are stripped (_period_free_source_record_id), so each entry",
         "drops every vintage of its cell:",
         "",
+        "- Older health insurance totals have the same gap in deduction support.",
         "- the four #564 other-income rows: the Form 4797 concept mismatch does not",
         "  depend on the tax year;",
         "- the #451 W-2 Box 7 tips return count: tip support is thin at every",
@@ -256,6 +265,12 @@
         },
         {
           "source_record_id": "irs_soi.ty2023.table_1_4.all.other_income_net_loss_returns"
+        },
+        {
+          "source_record_id": "irs_soi.ty2023.table_1_4.all.self_employed_health_insurance_ald"
+        },
+        {
+          "source_record_id": "irs_soi.ty2023.table_1_4.all.self_employed_health_insurance_ald_returns"
         }
       ]
     },
@@ -495,6 +510,11 @@
           "variable": "interest_deduction"
         },
         {
+          "measure_id": "ira_deduction_amount",
+          "variable": "traditional_ira_deduction",
+          "note": "Only the national Table 1.4 amount can bind when the feed supplies it."
+        },
+        {
           "measure_id": "itemized_deductions_amount",
           "variable": "itemized_taxable_income_deductions"
         },
@@ -567,6 +587,15 @@
         {
           "measure_id": "taxable_income_amount",
           "variable": "taxable_income"
+        },
+        {
+          "measure_id": "self_employed_health_insurance_ald",
+          "variable": "self_employed_health_insurance_ald"
+        },
+        {
+          "measure_id": "self_employed_pension_contribution_ald",
+          "variable": "self_employed_pension_contribution_ald",
+          "note": "Schedule 1 line 16 measures the allowed deduction after limits."
         },
         {
           "measure_id": "taxable_interest_amount",
@@ -836,6 +865,10 @@
         {
           "measure_id": "taxable_income_returns",
           "variable": "taxable_income"
+        },
+        {
+          "measure_id": "self_employed_health_insurance_ald_returns",
+          "variable": "self_employed_health_insurance_ald"
         },
         {
           "measure_id": "taxable_interest_returns",
@@ -1161,6 +1194,18 @@
         {
           "soi_variable": "tax_exempt_interest_income",
           "variable": "tax_exempt_interest_income"
+        },
+        {
+          "soi_variable": "self_employed_health_insurance_ald",
+          "variable": "self_employed_health_insurance_ald"
+        },
+        {
+          "soi_variable": "self_employed_pension_contribution_ald",
+          "variable": "self_employed_pension_contribution_ald"
+        },
+        {
+          "soi_variable": "traditional_ira_deduction",
+          "variable": "traditional_ira_deduction"
         },
         {
           "soi_variable": "taxable_income",

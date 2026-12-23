@@ -23,7 +23,10 @@ import pandas as pd
 
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.calibrate import score_targets
-from microcosm.calibrate.diagnostics import write_calibration_diagnostics
+from microcosm.calibrate.diagnostics import (
+    target_fit_counts,
+    write_calibration_diagnostics,
+)
 from microcosm.calibrate.solve import CalibrationResult
 from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
 
@@ -629,6 +632,7 @@ def _summary_payload(
         "final_loss": result.final_loss,
         "initial_loss": result.initial_loss,
         "fraction_within_10pct": result.fraction_within_10pct,
+        **target_fit_counts(result),
         "n_records": int(result.weights.shape[0]),
         "n_nonzero": int(result.n_nonzero),
         "target_registry": {

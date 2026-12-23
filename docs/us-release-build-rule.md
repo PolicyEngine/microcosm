@@ -105,7 +105,8 @@ A US national build and its certification are two steps (microcosm#1585 item
   calibration, but not FSA's student loan targets, which only a
   `--scf-education-debt` build compiles: the scoring tool takes no option that
   adds or removes targets. It reports each build's weighted loss and how many
-  targets each fits more closely.
+  targets each fits more closely. The counts cover training rows.
+  `zero_weight` holds the same counts for rows with no weight.
   - **Where it runs.** On the shared worker pool with the post-export checks'
     worker count, per-worker memory cap and replacement interval. A worker
     holds one household slice at a time, read from a file in the post-export
@@ -155,8 +156,10 @@ A US national build and its certification are two steps (microcosm#1585 item
     (`reference`), and the scorecard (`report`), which is
     `us_certification_comparison.json` in the release directory, with its
     SHA-256. Its US part's `comparison_summary` keeps each build's weighted
-    loss and how many targets each fits more closely, and, under
-    `input_mass`, the build's export input-mass drift table from its own
+    loss and how many targets each fits more closely. The counts cover
+    training rows. `zero_weight` holds the same counts for rows with no weight.
+    Under `input_mass`, the summary keeps the build's export input-mass
+    drift table from its own
     `input_mass_parity.json`: each engine input column's class and drift, as
     ratios, against the national line's current build when the build started
     (microcosm#2088), with `reference_is_comparison_build` saying whether

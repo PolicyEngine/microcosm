@@ -947,6 +947,7 @@ def _load_ledger_target_specs(
     )
     from microcosm.build.us_runtime.fiscal_targets import (
         compile_us_fiscal_target_registry,
+        require_national_pension_deduction,
     )
 
     artifact = load_ledger_consumer_artifact(
@@ -968,6 +969,9 @@ def _load_ledger_target_specs(
         ),
         age_targets=True,
     )
+    # The release tool refuses a 2024 feed without this row.
+    if str(target_period) == "2024":
+        require_national_pension_deduction(registry.specs)
     return registry.specs
 
 

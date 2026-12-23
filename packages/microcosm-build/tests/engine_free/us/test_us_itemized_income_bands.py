@@ -1,0 +1,528 @@
+"""National itemized amounts and counts use the income shares of filing units."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from microcosm.build.country_spec import load_country_spec
+from microcosm.build.us_runtime import fiscal_targets as fiscal
+from microcosm.build.us_runtime import target_nesting
+from microcosm.build.us_runtime.ledger_filter_rules import soi_materializer_semantics
+from microcosm.build.us_runtime.reform_validation import (
+    load_default_reform_specs,
+    reform_validation_payload,
+)
+from microcosm.build.us_runtime.target_loss_weights import (
+    US_FISCAL_TARGET_LOSS_WEIGHTING,
+    fiscal_target_loss_weights,
+    target_row_name,
+)
+from microcosm.calibrate import TargetRegistry
+from microcosm.calibrate.diagnostics import _target_row
+from test_support.microcosm_build.us_fiscal_refresh_builder import load_builder_module
+from test_support.microcosm_build.us_fiscal_targets import (
+    _cbo_income_source_projection_fact,
+    _dynamic_ledger_fact,
+    _soi_congressional_district_fact,
+    packaged_reference_facts,
+)
+from tools.us_bundle_generation.contracts import _calibration_loss_weighting
+
+_HT2 = "irs_soi.ty2023.historic_table_2.us"
+_TABLE_12 = "irs_soi.ty2023.table_1_2.all_returns"
+_TABLE_21 = "irs_soi.ty2023.table_2_1.itemized_all_returns"
+_PAIRS = (
+    ("charitable_amount", "charitable_returns"),
+    ("medical_dental_expense_amount", "medical_dental_expense_returns"),
+    ("real_estate_taxes_amount", "real_estate_taxes_claims"),
+    ("limited_state_local_taxes_amount", "limited_state_local_taxes_returns"),
+    ("itemized_deductions_amount", "itemized_deductions_returns"),
+)
+# The first two bands lie below the state floor.
+_BANDS = (("low", None, 25000), ("middle", 25000, 50000), ("high", 50000, None))
+_MEDICAL = (
+    ("under_500k", None, 500000),
+    ("500k_to_1m", 500000, 1000000),
+    ("1m_plus", 1000000, None),
+)
+
+
+def _fact(measure, value, *, table=_HT2, band=("all", None, None), state=False):
+    label, lower, upper = band
+    variable = "us:statutes/26/62#adjusted_gross_income"
+    pair = next(
+        (
+            p
+            for p in fiscal.us_national_soi_nesting().pairs
+            if measure in (p.lower_measure, p.control_measure)
+        ),
+        None,
+    )
+    fact = _dynamic_ledger_fact(
+        source_record_id=f"{table}.{label}.{measure}",
+        source_name="irs_soi",
+        source_concept=pair.source_concept if pair else measure,
+        measure_id=measure,
+        value=value,
+        period_value=2023,
+        layout_record_set_id=table,
+        geography_level="state" if state else "country",
+        geography_id="0400000US15" if state else "0100000US",
+        dimensions={"income_range": label, "filing_status": "all"},
+        groupby_dimension=variable,
+        groupby_value_id=label,
+        universe_constraints=[
+            {"variable": variable, "operator": operator, "value": edge}
+            for operator, edge in ((">=", lower), ("<", upper))
+            if edge is not None
+        ],
+    )
+    if not measure.endswith("_amount"):
+        fact["observed_measure"]["unit"] = "count"
+    return fact
+
+
+def _facts(
+    pair=_PAIRS[0],
+    *,
+    amounts=(2000, 3000, 5000),
+    counts=(50, 10, 40),
+    bands=_BANDS,
+):
+    amount, count = pair
+    facts = [_fact(amount, 10000), _fact(count, 100)]
+    if pair == _PAIRS[4]:
+        facts.extend(
+            [
+                _fact("total_itemized_deductions_amount", 20000, table=_TABLE_12),
+                _fact("itemized_return_count", 200, table=_TABLE_21),
+            ]
+        )
+    elif pair != _PAIRS[1]:
+        facts.extend(
+            [
+                _fact(amount, 20000, table=_TABLE_21),
+                _fact(count, 200, table=_TABLE_21),
+            ]
+        )
+    for band, dollars, returns in zip(bands, amounts, counts, strict=True):
+        facts.extend(
+            [
+                _fact(amount, dollars, band=band),
+                _fact(count, returns, band=band),
+            ]
+        )
+    return facts
+
+
+def _compile(facts, *, crosswalk=None):
+    with target_nesting.nesting_record() as receipts:
+        registry = fiscal.compile_us_fiscal_target_registry(
+            [
+                *packaged_reference_facts(),
+                _cbo_income_source_projection_fact(
+                    2023, "adjusted_gross_income", value=100
+                ),
+                _cbo_income_source_projection_fact(
+                    2024, "adjusted_gross_income", value=125
+                ),
+                *facts,
+            ],
+            congressional_district_vintage_crosswalk=crosswalk,
+            age_targets=True,
+        )
+        receipt = target_nesting.last_pass_receipt(receipts, fiscal.ITEMIZED_AGI_BANDS)
+    return registry, {
+        row["source_record_id"]: row for row in (receipt or {}).get("bands", [])
+    }
+
+
+def _bands(registry):
+    return {s.name: s for s in registry if "itemized_agi_parent" in s.metadata}
+
+
+@pytest.mark.parametrize("pair", _PAIRS)
+def test_each_distribution_uses_its_binding_total_and_budget(pair):
+    facts = _facts(pair)
+    # Give each basis a second measure to compete for its share.
+    other = _facts(_PAIRS[0] if pair != _PAIRS[0] else _PAIRS[2])[:-6]
+    before, _ = _compile([*other, *facts[:-6]])
+    after, receipt = _compile([*other, *facts])
+    bands = _bands(after)
+    # Only return counts bind by income band for total itemized deductions.
+    bound = pair[1:] if pair == _PAIRS[4] else pair
+    if pair == _PAIRS[4]:
+        assert f"{_TABLE_12}.all.total_itemized_deductions_amount" in {
+            s.name for s in after
+        }
+    assert len(receipt) == 6
+    assert len(bands) == 3 * len(bound)
+    for name, row in receipt.items():
+        assert row["status"] == ("bound" if name.endswith(bound) else "skipped")
+        assert row["target"] > 0
+        if row["status"] == "skipped":
+            assert "gambling" in row["reason"]
+    assert all(s.metadata["itemized_only"] == "true" for s in bands.values())
+    assert all(not soi_materializer_semantics(s)[-1] for s in bands.values())
+    weights_before = fiscal_target_loss_weights(before)
+    weights_after = fiscal_target_loss_weights(after)
+    for measure in bound:
+        children = [
+            s for s in bands.values() if s.metadata["source_measure_id"] == measure
+        ]
+        assert len(children) == 3
+        parents = {s.metadata["itemized_agi_parent"] for s in children}
+        (parent,) = parents
+        total = next(s for s in before if s.name == parent)
+        assert sum(s.value for s in children) == pytest.approx(total.value)
+        if measure == "itemized_deductions_returns":
+            assert parent == f"{_TABLE_21}.all.itemized_return_count"
+        # The solver divides the weighted sum by the sum of all weights.
+        # Compare each group's share with the parent alone at the same scale.
+        indices = [
+            i
+            for i, s in enumerate(after)
+            if s.name == parent or s.metadata.get("itemized_agi_parent") == parent
+        ]
+        assert len(indices) == 4
+        assert (weights_after[indices] > 0).all()
+        assert weights_after[indices].sum() / weights_after.sum() == pytest.approx(
+            weights_before[before.specs.index(total)] / weights_before.sum()
+        )
+
+
+def test_shares_use_all_published_bands_and_only_the_total_ages():
+    registry, receipt = _compile(_facts(amounts=(199, 200, 9601), counts=(90, 1, 9)))
+    bands = _bands(registry)
+    low = f"{_HT2}.low.charitable_amount"
+    assert low not in bands
+    assert receipt[low]["share"] == pytest.approx(0.0199)
+    assert "less than 2%" in receipt[low]["reason"]
+    # Even a 90% share of returns cannot rescue a thin amount.
+    low_count = f"{_HT2}.low.charitable_returns"
+    assert low_count not in bands
+    assert "amount" in receipt[low_count]["reason"]
+    # 200 / 10,000 times the Table 2.1 control of 20,000 aged by 1.25.
+    amount = bands[f"{_HT2}.middle.charitable_amount"]
+    assert amount.value == pytest.approx(500)
+    assert amount.metadata["agi_lower_bound"] == "25000.0"
+    assert amount.metadata["agi_upper_bound"] == "50000.0"
+    assert "aging_factor" not in amount.metadata
+    assert bands[f"{_HT2}.middle.charitable_returns"].value == pytest.approx(2)
+
+
+def test_reviewed_medical_bands_stay_excluded_even_above_two_percent():
+    registry, receipt = _compile(_facts(_PAIRS[1], bands=_MEDICAL))
+    assert len(_bands(registry)) == 2
+    for label, _, _ in _MEDICAL[1:]:
+        for measure in _PAIRS[1]:
+            name = f"{_HT2}.{label}.{measure}"
+            assert name not in _bands(registry)
+            assert receipt[name]["status"] == "skipped"
+            assert (
+                receipt[name]["reason"]
+                == fiscal.US_FISCAL_TARGET_SUPPORT_EXCLUSIONS[name]
+            )
+    assert (
+        _bands(registry)[f"{_HT2}.under_500k.medical_dental_expense_amount"].value
+        == 2500
+    )
+
+
+@pytest.mark.parametrize("error", [-51, 51])
+def test_no_bands_outside_half_percent_and_no_orphan_counts(error):
+    registry, receipt = _compile(_facts(amounts=(2000, 3000, 5000 + error)))
+    assert not _bands(registry)
+    assert "0.5%" in receipt[f"{_HT2}.low.charitable_amount"]["reason"]
+    assert len(receipt) == 6
+    assert all(row["status"] == "skipped" and row["reason"] for row in receipt.values())
+
+
+def test_rounded_band_sums_are_normalized_and_counts_checked_separately():
+    registry, receipt = _compile(
+        _facts(amounts=(2000, 3000, 5050), counts=(50, 10, 41))
+    )
+    assert len(_bands(registry)) == 3
+    assert sum(s.value for s in _bands(registry).values()) == pytest.approx(25000)
+    assert "0.5%" in receipt[f"{_HT2}.low.charitable_returns"]["reason"]
+
+
+def test_missing_national_control_drops_bands_even_with_complete_partition():
+    facts = _facts()
+    # Keep every published fact. Exclude the national dollar control from
+    # the binding rows, as a reviewed exclusion would.
+    totals, _ = _compile(facts[:4])
+    remaining = TargetRegistry(
+        [s for s in totals if s.name != f"{_TABLE_21}.all.charitable_amount"],
+        country="us",
+    )
+    with target_nesting.nesting_record() as receipts:
+        registry = fiscal._with_itemized_agi_bands(
+            remaining, tuple(facts), target_period=2024
+        )
+        receipt = target_nesting.last_pass_receipt(receipts, fiscal.ITEMIZED_AGI_BANDS)
+    assert not _bands(registry)
+    assert len(receipt["bands"]) == 6
+    assert all(
+        "national target" in row["reason"]
+        for row in receipt["bands"]
+        if row["source_record_id"].endswith("charitable_amount")
+    )
+
+
+def test_binding_historic_total_can_anchor_a_partial_feed():
+    facts = _facts()
+    del facts[2]  # Only the HT2 dollar total binds in this feed.
+    registry, _ = _compile(facts)
+    low = _bands(registry)[f"{_HT2}.low.charitable_amount"]
+    assert low.metadata["itemized_agi_parent"] == f"{_HT2}.all.charitable_amount"
+    assert low.value == pytest.approx(2500)
+
+
+def test_missing_historic_total_or_gap_cannot_be_scaled():
+    facts = _facts()
+    registry, receipt = _compile(facts[1:])
+    assert not _bands(registry)
+    assert "Historic Table 2" in receipt[f"{_HT2}.low.charitable_amount"]["reason"]
+    # A missing zero band leaves a gap even though the sum still agrees.
+    facts = _facts(amounts=(0, 4000, 6000))
+    del facts[4:6]
+    registry, receipt = _compile(facts)
+    assert not _bands(registry)
+    reason = receipt[f"{_HT2}.middle.charitable_amount"]["reason"]
+    assert "National Historic Table 2" in reason and "whole income range" in reason
+
+
+def test_only_national_all_status_itemizers_gain_rows():
+    crosswalk = [
+        {
+            "source_geography_id": f"5001700US150{i}",
+            "target_geography_id": f"5001900US150{i}",
+            "weight": 1.0,
+        }
+        for i in (1, 2)
+    ]
+    state = _fact(
+        "charitable_amount",
+        100,
+        table="irs_soi.ty2023.historic_table_2.state_broad.hi",
+        state=True,
+    )
+    districts = [
+        _soi_congressional_district_fact(
+            "charitable_amount",
+            value,
+            groupby_value_id=f"hi_0{i}",
+            geography_id=f"5001700US150{i}",
+        )
+        for i, value in ((1, 30), (2, 70))
+    ]
+    for district in districts:
+        district["observed_measure"]["source_concept"] = state["observed_measure"][
+            "source_concept"
+        ]
+    single = _fact("charitable_amount", 500, band=("single", None, 25000))
+    single["dimensions"]["filing_status"] = "single"
+    other = _fact("adjusted_gross_income", 700, band=_BANDS[0])
+    common = [state, *districts]
+    before, _ = _compile([*common, *_facts()[:4]], crosswalk=crosswalk)
+    after, _ = _compile([*common, *_facts(), single, other], crosswalk=crosswalk)
+    assert len(_bands(after)) == 6
+    assert [s for s in after if s.name not in _bands(after)] == list(before)
+    assert sum("state_fips" in s.metadata for s in after) == 3
+
+
+def test_scored_only_jct_rows_keep_estimates_and_reasons_outside_loss():
+    registry = fiscal.compile_us_fiscal_target_registry(packaged_reference_facts())
+    builder = load_builder_module()
+    comparisons = {
+        "self_employed_pension_contribution_ald": "growth",
+        "traditional_ira_deduction": "growth",
+        "health_savings_account_ald": "health savings account deduction",
+        "cdcc": "employer child care exclusion",
+    }
+    weights = fiscal_target_loss_weights(registry)
+    expected = [s.metadata["neutralized_variable"] in comparisons for s in registry]
+    assert sum(expected) == 4
+    np.testing.assert_array_equal(weights == 0, expected)
+    trained = TargetRegistry(
+        [s for s in registry if s.metadata["neutralized_variable"] not in comparisons],
+        country="us",
+    )
+    np.testing.assert_array_equal(
+        weights[weights > 0], fiscal_target_loss_weights(trained)
+    )
+    builder._fiscal_target_loss_basis(registry, weights)
+    with pytest.raises(ValueError, match="positive"):
+        builder._fiscal_target_loss_basis(registry, np.ones(len(registry)))
+    with pytest.raises(ValueError, match="positive"):
+        builder._fiscal_target_loss_basis(registry, np.zeros(len(registry)))
+    specs = [
+        s
+        for s in load_default_reform_specs(period=2024)
+        if s.id in {r.name for r in registry}
+    ]
+    assert len(specs) == len(registry) == 11
+    targets = {s.name: s.value for s in registry}
+    estimates = {name: value * 2 for name, value in targets.items()}
+    payload = reform_validation_payload(
+        specs, period=2024, in_sample_estimates=estimates, in_sample_targets=targets
+    )
+    rows = {row["id"]: row for row in payload["reforms"]}
+    for spec in registry:
+        variable = spec.metadata["neutralized_variable"]
+        row = rows[spec.name]
+        assert row["in_sample"] == (variable not in comparisons)
+        assert row["scored_only"] == (variable in comparisons)
+        assert row["jct"]["score"] == spec.value
+        assert row["microcosm"]["budget_effect"] == estimates[spec.name]
+        if variable not in comparisons:
+            continue
+        diagnostic = _target_row(
+            SimpleNamespace(
+                name=spec.name,
+                target=spec.value,
+                initial_estimate=0,
+                final_estimate=estimates[spec.name],
+                relative_error=1,
+                within_tolerance=False,
+            ),
+            spec.to_target(),
+            compiled_target=spec.value,
+            spec=spec,
+        )
+        assert diagnostic["target"] == spec.value
+        assert diagnostic["final_estimate"] == estimates[spec.name]
+        assert diagnostic["metadata"]["role"] == "scored_only"
+        assert comparisons[variable] in diagnostic["metadata"]["concept_note"]
+        assert row["description"] == diagnostic["metadata"]["concept_note"]
+
+
+def test_scored_only_notes_describe_the_reform_and_keep_the_references():
+    specs = load_default_reform_specs(period=2024)
+    notes = {s.neutralized_variable: s.description for s in specs if s.scored_only}
+    savings = notes.pop("health_savings_account_ald")
+    assert "JCT's figure for fiscal 2024 is $12.2 billion" in savings
+    assert "$6.3 billion" in savings
+    assert "SOI Table 1.4" in savings and "employer" not in savings
+    assert "JCX-48-24 footnote 11" in notes["cdcc"]
+    assert all("ledger#118" in note for note in notes.values())
+
+
+def test_overlapping_national_bands_name_the_table():
+    bands = (_BANDS[0], ("middle", 24000, 50000), _BANDS[2])
+    with pytest.raises(ValueError, match="National Historic Table 2"):
+        _compile(_facts(bands=bands))
+
+
+@pytest.mark.parametrize(
+    "period, year, reason",
+    [(2025, 2023, "Build period 2025"), (2024, 2022, "tax year 2023")],
+)
+def test_receipt_explains_why_the_period_has_no_bands(period, year, reason):
+    totals, _ = _compile(_facts()[:4])
+    facts = _facts()
+    for fact in facts:
+        fact["period"]["value"] = year
+        fact["layout"]["record_set_id"] = fact["layout"]["record_set_id"].replace(
+            "ty2023", f"ty{year}"
+        )
+    with target_nesting.nesting_record() as receipts:
+        result = fiscal._with_itemized_agi_bands(totals, facts, target_period=period)
+        receipt = target_nesting.last_pass_receipt(receipts, fiscal.ITEMIZED_AGI_BANDS)
+    assert result is totals
+    assert receipt["status"] == "skipped" and receipt["bands"] == []
+    assert reason in receipt["reason"]
+
+
+@pytest.mark.parametrize("same_cell", [True, False])
+def test_duplicate_column_keeps_the_total_named_by_the_bands(monkeypatch, same_cell):
+    add_bands = fiscal._with_itemized_agi_bands
+    name = f"{_TABLE_21}.all.charitable_amount"
+
+    def with_duplicate(*args, **kwargs):
+        registry = add_bands(*args, **kwargs)
+        parent = next(s for s in registry if s.name == name)
+        # This record sorts first. It can describe the same cell or a
+        # different concept that binds the same column.
+        metadata = {**parent.metadata, "ledger_source_record_id": "a"}
+        if not same_cell:
+            metadata["ledger_measure_concept"] = "other"
+        duplicate = replace(parent, name="a", metadata=metadata, hierarchy=None)
+        return TargetRegistry([duplicate, *registry], country="us")
+
+    monkeypatch.setattr(fiscal, "_with_itemized_agi_bands", with_duplicate)
+    registry, _ = _compile(_facts())
+    names = {s.name for s in registry}
+    assert name in names and "a" not in names
+    assert name in {
+        s.metadata["itemized_agi_parent"] for s in _bands(registry).values()
+    }
+
+
+def test_a_total_multiplier_scales_all_its_bands_together():
+    registry, _ = _compile(_facts())
+    name = f"{_TABLE_21}.all.charitable_amount"
+    total = next(s for s in registry if s.name == name)
+    base = fiscal_target_loss_weights(registry)
+    scaled = fiscal_target_loss_weights(
+        registry, target_multipliers={target_row_name(total): 3}
+    )
+    expected = base.copy()
+    for index, spec in enumerate(registry):
+        if spec.name == name or spec.metadata.get("itemized_agi_parent") == name:
+            expected[index] *= 3
+    np.testing.assert_allclose(scaled / scaled.sum(), expected / expected.sum())
+
+
+def test_a_scored_only_multiplier_explains_the_zero_weight():
+    registry = fiscal.compile_us_fiscal_target_registry(packaged_reference_facts())
+    row = next(s for s in registry if s.metadata.get("role") == "scored_only")
+    with pytest.raises(ValueError, match="measured but carries no weight") as exc:
+        fiscal_target_loss_weights(
+            registry, target_multipliers={target_row_name(row): 2}
+        )
+    assert target_row_name(row) in str(exc.value)
+
+
+@pytest.mark.parametrize("role", ["scored_only", "itemized_agi_parent"])
+def test_zero_support_still_signals_a_missing_input(role):
+    registry, _ = _compile(_facts())
+    weights = fiscal_target_loss_weights(registry)
+    index, row = next(
+        (i, s)
+        for i, s in enumerate(registry)
+        if role in s.metadata or s.metadata.get("role") == role
+    )
+    name = target_row_name(row)
+    result = SimpleNamespace(
+        diagnostics=[
+            SimpleNamespace(name=name, target=1, initial_estimate=0, final_estimate=0)
+        ],
+        target_loss_weights=weights[[index]],
+        problem=SimpleNamespace(targets=[row]),
+    )
+    assert (weights[index] == 0) == (role == "scored_only")
+    failures = load_builder_module()._release_zero_support_target_failures(result, {})
+    assert len(failures) == 1 and name in failures[0]
+
+
+def test_declared_weighting_matches_the_release():
+    resolved = load_country_spec("us").resolved_spec
+    assert resolved is not None
+    loss = resolved.domain("calibration").to_wire()["solver"]["loss"]
+    rule = loss["params"]["weighting"]
+    assert rule == _calibration_loss_weighting(load_builder_module())
+    assert loss["formula_id"] == rule["id"] == US_FISCAL_TARGET_LOSS_WEIGHTING
+    assert "budget_v2" in rule["id"]
+    assert rule["scored_only"] == {
+        "family": "jct",
+        "role": "scored_only",
+        "weight": 0,
+        "exclude_before_normalization": True,
+    }
+    assert rule["concept_budget"]["itemized_agi_parent"] == (
+        "share_budget_and_total_multiplier_with_named_total"
+    )
