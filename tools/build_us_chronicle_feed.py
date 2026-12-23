@@ -2,7 +2,8 @@
 
     uv run python tools/build_us_chronicle_feed.py \\
         --chronicle-root ~/PolicyEngine/chronicle --out <dir> [--replace] \\
-        [--scope <chronicle_feed_scope.json>] [--skip-artifact]
+        [--scope <chronicle_feed_scope.json>] [--skip-artifact] [--slim] \\
+        [--pin <chronicle_feed.json>]
 
 The scope file (default: the packaged ``us/chronicle_feed_scope.json``) names
 the Chronicle commit and, for every (record set, period) pair the feed keeps,
@@ -25,7 +26,13 @@ This tool:
    unless ``--skip-artifact`` (at Chronicle c5e5bf8 the artifact validator
    refuses 994 rows whose ``concept_alignment`` lacks ``authority``; see
    ``docs/us-chronicle-feed-repin.md``);
-7. writes ``<out>/receipt.json`` with the commands, row count and digests.
+7. writes ``<out>/receipt.json`` with the commands, row count and digests;
+8. with ``--pin``, refuses unless the commit, scope, row count and digest are
+   the pin's. The feed and its receipt are written first, so a new pin can be
+   read from them.
+
+``--slim`` has Chronicle delete each package's large working files as it goes.
+The feed is the same.
 
 Two runs at the same commit produce byte-identical feeds; the receipt's
 ``facts_sha256`` is what ``us/chronicle_feed.json`` pins.
@@ -185,6 +192,8 @@ def run_bundle(
     year: int,
     packages: list[str],
     out_dir: Path,
+    *,
+    slim: bool = False,
 ) -> list[str]:
     command = [
         *chronicle_command,
@@ -195,6 +204,7 @@ def run_bundle(
         "--out",
         str(out_dir),
         "--replace",
+        *(["--slim"] if slim else []),
     ]
     subprocess.run(command, cwd=str(root), env=_chronicle_environment(), check=True)
     return command
@@ -284,6 +294,27 @@ def build_artifact(
     }
 
 
+def require_pin(pin_path: Path, receipt: dict[str, object]) -> None:
+    """Refuse a rebuilt feed that differs from the committed pin, field by field."""
+
+    pin = json.loads(pin_path.read_text())
+    differences = [
+        f"{pinned}: pinned {pin.get(pinned)}, built {receipt[built]}"
+        for pinned, built in (
+            ("source_commit", "source_commit"),
+            ("scope_sha256", "scope_sha256"),
+            ("fact_row_count", "row_count"),
+            ("facts_sha256", "facts_sha256"),
+        )
+        if pin.get(pinned) != receipt[built]
+    ]
+    if differences:
+        raise SystemExit(
+            f"The rebuilt feed is not the one {pin_path} pins:\n  "
+            + "\n  ".join(differences)
+        )
+
+
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -293,6 +324,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--scope", type=Path, default=None)
     parser.add_argument("--replace", action="store_true")
     parser.add_argument("--skip-artifact", action="store_true")
+    parser.add_argument(
+        "--slim",
+        action="store_true",
+        help="Delete each package's large working files once its run finishes.",
+    )
+    parser.add_argument(
+        "--pin",
+        type=Path,
+        default=None,
+        help="Refuse unless the rebuilt feed is the one this pin names.",
+    )
     parser.add_argument(
         "--chronicle-command",
         default=shlex.join(DEFAULT_CHRONICLE_COMMAND),
@@ -320,7 +362,9 @@ def main(argv: list[str] | None = None) -> int:
     for year, packages in sorted(scope["runs"].items()):
         ordered = sorted(packages)
         bundle_dir = out / "bundles" / str(year)
-        command = run_bundle(chronicle_command, root, year, ordered, bundle_dir)
+        command = run_bundle(
+            chronicle_command, root, year, ordered, bundle_dir, slim=args.slim
+        )
         for package, path in package_fact_files(bundle_dir, ordered).items():
             fact_files[(package, year)] = path
         runs.append({"year": year, "packages": ordered, "command": shlex.join(command)})
@@ -359,6 +403,8 @@ def main(argv: list[str] | None = None) -> int:
         f"{sum(len(p) for p in scope['runs'].values())} package runs; "
         f"facts sha256 {facts_sha256}; receipt {out / 'receipt.json'}"
     )
+    if args.pin is not None:
+        require_pin(args.pin, receipt)
     return 0
 
 

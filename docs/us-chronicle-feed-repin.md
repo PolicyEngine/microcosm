@@ -13,6 +13,26 @@ any other feed, and `test_us_chronicle_feed.py` fails if the parity resources,
 the generator and the pin disagree, or if the scope file changes without a
 new pin.
 
+## Rebuild it on GitHub
+
+A full rebuild writes many gigabytes of working files, so let GitHub do it.
+The workflow `.github/workflows/us-chronicle-feed.yml` runs on every pull
+request that changes a pin, a scope file or the tool. For both feeds, it checks
+out Chronicle at the scope's commit, rebuilds the file and compares the commit,
+the scope, the row count and the hash with the pin.
+
+To move a pin:
+
+1. Change `source_commit`, and the pairs if needed, in the scope file. Open a
+   draft pull request. The check fails, because the pin still names the old
+   file.
+2. Download the artifact `us-chronicle_feed` or `us-chronicle_county_facts`. It
+   holds `consumer_facts.jsonl` and `receipt.json`, and GitHub keeps it for a
+   week.
+3. Copy the commit, scope hash, row count and file hash from the receipt into
+   the pin. Regenerate the parity resources with the downloaded file.
+4. Push. The check passes when the rebuilt file is the pinned one.
+
 ## The county facts pin (microcosm#922)
 
 The ACS-local county rung (`tools/us_acs_local_county_surface.py`) reads

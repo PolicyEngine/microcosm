@@ -1,0 +1,85 @@
+name: US facts feed
+
+# The US targets read a file of published facts that PolicyEngine/chronicle
+# builds. The file isn't in git: this repository holds the commit, the scope
+# and the hash it was built from. When a pull request changes one of those, or
+# the tool that builds the file, this workflow rebuilds it from Chronicle and
+# fails unless the hash matches. It keeps the file for a week either way, so a
+# new pin can be read from the receipt and nobody has to build the file on
+# their own machine.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/us-chronicle-feed.yml
+      - tools/build_us_chronicle_feed.py
+      - packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json
+      - packages/microcosm-build/src/microcosm/build/us/chronicle_feed_scope.json
+      - packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts.json
+      - packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rebuild:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each name is a pin; its scope file has the same name and "_scope".
+        feed: [chronicle_feed, chronicle_county_facts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      US: packages/microcosm-build/src/microcosm/build/us
+      FEED: ${{ matrix.feed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the Chronicle commit from the scope
+        id: scope
+        run: |
+          commit="$(jq -r .source_commit "$US/${FEED}_scope.json")"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: PolicyEngine/chronicle
+          ref: ${{ steps.scope.outputs.commit }}
+          path: chronicle
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Rebuild the feed and compare it with the pin
+        run: |
+          # Outside this checkout, uv can't take Chronicle for part of it.
+          mv chronicle "$RUNNER_TEMP/chronicle"
+          df -h "$RUNNER_TEMP"
+          python3 tools/build_us_chronicle_feed.py \
+            --chronicle-root "$RUNNER_TEMP/chronicle" \
+            --chronicle-command "uv run --frozen --python 3.13 chronicle" \
+            --scope "$US/${FEED}_scope.json" \
+            --pin "$US/$FEED.json" \
+            --out "$RUNNER_TEMP/feed" \
+            --skip-artifact --slim
+      - name: Keep the feed and its receipt
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-${{ matrix.feed }}
+          path: |
+            ${{ runner.temp }}/feed/consumer_facts.jsonl
+            ${{ runner.temp }}/feed/receipt.json
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 7

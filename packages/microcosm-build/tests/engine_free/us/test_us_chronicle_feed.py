@@ -610,3 +610,62 @@ def test_builder_refuses_the_wrong_commit_or_a_dirty_tree(
     (chronicle["root"] / "stray.txt").write_text("uncommitted\n")
     with pytest.raises(SystemExit, match="uncommitted changes"):
         _build(chronicle, tmp_path / "run", "--skip-artifact")
+
+
+def test_slim_builds_the_same_feed(chronicle: dict, tmp_path: Path) -> None:
+    full = _build(chronicle, tmp_path / "full", "--skip-artifact")
+    slim = _build(chronicle, tmp_path / "slim", "--skip-artifact", "--slim")
+    assert slim["facts_sha256"] == full["facts_sha256"]
+    assert all(run["command"].endswith("--slim") for run in slim["runs"])
+    assert not any("--slim" in run["command"] for run in full["runs"])
+
+
+@pytest.mark.parametrize(
+    "field, wrong",
+    [
+        ("source_commit", "0" * 40),
+        ("scope_sha256", "0" * 64),
+        ("fact_row_count", 3),
+        ("facts_sha256", "0" * 64),
+    ],
+)
+def test_builder_holds_the_feed_to_its_pin(
+    chronicle: dict, tmp_path: Path, field: str, wrong: object
+) -> None:
+    receipt = _build(chronicle, tmp_path / "first", "--skip-artifact")
+    pin = {
+        "source_commit": receipt["source_commit"],
+        "scope_sha256": receipt["scope_sha256"],
+        "fact_row_count": receipt["row_count"],
+        "facts_sha256": receipt["facts_sha256"],
+    }
+    pin_path = tmp_path / "pin.json"
+    pin_path.write_text(json.dumps(pin))
+    _build(chronicle, tmp_path / "same", "--skip-artifact", "--pin", str(pin_path))
+
+    pin_path.write_text(json.dumps({**pin, field: wrong}))
+    out = tmp_path / "different"
+    with pytest.raises(SystemExit, match=f"{field}: pinned {wrong}, built "):
+        _build(chronicle, out, "--skip-artifact", "--pin", str(pin_path))
+    # A new pin is read from these two files.
+    assert (out / "consumer_facts.jsonl").is_file()
+    built = json.loads((out / "receipt.json").read_text())
+    assert built["facts_sha256"] == receipt["facts_sha256"]
+
+
+def test_the_feed_workflow_reads_both_pins_and_runs_when_they_change() -> None:
+    workflow = (_ROOT / ".github/workflows/us-chronicle-feed.yml").read_text()
+    resources = "packages/microcosm-build/src/microcosm/build/us/"
+    paths = re.findall(r"^      - (\S+)$", workflow, flags=re.MULTILINE)
+    assert set(paths) == {
+        ".github/workflows/us-chronicle-feed.yml",
+        "tools/build_us_chronicle_feed.py",
+        *(
+            f"{resources}{stem}{suffix}.json"
+            for stem in ("chronicle_feed", "chronicle_county_facts")
+            for suffix in ("", "_scope")
+        ),
+    }
+    assert all((_ROOT / path).is_file() for path in paths)
+    assert "feed: [chronicle_feed, chronicle_county_facts]" in workflow
+    assert "secrets." not in workflow
