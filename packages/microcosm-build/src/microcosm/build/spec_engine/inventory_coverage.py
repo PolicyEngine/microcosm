@@ -359,6 +359,7 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
         "child_disability_tie_draw",
         "puf_rental_carriers",
         "survey_rental_line_26",
+        "puf_se_health_deduction",
         "immigration_arrival_year_draw",
         "ssi_take_up_assignment",
         "medicaid_take_up_assignment",
@@ -637,9 +638,9 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_virtual_resources": 75,
     "release_rungs": 5,
     "resolved_references": 353,
-    "seed_owner_bindings": 142,
+    "seed_owner_bindings": 143,
     "seed_owner_rows": 55,
-    "seed_sites": 83,
+    "seed_sites": 84,
     "seed_streams": 14,
     "source_operators": 16,
     "source_stages": 40,
@@ -1982,7 +1983,7 @@ def build_inventory_coverage(
         "seed_site_definitions_exact",
         clauses={
             "seed site definitions differ": site_definitions_exact,
-            "seed site count differs": len(protocol_sites) == 83,
+            "seed site count differs": len(protocol_sites) == 84,
         },
         homes=("/bundle/seed_protocol",),
         consumers=("compiler_ir.seed_stream_map.sites", "compiler_ir.node_slices"),
@@ -1990,7 +1991,7 @@ def build_inventory_coverage(
             "sites": len(protocol_sites),
             "sha256": sha256_json([site.to_wire() for site in protocol.sites]),
         },
-        expected={"sites": 83, "relation": "all site fields preserved exactly"},
+        expected={"sites": 84, "relation": "all site fields preserved exactly"},
     )
     binding_by_site = {binding.site: binding for binding in spec.seed_site_bindings}
     binding_exact = set(binding_by_site) == set(compiled_sites) and all(
@@ -2005,7 +2006,7 @@ def build_inventory_coverage(
             "owner binding count differs": sum(
                 len(site.owners) for site in compiled_sites.values()
             )
-            == 142,
+            == 143,
             "one or more sites have no owner": all(
                 site.owners for site in compiled_sites.values()
             ),
@@ -2015,7 +2016,7 @@ def build_inventory_coverage(
         observed={
             "bindings": sum(len(site.owners) for site in compiled_sites.values())
         },
-        expected={"bindings": 142, "coverage": "all 83 sites"},
+        expected={"bindings": 143, "coverage": "all 84 sites"},
     )
     expected_owner_sites: dict[tuple[str, str], list[str]] = {}
     for site in protocol.sites:
@@ -2059,7 +2060,7 @@ def build_inventory_coverage(
             "seed groups overlap": groups_disjoint,
             "seed groups do not cover the protocol exactly": set(grouped_ids)
             == set(protocol_sites),
-            "seed group cardinality differs": len(grouped_ids) == 83,
+            "seed group cardinality differs": len(grouped_ids) == 84,
         },
         homes=("/bundle/seed_protocol", "/spine/seed_site_bindings"),
         consumers=("compiler_ir.seed_stream_map",),
@@ -2069,7 +2070,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": len(EXPECTED_SEED_GROUPS),
-            "sites": 83,
+            "sites": 84,
             "partition": "disjoint and exhaustive",
         },
     )

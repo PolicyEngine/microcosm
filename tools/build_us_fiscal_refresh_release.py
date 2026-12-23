@@ -495,6 +495,7 @@ from microcosm.build.us_runtime.input_run_pool import (
     INPUT_RUN_LABELS,
     MEDICAID_ELIGIBILITY_RUN,
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    SE_HEALTH_LIMIT_RUN,
     SNAP_ELIGIBILITY_RUN,
     InputRunUnit,
     InputRunUnitResult,
@@ -543,6 +544,7 @@ from microcosm.build.us_runtime.nonzero_shares import us_nonzero_shares
 from microcosm.build.us_runtime.other_health_insurance import (
     US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS,
     US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES,
+    require_se_health_draw,
     with_us_se_health_inputs,
 )
 from microcosm.build.us_runtime.parity_reference import (
@@ -1052,7 +1054,9 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # calibration columns or mask semantics.
 # 17: the tax return sets self-employed health premiums before eligibility
 # passes. Older target rows can reflect different deductions and claims.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 17
+# 18: keep partial deductions and match displaced premiums to earnings
+# limits. Recompute target rows built under the old placement rule.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 18
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 # The most selection solves an --l0-target-records search may spend: the
@@ -5430,14 +5434,14 @@ _INPUT_RUN_TELEMETRY_STAGES: Mapping[str, str] = {
     ACA_SOURCE_INPUT_RUN: "source_inputs",
     MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
     SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
+    SE_HEALTH_LIMIT_RUN: "se_health_earned_income_limits",
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
     DECEMBER_SSI_RUN + _AFTER_CALIBRATION: "take_up_final_diagnostics",
     MEDICAID_ELIGIBILITY_RUN + _AFTER_CALIBRATION: "medicaid_final_diagnostics",
 }
 
-#: Each run's per-batch function in this tool, by name; the
-#: other-health-insurance premiums' is
-#: ``other_health_insurance.modeled_premium_batch``.
+#: The two health runs use batch functions from other_health_insurance.
+#: The rest are defined in this tool.
 _INPUT_RUN_BATCH_FUNCTIONS: Mapping[str, str] = {
     DECEMBER_SSI_RUN: "_december_ssi_batch",
     ACA_SOURCE_INPUT_RUN: "_aca_source_input_batch",
@@ -5450,6 +5454,8 @@ def _input_run_batch_function(run: str) -> Callable[..., Any]:
     """The run's per-batch function, looked up when this is called, so a
     stand-in a test installs in this process, or in a worker through
     ``worker_setup``, is the one that runs."""
+    if run == SE_HEALTH_LIMIT_RUN:
+        return us_other_health_insurance.business_limit_batch
     if run == OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
         return us_other_health_insurance.modeled_premium_batch
     return globals()[_INPUT_RUN_BATCH_FUNCTIONS[run]]
@@ -22292,6 +22298,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # incomplete mark, so a pool the SNAP fill can't read stops here. A legacy
     # base is checked where it loads, below.
     if pool_frame is not None:
+        require_se_health_draw(pool_frame)
         _refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)
     digest = base_dataset_sha256[:7]
     build_timestamp = datetime.now(UTC)
@@ -22630,6 +22637,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
     if pool_frame is None:
+        require_se_health_draw(base_frame)
         _refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)
     capital_gains_tail_presence = _national_tail_survival(
         "national.capital_gains_tail_presence",
@@ -23419,6 +23427,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        run_batches=(
+            None
+            if first_input_run_request is None
+            else partial(
+                _run_input_batches,
+                run=SE_HEALTH_LIMIT_RUN,
+                input_run_workers=first_input_run_request,
+            )
+        ),
     )
     se_health_columns = _se_health_columns(base_frame).copy()
     if dry_run is None:

@@ -26,7 +26,10 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     processed_puf_tax_unit_partnership_s_corp_income,
     source_year_puf_partnership_s_corp_income,
 )
-from microcosm.build.us_runtime.puf_support import puf_tax_unit_donor_from_arrays
+from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
+    puf_tax_unit_donor_from_arrays,
+)
 
 __all__ = ["load_puf_tax_unit_donor"]
 
@@ -111,6 +114,9 @@ def load_puf_tax_unit_donor(
     )
     if donor_build_summary is not None:
         donor_build_summary["schedule_e_line_32"] = schedule_e_receipt
+    # Aging checks every output. Only the national base draws this column.
+    if PUF_SE_HEALTH_DEDUCTION in donor:
+        donor.drop(columns=PUF_SE_HEALTH_DEDUCTION, inplace=True)
     return donor
 
 

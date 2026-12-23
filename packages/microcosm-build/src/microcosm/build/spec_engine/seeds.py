@@ -782,6 +782,13 @@ _LEGACY_SITES = (
         draw_condition="only_when_declared_draw_column_is_absent",
     ),
     _stable_site(
+        "puf_se_health_deduction",
+        salt="puf_se_health_deduction",
+        key_grammar=("tax_unit_id",),
+        candidate_universe="empty_copy_returns_with_positive_weight_and_limit",
+        draw_condition="only_when_a_positive_weight_return_is_displaced",
+    ),
+    _stable_site(
         "snap_take_up_assignment",
         salt="snap_take_up",
         key_grammar=(
@@ -1024,6 +1031,7 @@ LEGACY_V1_SITES = tuple(
     not in {
         "puf_rental_carriers",
         "survey_rental_line_26",
+        "puf_se_health_deduction",
         "child_disability_donor_draw",
         "child_disability_tie_draw",
         "immigration_arrival_year_draw",
@@ -1058,6 +1066,7 @@ _DIRECT_KERNEL_MODULES_V1_1 = tuple(
             "microcosm.build.us_runtime.aca_take_up",
             "microcosm.build.us_runtime.acs_local_immigration",
             "microcosm.build.us_runtime.child_disability_donor",
+            "microcosm.build.us_runtime.se_health_placement",
         )
     )
 )

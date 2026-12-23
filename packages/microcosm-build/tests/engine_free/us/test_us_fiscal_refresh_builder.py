@@ -5549,6 +5549,16 @@ def test_se_health_attribution_runs_before_eligibility_and_only_once() -> None:
     builder = _load_builder_module()
     main = _builder_function(builder, "_main")
     [attribute] = _calls_named(main, "with_us_se_health_inputs")
+    runner = next(kw.value for kw in attribute.keywords if kw.arg == "run_batches")
+    assert isinstance(runner, ast.IfExp)
+    assert ast.unparse(runner.orelse) == (
+        "partial(_run_input_batches, run=SE_HEALTH_LIMIT_RUN, "
+        "input_run_workers=first_input_run_request)"
+    )
+    assert (
+        builder._input_run_batch_function(builder.SE_HEALTH_LIMIT_RUN)
+        is builder.us_other_health_insurance.business_limit_batch
+    )
     for producer in (
         "with_us_qbi_input_reconciliation",
         "with_us_retirement_contribution_inputs",
@@ -5577,7 +5587,7 @@ def test_se_health_attribution_runs_before_eligibility_and_only_once() -> None:
         "export_frame",
     ]
     assert attribute.lineno < checks[0].lineno < residual.lineno < checks[1].lineno
-    assert builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION >= 17
+    assert builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION >= 18
 
 
 def test_se_health_guard_rejects_later_changes_by_person(small_frame) -> None:
@@ -9531,6 +9541,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(builder, "_load_frame", fake_load_frame)
 
+    monkeypatch.setattr(builder, "require_se_health_draw", lambda frame: None)
+
     def fake_refuse_base_without_snap_fill_inputs(frame, *, pooled_base):
         captured["source_stage_events"].append("snap_fill_base_check")
         captured["snap_fill_base_check_pooled"] = pooled_base
@@ -10956,8 +10968,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     def fake_with_se_health_inputs(
-        frame, *, seed, time_period, maximum_microsim_batch_size
+        frame, *, seed, time_period, maximum_microsim_batch_size, run_batches
     ):
+        if run_batches is not None:
+            assert run_batches.func is builder._run_input_batches
+            assert run_batches.keywords["run"] == builder.SE_HEALTH_LIMIT_RUN
         captured["health_stage_events"].append("se_health")
         assert seed == (17 if prepared_pool else 0)
         assert time_period == builder.PERIOD
@@ -18412,6 +18427,11 @@ def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
 
     builder = _load_builder_module()
     main_fn = _builder_function(builder, "_main")
+    health_checks = {
+        ast.unparse(call.args[0]): call.lineno
+        for call in _calls_named(main_fn, "require_se_health_draw")
+    }
+    assert set(health_checks) == {"pool_frame", "base_frame"}
     checks = {
         ast.unparse(call): call.lineno
         for call in _calls_named(main_fn, "_refuse_base_without_snap_fill_inputs")
@@ -18438,8 +18458,9 @@ def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
     [marked] = _calls_named(main_fn, "_mark_build_incomplete")
     [loaded] = _calls_named(main_fn, "_load_frame")
     assert len(pool_loads) == 2
-    assert max(pool_loads) < pooled < min(compiled.lineno, marked.lineno)
-    assert loaded.lineno < legacy
+    assert max(pool_loads) < health_checks["pool_frame"] < pooled
+    assert pooled < min(compiled.lineno, marked.lineno)
+    assert loaded.lineno < health_checks["base_frame"] < legacy
 
 
 def test_a_pool_identified_through_base_h5_gets_the_snap_fill_check_first(

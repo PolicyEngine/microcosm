@@ -105,9 +105,9 @@ def test_keeps_one_eligible_holder_per_return_and_ignores_dependents():
     assert other_receipt == receipt
 
 
-def test_weighted_rank_splits_returns_and_conserves_both_totals():
+def test_weighted_stretches_split_returns_and_conserve_both_totals():
     # Two units of 100 and one of 400 supply three unit-weight recipients.
-    person = _people([50, 1, 3000, 1000, 2000, 500])
+    person = _people([49, 1, 3000, 1000, 2000, 500])
     units = _returns([100, 400, 0, 0, 0, 500], [2, 1, 1, 1, 1, 2])
     result, receipt = _place(person, units)
     assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 400, 100, 100, 500]
@@ -119,10 +119,18 @@ def test_weighted_rank_splits_returns_and_conserves_both_totals():
         "not_placed": _counts(0, 0),
         "held": _counts(5, 1600),
         "excess_weighted_returns": 0,
+        "by_group": [
+            {
+                "income_band": 0,
+                "joint": False,
+                "withheld": True,
+                "largest_placed_to_drawn": None,
+            }
+        ],
     }
     # A receiver of weight two straddles the two donor amounts.
     result, receipt = _place(
-        _people([50, 1, 3000, 1000]), _returns([100, 400, 0, 0], [2, 1, 2, 1])
+        _people([49, 1, 3000, 1000]), _returns([100, 400, 0, 0], [2, 1, 2, 1])
     )
     assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 250, 100]
     assert receipt["puf_tax_detail"]["held"] == pytest.approx(_counts(3, 600), rel=0.01)
@@ -135,15 +143,129 @@ def test_insufficient_earnings_cap_and_unplaced_weight():
     evidence = receipt["puf_tax_detail"]
     assert evidence["not_placed"] == _counts(1, 4900)
     assert evidence["moved"] == _counts(2, 1100)
-    result, receipt = _place(person, _returns([2000, 500, 701]))
+    result, receipt = _place(_people([100, 100, 100]), _returns([2000, 500, 701]))
     assert not result[_PREMIUMS_OUTPUT].any()
     assert receipt["puf_tax_detail"]["not_placed"] == _counts(3, 3201)
 
 
-def test_spare_capacity_keeps_the_weighted_dollars():
-    result, receipt = _place(_people([0, 50, 150]), _returns([100, 0, 0], [2, 1, 1]))
-    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 50, 150]
+def test_keep_at_least_half_and_displace_a_third():
+    result, receipt = _place(
+        _people([5000, 100, 100, 8000, 9000]),
+        _returns([5001, 200, 300, 0, 0], [2, 1, 3, 3, 3]),
+    )
+    # The two caps free 102 dollars but no weight. Only one return moves.
+    assert result[_PREMIUMS_OUTPUT].tolist() == [5000, 100, 0, 0, 300]
+    evidence = receipt["puf_tax_detail"]
+    assert evidence["usable_as_drawn"] == _counts(3, 10100)
+    assert evidence["not_placed"] == _counts(0, 102)
+    assert evidence["moved"] == _counts(3, 900)
+
+    result, receipt = _place(_people([5000, 8000]), _returns([5001, 0]))
+    assert result[_PREMIUMS_OUTPUT].tolist() == [5000, 0]
+    assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 1)
+
+
+def test_proportional_fill_respects_weight_and_redistributes_at_limits():
+    # With seed 31 the order is 6, 5, 4. The largest premium cannot grow.
+    # The two smaller premiums have equal weighted dollars. Split 60 equally.
+    units = _returns([400, 200, 100, 0, 0, 0, 160], [1, 1, 2, 2, 1, 1, 1])
+    result, receipt = _place(_people([0, 0, 0, 300, 500, 500, 100]), units)
+    np.testing.assert_allclose(result[_PREMIUMS_OUTPUT], [0, 0, 0, 115, 230, 400, 100])
+    assert receipt["puf_tax_detail"]["held"] == pytest.approx(_counts(5, 960))
+    result, _ = _place(_people([0, 0, 0, 300, 210, 500, 100]), units)
+    np.testing.assert_allclose(result[_PREMIUMS_OUTPUT], [0, 0, 0, 125, 210, 400, 100])
+
+
+def test_clipped_dollars_cannot_pile_up_on_one_large_business():
+    result, receipt = _place(
+        _people([0] * 100 + [100] * 99 + [1_000_000]),
+        _returns([6000] * 100 + [0] * 100),
+    )
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0] * 100 + [100] * 99 + [6000]
+    evidence = receipt["puf_tax_detail"]
+    assert evidence["not_placed"] == _counts(0, 584100)
+    assert evidence["by_group"] == [
+        {
+            "income_band": 0,
+            "joint": False,
+            "withheld": False,
+            "largest_placed_to_drawn": 1.0,
+        }
+    ]
+
+
+def test_three_draw_sizes_and_four_limits_share_clipped_dollars():
+    result, receipt = _place(
+        _people([0] * 100 + [300] * 40 + [3000] * 30 + [30000] * 25 + [400000] * 5),
+        _returns([3000] * 50 + [8000] * 40 + [20000] * 10 + [0] * 100),
+    )
+    premiums = result[_PREMIUMS_OUTPUT]
+    assert premiums.max() == 20000
+    np.testing.assert_allclose(
+        np.sort(premiums[premiums > 0]),
+        [300] * 40 + [3000] * 30 + [18400] * 20 + [20000] * 10,
+    )
     assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 0)
+
+
+def test_ratio_needs_ten_displaced_returns_and_ten_receivers():
+    for count, receivers in ((9, 10), (10, 9), (10, 10)):
+        _, receipt = _place(
+            _people([0] * count + [50] * receivers),
+            _returns(
+                [100] * count + [0] * receivers,
+                [receivers] * count + [count] * receivers,
+            ),
+        )
+        [group] = receipt["puf_tax_detail"]["by_group"]
+        if min(count, receivers) < 10:
+            assert group["withheld"] and group["largest_placed_to_drawn"] is None
+        else:
+            assert not group["withheld"]
+            assert group["largest_placed_to_drawn"] == 0.5
+
+
+def test_ratios_follow_displaced_groups_across_bands():
+    person = _people(
+        [0] * 20 + [100] * 10 + [500] * 10,
+        employment_income_before_lsr=[0] * 10 + [30000] * 10 + [0] * 20,
+    )
+    units = _returns(
+        [200] * 10 + [500] * 10 + [0] * 20,
+        status=(["SINGLE"] * 10 + ["JOINT"] * 10) * 2,
+    )
+    _, receipt = _place(person, units)
+    assert [
+        (row["income_band"], row["joint"], row["largest_placed_to_drawn"])
+        for row in receipt["puf_tax_detail"]["by_group"]
+    ] == [(0, False, 0.5), (1, True, 1.0)]
+
+
+def test_skip_unaffordable_stretch_then_widen_before_clipping():
+    person = _people(
+        [0, 0, 150, 90, 600], employment_income_before_lsr=[0, 0, 0, 0, 30000]
+    )
+    result, receipt = _place(person, _returns([500, 100, 0, 0, 0]))
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 100, 0, 500]
+    assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 0)
+
+
+def test_each_band_finishes_before_widening_again():
+    # The joint group must wait for the singles to finish their neighbor
+    # search before it can take a single return in the middle band.
+    person = _people(
+        [0, 0, 600, 600],
+        employment_income_before_lsr=[0, 60000, 30000, 250000],
+    )
+    units = _returns([400, 500, 0, 0], status=["JOINT", "SINGLE", "SINGLE", "SINGLE"])
+    result, _ = _place(person, units)
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 500, 400]
+
+
+def test_last_resort_uses_the_largest_open_limit():
+    result, receipt = _place(_people([0, 10, 20, 70]), _returns([100, 0, 0, 0]))
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 0, 70]
+    assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 30)
 
 
 @pytest.mark.parametrize("edge", [25000, 50000, 100000, 200000, 500000])
@@ -169,7 +291,8 @@ def test_neighbor_before_pooling_and_each_groups_first_claim():
     assert result[_PREMIUMS_OUTPUT].tolist() == [0, 100, 0, 0]
     # A second donor claims the neighboring receiver first.
     person.loc[3, "employment_income_before_lsr"] = 30000
-    units.loc[3, PUF_SE_HEALTH_DEDUCTION] = 1200
+    person.loc[3, EARNED_INCOME_LIMIT] = 0
+    units.loc[3, PUF_SE_HEALTH_DEDUCTION] = 1000
     result, _ = _place(person, units)
     assert result[_PREMIUMS_OUTPUT].tolist() == [0, 1000, 100, 0]
 
@@ -185,10 +308,8 @@ def test_receivers_are_random_by_key_and_seed():
     assert evidence == reversed_evidence
     different, _ = _place(person, units, seed=79)
     assert not first.equals(different)
-    assert first.loc[first[_PREMIUMS_OUTPUT] > 0, _PREMIUMS_OUTPUT].tolist() == [
-        100,
-        500,
-    ]
+    assert first.index[first[_PREMIUMS_OUTPUT] > 0].tolist() == [7, 9]
+    assert first.loc[[7, 9], _PREMIUMS_OUTPUT].tolist() == [100, 500]
 
 
 def test_medicare_and_business_rules_apply_to_both_halves():
@@ -246,6 +367,9 @@ def test_medical_and_medicaid_fallback_changes_only_for_a_holder():
 
 def test_stage_uses_engine_limit_and_removes_build_column(monkeypatch):
     frame = clone_us_frame_for_puf_support(_frame())
+    assert not health.require_se_health_draw(_frame()).any()
+    with pytest.raises(SourceRuntimeError, match="Rebuild.*puf_se_health_deduction"):
+        health.require_se_health_draw(frame)
     with pytest.raises(SourceRuntimeError, match=PUF_SE_HEALTH_DEDUCTION):
         health.with_us_se_health_inputs(frame, seed=0, time_period=2024)
     # Schedule C of 20,000, no wage cap binding, pension of 500.
@@ -313,17 +437,128 @@ def test_operation_schema_exactly_matches_live_keys():
     )
 
 
-def test_weighted_draw_can_replace_the_last_return_and_reports_rounding():
-    for seed in range(5):
-        result, receipt = _place(
-            _people([0, 500, 600]), _returns([100, 0, 0], [2, 1, 2]), seed
-        )
-        assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 100]
-        assert receipt["puf_tax_detail"]["held"] == _counts(2, 200)
-    # An indivisible return of weight three is closer to two than zero.
+def test_last_weight_must_close_more_than_half_the_gap():
+    # At a tie the neighboring return gets a chance.
+    person = _people([0, 600, 700], employment_income_before_lsr=[0, 0, 30000])
+    result, _ = _place(person, _returns([100, 0, 0], [2, 4, 2]))
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 100]
     _, receipt = _place(_people([0, 600]), _returns([100, 0], [2, 3]))
     assert receipt["puf_tax_detail"]["held"] == _counts(3, 200)
     assert receipt["puf_tax_detail"]["excess_weighted_returns"] == 1
+    _, receipt = _place(_people([0, 600]), _returns([100, 0], [2, 5]))
+    assert receipt["puf_tax_detail"]["not_placed"] == _counts(2, 200)
+
+
+def test_rounding_offsets_skipped_weight_only_in_the_same_group():
+    # The low draw rounds up by one. The larger draw has no receiver.
+    person = _people([0, 0, 100])
+    for status, over in (("SINGLE", 0), ("JOINT", 1)):
+        _, receipt = _place(
+            person,
+            _returns([500, 100, 0], [1, 2, 3], [status, "SINGLE", "SINGLE"]),
+        )
+        evidence = receipt["puf_tax_detail"]
+        assert evidence["excess_weighted_returns"] == over
+        assert evidence["not_placed"] == _counts(over, 500)
+
+
+def test_two_groups_compete_for_the_same_neighbor():
+    person = _people(
+        [0, 0, 600, 900],
+        employment_income_before_lsr=[0, 60000, 30000, 0],
+    )
+    units = _returns([400, 500, 0, 0], status=["SINGLE"] * 3 + ["JOINT"])
+    result, receipt = _place(person, units)
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 400, 500]
+    other, other_receipt = _place(person.iloc[::-1], units.iloc[::-1])
+    pd.testing.assert_frame_equal(other, result)
+    assert receipt == other_receipt
+
+
+def test_random_groups_conserve_weight_and_dollars():
+    rng = np.random.default_rng(351)
+    for trial in range(40):
+        n = 30
+        draws = rng.integers(1, 15001, size=n)
+        limits = rng.uniform(0, 1.2, size=n) * draws
+        weights = rng.uniform(0.5, 2.0, size=n)
+        enough = trial % 2 == 0
+        room = np.full(120, 18000.0) if enough else rng.uniform(100, 6000, size=10)
+        caps = np.r_[limits, room]
+        person = _people(caps)
+        units = _returns(
+            np.r_[draws, np.zeros(len(room))],
+            np.r_[weights, rng.uniform(0.5, 2.0, size=len(room))],
+        )
+        result, receipt = _place(person, units, trial)
+        shuffled, other = _place(
+            person.sample(frac=1, random_state=trial),
+            units.sample(frac=1, random_state=trial),
+            trial,
+        )
+        pd.testing.assert_frame_equal(shuffled, result)
+        assert other == receipt
+        premiums = result[_PREMIUMS_OUTPUT].to_numpy()
+        assert ((premiums >= 0) & (premiums <= caps)).all()
+        assert premiums.max() <= draws.max()
+        displaced = limits < draws / 2
+        assert premiums[n:].max() <= draws[displaced].max(initial=0)
+        evidence = receipt["puf_tax_detail"]
+        totals = sum(
+            evidence[key]["weighted_dollars"]
+            for key in ("usable_as_drawn", "moved", "not_placed")
+        )
+        assert totals == pytest.approx(draws @ weights)
+        w = units.tax_unit_weight.to_numpy()
+        assert premiums @ w + evidence["not_placed"][
+            "weighted_dollars"
+        ] == pytest.approx(draws @ weights)
+        if enough:
+            assert abs(w[premiums > 0].sum() - weights.sum()) <= w[n:].max()
+
+
+def test_limit_uses_64_bit_earnings_and_the_supplied_batch_runner(monkeypatch):
+    frame = clone_us_frame_for_puf_support(_frame())
+    earnings = frame.person.self_employment_income_before_lsr.to_numpy().copy()
+    earnings[15] = 100.30
+    frame = frame.with_columns(
+        "person", self_employment_income_before_lsr=earnings
+    ).with_columns(
+        "tax_unit", puf_se_health_deduction=np.r_[np.zeros(15), 101, np.zeros(4)]
+    )
+    calls = []
+
+    class LimitEngine(_ZeroPremiumEngine):
+        def calculate_variables(self, simulation, frame, variables, period):
+            calls.append(len(frame.person))
+            return {EARNED_INCOME_LIMIT: np.full(len(frame.person), np.float32(100.30))}
+
+    def run_batches(copies, plan, compute, place, **kwargs):
+        calls.append("runner")
+        assert compute is health.business_limit_batch
+        assert PUF_SE_HEALTH_DEDUCTION not in copies.table("tax_unit")
+        results = []
+        health.run_input_batches_here(copies, plan, compute, results.append, **kwargs)
+        for result in reversed(results):
+            place(result)
+
+    monkeypatch.setattr(health, "PolicyEngineUSEngine", LimitEngine)
+    result, _ = health.with_us_se_health_inputs(
+        frame,
+        seed=1,
+        time_period=2024,
+        maximum_microsim_batch_size=3,
+        run_batches=run_batches,
+    )
+    assert calls == ["runner", 3, 3, 3, 1]
+    assert result.person[_PREMIUMS_OUTPUT].iloc[15] == 100.30
+    result = result.with_columns("person", **{_OTHER: result.person[_REPORTED]})
+    assert health.us_other_health_insurance_signal_gate(result).passed
+    changed = result.person.copy()
+    changed.loc[changed.index[15], _PREMIUMS_OUTPUT] = float(np.float32(100.30))
+    assert not health.us_other_health_insurance_signal_gate(
+        result.replace_tables(person=changed)
+    ).passed
 
 
 def test_refit_export_refuses_unconsumed_draw_even_without_source_checks(monkeypatch):

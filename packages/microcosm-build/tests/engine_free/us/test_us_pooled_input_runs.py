@@ -563,6 +563,7 @@ def test_the_build_s_request_reports_each_run_at_its_stage(
         ACA_SOURCE_INPUT_RUN: "source_inputs",
         MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
         SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
+        builder.SE_HEALTH_LIMIT_RUN: "se_health_earned_income_limits",
         OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
         f"{DECEMBER_SSI_RUN}_after_calibration": "take_up_final_diagnostics",
         f"{MEDICAID_ELIGIBILITY_RUN}_after_calibration": "medicaid_final_diagnostics",

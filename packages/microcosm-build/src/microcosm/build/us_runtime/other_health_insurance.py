@@ -91,10 +91,12 @@ __all__ = [
     "US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES",
     "attribute_us_se_health_premiums",
     "attribute_us_se_health_premiums_from_manifest",
+    "business_limit_batch",
     "derive_us_other_health_insurance_from_asec",
     "derive_us_other_health_insurance_from_manifest",
     "impute_us_other_health_insurance_to_puf_support_from_manifest",
     "modeled_premium_batch",
+    "require_se_health_draw",
     "us_other_health_insurance_signal_gate",
     "us_other_health_insurance_stage_spec",
     "us_other_health_insurance_summary",
@@ -974,41 +976,88 @@ def _materialize_modeled_premiums(
     return modeled
 
 
-def _business_limits(
-    frame: Frame, *, time_period: int, maximum_microsim_batch_size: int | None
-) -> np.ndarray:
-    """Read Form 7206 line 13 before any premium or take-up calculation."""
-    work = "The self-employed health insurance earned income pass"
-    engine = PolicyEngineUSEngine()
-    plan = household_batch_plan(
-        frame, maximum_microsim_batch_size, refuse_population_aggregates=True, work=work
-    )
-    ids = pd.Index(frame.table("person")["person_id"])
-    limits = np.full(len(ids), np.nan)
+_SE_HEALTH_LIMIT_PASS = "The self-employed health insurance earned income pass"
 
-    def compute(
-        part: Frame, *, batch: int, batches: int, refuse_population_aggregates: bool
-    ) -> tuple[np.ndarray, np.ndarray]:
-        simulation = engine.build_microsimulation(part, time_period)
-        with checked_batch_engine(
-            simulation,
-            refuse_population_aggregates=refuse_population_aggregates,
-            batch=batch,
-            batches=batches,
-            work=work,
-            remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-        ):
-            result = engine.calculate_variables(
-                simulation, part, [EARNED_INCOME_LIMIT], time_period
-            )
-        return part.table("person")["person_id"].to_numpy(), result[EARNED_INCOME_LIMIT]
+
+def business_limit_batch(
+    batch_frame: Frame,
+    *,
+    period: int,
+    engine: PolicyEngineUSEngine,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Read Form 7206 line 13 for the people in one household batch."""
+    simulation = engine.build_microsimulation(batch_frame, period)
+    with checked_batch_engine(
+        simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_SE_HEALTH_LIMIT_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        result = engine.calculate_variables(
+            simulation, batch_frame, [EARNED_INCOME_LIMIT], period
+        )
+    return batch_frame.table("person")["person_id"].to_numpy(), result[
+        EARNED_INCOME_LIMIT
+    ]
+
+
+def _business_limits(
+    frame: Frame,
+    *,
+    time_period: int,
+    maximum_microsim_batch_size: int | None,
+    run_batches: InputBatchRunner | None,
+) -> np.ndarray:
+    """Cap engine limits at earnings computed in the release check's precision."""
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=True,
+        work=_SE_HEALTH_LIMIT_PASS,
+    )
+    person = frame.table("person")
+    ids = pd.Index(person["person_id"])
+    limits = np.full(len(ids), np.nan)
 
     def place(result: tuple[np.ndarray, np.ndarray]) -> None:
         keys, values = result
-        limits[ids.get_indexer(keys)] = values
+        positions = ids.get_indexer(keys)
+        if (positions < 0).any() or not np.isnan(limits[positions]).all():
+            raise SourceRuntimeError("Unknown or repeated person in business limits.")
+        limits[positions] = values
 
-    run_input_batches_here(frame, plan, compute, place)
-    return limits
+    (run_input_batches_here if run_batches is None else run_batches)(
+        frame,
+        plan,
+        business_limit_batch,
+        place,
+        period=int(time_period),
+        engine=PolicyEngineUSEngine(),
+    )
+    if not np.isfinite(limits).all() or (limits < 0).any():
+        raise SourceRuntimeError("Invalid or missing earned income limit.")
+    earnings = _business_earnings(
+        [
+            _finite_values(person, column)
+            for column in US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES
+        ]
+    )
+    return np.minimum(limits, np.maximum(earnings, 0.0))
+
+
+def require_se_health_draw(frame: Frame) -> np.ndarray:
+    """Return the copy mask and refuse old bases missing their draw."""
+    copies = _copy_rows(frame.table("person"))
+    if copies.any() and PUF_SE_HEALTH_DEDUCTION not in frame.table("tax_unit"):
+        raise SourceRuntimeError(
+            f"Rebuild the PUF base with tax_unit.{PUF_SE_HEALTH_DEDUCTION}."
+        )
+    return copies
 
 
 @fragmentation_warnings_silenced()
@@ -1018,15 +1067,12 @@ def with_us_se_health_inputs(
     seed: int,
     time_period: int,
     maximum_microsim_batch_size: int | None = None,
+    run_batches: InputBatchRunner | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Set direct premiums before eligibility runs. Consume the donor total."""
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
-    copies = _copy_rows(person)
-    if copies.any() and PUF_SE_HEALTH_DEDUCTION not in tax_unit:
-        raise SourceRuntimeError(
-            f"Rebuild the PUF base with tax_unit.{PUF_SE_HEALTH_DEDUCTION}."
-        )
+    copies = require_se_health_draw(frame)
     if PUF_SE_HEALTH_DEDUCTION in tax_unit:
         frame = frame.replace_tables(
             tax_unit=tax_unit.drop(columns=PUF_SE_HEALTH_DEDUCTION)
@@ -1039,6 +1085,7 @@ def with_us_se_health_inputs(
                 frame.select(copies),
                 time_period=time_period,
                 maximum_microsim_batch_size=maximum_microsim_batch_size,
+                run_batches=run_batches,
             )
         stage_person[EARNED_INCOME_LIMIT] = limits
     receipt: dict[str, object] = {}
@@ -1118,6 +1165,7 @@ def with_us_other_health_insurance_inputs(
             seed=seed,
             time_period=time_period,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            run_batches=run_batches,
         )
         person = frame.table("person")
 

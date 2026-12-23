@@ -794,8 +794,9 @@ in its own process, as before.
 After SSDI and before the first SSI calculation, the release build sets
 [self-employed health premiums](us-self-employed-health.md). It uses
 reported premiums on the survey half and tax deductions on the copies.
-When there are positive tax amounts to place, the build process runs the
-engine in batches to get the Form 7206 earned income limits. The receipt
+When there are positive tax amounts to place, the build runs the engine
+on copies in household batches to get the Form 7206 earned income limits.
+This pass uses the same worker pool settings as the later premium pass. The receipt
 `us_se_health_premiums.json` records the weighted returns and dollars by
 half, including amounts left unplaced.
 
@@ -871,7 +872,8 @@ them) run the batches in their own process, as before.
     record adds the holds, the seconds held, the lowest free-memory reading
     and the units sent while held.
 - The build prints each run's plan and sends it to telemetry in the run's
-  stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
+  stage (`se_health_earned_income_limits`, `ssi_take_up`, `source_inputs`,
+  `medicaid_take_up`,
   `snap_state_take_up`, `other_health_insurance_inputs`, and
   `take_up_final_diagnostics` and `medicaid_final_diagnostics` for the
   reruns) before any batch runs, and a pooled run's plan and what its pool

@@ -299,6 +299,7 @@ STAGE_START_POOLS = (
     "aca_source_inputs",
     "medicaid_eligibility",
     "snap_eligibility",
+    "se_health_earned_income_limits",
     "other_health_insurance_premiums",
 )
 

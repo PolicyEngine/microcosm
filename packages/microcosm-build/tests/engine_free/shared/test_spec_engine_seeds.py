@@ -108,6 +108,7 @@ EXPECTED_HUMANITARIAN_LABELS = (
 EXPECTED_LEGACY_V1_1_ADDITIONS = {
     "puf_rental_carriers",
     "survey_rental_line_26",
+    "puf_se_health_deduction",
     "immigration_arrival_year_draw",
     *(
         f"immigration_humanitarian_{label.replace(':', '_')}_{phase}"
@@ -125,6 +126,7 @@ AUDITED_SOURCE_BY_SITE = {
     ),
     "puf_clone_attachment": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_rental_carriers": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
+    "puf_se_health_deduction": "packages/microcosm-build/src/microcosm/build/us_runtime/se_health_placement.py",
     "survey_rental_line_26": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_archived_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_source_agi.py",
     "puf_live_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_aggregate_records.py",
@@ -290,6 +292,21 @@ def test_protocol_digest_covers_every_draw_site_field() -> None:
 def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
     assert "geography_block_draw" not in LEGACY_V1_PROTOCOL.streams
     assert all("block" not in site.id for site in LEGACY_V1_PROTOCOL.sites)
+
+
+def test_health_receiver_draw_uses_the_tax_unit_key_only_in_the_current_protocol():
+    site = LEGACY_V1_1_PROTOCOL.site("puf_se_health_deduction")
+    assert site.seed_material == (
+        "build_model_seed",
+        "literal_salt=puf_se_health_deduction",
+        "tax_unit_id",
+    )
+    assert site.id not in {draw.id for draw in LEGACY_V1_PROTOCOL.sites}
+    for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL):
+        kernel = next(k for k in protocol.kernels if k.id == site.kernel)
+        assert (
+            "microcosm.build.us_runtime.se_health_placement" in kernel.source_modules
+        ) == (protocol is LEGACY_V1_1_PROTOCOL)
 
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
@@ -600,7 +617,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 83
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 84
     child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites

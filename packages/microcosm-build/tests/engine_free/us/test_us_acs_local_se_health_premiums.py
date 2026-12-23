@@ -326,8 +326,11 @@ def test_the_seam_attributes_after_the_transfer_and_before_pooling(
 
 #: ``frame_contents_sha256`` of the fixture's result, measured before the
 #: stage stopped copying every table.
-_SE_HEALTH_PREMIUMS_RESULT_SHA256 = (
+_ORIGINAL_SE_HEALTH_PREMIUMS_RESULT_SHA256 = (
     "421aaa364984dbba55ddddb989dbcafa5b2dea53cadc03aaec3cef81fa060e75"
+)
+_SE_HEALTH_PREMIUMS_RESULT_SHA256 = (
+    "0084a7725c7781ee87cae743d43b2250de814cc19dec460562eb22e983e06a52"
 )
 
 
@@ -352,6 +355,10 @@ def test_se_health_premiums_result_shares_the_inputs_unchanged_columns() -> None
 def test_se_health_premiums_result_contents_are_unchanged() -> None:
     _, result = _se_health_premiums_input_and_result()
 
+    added = ["farm_operations_income", "partnership_self_employment_net_earnings"]
+    assert (result.person[added] == 0).all().all()
+    original = result.replace_tables(person=result.person.drop(columns=added))
+    assert frame_contents_sha256(original) == _ORIGINAL_SE_HEALTH_PREMIUMS_RESULT_SHA256
     assert frame_contents_sha256(result) == _SE_HEALTH_PREMIUMS_RESULT_SHA256
 
 

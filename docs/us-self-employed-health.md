@@ -4,7 +4,9 @@ The national base draws one deduction per copied return from the
 [aged tax donor](us-puf-donor-aging.md). The draw comes last. The
 intermediate base carries it as `tax_unit.puf_se_health_deduction`.
 Fiscal refresh removes that column when it places the premiums. A base
-with tax-file copies needs the draw before it can run this step.
+with tax-file copies must carry the draw when it loads. Rebuild an older
+base before running fiscal refresh. The stacked pool drops this column
+after donor aging.
 
 ## When the premium is set
 
@@ -34,30 +36,52 @@ The largest remaining business sets each person's limit. The eligible
 filer with the larger limit holds the premium. A tie goes to the smaller
 person ID.
 
-A return keeps its draw if it fits. Otherwise the full amount enters the
-matching pool. Only returns with no draw and a positive limit can receive
-one. Groups use joint status and the filers' signed money income plus
-capital gains. The lower bounds are $25,000, $50,000, $100,000, $200,000
-and $500,000 above the open bottom band. Each group gets first use of
-its own receivers. Next come adjacent bands of the same filing type.
-Then both filing types qualify, starting in the same band and moving
-outward.
+The limit pass uses the release worker pool when available. A limit can
+round up in the engine. The build caps it at the person's earnings in
+64-bit precision. The release check compares those amounts exactly.
 
-The build draws receivers by seed and tax-unit ID until their total
-weight matches the displaced returns as closely as whole rows allow.
-It can replace the last row to improve the match. It ranks amounts and
-available earnings from low to high. Each receiver gets the mean of the
-donor amounts over its share of the weight. An amount can cover several
-receivers. If receivers run short, only the matching share of the dollars
-moves. The build assigns clipped dollars to spare capacity among the
-selected receivers, largest limit first.
+A return keeps its draw if it fits. If at least half fits, the return
+keeps its limit. Only the remaining dollars need a home. If less than
+half fits, the whole draw and the return's weight move together.
+Only returns with no draw and a positive limit can receive a premium.
 
-The aggregate receipt in `build/us_se_health_premiums.json` gives weighted
-returns and dollars by half before calibration. It records draws, usable
-draws, actual moves, shortfalls and final holdings. It reports any excess
-receiver weight separately. A capped amount can leave dollars unplaced
-even when all the return weight moved. Survey rows have no tax draws.
-Their final count includes each return once, even with two holders.
+## How the build moves premiums
+
+Groups use joint status and the filers' signed money income plus capital
+gains. Bands start at $25,000, $50,000, $100,000, $200,000 and $500,000
+above the open bottom band. Every group finishes each search before the
+next search starts. First try the same band and filing type. Then try
+both adjacent bands of that type together. Finally try both filing types
+in the same band and then at each greater distance.
+
+Within each group, lay out the displaced draws from largest to smallest.
+Each spans its return's weight. Order empty returns by a random draw
+keyed to the build seed and tax unit ID. Take the first whose limit covers
+the current amount. It gets the mean over its own weight, which can span
+several draws. Skip stretches no return can carry and retry them in the
+next search. Take a last return that crosses the end only if it reduces
+the gap in weighted returns. Divide the remaining dollars over its full
+weight. A tie waits for the next search.
+
+After all searches, try the remaining stretches on open returns in order
+of decreasing limit. Cap each premium at the limit. Share clipped dollars
+and dollars from partially retained draws among the group's receivers
+in proportion to their holdings. Stop raising each premium at its own
+limit or the group's largest displaced draw, whichever is lower.
+A group with no receivers leaves its extra dollars unplaced.
+
+The receipt in `build/us_se_health_premiums.json` gives weighted returns
+and dollars by half before calibration. `usable_as_drawn` counts the
+amounts kept on their original returns, including partial amounts.
+`moved` counts actual receipts. `not_placed` gives missing weight and
+dollars. Excess receiver weight is reported separately. `held` counts
+each return once, even on a survey return with two holders.
+
+For each group that displaced returns, `by_group` gives the income band
+(numbered from zero), joint status and the largest premium placed divided
+by the largest displaced draw. The ratio is withheld unless at least ten
+returns were displaced and at least ten received premiums. Both counts
+use positive-weight records without weighting.
 
 ## Medical expenses
 

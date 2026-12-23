@@ -1,1 +1,1 @@
-US tax-file copies now use reported self-employed health deductions, and the survey rule includes farm and partnership earnings.
+US tax-file copies keep self-employed health deductions when at least half fits and share excess within limits, while survey eligibility now counts farm and partnership earnings.
