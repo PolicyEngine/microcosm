@@ -558,27 +558,66 @@ _JSON = st.recursive(
     ),
     max_leaves=6,
 )
-_FACT = st.dictionaries(
-    st.sampled_from(
-        ["aggregate_fact_key", "source_record_id", "lineage", "source", "layout"]
-        + ["observed_measure", "measure", "concept_alignment", "period", "geography"]
-        + ["entity", "assertion", "domain", "universe_constraints", "filters"]
-        + ["dimensions"]
+#: Every path a selector field reads on a row, by the row's own key.
+READ_PATHS = {
+    "aggregate_fact_key": (),
+    "semantic_fact_key": (),
+    "legacy_fact_key": (),
+    "source_record_id": (),
+    "lineage": ("source_record_id",),
+    "source": ("source_name", "source_table"),
+    "observed_measure": (
+        "source_name",
+        "source_table",
+        "source_measure_id",
+        "source_concept",
     ),
-    _JSON,
-    max_size=6,
+    "measure": ("concept", "source_concept"),
+    "concept_alignment": ("canonical_concept",),
+    "period": ("type", "value"),
+    "geography": ("level", "id", "vintage"),
+    "entity": ("name",),
+    "layout": (
+        "measure_id",
+        "record_set_id",
+        "record_set_spec_id",
+        "groupby_dimension",
+        "groupby_value_id",
+    ),
+    "domain": (),
+    "universe_constraints": ("domain",),
+    "assertion": (),
+    "filters": (),
+    "dimensions": (),
+}
+
+
+def _section(keys):
+    """What a row may hold at one key: the paths read there, or any JSON."""
+
+    if not keys:
+        return _TEXT | _JSON
+    return st.fixed_dictionaries({}, optional={k: _TEXT | _JSON for k in keys}) | _JSON
+
+
+_FACT = st.fixed_dictionaries(
+    {}, optional={key: _section(paths) for key, paths in READ_PATHS.items()}
 )
 _PIN = _TEXT | st.none() | st.integers(0, 2) | st.lists(_TEXT, min_size=1, max_size=2)
-_SELECTOR = st.fixed_dictionaries(
-    {},
-    optional={
-        **{name: _PIN for name in sorted(PINNED_FIELDS)},
-        "dimensions": st.lists(_TEXT, max_size=2)
-        | st.dictionaries(_TEXT, _TEXT, max_size=2),
-        "dimension_values": st.dictionaries(
-            _TEXT, _TEXT | st.lists(_TEXT, min_size=1, max_size=2), max_size=2
-        ),
-    },
+#: At most three pins, so a selector adds at most eight keys to the filter.
+_SELECTOR = st.builds(
+    lambda pins, dimensions: {**pins, **dimensions},
+    st.dictionaries(st.sampled_from(sorted(PINNED_FIELDS)), _PIN, max_size=3),
+    st.fixed_dictionaries(
+        {},
+        optional={
+            "dimensions": st.lists(_TEXT, max_size=2)
+            | st.dictionaries(_TEXT, _TEXT, max_size=2),
+            "dimension_values": st.dictionaries(
+                _TEXT, _TEXT | st.lists(_TEXT, min_size=1, max_size=2), max_size=2
+            ),
+        },
+    ),
 )
 
 
@@ -604,6 +643,22 @@ def test_the_property_covers_every_selector_field():
         and selector_field_is_supported(node.value)
     }
     assert named == PINNED_FIELDS
+
+
+def test_the_property_covers_every_path_a_selector_reads(monkeypatch):
+    """An empty row makes each field try every path it can read."""
+
+    read = set()
+    monkeypatch.setattr(ledger_targets, "_at", lambda fact, *path: read.add(path))
+    for name in PINNED_FIELDS:
+        ledger_targets._selector_candidates({}, name)
+    ledger_targets._dimensions({})
+    declared = {
+        (key, *rest)
+        for key, paths in READ_PATHS.items()
+        for rest in ([(path,) for path in paths] or [()])
+    }
+    assert read == declared
 
 
 def test_no_selectors_keep_nothing():
