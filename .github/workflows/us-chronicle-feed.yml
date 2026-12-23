@@ -1,0 +1,193 @@
+name: US facts feed
+
+# The US targets read a file of published facts that PolicyEngine/chronicle
+# builds. The file isn't in git: this repository holds the commit, the scope
+# and the hash it was built from. When a pull request changes one of those, or
+# the tool that builds the file, this workflow rebuilds it from Chronicle and
+# fails unless the hash matches. It keeps the file for a week either way, so a
+# new pin can be read from the receipt and nobody has to build the file on
+# their own machine.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    # A `paths` filter reads only the first 300 changed files, so a big pull
+    # request could move a pin without this check. Git reads them all.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rebuild: ${{ steps.diff.outputs.rebuild }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge commit GitHub tests, and its first parent, main.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Look for a changed pin, scope or build tool
+        id: diff
+        run: |
+          us=packages/microcosm-build/src/microcosm/build/us
+          changed="$(git diff --name-only HEAD^1 HEAD -- \
+            .github/workflows/us-chronicle-feed.yml \
+            tools/build_us_chronicle_feed.py \
+            "$us/chronicle_feed.json" \
+            "$us/chronicle_feed_scope.json" \
+            "$us/chronicle_county_facts.json" \
+            "$us/chronicle_county_facts_scope.json")"
+          echo "$changed"
+          if [[ -n "$changed" ]]; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  rebuild:
+    needs: changes
+    if: needs.changes.outputs.rebuild == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each name is a pin; its scope file has the same name and "_scope".
+        feed: [chronicle_feed, chronicle_county_facts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      US: packages/microcosm-build/src/microcosm/build/us
+      FEED: ${{ matrix.feed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the Chronicle commit from the scope
+        id: scope
+        run: |
+          commit="$(jq -r .source_commit "$US/${FEED}_scope.json")"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: PolicyEngine/chronicle
+          ref: ${{ steps.scope.outputs.commit }}
+          path: chronicle
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Rebuild the feed and compare it with the pin
+        run: |
+          # Outside this checkout, uv can't take Chronicle for part of it.
+          mv chronicle "$RUNNER_TEMP/chronicle"
+          df -h "$RUNNER_TEMP"
+          python3 tools/build_us_chronicle_feed.py \
+            --chronicle-root "$RUNNER_TEMP/chronicle" \
+            --chronicle-command "uv run --frozen --python 3.13 chronicle" \
+            --scope "$US/${FEED}_scope.json" \
+            --pin "$US/$FEED.json" \
+            --out "$RUNNER_TEMP/feed" \
+            --skip-artifact --slim
+          test -s "$RUNNER_TEMP/feed/consumer_facts.jsonl"
+          test -s "$RUNNER_TEMP/feed/receipt.json"
+      - name: Keep the feed and its receipt
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-${{ matrix.feed }}
+          path: |
+            ${{ runner.temp }}/feed/consumer_facts.jsonl
+            ${{ runner.temp }}/feed/receipt.json
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 7
+
+  targets:
+    # test.yml has no feed, so there the tests that compile the targets from it
+    # skip. This job runs them on the rebuilt feed. It waits for the pins to
+    # match both files, because those tests refuse any other file.
+    needs: [changes, rebuild]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: us-chronicle_*
+          path: ${{ runner.temp }}/feeds
+      - name: Put the feeds where the tests look for them
+        id: feeds
+        run: |
+          feeds="$RUNNER_TEMP/feeds"
+          path="$(PYTHONPATH=tools uv run --no-sync python -c \
+            'import build_us_target_parity_manifest as m; print(m.DEFAULT_FEED_PATH)')"
+          mkdir -p "$(dirname "$path")"
+          mv "$feeds/us-chronicle_feed/consumer_facts.jsonl" "$path"
+          county="$feeds/us-chronicle_county_facts/consumer_facts.jsonl"
+          test -s "$path" && test -s "$county"
+          echo "MICROCOSM_US_CHRONICLE_FACTS=$path" >> "$GITHUB_ENV"
+          echo "MICROCOSM_US_CHRONICLE_COUNTY_FACTS=$county" >> "$GITHUB_ENV"
+      - name: Regenerate the parity files
+        id: parity
+        run: uv run --no-sync python tools/build_us_target_parity_manifest.py
+      - name: Compare the parity files with the committed ones
+        run: git diff --exit-code
+      - name: Run the tests that read a feed
+        if: ${{ !cancelled() && steps.feeds.outcome == 'success' }}
+        run: |
+          # The test plan lists the files. Among the shared ones, other countries'
+          # tests also say pinned_feed.
+          plan() { uv run --no-sync python tools/ci_test_plan.py list "$1"; }
+          reads='MICROCOSM_US_CHRONICLE_|build_us_target_parity_manifest'
+          files="$(plan engine-free-us | xargs grep -lE "$reads|pinned_feed")"
+          files+=" $(plan engine-free-shared | xargs grep -lE "$reads")"
+          echo "$files"
+          uv run --no-sync pytest $files -n 2 --dist loadfile --tb=short -rs \
+            --durations=25 -p no:cacheprovider --junitxml=feed-tests.xml
+      - name: Fail if a test that reads a feed skipped
+        if: ${{ !cancelled() && steps.feeds.outcome == 'success' }}
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import xml.etree.ElementTree as ET
+
+          # These need an input that isn't public or an engine this job lacks.
+          allowed = ("PUMA", "restricted PUF artifacts", "[us] extra")
+          passed, skipped = set(), []
+          for case in ET.parse("feed-tests.xml").iter("testcase"):
+              reason = case.find("skipped")
+              if reason is None:
+                  passed.add(case.get("name"))
+              elif not any(words in reason.get("message", "") for words in allowed):
+                  skipped.append(f"{case.get('name')}: {reason.get('message')}")
+          # One test of each feed, and the release gate's.
+          missing = {
+              "test_pinned_feed_compiles_are_unchanged[aged]",
+              "test_pinned_feed_county_mode_is_the_state_mode_and_the_county_rows",
+              "test_gate_passes_on_real_compiled_registry",
+          } - passed
+          if skipped or missing:
+              raise SystemExit("\n".join(["Not run on the feed:", *skipped, *missing]))
+          EOF
+      - name: Keep the parity files
+        if: ${{ !cancelled() && steps.parity.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-target-parity
+          path: packages/microcosm-build/src/microcosm/build/us/target_parity_*.json
+          retention-days: 7

@@ -654,6 +654,7 @@ class TestImplementationHashes:
             "transport.support_bounds@1": (
                 "microcosm.build.transport.evidence_kernels",
                 "microcosm.build.transport.money_kernels",
+                "microcosm.build.transport.fact_filters",
                 "microcosm.build.money_normalization",
                 "microcosm.build.reference_factors",
                 "microcosm.build.ledger_artifact",
