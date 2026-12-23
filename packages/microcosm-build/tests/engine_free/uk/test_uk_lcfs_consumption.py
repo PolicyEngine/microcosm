@@ -5715,15 +5715,19 @@ def _impute_consumption(frame):
 #: recipient energy rake shortened. It also runs ``derive_energy_from_lcfs``,
 #: on the household table the donor cleaning builds from the LCFS tab rather
 #: than on a frame's table, so only the digest sees its values. The stage fits
-#: models, so its digest is recorded per machine. It adds the spending columns
-#: to the household table and the car attributes to the person table.
+#: models, so its digest is recorded per machine. Its totals and rake factors
+#: come from ``np.dot``, whose last bit can differ between Apple silicon chips,
+#: so its result's floats are rounded before they are digested. It adds the
+#: spending columns to the household table and the car attributes to the
+#: person table.
 _SHARING_STEPS = {
     "lcfs_consumption.UKLCFSConsumptionStageTransform.__call__": SharingStep(
         run=_impute_consumption,
         source=_sharing_frame,
         digest=on_this_machine(
-            "630069c38cd549d350548cfc547778802ec5f544531f028fd7dc6fca7be58791"
+            "53df5f45cfa5f0271a4a4709946b6e590be2bd34602eefb882217d881f825824"
         ),
+        digest_rounded=True,
     ),
 }
 
