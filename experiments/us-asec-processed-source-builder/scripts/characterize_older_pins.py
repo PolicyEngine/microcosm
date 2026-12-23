@@ -10,14 +10,19 @@ rebuild follows ``40314a75`` and so differs by design. This script checks, and
 records, that the difference is confined to that:
 
 * ``family``, ``household`` and ``spm_unit`` are equal (the tool's comparison);
-* the store holds nothing the comparison flags outside the expected
-  difference (:func:`store_structure`): both stores hold the same five keys,
-  no node outside their frames and no named datatype, with the same user
-  attributes on the root and any other group outside the frames; and in the
-  ``person`` and ``tax_unit`` frames, which differ by design, the frame
-  groups' user attributes agree, pandas reads both, and each holds block
-  labels that label its column axis exactly once, no repeated column label
-  and no node besides the frame's axes and blocks;
+* the stores' structure differs only where the design changes it
+  (:func:`store_structure`): both stores hold the same five keys, no node
+  outside their frames and no named datatype, with the same user attributes
+  on the root and any other group outside the frames; and in the ``person``
+  and ``tax_unit`` frames, which differ by design, the frame groups' user
+  attributes agree, pandas reads both, each holds block labels that label
+  its column axis exactly once, no repeated column label and no node besides
+  the frame's axes and blocks, every shared column but ``TAX_ID`` is stored
+  alike, and the person index is stored alike. Left unchecked because the
+  design changes them: ``TAX_ID``'s storage, the person column-label
+  dataset (it gains the added columns) and the ``tax_unit`` index (its rows
+  differ). The rebuilt ``tax_unit`` holds only ``TAX_ID``, so none of its
+  columns' storage is compared;
 * every person column the pinned file carries is equal as pandas compares
   columns (``Series.equals``, which does not tell ``0.0`` from ``-0.0``),
   except ``TAX_ID``;
@@ -110,11 +115,14 @@ def store_structure(comparison: dict) -> dict:
 
     ``comparison`` is :func:`compare_asec_processed_stores` of the rebuild
     against the pin. The ``person`` and ``tax_unit`` frames differ in their
-    columns, so the comparison's ``equal`` cannot vouch for them; this
-    checks everything else it flags: keys, nodes outside the frames, named
-    datatypes and attributes above the frames for the whole store, and for
-    those two frames their group attributes, label cover, repeated labels,
-    stray nodes and whether pandas reads them.
+    columns, so the comparison's ``equal`` cannot vouch for them. This
+    checks the rest of what it compares: keys, nodes outside the frames,
+    named datatypes and attributes above the frames for the whole store;
+    for those two frames their group attributes, label cover, repeated
+    labels, stray nodes and whether pandas reads them, and that no shared
+    column but ``TAX_ID`` is stored differently; and that the person index
+    is stored alike. It leaves out what the design changes: ``TAX_ID``'s
+    storage, the person column-label dataset and the ``tax_unit`` index.
     """
 
     tables = comparison["tables"]
@@ -125,10 +133,14 @@ def store_structure(comparison: dict) -> dict:
             "duplicate_labels": tables[key]["hdf5"]["duplicate_labels"],
             "unexpected_nodes": tables[key]["hdf5"]["unexpected_nodes"],
             "frame_read_error": tables[key]["frame_read_error"],
+            "mismatched_columns": tables[key]["hdf5"]["mismatched_columns"],
         }
         for key in ("person", "tax_unit")
         if key in tables
     }
+    person_index_equal = (
+        "person" in tables and tables["person"]["hdf5"]["axes_equal"]["axis1"]
+    )
     structure = {
         "store_keys_equal": not comparison["keys_only_candidate"]
         and not comparison["keys_only_reference"],
@@ -136,6 +148,7 @@ def store_structure(comparison: dict) -> dict:
         "named_datatypes": comparison["named_datatypes"],
         "outside_attributes_equal": comparison["outside_attributes_equal"],
         "differing_frames": differing,
+        "person_index_equal": person_index_equal,
     }
     structure["sound"] = bool(
         structure["store_keys_equal"]
@@ -149,8 +162,10 @@ def store_structure(comparison: dict) -> dict:
             and not any(frame["duplicate_labels"].values())
             and not any(frame["unexpected_nodes"].values())
             and not any(frame["frame_read_error"].values())
+            and set(frame["mismatched_columns"]) <= {"TAX_ID"}
             for frame in differing.values()
         )
+        and person_index_equal
     )
     return structure
 

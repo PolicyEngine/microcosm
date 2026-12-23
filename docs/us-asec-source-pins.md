@@ -373,10 +373,11 @@ an empty field with 0.
 
 1. **Supported dtypes.** Each column it reads appears once, with a NumPy
    integer, `float32` or `float64` dtype in native byte order; `bool` too
-   outside the structure columns. microunit converts a flag or income
-   column of any other dtype to float where the loader's construction
-   compares the values as they are, so the two read some values
-   differently: a text flag `"1"`, or an Arrow decimal flag of
+   outside the structure columns. microunit converts every construction
+   column to float. The loader's construction converts incomes and
+   enrollment flags with `pd.to_numeric` but compares the disability flags
+   as they are, so the two read some values of another dtype differently:
+   a disability flag of text `"1"`, or an Arrow decimal flag of
    1.00000000000000001, is disabled in one and not the other. pandas cannot
    index by some dtypes (`float16`, big-endian). The builder refuses any
    other dtype by its type, before reading its values: extension dtypes
@@ -390,10 +391,9 @@ an empty field with 0.
    microunit and the loader's construction read a record differently:
    - microunit reads an infinite income as the largest finite one, and the
      loader's keeps it infinite;
-   - the loader's construction reads rows with `iterrows`, whose row dtype
-     depends on the whole frame: with a float column and no text column
-     each row is float64, so lines 2**53 and 2**53 + 1 become one line
-     there.
+   - the loader's construction reads rows with `iterrows`, whose rows take
+     the columns' common dtype: float64 where a 64-bit integer column meets
+     a float64 one, so lines 2**53 and 2**53 + 1 become one line there.
 3. **A unique index with no missing label.** The loader's construction
    attached units by index label, and microunit works by row position. The
    loader's no-spouse marker is `None`, so a `None` label reads as no
@@ -429,8 +429,8 @@ The audit also counts two things it does not refuse:
 
   So on contiguous households in that domain the two assign the same units
   wherever the loader's construction completes. It raises on some input the
-  builder accepts, such as an index level named like a column (`PH_SEQ`);
-  the Census reader's default index has no name.
+  builder accepts, such as an index level named `PH_SEQ`; the Census
+  reader's default index has no name.
 - **Reference persons.** Households without exactly one reference person. With
   two, both constructions depend on row order.
 
@@ -469,8 +469,9 @@ stores, then compares each shared table in two ways:
    one column, say) is recorded under `frame_read_error` and makes the
    stores unequal.
 2. **As HDF5 storage, column by column.** Each column must have the same:
-   - dataset class, atom field by field (its default to the bit, so a NaN's
-     payload counts), compression filters, chunk shape and byte order;
+   - dataset class, atom (type, kind, size, shape, an enumeration's members
+     and its default to the bit, so a NaN's payload counts), compression
+     filters, chunk shape and byte order;
    - user attributes on its values;
    - variety, and its block's label dataset's filters, byte order and user
      attributes;
@@ -499,7 +500,10 @@ block count. Readers place columns by label, and pandas 3 groups household
 and SPM-unit columns in a different order from pandas 2.3. The grouping is
 reported (`block_layout_equal`) but does not make the stores unequal. A
 label dataset's class, atom width and chunk shape follow the labels grouped
-with it, so they are not compared.
+with it, so they are not compared. Its `kind` attribute is compared, and
+it too follows the labels grouped with it when they mix types (numbers and
+text), so for such labels a regrouping does make the stores unequal; text
+labels, the builder's, are unaffected.
 
 The stores are unequal if a column label appears twice in a frame, if a
 frame's group holds anything besides its axes and blocks, if the file holds
@@ -511,9 +515,12 @@ index's rows by its values, so a mixed `object` index, which pandas stores
 as one pickled array, compares like any other. It refuses, with an error,
 a frame in either store that it cannot read that way: a MultiIndex, an
 empty frame (no rows or no columns, or a dataset pandas reads as its
-empty-array placeholder, one whose `shape` attribute has a zero), a block
-with no label, or a values dataset with a `shape` attribute, which pandas
-would read as an empty array of that shape instead of its data.
+empty-array placeholder, one whose `shape` attribute has a zero), datetime
+or timedelta column labels, a block with no label, or a values dataset with
+a `shape` attribute, which pandas would read as an empty array of that
+shape instead of its data. It also refuses a store in which any node holds
+an attribute PyTables cannot read (opaque, reference or variable-length),
+which PyTables reads as `None`, so two different ones would compare equal.
 
 The tool exits with status 1 when the stores differ. It refuses:
 - an existing output without `--overwrite`, and even with it one that holds
@@ -558,10 +565,15 @@ For 2022 and 2023:
   compares columns (`Series.equals`, which does not tell `0.0` from
   `-0.0`), and in the same order.
 - The rebuild's `CENSUS_TAX_ID` equals the pinned `TAX_ID`.
-- Nothing else in the two stores' structure differs: the same keys, no node
-  or named datatype outside the frames, the same attributes above the
-  frames, and in `person` and `tax_unit` the same frame attributes, block
-  labels that label the columns exactly once, and frames pandas reads.
+- The two stores' structure differs only where the design changes it: the
+  same keys, no node or named datatype outside the frames, the same
+  attributes above the frames, and in `person` and `tax_unit` the same frame
+  attributes, block labels that label the columns exactly once, frames
+  pandas reads, every shared column but `TAX_ID` stored alike, and the
+  person index stored alike. Not compared, because the design changes
+  them: `TAX_ID`'s storage, the person column-label dataset (it gains the
+  added columns) and the `tax_unit` index (its rows differ). The rebuilt
+  `tax_unit` holds only `TAX_ID`.
 - The rebuild adds the columns the older list lacked.
 - The pinned `tax_unit` is the older loader's per-Census-tax-unit sum of the
   ten tax columns.

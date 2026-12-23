@@ -297,7 +297,8 @@ def _fresh_temporary(path: Path) -> tuple[int, Path]:
     truncate no existing file, whatever links sit at other names nearby.
     ``mkstemp`` makes the file readable by its owner alone; it is given the
     mode a plain ``open`` would give it under the process umask, as the
-    cache's files had before.
+    cache's files had before. Where the file system refuses the change, the
+    file keeps ``mkstemp``'s mode.
     """
 
     handle, name = tempfile.mkstemp(
@@ -306,7 +307,10 @@ def _fresh_temporary(path: Path) -> tuple[int, Path]:
     # os.umask is the only way to read the mask; it is set back at once.
     mask = os.umask(0o077)
     os.umask(mask)
-    os.fchmod(handle, 0o666 & ~mask)
+    try:
+        os.fchmod(handle, 0o666 & ~mask)
+    except OSError:
+        pass
     return handle, Path(name)
 
 

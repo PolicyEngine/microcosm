@@ -223,6 +223,33 @@ def test_fetch_gives_the_kept_files_the_mode_open_would(
         assert stat.S_IMODE(kept.stat().st_mode) == 0o644, kept.name
 
 
+def test_fetch_keeps_working_where_the_mode_cannot_be_changed(
+    pinned_archive, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file system that refuses ``fchmod`` leaves the files with
+    ``mkstemp``'s mode; the fetch still completes."""
+
+    import stat
+
+    path, _ = pinned_archive
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout: _Response(path.read_bytes()),
+    )
+
+    def refuse(handle: int, mode: int) -> None:
+        raise PermissionError("chmod refused")
+
+    monkeypatch.setattr(os, "fchmod", refuse)
+    member = fetch_asec_education_assistance_source(_YEAR, cache)
+    for kept in (member, cache / path.name):
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o600, kept.name
+    assert sorted(item.name for item in cache.iterdir()) == sorted(
+        [path.name, member.name]
+    )
+
+
 def test_fetch_removes_only_its_own_temporary_file_after_a_bad_download(
     pinned_archive, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

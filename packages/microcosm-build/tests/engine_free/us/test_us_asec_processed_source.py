@@ -1069,9 +1069,9 @@ def _unsupported_dtypes() -> dict[str, object]:
 def test_a_column_of_an_unsupported_dtype_is_refused_whatever_its_values(
     dtype, column
 ) -> None:
-    """microunit converts a construction column to float where the loader's
-    ``.eq(1)`` compares it as it is: an Arrow decimal flag of
-    ``1.00000000000000001`` is disabled in one and not the other. pandas
+    """microunit converts every construction column to float where the
+    loader's ``.eq(1)`` compares a disability flag as it is: an Arrow decimal
+    flag of ``1.00000000000000001`` is disabled in one and not the other. pandas
     cannot index by some dtypes (float16, big-endian). The builder accepts
     only NumPy integers, float32 and float64 in native byte order (and bool
     outside the structure columns), and refuses any other dtype by its type,
@@ -1180,8 +1180,9 @@ def test_repeated_index_labels_are_refused() -> None:
 
 @pytest.mark.parametrize("missing", [None, np.nan])
 def test_a_missing_index_label_is_refused(missing) -> None:
-    """A missing label is the loader construction's no-spouse sentinel, so a
-    person labelled with it changed the partition there."""
+    """The loader's construction reads a ``None`` label as its no-spouse
+    sentinel, which changes the partition there, and raises ``KeyError`` on
+    a ``NaN`` label."""
 
     frame = _cases()
     labels = [float(i) for i in range(len(frame))]
@@ -2251,7 +2252,14 @@ def _nan_with_payload(payload: int) -> np.float64:
 
 
 @pytest.mark.parametrize(
-    "change", ["node class", "default NaN payload", "chunk shape", "compression"]
+    "change",
+    [
+        "node class",
+        "extendable class",
+        "default NaN payload",
+        "chunk shape",
+        "compression",
+    ],
 )
 def test_comparator_compares_how_each_dataset_is_stored(
     tmp_path: Path, change: str
@@ -2272,15 +2280,30 @@ def test_comparator_compares_how_each_dataset_is_stored(
             values = node.read()
             attrs = {key: node._v_attrs[key] for key in node._v_attrs._f_list("user")}
             handle.remove_node(node)
-            created = handle.create_carray(
-                "/frame", "block0_values", obj=values, **carray
-            )
+            if carray.pop("extendable", False):
+                created = handle.create_earray(
+                    "/frame",
+                    "block0_values",
+                    atom=pytables.Atom.from_dtype(values.dtype),
+                    shape=(0, values.shape[1]),
+                    **carray,
+                )
+                created.append(values)
+            else:
+                created = handle.create_carray(
+                    "/frame", "block0_values", obj=values, **carray
+                )
             for key, value in attrs.items():
                 created._v_attrs[key] = value
         return path
 
     first, second = {
         "node class": (None, {}),
+        # Same atom, filters and chunk shape; only the class differs.
+        "extendable class": (
+            {"chunkshape": (2, 1)},
+            {"chunkshape": (2, 1), "extendable": True},
+        ),
         "default NaN payload": (
             {"atom": pytables.Float64Atom(dflt=_nan_with_payload(1))},
             {"atom": pytables.Float64Atom(dflt=_nan_with_payload(2))},
@@ -2297,6 +2320,91 @@ def test_comparator_compares_how_each_dataset_is_stored(
     table = report["tables"]["frame"]
     assert table["frame_equal_exact"]
     assert table["hdf5"]["mismatched_columns"] == ["x"]
+    assert not report["equal"]
+
+
+def test_comparator_compares_an_enumerated_atoms_members(tmp_path: Path) -> None:
+    """Two enumerated atoms that differ only in a member's name: pandas reads
+    the same values from both."""
+
+    import tables as pytables
+
+    frame = pd.DataFrame({"x": np.array([0, 1], dtype="uint8")})
+
+    def store(name: str, members: dict[str, int]) -> Path:
+        path = _frame_store(tmp_path / f"{name}.h5", frame)
+        with pytables.open_file(path, mode="a") as handle:
+            node = handle.get_node("/frame/block0_values")
+            values = node.read()
+            attrs = {key: node._v_attrs[key] for key in node._v_attrs._f_list("user")}
+            handle.remove_node(node)
+            created = handle.create_carray(
+                "/frame",
+                "block0_values",
+                obj=values,
+                atom=pytables.EnumAtom(members, "a", base="uint8"),
+            )
+            for key, value in attrs.items():
+                created._v_attrs[key] = value
+        return path
+
+    first = store("first", {"a": 0, "b": 1})
+    report = compare_asec_processed_stores(first, store("twin", {"a": 0, "b": 1}))
+    assert report["equal"]
+    report = compare_asec_processed_stores(first, store("renamed", {"a": 0, "c": 1}))
+    assert report["tables"]["frame"]["frame_equal_exact"]
+    assert report["tables"]["frame"]["hdf5"]["mismatched_columns"] == ["x"]
+    assert not report["equal"]
+
+
+@pytest.mark.parametrize(
+    "node", ["/", "/frame", "/frame/axis0", "/frame/axis1", "/frame/block0_values"]
+)
+def test_comparator_refuses_attributes_pytables_cannot_read(
+    tmp_path: Path, node: str
+) -> None:
+    """PyTables reads an opaque attribute as None, so two different ones would
+    compare equal; the comparator refuses the store instead."""
+
+    import h5py
+
+    plain = _frame_store(tmp_path / "plain.h5", pd.DataFrame({"x": [1.0, 2.0]}))
+    opaque = _copy_store(plain, tmp_path / "opaque.h5")
+    with h5py.File(opaque, "a") as handle:
+        handle[node].attrs["payload"] = np.void(b"\x01" * 8)
+    for pair in ((opaque, plain), (plain, opaque)):
+        with pytest.raises(ValueError, match="of a type PyTables cannot read"):
+            compare_asec_processed_stores(*pair)
+
+
+def test_comparator_refuses_datetime_column_labels(tmp_path: Path) -> None:
+    """pandas reads datetime labels back as a DatetimeIndex; the comparator
+    does not read them, and says so."""
+
+    frame = pd.DataFrame([[1.5, 2.0]], columns=pd.date_range("2020", periods=2))
+    path = _frame_store(tmp_path / "dates.h5", frame)
+    with pytest.raises(ValueError, match="holds labels of kind 'datetime64"):
+        compare_asec_processed_stores(path, path)
+
+
+def test_stored_frames_are_unequal_unless_labels_cover_the_axis(
+    tmp_path: Path,
+) -> None:
+    """The verdict requires each frame's block labels to label its column
+    axis exactly once, whatever else agrees."""
+
+    import copy
+
+    import tables as pytables
+
+    path = _frame_store(tmp_path / "frame.h5", pd.DataFrame({"x": [1.0, 2.0]}))
+    with pytables.open_file(path, mode="r") as handle:
+        stored = aps._stored_table(handle, "frame")
+    assert aps._compare_stored(stored, stored)["equal"]
+    uncovered = copy.deepcopy(stored)
+    uncovered["labels_cover_axis"] = False
+    report = aps._compare_stored(uncovered, stored)
+    assert report["labels_cover_axis"] == {"candidate": False, "reference": True}
     assert not report["equal"]
 
 
@@ -3241,8 +3349,11 @@ def test_characterization_requires_a_sound_store_structure(
     """The older pins' characterization counts a rebuild as explained only if
     neither store holds anything the comparison flags besides the expected
     schema change: an outside node, a named datatype, differing attributes on
-    a frame's group or above the frames, or labels that do not cover a
-    frame's columns."""
+    a frame's group or above the frames, a shared column other than TAX_ID
+    or the person index stored differently, labels that do not cover a
+    frame's columns, or a frame pandas cannot read."""
+
+    import copy
 
     import h5py
     import tables as pytables
@@ -3268,13 +3379,54 @@ def test_characterization_requires_a_sound_store_structure(
         with h5py.File(path, "a") as handle:
             handle["spare_type"] = np.dtype("int64")
 
-    for change in (group_attribute, root_attribute, outside_node, named_datatype):
+    def person_datasets(path, names):
+        with pytables.open_file(path, mode="a") as handle:
+            group = handle.get_node("/person")
+            nblocks = int(group._v_attrs["nblocks"])
+            for name in names(nblocks):
+                handle.get_node(f"/person/{name}")._v_attrs.extra = np.arange(1_000)
+
+    def block_attribute(path):
+        person_datasets(path, lambda n: [f"block{i}_values" for i in range(n)])
+
+    def label_attribute(path):
+        person_datasets(path, lambda n: [f"block{i}_items" for i in range(n)])
+
+    def index_attribute(path):
+        person_datasets(path, lambda n: ["axis1"])
+
+    changes = (
+        group_attribute,
+        root_attribute,
+        outside_node,
+        named_datatype,
+        block_attribute,
+        label_attribute,
+        index_attribute,
+    )
+    for change in changes:
         candidate = _copy_store(reference, tmp_path / f"{change.__name__}.h5")
         change(candidate)
         structure = script.store_structure(
             compare_asec_processed_stores(candidate, reference)
         )
         assert not structure["sound"], change.__name__
+
+    # What the design changes (TAX_ID's storage, the tax_unit index) is
+    # left out; label cover and a failed pandas read are not.
+    comparison = compare_asec_processed_stores(reference, reference)
+    for key in ("person", "tax_unit"):
+        comparison["tables"][key]["hdf5"]["mismatched_columns"] = ["TAX_ID"]
+    comparison["tables"]["tax_unit"]["hdf5"]["axes_equal"]["axis1"] = False
+    assert script.store_structure(comparison)["sound"]
+    for field, value in (
+        ("labels_cover_axis", {"candidate": False, "reference": True}),
+        ("frame_read_error", {"candidate": "OSError: unreadable", "reference": None}),
+    ):
+        broken = copy.deepcopy(comparison)
+        table = broken["tables"]["person"]
+        (table["hdf5"] if field == "labels_cover_axis" else table)[field] = value
+        assert not script.store_structure(broken)["sound"], field
 
 
 def test_count_family_keys_counts_both_directions() -> None:

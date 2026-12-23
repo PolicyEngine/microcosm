@@ -355,8 +355,9 @@ HDF_WRITE_EXCLUSIONS = (
             "any table with an extension dtype (the nullable string, Int64 "
             "and boolean dtypes a Frame uses, categoricals and Arrow "
             "included; only pandas 3's default str is converted, to object "
-            "text), a missing value, or object values other than str and "
-            "int. No Frame dtype reaches the file (microcosm#1204)."
+            "text), a missing value in a column or the index, or object "
+            "values other than str and int. No Frame dtype reaches the file "
+            "(microcosm#1204)."
         ),
     ),
     HdfWriteExclusion(

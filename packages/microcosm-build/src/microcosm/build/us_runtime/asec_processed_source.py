@@ -59,8 +59,8 @@ finite and present, and a unique index with no missing label
 contiguous as in every Census file, the two assign the same units wherever
 the loader's construction completes: the pinned 2024 and 2025 files rebuild
 exactly and 20,000 synthetic households agree. (The loader's construction
-raises on some input the builder accepts, such as an index level named like
-a column, ``PH_SEQ`` say; the Census reader's default index has no name.)
+raises on some input the builder accepts, such as an index level named
+``PH_SEQ``; the Census reader's default index has no name.)
 Where households interleave, the loader's construction attached unit ids to
 the wrong rows and microunit does not. Within each household it forms
 married spouse-present pairs and a unit for each other person 18 or older
@@ -83,14 +83,15 @@ pandas 3, and the reader pins the loader's results:
 The writer takes only the builder's :class:`AsecProcessedTables` and refuses
 any table the loader could not have written: a non-NumPy dtype other than
 pandas 3's default ``str`` (which it writes as ``object`` text), a missing
-value, or an object column holding anything but ``str`` and ``int``.
+value in a column or the index, or an object column holding anything but
+``str`` and ``int``.
 
 HDF5 bytes are not deterministic, so a rebuild matches the pinned tables but
 not the pinned SHA-256. :func:`compare_asec_processed_stores` compares two
 stores table by table, as pandas frames and column by column in HDF5
 storage, and counts them unequal if either holds a node outside its frames,
 a named datatype, or other attributes on the root or a group outside the
-frames.
+frames. It refuses a store holding an attribute PyTables cannot read.
 """
 
 from __future__ import annotations
@@ -654,8 +655,9 @@ TAX_UNIT_NUMERIC_COLUMNS: tuple[str, ...] = (
 
 #: The largest magnitude a structure value may have: every integer up to it is
 #: a float64. Beyond it, an integer column compared with a float column (line
-#: numbers against float spouse pointers, say) rounds, and so does the
-#: loader's construction, which reads each row through one float Series.
+#: numbers against float spouse pointers, say) rounds, and so can the loader's
+#: construction, whose ``iterrows`` rows take the columns' common dtype:
+#: float64 where a 64-bit integer column meets a float64 one.
 _LARGEST_EXACT_INTEGER = 2**53 - 1
 
 
@@ -666,11 +668,11 @@ def _is_supported_numeric_dtype(dtype: Any, *, allow_bool: bool) -> bool:
 
     Everything else is refused without looking at its values: extension
     dtypes (nullable, Arrow, decimal, categorical), ``object``, ``float16``,
-    complex and non-native byte orders. microunit converts a flag or income
-    column of such a dtype to float where the loader's construction compares
-    it as it is (a decimal flag of ``1.00000000000000001`` is disabled in one
-    and not the other), and pandas cannot index by some of them
-    (``float16``, big-endian).
+    complex and non-native byte orders. microunit converts every
+    construction column to float, where the loader's construction compares
+    the disability flags as they are (a decimal flag of
+    ``1.00000000000000001`` is disabled in one and not the other), and
+    pandas cannot index by some of them (``float16``, big-endian).
     """
 
     if not isinstance(dtype, np.dtype) or not dtype.isnative:
@@ -747,19 +749,22 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
       (:data:`TAX_UNIT_NUMERIC_COLUMNS`). Any other dtype is refused as
       unsupported, whatever its values: extension dtypes (nullable, Arrow,
       decimal, categorical), ``object`` (Python numbers included), ``float16``,
-      complex and non-native byte orders. microunit converts a flag or
-      income column of such a dtype to float where the loader's ``.eq(1)``
-      compares it as it is: a text flag ``"1"`` or a decimal
-      ``1.00000000000000001`` is disabled in one and not the other.
+      complex and non-native byte orders. microunit converts every
+      construction column to float. The loader's construction converts
+      incomes and enrollment flags with ``pd.to_numeric`` but compares the
+      disability flags with ``.eq(1)`` as they are, so a disability flag of
+      text ``"1"`` or decimal ``1.00000000000000001`` is disabled in one and
+      not the other.
     * Every one of :data:`TAX_UNIT_STRUCTURE_COLUMNS` is present and holds
       integers no larger in magnitude than ``2**53 - 1``, and the other
       columns hold finite numbers. No value is missing. The construction
       truncates structure columns with ``int()``, so lines 1.1 and 1.2 would
       become one line; microunit turns an infinite income into the largest
       finite one where the loader's keeps it infinite; and the loader's
-      construction reads rows with ``iterrows``, whose row dtype depends on
-      the whole frame: with a float column and no text column each row is
-      float64, so lines ``2**53`` and ``2**53 + 1`` become one line there.
+      construction reads rows with ``iterrows``, whose rows take the
+      columns' common dtype: float64 where a 64-bit integer column meets a
+      float64 one, so lines ``2**53`` and ``2**53 + 1`` become one line
+      there.
     * The frame's index labels are unique and none is missing. microunit
       works on row positions; the loader's construction attached units by
       index label. Its no-spouse sentinel is ``None``, so a ``None`` label
@@ -1497,9 +1502,9 @@ def _label_values(node: Any, encoding: str, errors: str) -> list[Any]:
     pandas records each label dataset's ``kind`` and reads it back by kind:
     ``string`` holds encoded text, decoded with the frame's encoding (and
     pandas reads the text ``"nan"`` as a missing label); ``object`` holds one
-    pickled array; ``date`` holds day ordinals; ``integer``, ``float``,
-    ``complex`` and ``bool`` hold NumPy numbers, taken here as the Python
-    value of the same kind. Any other kind (datetimes, timedeltas) is
+    pickled array; ``date`` holds day ordinals; ``integer``, ``float`` and
+    ``bool`` hold NumPy numbers, taken here as the Python value of the same
+    kind. Any other kind, datetime and timedelta labels included, is
     refused. Each value keeps its type, so ``1``, ``1.0``, ``"1"`` and
     ``b"1"`` are four labels however they print.
     """
@@ -1517,7 +1522,7 @@ def _label_values(node: Any, encoding: str, errors: str) -> list[Any]:
             return [datetime.date.fromordinal(int(value)) for value in values]
         except ValueError:
             return [datetime.date.fromtimestamp(int(value)) for value in values]
-    if kind not in ("string", "object", "integer", "float", "complex", "bool"):
+    if kind not in ("string", "object", "integer", "float", "bool"):
         raise ValueError(
             f"{node._v_pathname} holds labels of kind {kind!r}, which the "
             "comparator does not read."
@@ -1549,11 +1554,13 @@ def _label_name(label: Any) -> str:
 
 def _storage(node: Any) -> bytes:
     """How a dataset is stored, beyond its values and attributes: its PyTables
-    class, its atom field by field (the default to the bit), its filters, its
-    chunk shape and its byte order."""
+    class, its atom (type, kind, size, shape, an enumeration's members and
+    the default to the bit), its filters, its chunk shape and its byte
+    order."""
 
     atom = node.atom
     default = getattr(atom, "dflt", None)
+    enum = getattr(atom, "enum", None)
     filters = node.filters
     return _exact(
         (
@@ -1566,6 +1573,7 @@ def _storage(node: Any) -> bytes:
             None
             if default is None
             else (np.asarray(default).dtype.str, np.asarray(default).tobytes()),
+            None if enum is None else sorted((str(n), repr(v)) for n, v in enum),
             tuple(
                 getattr(filters, name)
                 for name in (
@@ -1659,6 +1667,21 @@ def _read_values(node: Any) -> np.ndarray:
     return values
 
 
+def _refuse_unreadable_attributes(file: Any) -> None:
+    """Refuse a file in which any node holds an attribute PyTables cannot
+    read (an opaque, reference or variable-length one, say). PyTables reads
+    such an attribute as ``None``, so two different ones would compare
+    equal; pandas never writes one."""
+
+    for node in (file.root, *_all_nodes(file.root)):
+        unread = sorted(node._v_attrs._v_unimplemented)
+        if unread:
+            raise ValueError(
+                f"{node._v_pathname} holds attribute(s) {', '.join(unread)} of "
+                "a type PyTables cannot read; the comparator refuses it."
+            )
+
+
 def _stored_table(file: Any, key: str) -> dict[str, Any]:
     """Read one fixed-format frame's HDF5 storage, keyed by column label.
 
@@ -1673,9 +1696,11 @@ def _stored_table(file: Any, key: str) -> dict[str, Any]:
     Another layout is refused with a ``ValueError``: a MultiIndex; an empty
     frame (no rows or no columns, or an axis or label dataset that pandas
     reads as its empty-array placeholder, one whose ``shape`` attribute has
-    a zero); a block with no label, which pandas never writes; and a values
-    dataset other than a VLArray with a ``shape`` attribute, which pandas
-    reads as ``np.empty`` of that shape instead of its data.
+    a zero); column labels of a kind :func:`_label_values` does not read
+    (datetimes, timedeltas); a block with no label, which pandas never
+    writes; and a values dataset other than a VLArray with a ``shape``
+    attribute, which pandas reads as ``np.empty`` of that shape instead of
+    its data.
     """
 
     import tables
@@ -1844,7 +1869,9 @@ def _compare_stored(left: dict[str, Any], right: dict[str, Any]) -> dict[str, An
     How pandas groups same-dtype columns into blocks may differ: it is an
     internal memory layout that differs between pandas versions, and readers
     place columns by label. The grouping is reported as
-    ``block_layout_equal`` and does not make the stores unequal. A column
+    ``block_layout_equal`` and does not make the stores unequal, except
+    that a label dataset's ``kind`` attribute, compared per column, follows
+    the labels grouped with it when they mix types (numbers and text). A column
     label that appears twice, block labels that do not label the column
     axis exactly once, or any node other than the frame's axes and blocks
     make them unequal.
@@ -1913,6 +1940,8 @@ def _compare_hdf5_storage(
         tables.open_file(left_path, mode="r") as left_file,
         tables.open_file(right_path, mode="r") as right_file,
     ):
+        _refuse_unreadable_attributes(left_file)
+        _refuse_unreadable_attributes(right_file)
         return _compare_stored(
             _stored_table(left_file, key), _stored_table(right_file, key)
         )
@@ -2033,8 +2062,10 @@ def compare_asec_processed_stores(
     Every frame of both stores is first read as HDF5 storage
     (:func:`_stored_table`), so a frame the comparator cannot read is refused
     with a ``ValueError`` whether or not the other store has its key: a
-    MultiIndex, an empty frame, a block with no label, or a values dataset
-    pandas would read from its ``shape`` attribute. Each shared table is then
+    MultiIndex, an empty frame, datetime or timedelta column labels, a block
+    with no label, or a values dataset pandas would read from its ``shape``
+    attribute. So is a store in which any node holds an attribute PyTables
+    cannot read (:func:`_refuse_unreadable_attributes`). Each shared table is then
     compared twice: as HDF5 storage, column by column
     (:func:`_compare_stored`), and as pandas frames, with
     ``assert_frame_equal(check_exact=True)`` plus per-column dtype and value
@@ -2065,6 +2096,7 @@ def compare_asec_processed_stores(
         with pd.HDFStore(path, mode="r") as store:
             keys[side] = [key.lstrip("/") for key in store.keys()]
         with tables.open_file(path, mode="r") as file:
+            _refuse_unreadable_attributes(file)
             storage[side] = {key: _stored_table(file, key) for key in keys[side]}
             above[side] = _outside_attributes(file, keys[side])
     tables_report: dict[str, Any] = {}

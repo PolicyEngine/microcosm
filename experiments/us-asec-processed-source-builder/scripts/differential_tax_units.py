@@ -14,9 +14,10 @@ tax units twice for each income year 2022-2025:
 * the archived loader's ``tax_unit_construction.construct_tax_units`` (commit
   ``40314a75``; ``9f177ddd`` leaves it unchanged), in an interpreter with the
   loader's pandas 2.3.3. Its rule helpers come from
-  ``policyengine_us.tools.tax_unit_construction`` in the PolicyEngine-US
-  1.729.0 wheel, as in the environment that built the 2025 file. Both
-  packages' modules are loaded without their ``__init__`` files;
+  ``policyengine_us.tools.tax_unit_construction`` in a PolicyEngine-US
+  wheel; the receipts used 1.729.0, and no record says which version the
+  build of the 2025 file used. Both packages' modules are loaded without
+  their ``__init__`` files;
 * :func:`microcosm.build.us_runtime.asec_processed_source.construct_asec_tax_units`,
   the builder's path (microunit), in Microcosm's environment (pandas 3).
 
@@ -61,7 +62,7 @@ import hashlib, importlib, json, os, sys, types
 from pathlib import Path
 import pandas as pd
 # Load the two construction modules from the checkout, and the rule helpers
-# they import from the PolicyEngine-US wheel the loader ran with, without
+# they import from the PolicyEngine-US wheel given, without
 # running either package's __init__ files (which import the rest of each
 # package).
 package = Path.cwd() / "policyengine_us_data"
@@ -228,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         "--archived-policyengine-us",
         type=Path,
         required=True,
-        help="Unpacked PolicyEngine-US wheel the loader ran with (1.729.0).",
+        help="Unpacked PolicyEngine-US wheel for the rule helpers (receipts: 1.729.0).",
     )
     parser.add_argument("--households", type=int, default=20_000)
     parser.add_argument("--seed", type=int, default=20260928)
