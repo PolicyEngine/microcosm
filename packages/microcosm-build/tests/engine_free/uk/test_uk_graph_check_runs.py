@@ -140,3 +140,61 @@ def test_a_stage_saved_under_another_reduction_is_missing_evidence(
     (row,) = [row for row in part["stages"] if row["stage"] == stage]
     assert row["outcomes"]
     assert {outcome["status"] for outcome in row["outcomes"]} == {"evidence_absent"}
+
+
+def _recorded_stage(manifest, stage: str, outcomes):
+    from microcosm.build.uk_runtime.graph_check_runs import saved_stage_from_outcomes
+
+    return saved_stage_from_outcomes(
+        manifest,
+        "spine",
+        stage,
+        outcomes,
+        release_id=_RELEASE_ID,
+        release_candidate=False,
+        reduced_build=None,
+        synthetic_smoke=False,
+        conditions=None,
+    )
+
+
+def test_a_stage_recorded_from_outcomes_finishes_as_an_evaluated_one(
+    tmp_path: Path,
+) -> None:
+    """A stage whose outcomes another process evaluated, recorded without
+    evaluating anything (2.1 · 2), carries into the finished part as the
+    stage evaluated in a node's run does: the two part files hold the same
+    stage rows."""
+    manifest, registry = _spine_part()
+    stage = manifest.phases[0]
+    result, evaluated = _node_stage(manifest, registry, stage)
+    recorded = _recorded_stage(manifest, stage, tuple(result.outcomes.values()))
+    (part,) = json.loads(recorded)["parts"]
+    assert (part["finished"], part["run"]["mode"]) == (False, "report")
+    rows = {}
+    for name, saved in (("evaluated", evaluated), ("recorded", recorded)):
+        results_path = tmp_path / f"{name}.check_results.json"
+        _finish(manifest, registry, results_path, [(stage, saved)])
+        document = json.loads(results_path.read_text(encoding="utf-8"))
+        CheckResultsV1.model_validate(document)
+        (finished,) = document["parts"]
+        rows[name] = finished["stages"]
+    assert rows["recorded"] == rows["evaluated"]
+    assert [row["stage"] for row in rows["recorded"] if row["status"] != "pending"] == [
+        stage
+    ]
+
+
+def test_recording_refuses_outcomes_that_are_not_the_stages_entries() -> None:
+    """The outcomes recorded for a stage are exactly its entries': one
+    missing, or one of another stage, is refused."""
+    manifest, registry = _spine_part()
+    first, second = manifest.phases[:2]
+    first_outcomes = tuple(_node_stage(manifest, registry, first)[0].outcomes.values())
+    second_outcomes = tuple(
+        _node_stage(manifest, registry, second)[0].outcomes.values()
+    )
+    with pytest.raises(ValueError, match="entries"):
+        _recorded_stage(manifest, first, first_outcomes[1:])
+    with pytest.raises(ValueError, match="entries"):
+        _recorded_stage(manifest, first, (*first_outcomes, *second_outcomes))

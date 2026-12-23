@@ -649,8 +649,8 @@ def part_stage_payloads(
     sample_fraction=1.0,
     household_base_from_file=True,
 ) -> dict[str, bytes]:
-    """The saved stages a check node of ``step`` returns beside its
-    ``gate_report`` (2.1 · 2): one ``check_results_<part>`` for the part of
+    """The saved stages the calibrated check node (``step`` ``end``) returns
+    beside its ``gate_report`` (2.1 · 2): one ``check_results_<part>`` for the part of
     each stage the step runs, decided by stand-in checks that pass every
     entry but those ``failed`` names (:func:`failure_lines`), under the
     settings and conditions every run of the build's part states."""
@@ -1039,14 +1039,16 @@ class Evidence(KernelBase):
                 context.params.get("failed"),
                 release_candidate=release_candidate,
             ),
-            **part_stage_payloads(
-                phase,
-                context.params.get("failed"),
-                release_candidate=release_candidate,
-                sample_fraction=float(context.params.get("sample_fraction", 1.0)),
-            ),
         }
         if phase == "end":
+            artifacts.update(
+                part_stage_payloads(
+                    phase,
+                    context.params.get("failed"),
+                    release_candidate=release_candidate,
+                    sample_fraction=float(context.params.get("sample_fraction", 1.0)),
+                )
+            )
             artifacts.update(
                 calibration_diagnostics=diagnostics_payload(
                     rotated_holdout=bool(context.params.get("rotated_holdout"))
@@ -1276,10 +1278,9 @@ def prepared(
             Evidence.ref,
             population=root.id,
             params={"phase": "preflight", "failed": failed, **posture, **sampling},
-            artifact_outputs=(
-                ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),
-                *check_results_outputs("preflight"),
-            ),
+            # As the real source preflight's: its report alone, whose
+            # outcomes the build records into the part (2.1 · 2).
+            artifact_outputs=(ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),),
         ),
         Node(
             "uk.full.gates.calibrated",
