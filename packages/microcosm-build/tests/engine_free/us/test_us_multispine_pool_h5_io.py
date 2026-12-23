@@ -2198,6 +2198,43 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
     )
 
 
+def _restore_schema9_execution_order(dag: dict[str, object]) -> None:
+    """Put the late rows, and every record of their order, in the sealed order.
+
+    Today's schedule runs some producers at other positions than schema 16 did.
+    """
+
+    order = dag["producer_schedule"]["order"]
+    rows = {row["producer"]: row for row in dag["execution"]}
+    assert len(rows) == len(dag["execution"]) == len(order)
+    dag["execution"] = [rows[producer] for producer in order]
+    for index, row in enumerate(dag["execution"]):
+        row["execution_index"] = index
+
+    completion = dag["source_completion"]
+    operators = [
+        producer.removeprefix("source:")
+        for producer in order
+        if producer.startswith("source:")
+    ]
+    suboperators = {row["operator"]: row for row in completion["suboperators"]}
+    assert set(suboperators) == set(operators)
+    completion["operator_order"] = operators
+    completion["suboperators"] = [
+        {**suboperators[operator], "order_index": index}
+        for index, operator in enumerate(operators)
+    ]
+    rows[stacked_spine_module.US_LATE_SOURCE_FINALIZER_STAGE]["producer_receipt"] = (
+        deepcopy(completion)
+    )
+
+    dag["post_puf_transfer"]["producer_execution_order"] = [
+        producer
+        for producer in order
+        if producer != stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE
+    ]
+
+
 def _rewrite_as_legacy_relocated_worker_pool(
     manifest_path: Path,
     *,
@@ -2414,6 +2451,7 @@ def _rewrite_as_legacy_relocated_worker_pool(
             )
         )
         dag["producer_schedule"] = schedule
+        _restore_schema9_execution_order(dag)
         _strip_immigration_transfer_evidence(dag["post_puf_transfer"])
         _strip_income_calibration_age_evidence(dag["post_puf_transfer"])
         for row in dag["execution"]:
@@ -2479,6 +2517,9 @@ def _rewrite_as_legacy_relocated_worker_pool(
     manifest["stage_receipts"]["impute"]["stacked_post_puf_transfer"] = json.loads(
         json.dumps(dag["post_puf_transfer"])
     )
+    manifest["stage_receipts"]["impute"]["source_operator_chain"][
+        "late_dag_completion"
+    ] = json.loads(json.dumps(dag["source_completion"]))
     transition_authority = {
         "authority_id": stacked_spine_module.US_LATE_PRODUCER_TRANSITION_AUTHORITY_ID,
         "version": 1,

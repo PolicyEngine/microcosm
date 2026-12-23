@@ -97,8 +97,8 @@ def test_us_ownership_matrix_is_cell_closed(compiled_us: CompiledSpecIR) -> None
         ]
         assert final == [row["final_owner"]]
     policy = compiled_us.producer_graph.incomparable_node_policy
-    assert policy["incomparable_pair_count"] == 587
-    assert policy["disjoint_write_pair_count"] == 587
+    assert policy["incomparable_pair_count"] == 581
+    assert policy["disjoint_write_pair_count"] == 581
 
 
 def test_us_seed_stream_map_is_complete_and_owner_typed(
