@@ -111,3 +111,53 @@ jobs:
           if-no-files-found: ignore
           compression-level: 9
           retention-days: 7
+
+  targets:
+    # test.yml has no feed, so there the tests that compile the targets from it
+    # skip. This job runs them on the rebuilt feed. It runs when the rebuild
+    # found an old pin too, so that a move shows which targets change.
+    needs: [changes, rebuild]
+    if: ${{ !cancelled() && needs.changes.outputs.rebuild == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: us-chronicle_*
+          path: ${{ runner.temp }}/feeds
+      - name: Put the feeds where the tests look for them
+        run: |
+          feeds="$RUNNER_TEMP/feeds"
+          path="$(PYTHONPATH=tools uv run --no-sync python -c \
+            'import build_us_target_parity_manifest as m; print(m.DEFAULT_FEED_PATH)')"
+          mkdir -p "$(dirname "$path")"
+          mv "$feeds/us-chronicle_feed/consumer_facts.jsonl" "$path"
+          county="$feeds/us-chronicle_county_facts/consumer_facts.jsonl"
+          test -s "$path" && test -s "$county"
+          echo "MICROCOSM_US_CHRONICLE_FACTS=$path" >> "$GITHUB_ENV"
+          echo "MICROCOSM_US_CHRONICLE_COUNTY_FACTS=$county" >> "$GITHUB_ENV"
+      - name: Regenerate the parity files
+        run: |
+          uv run --no-sync python tools/build_us_target_parity_manifest.py
+          git diff --exit-code
+      - name: Run the tests that read a feed
+        if: ${{ !cancelled() }}
+        run: |
+          files="$(grep -rlE 'MICROCOSM_US_CHRONICLE_|pinned_feed' \
+            packages/microcosm-build/tests/engine_free/us --include='test_*.py')"
+          uv run --no-sync pytest $files -n 2 --dist loadfile --tb=short -rs \
+            --durations=25 -p no:cacheprovider
+      - name: Keep the parity files
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-target-parity
+          path: packages/microcosm-build/src/microcosm/build/us/target_parity_*.json
+          retention-days: 7

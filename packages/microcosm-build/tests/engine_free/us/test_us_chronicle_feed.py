@@ -35,8 +35,8 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
-_CHRONICLE_COMMIT = "b3e7b412fafea1b480a7741db7e59079f85ea02f"
-_FACTS_SHA256 = "7aaf816be21616f6e96f5d9f5ea314616be84c1547b76522739b4a1c51779a23"
+_CHRONICLE_COMMIT = "54378082153bd53c80a3edb230e3bab53cd5372d"
+_FACTS_SHA256 = "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -59,7 +59,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 84224
+    assert pin.fact_row_count == 85124
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -274,8 +274,10 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # and the ACS B11001 district households record set. The re-pin to
     # Chronicle b3e7b412 (microcosm#2147) keeps the pairs: its new rows are in
     # record sets already in the scope. At that commit microcosm#297 adds
-    # 51 ACS S1501 state attainment pairs.
-    assert len(scope["pairs"]) == 1251 == raw["pair_count"]
+    # 51 ACS S1501 state attainment pairs. The re-pin to Chronicle 54378082
+    # (microcosm#2307) adds the TY2023 record set of itemized gifts by AGI,
+    # from a package run already in the scope.
+    assert len(scope["pairs"]) == 1252 == raw["pair_count"]
     # 62 package runs, plus the B4923C package in its three years (#454),
     # plus the six packages/ed_fsa packages at build year 2026 (#1074). The
     # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in,
@@ -681,3 +683,10 @@ def test_the_feed_workflow_reads_both_pins_and_runs_when_they_change() -> None:
     assert '--scope "$US/${FEED}_scope.json"' in workflow
     assert '--pin "$US/$FEED.json"' in workflow
     assert "secrets." not in workflow
+    # The tests that compile from a feed skip without one, so a job gives them
+    # both files even when the rebuild finds an old pin.
+    targets = workflow.split("\n  targets:\n")[1]
+    assert "needs: [changes, rebuild]" in targets
+    assert "!cancelled() && needs.changes.outputs.rebuild == 'true'" in targets
+    for name in ("MICROCOSM_US_CHRONICLE_FACTS", "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"):
+        assert f'echo "{name}=' in targets

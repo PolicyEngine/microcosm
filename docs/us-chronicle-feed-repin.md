@@ -20,6 +20,9 @@ The workflow `.github/workflows/us-chronicle-feed.yml` looks at every pull
 request to `main`. When a pin, a scope file, the tool or the workflow changed,
 it checks out Chronicle at each scope's commit and rebuilds both files. It then
 compares the commit, the scope, the row count and the hash with the pins.
+Last, it regenerates the parity files and runs the tests that compile the
+targets from a feed. Those tests skip in the ordinary checks, which have no
+feed. They run here even when a pin is still old.
 
 To move the pins:
 
@@ -35,7 +38,10 @@ To move the pins:
    `DEFAULT_FEED_NAME` in `tools/build_us_target_parity_manifest.py` its name.
    The parity tool refuses the county file. Update the values that
    `test_us_chronicle_feed.py` and `test_us_chronicle_county_facts.py` pin.
-5. Push. The check passes when the rebuilt files are the pinned ones.
+   Add the new feed's report to the chain in `test_us_esi_premiums.py`.
+5. Push. The check passes when the rebuilt files are the pinned ones, the
+   parity files are current and the compile tests agree. Once the pins are
+   new, the artifact `us-target-parity` holds the regenerated parity files.
 
 ## The county facts pin (microcosm#922)
 
@@ -203,6 +209,45 @@ keep their pin.
   `experiments/receipts/297-cps-educational-attainment-s1501.json`.
   [The results](../experiments/us-feed-s1501-297/attainment_comparison.json)
   show 357 exact matches.
+
+## The 2026-12-23 re-pin: Chronicle 54378082 (microcosm#2307)
+
+The US feed and the county facts move to Chronicle main `54378082` (the merge
+of PolicyEngine/chronicle#506, 23 December 2026).
+
+- **What Chronicle changed.**
+  - chronicle#505: Table 1.4 reads five more lines for tax years 2020 to
+    2023: business net income and business net loss, the net capital loss
+    and the IRA deduction (amount and returns), and the number of returns
+    with a deduction for self-employed retirement plans. Table 2.1 gains
+    itemized gifts by AGI class for tax year 2023, in total, in cash and
+    other than cash.
+  - chronicle#506: the national file of Historic Table 2 for tax year 2023
+    gains the nonrefundable and refundable education credits, amount and
+    returns.
+  - The other merges change no row of the scope.
+- **Scope.** One pair joins, the Table 2.1 record set of gifts by AGI class:
+  1,252 pairs in the same 80 package runs. The county scope moves only its
+  commit.
+- **Build.** GitHub built both files on microcosm#2307: 85,124 rows,
+  373,611,386 bytes, `facts_sha256` `3b10aa45…`, in 24 minutes. The
+  county facts are byte for byte the earlier builds (`d5c7b63e…`, 180,326
+  rows).
+- **The rows.** No row leaves and no value changes. 900 rows join: 720 from
+  Table 1.4, 136 from Table 2.1 and 44 from Historic Table 2. 5,226 rows
+  differ in `layout.record_set_spec_hash`, which no key reads: 4,560 from
+  Table 1.4, 627 from the national file of Historic Table 2 and 39 from
+  Table 2.1. Two of them, the all-returns gift rows of Table 2.1, also name
+  another key for one source cell.
+- **The targets.** The compile binds no new row and moves no target. With
+  every flag, both feeds give the same 34,867 targets for 2024, registry
+  version `8d620b4dcf81`. Each new line needs its own entry in the target
+  registers before it can bind.
+- **Parity resources.** Regenerated: 31 compiled families and 69 reviewed
+  exclusions over 99 feed families, as before. Table 1.4 has 5,280 rows (4,560
+  before), Table 2.1 175 (39) and Historic Table 2 6,332 (6,288).
+- **ESI anchor.** The three BEA B4923C rows are the same in both feeds
+  (`experiments/us-feed-54378082/anchor_rows.json`).
 
 ## The 2026-12-17 re-pin: Chronicle b3e7b412 (microcosm#2147)
 
@@ -1085,15 +1130,18 @@ the first labelled US export.
 
 | Field | Value |
 |---|---|
-| Chronicle commit | `b3e7b412fafea1b480a7741db7e59079f85ea02f` (Chronicle main, with the S1501 scope of microcosm#297) |
-| Feed file | `consumer_facts_us_b3e7b41_s1501.jsonl`, 84,224 rows, 369,868,113 bytes |
-| `facts_sha256` | `7aaf816be21616f6e96f5d9f5ea314616be84c1547b76522739b4a1c51779a23` |
+| Chronicle commit | `54378082153bd53c80a3edb230e3bab53cd5372d` (Chronicle main) |
+| Feed file | `consumer_facts_us_5437808.jsonl`, 85,124 rows, 373,611,386 bytes |
+| `facts_sha256` | `3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e` |
 | Consumer fact schema | `chronicle.consumer_fact.v5`, schema file sha256 `acd33a09…` |
-| Scope | 1,251 (record set, period) pairs in 80 package runs over build years 2020 to 2029 |
-| `scope_sha256` | `3260d3d06a379824b8cb671dee4f7f61755d24b2aa49ea53b794a03393e39bec` |
+| Scope | 1,252 (record set, period) pairs in 80 package runs over build years 2020 to 2029 |
+| `scope_sha256` | `908f35d6d869e85b96480c44600cfe3086bca19bf52a407ac10eb4ef0db3787d` |
 | Consumer artifact | none: built with `--skip-artifact`, a bare feed (`manifest_sha256` and `artifact_schema_version` are null; see below) |
 
-The previous pins were `b3e7b412` without the S1501 state tables
+The previous pins were `b3e7b412fafea1b480a7741db7e59079f85ea02f` with the
+S1501 state tables (`consumer_facts_us_b3e7b41_s1501.jsonl`, 84,224 rows,
+369,868,113 bytes, `facts_sha256` `7aaf816b…`, 1,251 pairs, 80 runs),
+the same commit without them
 (`consumer_facts_us_b3e7b41.jsonl`, 83,816 rows, 368,075,884 bytes,
 `facts_sha256` `cff73fb0…`, 1,200 pairs, 79 runs),
 `00151520f356529d93725ccda1167d9fa2cb6454` with the
@@ -1134,7 +1182,7 @@ this document describes the 2026-09-18 rebuild unless it says otherwise.
 
 The feed is too large for the repository. By default,
 `tools/build_us_target_parity_manifest.py` looks for it at
-`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_b3e7b41_s1501.jsonl`.
+`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_5437808.jsonl`.
 The commands below regenerate it from the pinned Chronicle commit and scope.
 
 ## Scope rule
