@@ -6,7 +6,7 @@ intermediate base carries it as `tax_unit.puf_se_health_deduction`.
 Fiscal refresh removes that column when it places the premiums. A base
 with tax-file copies must carry the draw when it loads. Rebuild an older
 base before running fiscal refresh. The stacked pool drops this column
-after donor aging.
+after donor aging, so fiscal refresh refuses a stacked pool.
 
 ## When the premium is set
 
@@ -64,10 +64,11 @@ the gap in weighted returns. Divide the remaining dollars over its full
 weight. A tie waits for the next search.
 
 After all searches, try the remaining stretches on open returns in order
-of decreasing limit. Cap each premium at the limit. Share clipped dollars
-and dollars from partially retained draws among the group's receivers
-in proportion to their holdings. Stop raising each premium at its own
-limit or the group's largest displaced draw, whichever is lower.
+of decreasing limit. Go past a return whose weight is too large for what is
+left. Cap each premium at the limit. Share clipped dollars and dollars from
+partially retained draws among the group's receivers in proportion to their
+holdings. Stop raising each premium at its own limit or the group's largest
+displaced draw, whichever is lower.
 A group with no receivers leaves its extra dollars unplaced.
 
 The receipt in `build/us_se_health_premiums.json` gives weighted returns

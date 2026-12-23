@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as health
+import microcosm.build.us_runtime.se_health_placement as placement
 from microcosm.build.source_runtime import SourceRuntimeError
 from microcosm.build.us_runtime.puf_support import (
     PUF_SE_HEALTH_DEDUCTION,
@@ -370,6 +371,8 @@ def test_stage_uses_engine_limit_and_removes_build_column(monkeypatch):
     assert not health.require_se_health_draw(_frame()).any()
     with pytest.raises(SourceRuntimeError, match="Rebuild.*puf_se_health_deduction"):
         health.require_se_health_draw(frame)
+    with pytest.raises(SourceRuntimeError, match="can't take this stacked pool"):
+        health.require_se_health_draw(frame, pooled_base=True)
     with pytest.raises(SourceRuntimeError, match=PUF_SE_HEALTH_DEDUCTION):
         health.with_us_se_health_inputs(frame, seed=0, time_period=2024)
     # Schedule C of 20,000, no wage cap binding, pension of 500.
@@ -462,6 +465,41 @@ def test_rounding_offsets_skipped_weight_only_in_the_same_group():
         assert evidence["not_placed"] == _counts(over, 500)
 
 
+def test_last_stretch_widens_after_an_earlier_overshoot():
+    # The small draw overshoots by 1.5. The large one still needs its turn.
+    person = _people([0, 0, 1000, 50000], employment_income_before_lsr=[0, 0, 0, 30000])
+    units = _returns([20000, 300, 0, 0], [1, 2, 3.5, 1])
+    result, receipt = _place(person, units)
+    np.testing.assert_allclose(
+        result[_PREMIUMS_OUTPUT], [0, 0, 600 / 3.5, 20000], rtol=1e-12
+    )
+    evidence = receipt["puf_tax_detail"]
+    assert evidence["not_placed"] == pytest.approx(_counts(0, 0), abs=1e-9)
+    assert evidence["excess_weighted_returns"] == 1.5
+
+
+def test_last_pass_goes_past_a_return_that_is_too_heavy():
+    result, receipt = _place(
+        _people([0, 0, 30000, 20000, 20000]),
+        _returns([50000, 40000, 0, 0, 0], [1, 1, 100, 1, 1]),
+    )
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 0, 20000, 20000]
+    assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 50000)
+
+
+def test_refuses_a_receipt_that_places_more_than_was_drawn(monkeypatch):
+    original = placement._spread_extra
+
+    def double(rows, moved, weights, limits, largest, extra):
+        original(rows, moved, weights, limits, largest, 2 * extra)
+
+    monkeypatch.setattr(placement, "_spread_extra", double)
+    person = _people([600, 0, 0, 5000, 5000])
+    units = _returns([1000, 2000, 100, 0, 0])
+    with pytest.raises(SourceRuntimeError, match="more than was drawn"):
+        _place(person, units)
+
+
 def test_two_groups_compete_for_the_same_neighbor():
     person = _people(
         [0, 0, 600, 900],
@@ -485,10 +523,15 @@ def test_random_groups_conserve_weight_and_dollars():
         enough = trial % 2 == 0
         room = np.full(120, 18000.0) if enough else rng.uniform(100, 6000, size=10)
         caps = np.r_[limits, room]
-        person = _people(caps)
+        # Half the trials spread the draws over every band and filing type.
+        groups = 12 if trial % 4 < 2 else 1
+        count = n + len(room)
+        incomes = rng.uniform(0, 600_000, size=count) if groups > 1 else 0
+        person = _people(caps, employment_income_before_lsr=incomes)
         units = _returns(
             np.r_[draws, np.zeros(len(room))],
             np.r_[weights, rng.uniform(0.5, 2.0, size=len(room))],
+            rng.choice(["SINGLE", "JOINT"], size=count) if groups > 1 else "SINGLE",
         )
         result, receipt = _place(person, units, trial)
         shuffled, other = _place(
@@ -514,7 +557,9 @@ def test_random_groups_conserve_weight_and_dollars():
             "weighted_dollars"
         ] == pytest.approx(draws @ weights)
         if enough:
-            assert abs(w[premiums > 0].sum() - weights.sum()) <= w[n:].max()
+            # Each group stops within half a return of its own weight.
+            gap = abs(w[premiums > 0].sum() - weights.sum())
+            assert gap <= groups * w[n:].max() / 2
 
 
 def test_limit_uses_64_bit_earnings_and_the_supplied_batch_runner(monkeypatch):

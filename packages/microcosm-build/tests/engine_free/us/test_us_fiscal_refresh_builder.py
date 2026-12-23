@@ -8526,8 +8526,9 @@ def _run_green_register_release(
     receipt_path = release_dir / builder.US_SE_HEALTH_RECEIPT_FILENAME
     assert json.loads(receipt_path.read_text()) == {"synthetic": True}
     receipt_key = "us_se_health_premiums"
-    assert artifacts[receipt_key]["sha256"] == (
-        build_record["files"][receipt_key]["sha256"]
+    assert (
+        artifacts[receipt_key]["sha256"]
+        == (build_record["files"][receipt_key]["sha256"])
     )
     bound = dict(builder.US_RELEASE_GATE_EVIDENCE_FILES)
     if skipped_smoke:
@@ -9541,7 +9542,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(builder, "_load_frame", fake_load_frame)
 
-    monkeypatch.setattr(builder, "require_se_health_draw", lambda frame: None)
+    def fake_require_se_health_draw(frame, *, pooled_base=False):
+        assert pooled_base == prepared_pool
+
+    monkeypatch.setattr(builder, "require_se_health_draw", fake_require_se_health_draw)
 
     def fake_refuse_base_without_snap_fill_inputs(frame, *, pooled_base):
         captured["source_stage_events"].append("snap_fill_base_check")
@@ -18432,6 +18436,12 @@ def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
         for call in _calls_named(main_fn, "require_se_health_draw")
     }
     assert set(health_checks) == {"pool_frame", "base_frame"}
+    assert {
+        ast.unparse(call) for call in _calls_named(main_fn, "require_se_health_draw")
+    } == {
+        "require_se_health_draw(pool_frame, pooled_base=True)",
+        "require_se_health_draw(base_frame)",
+    }
     checks = {
         ast.unparse(call): call.lineno
         for call in _calls_named(main_fn, "_refuse_base_without_snap_fill_inputs")

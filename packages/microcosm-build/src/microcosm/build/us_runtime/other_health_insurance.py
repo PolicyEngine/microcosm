@@ -1050,10 +1050,16 @@ def _business_limits(
     return np.minimum(limits, np.maximum(earnings, 0.0))
 
 
-def require_se_health_draw(frame: Frame) -> np.ndarray:
-    """Return the copy mask and refuse old bases missing their draw."""
+def require_se_health_draw(frame: Frame, *, pooled_base: bool = False) -> np.ndarray:
+    """Return the copy mask and refuse a base whose copies lack their draw."""
     copies = _copy_rows(frame.table("person"))
     if copies.any() and PUF_SE_HEALTH_DEDUCTION not in frame.table("tax_unit"):
+        if pooled_base:
+            raise SourceRuntimeError(
+                "Fiscal refresh can't take this stacked pool. Stacked pools don't "
+                f"draw tax_unit.{PUF_SE_HEALTH_DEDUCTION}, which its tax-file copies "
+                "need. Use the national PUF base."
+            )
         raise SourceRuntimeError(
             f"Rebuild the PUF base with tax_unit.{PUF_SE_HEALTH_DEDUCTION}."
         )

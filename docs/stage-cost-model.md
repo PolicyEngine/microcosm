@@ -177,9 +177,9 @@ planner plans when each starts (tracker task 2.6 · 5). Each pool has its own
 pooled entries, one per batch band: `pooled_target_compilation`, and one per
 input run under the run's name (`december_ssi_amounts`, `aca_source_inputs`,
 `medicaid_eligibility`, `snap_eligibility`,
-`other_health_insurance_premiums`). The release stage's own entries, such as
-`target_compilation` and `medicaid_take_up`, stay as they are and are read
-as before.
+`se_health_earned_income_limits`, `other_health_insurance_premiums`). The
+release stage's own entries, such as `target_compilation` and
+`medicaid_take_up`, stay as they are and are read as before.
 
 Each pool reports its plan and, once it has closed, its plan, units and the
 pool's report, as progress within its telemetry stage, under the detail
@@ -189,9 +189,10 @@ detail every US pool planned when it starts reports under (tracker task
 compilation as `pooled_target_compilation` (stages `target_compilation`
 and, for the export audit's compilation, `post_export_audit`), and each
 input run by its record name (stages `ssi_take_up`, `source_inputs`,
-`medicaid_take_up`, `snap_state_take_up`, `other_health_insurance_inputs`,
-and the reruns after calibration in `take_up_final_diagnostics` and
-`medicaid_final_diagnostics`). A rerun after calibration counts as its run.
+`medicaid_take_up`, `snap_state_take_up`, `se_health_inputs`,
+`other_health_insurance_inputs`, and the reruns after calibration in
+`take_up_final_diagnostics` and `medicaid_final_diagnostics`). A rerun after
+calibration counts as its run.
 The keys the release build's pools reported under before,
 `target_compilation_workers` and `input_run_workers`, are not read: the
 packaged model held no reading of those pools when the key changed. The
@@ -371,7 +372,7 @@ These entries are unmeasured, with their reasons:
   and reported it since. Until one does, the pooled-stage planner (tracker
   task 2.6 · 2) plans post-export scoring with its interim figures (tracker
   decision 1.4 · 6).
-- target compilation's and the five input runs' pools
+- target compilation's and the input runs' pools
   (`pooled_target_compilation` and the runs' names), in both batch bands,
   added with tracker task 2.6 · 5, after the model was last refreshed.
   Builds before tracker task 3.1 · 2 sent these pools' reports under keys

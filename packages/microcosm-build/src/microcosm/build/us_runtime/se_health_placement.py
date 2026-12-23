@@ -81,13 +81,8 @@ def _match_level(
     line = group.remaining
     caps = limits[candidates]
     if clip:
-        # A single short tail often needs only the largest open limit.
         ready = []
-        first = int(caps.argmax())
-        if len(line) == 1 and weights[candidates[first]] >= line[0][1]:
-            by_limit = [first]
-        else:
-            by_limit = np.argsort(-caps, kind="stable").tolist()
+        by_limit = np.argsort(-caps, kind="stable").tolist()
     else:
         # The initial ranks are sorted, so they already form a heap.
         ready = np.flatnonzero(caps >= line[0][0]).tolist()
@@ -135,6 +130,9 @@ def _match_level(
             # A whole return must bring us closer. Leave a tie for widening.
             if needed + group.excess >= weight - needed - group.excess:
                 i = start
+                if clip:
+                    # A lighter return further down may still fit.
+                    continue
                 break
             group.excess += needed
         premium = min(amount, dollars / weight)
@@ -216,20 +214,12 @@ def _move(
     candidates = candidates[np.lexsort((ids[candidates], priorities))]
     candidate_bands = bands[candidates]
     candidate_joint = joint[candidates]
-    smallest_weight = weights[candidates].min() if candidates.size else np.inf
-
-    def can_improve(group: _Group) -> bool:
-        # Rounding can leave a tail too small for even the lightest return.
-        line = group.remaining
-        return len(line) > 1 or (
-            len(line) == 1 and line[0][1] - group.excess > smallest_weight / 2
-        )
 
     # Search both neighbors together. Then relax filing type, nearest first.
     levels = [(True, 0), (True, 1)] + [(False, d) for d in range(band_count)]
     for same_type, distance in levels:
         for (band, status), group in groups.items():
-            if not can_improve(group):
+            if not group.remaining:
                 continue
             mask = abs(candidate_bands - band) == distance
             if same_type:
@@ -241,7 +231,7 @@ def _move(
     ratios = []
     excess = 0.0
     for (band, status), group in groups.items():
-        if can_improve(group):
+        if group.remaining:
             _match_level(
                 group,
                 candidates[moved[candidates] == 0],
@@ -369,6 +359,9 @@ def place_deductions(
         over = excess if name == "puf_tax_detail" else 0.0
         unplaced = {k: original[k] - usable[k] - placed[k] for k in placed}
         unplaced["weighted_returns"] += over
+        # Rounding can leave a trace below zero. A real shortfall is a bug.
+        if any(value < -1e-6 * original[k] for k, value in unplaced.items()):
+            raise SourceRuntimeError("Premium matching placed more than was drawn.")
         receipt[name] = {
             "drawn": original,
             "usable_as_drawn": usable,

@@ -5434,7 +5434,7 @@ _INPUT_RUN_TELEMETRY_STAGES: Mapping[str, str] = {
     ACA_SOURCE_INPUT_RUN: "source_inputs",
     MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
     SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
-    SE_HEALTH_LIMIT_RUN: "se_health_earned_income_limits",
+    SE_HEALTH_LIMIT_RUN: "se_health_inputs",
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
     DECEMBER_SSI_RUN + _AFTER_CALIBRATION: "take_up_final_diagnostics",
     MEDICAID_ELIGIBILITY_RUN + _AFTER_CALIBRATION: "medicaid_final_diagnostics",
@@ -22298,7 +22298,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # incomplete mark, so a pool the SNAP fill can't read stops here. A legacy
     # base is checked where it loads, below.
     if pool_frame is not None:
-        require_se_health_draw(pool_frame)
+        require_se_health_draw(pool_frame, pooled_base=True)
         _refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)
     digest = base_dataset_sha256[:7]
     build_timestamp = datetime.now(UTC)
@@ -22590,7 +22590,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         _ACTIVE_PROGRESS = telemetry
     # The build's target compilation, and its export audit's (tracker task
-    # 2.3 · 1), and its five population-wide input runs and their whole-frame
+    # 2.3 · 1), and its population-wide input runs and their whole-frame
     # reruns after calibration (2.3 · 2), run in the shared worker pool when
     # MICROCOSM_BUILD_ENGINE_WORKERS and the machine allow, with batch files
     # under --out. A value that is not a setting stops the build here. A dry

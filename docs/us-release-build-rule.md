@@ -872,7 +872,7 @@ them) run the batches in their own process, as before.
     record adds the holds, the seconds held, the lowest free-memory reading
     and the units sent while held.
 - The build prints each run's plan and sends it to telemetry in the run's
-  stage (`se_health_earned_income_limits`, `ssi_take_up`, `source_inputs`,
+  stage (`se_health_inputs`, `ssi_take_up`, `source_inputs`,
   `medicaid_take_up`,
   `snap_state_take_up`, `other_health_insurance_inputs`, and
   `take_up_final_diagnostics` and `medicaid_final_diagnostics` for the
