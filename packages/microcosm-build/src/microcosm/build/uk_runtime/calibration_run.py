@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -54,6 +54,14 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.calibrate import TargetRegistry
 from microcosm.frame import Frame
 
+if TYPE_CHECKING:
+    from microcosm.build.check_run import StageResult
+    from microcosm.build.gate_battery import (
+        EvidenceContext,
+        GateBinding,
+        ReducedBuild,
+    )
+
 _REPOSITORY = Path(__file__).resolve().parents[6]
 # The FRS line's spine, staging, imputation and calibration stages share one
 # hash chain (logbook/README.md): the dataset token names the base data, not
@@ -77,20 +85,6 @@ def new_uk_calibration_attempt_id(*, timestamp: datetime) -> str:
 
 
 _new_calibration_attempt_id = new_uk_calibration_attempt_id
-
-
-def load_bound_spine_sidecar(path: Path, frame: Frame) -> dict[str, object]:
-    if not path.is_file():
-        raise ValueError(f"input H5 build sidecar absent: {path}")
-    try:
-        sidecar = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"input H5 build sidecar is invalid JSON: {path}") from exc
-    if not isinstance(sidecar, dict):
-        raise ValueError(f"input H5 build sidecar must be a JSON object: {path}")
-    _assert_spine_sidecar_binds_frame(sidecar, frame)
-    _assert_spine_gate_report_passed(_spine_gate_report_path(path), sidecar)
-    return sidecar
 
 
 def _assert_spine_engine_is_pinned(sidecar: Mapping[str, object]) -> None:
@@ -169,8 +163,16 @@ def _strict_spine_gate_report(
     *,
     gate_report_path: Path | None = None,
 ) -> tuple[Path, dict[str, object]]:
-    if sidecar.get("spine_gate_bypass") is not None:
-        raise ValueError("Canonical spine checkpoints do not accept spine_gate_bypass.")
+    """Authenticate the household-base checks report the sidecar binds.
+
+    The sidecar must bind the report's SHA-256, and the report's bytes must
+    match it. Whether the household base's checks passed is no longer judged
+    here: entry ``uk_household_base_spine_checks_passed`` of stage
+    ``calibration.household_base`` judges the household-base part file
+    (``household_base_checks``), which the build runs on the sidecar this
+    authentication returns.
+    """
+
     report_path = (
         _spine_gate_report_path(Path(path))
         if gate_report_path is None
@@ -184,34 +186,131 @@ def _strict_spine_gate_report(
     report_bytes = report_path.read_bytes()
     if hashlib.sha256(report_bytes).hexdigest() != binding["sha256"]:
         raise ValueError("Spine checkpoint gate report SHA-256 mismatch.")
-    _assert_spine_gate_report_passed(report_path, sidecar)
-    report = json.loads(report_bytes)
-    for field, expected in uk_spine_checkpoint_gate_digests().items():
-        if report.get(field) != expected:
-            raise ValueError(
-                f"Spine checkpoint gate report {field} differs from current declarations."
-            )
-    gates = report["gates"]
-    declared = {
-        entry.id: entry
-        for entry in part_manifest(load_country_spec("uk").gates, "spine").gates
-    }
-    if set(gates) != set(declared) or any(
-        not isinstance(gates[gate_id], Mapping) for gate_id in gates
+    try:
+        report = json.loads(report_bytes)
+    except (json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(
+            f"input H5 spine gate report is invalid JSON: {report_path}"
+        ) from exc
+    if not isinstance(report, dict):
+        raise ValueError(
+            f"input H5 spine gate report must be a JSON object: {report_path}"
+        )
+    return report_path, report
+
+
+def load_household_base_check_results(
+    path: Path, sidecar: Mapping[str, object]
+) -> dict[str, object] | None:
+    """The household-base (``spine``) part file the sidecar at ``path`` binds.
+
+    The sidecar binds the file by name, beside it, and by its bytes' SHA-256
+    (``spine_check_results``). A sidecar that binds none, as one written
+    before household bases wrote the file, gives ``None``: entry
+    ``uk_household_base_spine_checks_passed`` then has no evidence, which
+    blocks. Whether the checks it records passed is that entry's to judge.
+
+    Raises:
+        ValueError: The binding is not a file name and a digest, the bound
+            file is absent, its bytes differ from the digest, or it is not a
+            JSON object.
+    """
+
+    binding = sidecar.get("spine_check_results")
+    if binding is None:
+        return None
+    if (
+        not isinstance(binding, Mapping)
+        or not isinstance(binding.get("filename"), str)
+        or not binding["filename"]
+        or Path(binding["filename"]).name != binding["filename"]
+        or not isinstance(binding.get("sha256"), str)
     ):
         raise ValueError(
-            "Spine checkpoint gate report differs from the declared spine part."
+            "input H5 build sidecar spine_check_results must name a file beside "
+            "it and its SHA-256."
         )
-    for gate_id, entry in declared.items():
-        outcome = gates[gate_id]
-        if outcome.get("criticality") != entry.criticality:
-            raise ValueError(f"Spine checkpoint gate {gate_id} criticality mismatch.")
-        if (
-            entry.criticality == "release_blocking"
-            and outcome.get("status") != "passed"
-        ):
-            raise ValueError(f"Spine checkpoint gate {gate_id} did not pass.")
-    return report_path, report
+    results_path = Path(path).with_name(binding["filename"])
+    if not results_path.is_file():
+        raise ValueError(f"input H5 spine check results absent: {results_path}")
+    results_bytes = results_path.read_bytes()
+    if hashlib.sha256(results_bytes).hexdigest() != binding["sha256"]:
+        raise ValueError("Spine checkpoint check results SHA-256 mismatch.")
+    try:
+        results = json.loads(results_bytes)
+    except (json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(
+            f"input H5 spine check results are invalid JSON: {results_path}"
+        ) from exc
+    if not isinstance(results, dict):
+        raise ValueError(
+            f"input H5 spine check results must be a JSON object: {results_path}"
+        )
+    return results
+
+
+def run_household_base_stage(
+    evidence: EvidenceContext,
+    *,
+    release_id: str,
+    results_path: Path,
+    save_path: Path,
+    release_candidate: bool,
+    reduced_build: ReducedBuild | None,
+    conditions: Mapping[str, bool],
+    registry: Mapping[str, GateBinding] | None = None,
+) -> StageResult:
+    """Run stage ``calibration.household_base`` and save it.
+
+    The build runs it before its graph, on the evidence
+    ``household_base_checks.household_base_evidence`` gives: the household
+    base's authenticated sidecar and part file, its frame, and the build's
+    role and review date. The run enforces: a stage that blocks writes the
+    calibration part file at ``results_path``, stopped at the stage, and
+    raises. A stage that passes is saved to ``save_path``, for the run that
+    finishes the calibration part after the graph, which writes
+    ``results_path``.
+
+    Args:
+        evidence: The stage's evidence.
+        release_id: The build the stage belongs to.
+        results_path: The calibration part file the build finishes later.
+        save_path: Where the stage's results are saved.
+        release_candidate, reduced_build, conditions: The settings every run
+            of the build's calibration part states: the national build's
+            ``False``, ``None`` and ``{"uk_national_role": True}``.
+        registry: The bindings of the part's checks, for a test that brings
+            its own; by default the UK's.
+
+    Returns:
+        The stage's :class:`~microcosm.build.check_run.StageResult`.
+
+    Raises:
+        StageBlockedError: An entry of the stage blocks.
+        ValueError: As ``open_check_run`` refuses the settings, such as a
+            reduced release candidate.
+    """
+
+    from microcosm.build.check_run import open_check_run
+    from microcosm.build.uk_runtime.household_base_checks import (
+        HOUSEHOLD_BASE_PART,
+        HOUSEHOLD_BASE_STAGE,
+    )
+
+    with open_check_run(
+        _calibration_gate_manifest(),
+        HOUSEHOLD_BASE_PART,
+        release_id=release_id,
+        results_path=results_path,
+        save_path=save_path,
+        release_candidate=release_candidate,
+        registry=registry,
+        reduced_build=reduced_build,
+        conditions=conditions,
+    ) as run:
+        result = run.run_stage(HOUSEHOLD_BASE_STAGE, evidence)
+        run.save()
+    return result
 
 
 def uk_spine_checkpoint_gate_digests() -> dict[str, str]:
@@ -295,51 +394,6 @@ def _spine_gate_report_path(sidecar_path: Path) -> Path:
     return sidecar_path.with_suffix(".spine_gates.json")
 
 
-def _assert_spine_gate_report_passed(
-    report_path: Path,
-    sidecar: Mapping[str, object],
-) -> None:
-    bypass = sidecar.get("spine_gate_bypass")
-    if bypass is not None:
-        if not isinstance(bypass, Mapping) or bypass.get("reviewed") is not True:
-            raise ValueError("spine_gate_bypass must be a reviewed bypass object.")
-        if not str(bypass.get("reason", "")).strip():
-            raise ValueError("spine_gate_bypass needs a non-empty reason.")
-        return
-    if not report_path.is_file():
-        raise ValueError(f"input H5 spine gate report absent: {report_path}")
-    try:
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(
-            f"input H5 spine gate report is invalid JSON: {report_path}"
-        ) from exc
-    if not isinstance(report, Mapping):
-        raise ValueError(
-            f"input H5 spine gate report must be a JSON object: {report_path}"
-        )
-    if report.get("blocked_at_phase") is not None:
-        raise ValueError(
-            "input H5 spine gate report blocked_at_phase must be null; "
-            f"got {report.get('blocked_at_phase')!r}."
-        )
-    gates = report.get("gates")
-    if not isinstance(gates, Mapping):
-        raise ValueError("input H5 spine gate report is missing gates.")
-    failing = sorted(
-        f"{gate_id}:{payload.get('status')}"
-        for gate_id, payload in gates.items()
-        if isinstance(payload, Mapping)
-        and payload.get("criticality") == "release_blocking"
-        and payload.get("status") != "passed"
-    )
-    if failing:
-        raise ValueError(
-            "input H5 spine gate report has non-passing release-blocking "
-            f"entries: {failing}."
-        )
-
-
 def spine_provenance_from_sidecar(
     path: Path,
     sidecar: Mapping[str, object],
@@ -390,7 +444,8 @@ def spine_provenance_from_sidecar(
 
 
 def _calibration_gate_manifest() -> GatesManifest:
-    """The ``calibration`` part of ``uk/checks.json``: the seam's battery."""
+    """The ``calibration`` part of ``uk/checks.json``: stages
+    ``calibration.household_base`` and ``calibration.end``."""
 
     return part_manifest(load_country_spec("uk").gates, "calibration")
 
@@ -596,7 +651,6 @@ def runtime_provenance() -> dict[str, str]:
 
 
 # Compatibility aliases for the established internal call sites.
-_load_bound_spine_sidecar = load_bound_spine_sidecar
 _spine_provenance_from_sidecar = spine_provenance_from_sidecar
 _runtime_provenance = runtime_provenance
 

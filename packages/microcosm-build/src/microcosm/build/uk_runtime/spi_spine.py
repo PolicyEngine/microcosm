@@ -143,7 +143,13 @@ from microcosm.build.uk_runtime.spi_support import (
 from microcosm.build.uk_runtime.spi_support import (
     _spi_prior_mass_change_reason as _support_mass_change_reason,
 )
-from microcosm.frame import Frame, WeightKind, engine_tables
+from microcosm.frame import (
+    Frame,
+    WeightKind,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
+from microcosm.frame.materialize import table_with_weights
 
 UK_FRS_HMRC_SPINE_LEAVES_STAGE_NAME = "frs_hmrc_spine_leaves"
 UK_HMRC_SPI_INCOME_SPINE_STAGE_NAME = "hmrc_spi_income_spine"
@@ -616,6 +622,7 @@ class UKFRSHMRCSpineLeavesStageTransform:
             np.asarray(ids, dtype=np.int64), "vintage", self.vintage_ordinal
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         validate_uk_national_frame(frame)
         artifacts = frs_tab_artifacts(
@@ -669,7 +676,7 @@ class UKFRSHMRCSpineLeavesStageTransform:
             self._pooled_person_ids(source_leaves.index.to_numpy()),
             name=source_leaves.index.name,
         )
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         missing_ids = sorted(set(source_leaves.index) - set(person["person_id"]))
         if missing_ids and not self.sampled_rung:
             raise ValueError(
@@ -722,7 +729,7 @@ class UKFRSHMRCSpineLeavesStageTransform:
         result_frame = uk_national_frame(
             person=person,
             benunit=frame.table("benunit"),
-            household=engine_tables(frame)["household"],
+            household=table_with_weights(frame, "household"),
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
             household_weights=frame.weights_for("household").values,
@@ -771,7 +778,6 @@ class UKSPISupportChannelStageTransform:
 
     def __call__(self, frame: Frame) -> Frame:
         validate_uk_national_frame(frame)
-        tables = engine_tables(frame)
         count, share, strata, declarations, pension_age_share = (
             _support_stage_parameters(self.stage, seed=self.seed)
         )
@@ -789,10 +795,12 @@ class UKSPISupportChannelStageTransform:
                     uk_time_period(frame)
                 ).state_pension_age
             )
+        # The builder copies, for pandas writes, the tables it adds columns
+        # to; the household table carries the weights it allocates.
         result = build_uk_spi_support_channel(
-            tables["person"],
-            tables["benunit"],
-            tables["household"],
+            frame.table("person"),
+            frame.table("benunit"),
+            table_with_weights(frame, "household"),
             expected_spi_households=expected,
             seed=self.seed,
             source_year=int(uk_time_period(frame)),
@@ -996,7 +1004,14 @@ class UKSPIIncomeSpineStageTransform:
             if self.source_targets is None
             else None
         )
-        tables = engine_tables(frame)
+        # The imputation copies the person table for pandas writes; the
+        # household table carries the weights it reads, and the benefit
+        # units pass through.
+        tables = {
+            "person": frame.table("person"),
+            "benunit": frame.table("benunit"),
+            "household": table_with_weights(frame, "household"),
+        }
         assert_frs_hmrc_auxiliary_crosswalk_available(tables["person"])
         support = _support_result_from_frame(frame, tables)
         stage1_op = _operation(self.stage, "fit_weighted_qrf_stage1")

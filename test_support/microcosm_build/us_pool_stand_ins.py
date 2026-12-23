@@ -986,7 +986,12 @@ def _rounded(values: np.ndarray) -> np.ndarray:
     return platform_independent_floats(np.asarray(values, dtype=np.float64))
 
 
-def staging_frame(*, households_per_stratum: int = 100) -> Frame:
+def staging_frame(
+    *,
+    households_per_stratum: int = 100,
+    persons_in_household_order: bool = False,
+    extra_person_number_columns: int = 0,
+) -> Frame:
     """An invented staging frame materialize runs on from end to end.
 
     Two source populations (donor and ACS) times two states, one district
@@ -1001,6 +1006,12 @@ def staging_frame(*, households_per_stratum: int = 100) -> Frame:
     counties in one PUMA; the persons of :data:`ZERO_INCOME_COUNTY` earn
     nothing. Every float is a multiple of 2**-16 and every weight a whole
     number, so the digests hold on macOS and Linux.
+
+    ``persons_in_household_order`` stores the persons in household order, as
+    the staging build stores them, and ``extra_person_number_columns`` adds
+    that many float columns no step reads to the person table
+    (``extra_number_0``, ...), drawn from a generator of their own; with
+    their defaults the frame is the one the digests were recorded with.
     """
 
     generator = np.random.default_rng(20261216)
@@ -1136,8 +1147,29 @@ def staging_frame(*, households_per_stratum: int = 100) -> Frame:
             "extra_value_0": _rounded(generator.normal(size=person_count)),
         }
     )
-    # Persons of one household are scattered through the stored person rows.
-    person = person.iloc[generator.permutation(person_count)].reset_index(drop=True)
+    if extra_person_number_columns:
+        extra_generator = np.random.default_rng(20261221)
+        person = pd.concat(
+            [
+                person,
+                pd.DataFrame(
+                    _rounded(
+                        extra_generator.normal(
+                            size=(person_count, extra_person_number_columns)
+                        )
+                    ),
+                    columns=[
+                        f"extra_number_{number}"
+                        for number in range(extra_person_number_columns)
+                    ],
+                ),
+            ],
+            axis=1,
+        )
+    if not persons_in_household_order:
+        # Persons of one household are scattered through the stored person
+        # rows.
+        person = person.iloc[generator.permutation(person_count)].reset_index(drop=True)
 
     serials = [f"2024HU{household:07d}" for household in household_ids]
     household = pd.DataFrame(

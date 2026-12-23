@@ -21,6 +21,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build import us_population_tier
 from test_support.microcosm_build.us_acs_local_release_tool import (
     passing_self_employment_identity,
+    serve_staging_frame,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
@@ -350,7 +351,9 @@ def test_no_county_materialization_matches_pre_county_surface(
             layer_vintages={"county": "2020_census", "puma": "2020_puma"},
         ),
     )
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
+    # Materialize reads the staging H5 in parts (tracker task 3.1 · 7); this
+    # fixture's frame stands for each.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_: None)
     monkeypatch.setattr(
         module,

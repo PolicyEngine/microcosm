@@ -264,9 +264,11 @@ def uk_full_graph(
 
 
 def _load_spine_h5(path: Path) -> Frame:
-    frame = national_frame.load_uk_national_frame(path)[0]
-    national_frame.require_uk_producer_isa_income_contract(frame, label=str(path))
-    return frame
+    """The household base's frame. Both graphs that read it run after stage
+    ``calibration.household_base``, whose entry
+    ``uk_household_base_isa_income_contract`` checks its savings columns."""
+
+    return national_frame.load_uk_national_frame(path)[0]
 
 
 SOURCE_CODECS.register("uk-spine-h5-v1", _load_spine_h5)

@@ -15,11 +15,24 @@ from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.spi_employment_shell import (
     UK_SPI_EMPLOYMENT_SHELL_OPERATION,
     UK_SPI_EMPLOYMENT_SHELL_REWRITES,
+    UKSPIEmploymentShellStageTransform,
     _assert_stage_parameters,
     drawn_rows,
     impute_spi_employment_shell,
 )
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_geographic_clones import with_geographic_clones
 from test_support.microcosm_build.uk_spi_employment_shell import employment_shell_tables
 
@@ -427,3 +440,66 @@ def test_the_shells_fold_receipt_is_absent_at_one_clone_and_rounded_at_three(
         "varied_records": 0,
         "varied_share": 0,
     }
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _employment_shell_frame():
+    person, household, weights = employment_shell_tables(n_frs=300, n_spi=60)
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person.assign(person_benunit_id=person["person_household_id"]),
+                benunit=pd.DataFrame(
+                    {"benunit_id": household["household_id"].to_numpy()}
+                ),
+                household=household,
+                household_weights=weights,
+                time_period="2024",
+            )
+        )
+    )
+
+
+def _redraw_employment(frame):
+    return UKSPIEmploymentShellStageTransform(stage=_stage(), boosted_max_iter=20)(
+        frame
+    )
+
+
+#: The stage, which also runs ``impute_spi_employment_shell``. It rewrites
+#: person columns and adds none. It fits a model, so its digest is recorded per
+#: machine.
+_SHARING_STEPS = {
+    "spi_employment_shell.UKSPIEmploymentShellStageTransform.__call__": SharingStep(
+        run=_redraw_employment,
+        source=_employment_shell_frame,
+        digest=on_this_machine(
+            "34873e9627dd6e5512f07534822c4544df93dfd78d1cfc04a613266990f7bc70"
+        ),
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

@@ -444,10 +444,10 @@ the tree show how far the same executor stretches on declaration alone:
 
 | | BE | UK |
 | --- | --- | --- |
-| stages | `build.end` | `spine.assembled`, `spine.transferred`, `calibration.end`, `national.preflight`, `national.end`, `local.end`, `local_diagnostic.end` |
-| entries | 16 (1 declared not applicable) | 103 (66 spine, 8 calibration, 21 national, 6 local-candidate and 2 local diagnostics) |
+| stages | `build.end` | `spine.assembled`, `spine.transferred`, `calibration.household_base`, `calibration.end`, `national.preflight`, `national.end`, `national_release.final`, `local.end`, `local_diagnostic.end` |
+| entries | 16 (1 declared not applicable) | 113 (66 spine, 13 calibration, 21 national, 5 national release, 6 local-candidate and 2 local diagnostics) |
 | incumbent posture | none — incumbent-comparison gates deliberately not selected; external oracles, planned in microcosm#264, are to replace self-parity | full — export surface, input coverage and input mass against the current build of the cut's own line (microcosm#1095; until then the pinned enhanced-FRS incumbent) |
-| criticality mix | 15 blocking + 1 diagnostic | 100 blocking + 3 diagnostic |
+| criticality mix | 15 blocking + 1 diagnostic | 109 blocking + 4 diagnostic |
 
 The differences are entirely in the two country inputs — the spec file
 and the registry — which is the point. The UK national build is the
@@ -456,21 +456,30 @@ build and runs its stages under `BLOCKS_ARTIFACT` (`national.preflight`
 before the frame loads, the end stages immediately before the staging
 writer), while BE remains spec-only.
 
-UK declares five parts: `spine` (the spine build), `calibration` (the
-calibration step of a national build), `national` (the national release),
+UK declares six parts: `spine` (the spine build), `calibration` (the
+calibration step of a national or local-area build), `national` (the
+national release), `national_release` (the release certifier's own checks),
 `local` (the local-area candidate) and `local_diagnostic` (two local-area
-diagnostics). One `GateBatteryRun` runs one manifest, each stage once and in
-order, so each part is a manifest of its own (`part_manifest`), with its own
+diagnostics). The `calibration` part's first stage,
+`calibration.household_base`, checks the household base a build reads
+before the build composes its graph (`calibration_run.run_household_base_stage`);
+`national_release.final` holds the checks the release certifier runs before
+it checks its commits or reads the Ledger
+(`release_certification.run_uk_national_release_part`); both run outside the
+build's graph, so the full build's manifest leaves them out. One
+`GateBatteryRun` runs one manifest, each stage once and in order, so each part is a manifest of its own (`part_manifest`), with its own
 pinned digests. The spine, calibration and national parts compose the
 national release certification. The aggregate-admin check runs in both the
 calibration step and the national release, so it is declared once in each
 part: `uk_calibration_aggregate_admin` at `calibration.end` and
-`uk_aggregate_admin` at `national.end`. The local and local-diagnostic
+`uk_aggregate_admin` at `national.end`. The national-release entries are
+excluded from that certification, which the certifier writes after it has
+run them in their own part file. The local and local-diagnostic
 entries are explicitly excluded from that certification until the local
 publication work in #146; the local part is evaluated in its own
 `local_candidate` report rather than silently disappearing from union
 accounting. The full build's graph evaluates every UK stage except the
-spine's: its preflight node `national.preflight`, and its end node
+spine's and the two that run outside it: its preflight node `national.preflight`, and its end node
 `calibration.end`, `national.end`, `local.end` and `local_diagnostic.end`
 in declared order, writing one stage report per stage.
 

@@ -68,6 +68,7 @@ __all__ = [
     "SNAP_FILL_INCOME_BAND_LABELS",
     "SNAP_FILL_MIN_HOUSEHOLDS",
     "SNAP_FILL_INCOME_COLUMNS",
+    "SNAP_FILL_LIQUID_ASSET_COLUMNS",
     "SNAP_FILL_PERSON_INPUT_COLUMNS",
     "SNAP_FILL_ASSET_ONLY_SHAPE",
     "SNAP_FILL_JOINT_SHAPE",
@@ -133,7 +134,9 @@ _SIPP_AMOUNT_COLUMNS = ("TPTRNINC", *_LIQUID_SIPP_COLUMNS)
 #: SIPP fields that place and weight a household. One without all three is left
 #: out of the measurement.
 _SIPP_HOUSEHOLD_COLUMNS = ("THTOTINC", "RHPOV", "WPFINWGT")
-_LIQUID_FRAME_COLUMNS = ("bank_account_assets", "stock_assets", "bond_assets")
+#: The imputed person assets the SNAP fill adds up as each unit's liquid
+#: assets; the fill refuses a frame without one.
+SNAP_FILL_LIQUID_ASSET_COLUMNS = ("bank_account_assets", "stock_assets", "bond_assets")
 #: What is read from a column that can hold anything: text, and real numbers of
 #: at most 64 bits (``np.float64`` is a ``float``).
 _READABLE_SCALARS = (str, int, float, np.integer, np.bool_, np.float16, np.float32)
@@ -1283,8 +1286,8 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
 
 def _liquid_assets(person: pd.DataFrame) -> pd.Series:
     """Each person's liquid assets for the joint table. A null reads as zero."""
-    _refuse_column_types(person, _LIQUID_FRAME_COLUMNS)
-    liquid, unreadable = _sum_amounts(person, _LIQUID_FRAME_COLUMNS)
+    _refuse_column_types(person, SNAP_FILL_LIQUID_ASSET_COLUMNS)
+    liquid, unreadable = _sum_amounts(person, SNAP_FILL_LIQUID_ASSET_COLUMNS)
     if unreadable:
         raise ValueError(
             "SNAP fill asset inputs hold values that are present but not finite "
@@ -1311,7 +1314,9 @@ def us_snap_unit_fill_propensity(
     if frame.schema != US_SCHEMA:
         raise ValueError("SNAP fill propensity requires the US schema.")
     person = frame.table("person")
-    missing = [column for column in _LIQUID_FRAME_COLUMNS if column not in person]
+    missing = [
+        column for column in SNAP_FILL_LIQUID_ASSET_COLUMNS if column not in person
+    ]
     if missing:
         raise ValueError(
             f"SNAP fill propensity needs the imputed asset columns {missing} "
@@ -1322,7 +1327,7 @@ def us_snap_unit_fill_propensity(
         # An older release's units are ordered as they were when it was built,
         # so these amounts are converted as that build converted them.
         liquid = (
-            person.loc[:, list(_LIQUID_FRAME_COLUMNS)]
+            person.loc[:, list(SNAP_FILL_LIQUID_ASSET_COLUMNS)]
             .apply(pd.to_numeric, errors="coerce")
             .fillna(0.0)
             .sum(axis=1)

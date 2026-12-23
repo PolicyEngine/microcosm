@@ -84,7 +84,11 @@ from microcosm.build.uk_runtime.tenure_constants import (
 from microcosm.build.uk_runtime.uc_relationships import (
     household_family_role_counts,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 WAS_DONOR_FILENAME = "was_round_8_hhold_eul_may_2025_230525.tab"
@@ -609,6 +613,7 @@ class UKWASWealthStageTransform:
             return ()
         return tuple(self.last_fit_weight_records)
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         donor = (
@@ -718,8 +723,8 @@ class UKWASWealthStageTransform:
                 sources=sources,
             )
         )
-        person = frame.table("person").copy()
-        household = frame.table("household").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
+        household = copy_for_pandas_writes(frame.table("household"))
         household_columns = (
             *UK_WAS_WEALTH_HOUSEHOLD_OUTPUT_COLUMNS,
             *UK_WAS_APPENDED_OUTPUT_COLUMNS,
@@ -738,7 +743,7 @@ class UKWASWealthStageTransform:
         )
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),

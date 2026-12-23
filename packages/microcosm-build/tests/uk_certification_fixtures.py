@@ -94,7 +94,9 @@ def write_part(
     augment=None,
 ):
     """Run every stage of one part of ``uk/checks.json`` with passing gates
-    and write its report to ``path``."""
+    and write its report to ``path``. The run states each condition the
+    part's entries apply under as true, as a national build states
+    ``uk_national_role``."""
 
     registry = stub_registry()
     manifest = part_manifest(load_country_spec("uk").gates, part)
@@ -106,6 +108,11 @@ def write_part(
         release_candidate=release_candidate,
         registry=registry,
         release_evidence=release_evidence or {},
+        conditions={
+            entry.applies_when.condition: True
+            for entry in manifest.gates
+            if entry.applies_when is not None
+        },
     )
     for phase in phases:
         battery.run_phase(phase, EvidenceContext(artifacts={}))

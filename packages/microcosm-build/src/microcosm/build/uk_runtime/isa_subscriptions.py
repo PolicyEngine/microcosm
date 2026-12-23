@@ -104,7 +104,11 @@ from microcosm.build.uk_runtime.receipt_counts import (
     rounded_count,
 )
 from microcosm.calibrate.geography_constants import UK_REGION_TIER_ENUM
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 __all__ = [
@@ -1761,6 +1765,7 @@ class UKISASubscriptionsStageTransform:
             columns=columns,
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         spec = ISASubscriptionsSpec.from_stage(self.stage)
@@ -1783,7 +1788,7 @@ class UKISASubscriptionsStageTransform:
             columns=spec.columns,
             maximum_adults=spec.maximum_donor_adults,
         )
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         household = frame.table("household")
         cash_balance, stocks_balance, split_receipt = split_household_isa_balances(
             person=person,
@@ -1836,8 +1841,8 @@ class UKISASubscriptionsStageTransform:
         )
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
-            household=household.copy(),
+            benunit=frame.table("benunit"),
+            household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
             household_weights=household_weights,

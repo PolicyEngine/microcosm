@@ -417,9 +417,10 @@ _STAGE_HELPER_MODULES = {
     # vendored facts; the weekly leaves annualise on frs_spine's week count
     # (microcosm#931). Their module, spi_spine, also mints the support
     # channel's copies, so the leaves and the SPI income stage bind the copy-id
-    # table as the support channel does. Its three stages, like the band
-    # donors, copy their frames' tables through microcosm.frame's
-    # engine_tables (microcosm#931).
+    # table as the support channel does. Its three stages take their
+    # household tables with the household weights as a column through
+    # microcosm.frame's table_with_weights, as the band donors do
+    # (microcosm#931).
     "frs_hmrc_spine_leaves": (
         frs_hmrc_source,
         *_FRS_YEAR_MODULES,

@@ -355,6 +355,11 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
         "release_id": "microcosm-uk-2024-25-national",
         "release_cut_gate_json": build / "microcosm_uk_2024_25.release_cut_gates.json",
         "certification_json": build / "microcosm_uk_2024_25.release_certification.json",
+        # The certifier's two part files (2.1 · 1).
+        "national_release_check_results": build
+        / "microcosm_uk_2024_25.national_release.check_results.json",
+        "national_check_results": build
+        / "microcosm_uk_2024_25.national.check_results.json",
         "spine_supports": {
             system: paths.work_dir
             / "inputs"
@@ -506,6 +511,38 @@ def test_a_uk_build_whose_progress_uploads_never_arrived_is_refused_before_certi
 
     assert "staging" in str(refused.value)
     assert "--allow-missing-staging" in str(refused.value)
+    assert not paths.release_dir.parent.exists()
+
+
+def test_a_certification_stopped_by_a_check_stage_exits_naming_the_entry(tmp_path):
+    """The UK certifier stops with ``StageBlockedError`` when an entry of
+    its own checks or of the national checks blocks (2.1 · 1); the command
+    exits with that stop's message, as it did with the certifier's
+    ``SystemExit``, not with a traceback, and assembles nothing."""
+    from microcosm.build.check_run import StageBlockedError
+
+    paths = _uk_cut(tmp_path)
+    stopped = StageBlockedError(
+        "national_release.final",
+        ["[uk_national_score_receipt] the score receipt is missing"],
+        paths.build_files / "national_release.check_results.json",
+    )
+
+    def certify(inputs):
+        raise stopped
+
+    with pytest.raises(SystemExit) as refused:
+        certify_build.certify_uk_build(
+            paths.cut,
+            certify=certify,
+            assemble=lambda argv: pytest.fail("assembled a refused build"),
+        )
+
+    message = str(refused.value.code)
+    assert message.startswith("error: Checks stopped the build at stage ")
+    assert "national_release.final" in message
+    assert "[uk_national_score_receipt] the score receipt is missing" in message
+    assert refused.value.__cause__ is stopped
     assert not paths.release_dir.parent.exists()
 
 
