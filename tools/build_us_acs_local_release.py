@@ -3246,10 +3246,13 @@ class _MaterializeChunks:
             del frame, staging
             self._directory = chunk_set.directory
             self._files = chunk_set.files
+            written_bytes = sum(
+                Path(path).stat().st_size for path, _sha256 in self._files.files
+            )
             log(
                 f"materialize: wrote {len(self._files)} chunk file(s) of up to "
-                f"{self._hh_chunk:,} households, every stored column, to "
-                f"{self._directory[0]}"
+                f"{self._hh_chunk:,} households, every stored column, "
+                f"{written_bytes:,} bytes, to {self._directory[0]}"
             )
             decision = decide_reviewed_fills(
                 [
