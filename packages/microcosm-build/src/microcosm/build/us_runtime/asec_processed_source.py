@@ -92,8 +92,8 @@ stores table by table, as pandas frames and column by column in HDF5
 storage, and counts them unequal if either holds a node outside its frames,
 a named datatype, or other attributes on the root or a group outside the
 frames. It refuses a store holding an attribute PyTables cannot read or
-a user attribute that is not text and has no value at all (a null
-dataspace).
+a user attribute with no value at all (a null dataspace) other than
+fixed-length text.
 """
 
 from __future__ import annotations
@@ -1686,13 +1686,15 @@ def _refuse_unreadable_attributes(file: Any) -> None:
 
 
 def _refuse_null_attributes(path: Path) -> None:
-    """Refuse a file in which any object holds a user attribute that is not
-    text and has no value at all (an HDF5 null dataspace). PyTables reads
-    one as zero without flagging it, so it would compare equal to a real
-    zero. PyTables writes every empty text attribute this way, its own
-    ``TITLE`` and the ``name`` pandas gives an axis named ``""`` among them,
-    and reads it back as empty text, so text is left alone; so are PyTables'
-    system attributes, which are not compared."""
+    """Refuse a file in which any object holds a user attribute with no value
+    at all (an HDF5 null dataspace), unless it is fixed-length text.
+    PyTables reads a number with no value as zero, or as whatever memory
+    held, without flagging it, so it could compare equal to a real value;
+    it crashes on variable-length text with no value. It writes every empty
+    ``str`` attribute as fixed-length text with no value, its own ``TITLE``
+    and the ``name`` pandas gives an axis named ``""`` among them, and reads
+    it back as empty text, so that is left alone; so are PyTables' system
+    attributes, which are not compared."""
 
     import h5py
     from tables.attributeset import issysattrname
@@ -1702,7 +1704,8 @@ def _refuse_null_attributes(path: Path) -> None:
             if issysattrname(attribute):
                 continue
             stored = item.attrs.get_id(attribute)
-            if stored.get_type().get_class() == h5py.h5t.STRING:
+            kind = stored.get_type()
+            if kind.get_class() == h5py.h5t.STRING and not kind.is_variable_str():
                 continue
             if stored.get_space().get_simple_extent_type() == h5py.h5s.NULL:
                 raise ValueError(
@@ -2102,9 +2105,10 @@ def compare_asec_processed_stores(
     with no label, or a values dataset pandas would read from its ``shape``
     attribute. So is a store in which any node holds an attribute PyTables
     cannot read (:func:`_refuse_unreadable_attributes`) or a user attribute
-    that is not text and has no value (:func:`_refuse_null_attributes`). Each
-    shared table is then compared twice: as HDF5 storage, column by column
-    (:func:`_compare_stored`), and as pandas frames, with
+    with no value other than fixed-length text
+    (:func:`_refuse_null_attributes`). Each shared table is then compared
+    twice: as HDF5 storage, column by column (:func:`_compare_stored`), and
+    as pandas frames, with
     ``assert_frame_equal(check_exact=True)`` plus per-column dtype and value
     checks. A frame pandas cannot read (two blocks labelling one column, say)
     is recorded under ``frame_read_error`` and makes the table unequal.

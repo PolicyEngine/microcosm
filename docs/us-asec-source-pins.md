@@ -522,12 +522,14 @@ a `shape` attribute, which pandas would read as an empty array of that
 shape instead of its data. It also refuses a store in which any node holds
 an attribute PyTables cannot read (an opaque, enumerated, reference, or
 variable-length one that is not text, for example), which PyTables reads
-as `None`, or a user attribute that is not text and has no value at all (a
-null dataspace), which PyTables reads as zero; either way two different
-ones would compare equal. Text with no value is allowed: PyTables writes
-every empty text attribute that way, its own `TITLE` and the `name` pandas
-gives an axis named `""` among them, and reads it back as empty text.
-System attributes are not compared.
+as `None`, or a user attribute with no value at all (a null dataspace)
+other than fixed-length text. PyTables reads a number with no value as
+zero, or as whatever memory held, without flagging it, so it could compare
+equal to a real value, and it crashes on variable-length text with no
+value. Fixed-length text with no value is allowed: PyTables writes every
+empty `str` attribute that way, its own `TITLE` and the `name` pandas gives
+an axis named `""` among them, and reads it back as empty text. System
+attributes are not compared.
 
 The tool exits with status 1 when the stores differ. It refuses:
 - an existing output without `--overwrite`, and even with it one that holds
