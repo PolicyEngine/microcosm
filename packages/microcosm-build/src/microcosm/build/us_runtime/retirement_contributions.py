@@ -499,7 +499,7 @@ def clear_retirement_draws_for_ira(
     weights: np.ndarray,
     filled: pd.DataFrame | None = None,
 ) -> dict[str, int | float]:
-    """Clear competing draws in place. On ACS rows only transferred cells qualify.
+    """Clear competing draws in place. With ``filled``, only those cells qualify.
 
     Either filer's workplace coverage can reduce the deduction. Only the
     holder's own Roth IRA shares the traditional IRA contribution limit.
@@ -711,8 +711,8 @@ def with_us_retirement_contribution_inputs(
                 )
             if person.loc[dependents, column].ne(0).any():
                 raise SourceRuntimeError(
-                    f"A copied dependent holds {column!r}. The base was built "
-                    "before the filer-only rule and must be rebuilt."
+                    f"A copied dependent holds {column!r} or has no value for "
+                    "it. A base built before the filer-only rule must be rebuilt."
                 )
         predictors = _person_retirement_predictors(frame)
         for column in _PUF_PREDICTORS:

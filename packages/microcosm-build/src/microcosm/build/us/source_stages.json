@@ -408,7 +408,7 @@
         "roth_ira_contributions_desired",
         "self_employed_pension_contributions_desired"
       ],
-      "notes": "Survey rows split measured RETCB_VAL across five accounts using ASEC earnings and the archived shares (9a823603e6b5fb916d65ec45d74c9c7eb0043db1). Copies keep the tax record's traditional IRA and self-employed pension deductions. The survey model supplies traditional and Roth 401(k) contributions and Roth IRA contributions. A positive IRA deduction clears both workplace draws for the head and spouse so plan coverage does not reduce the deduction again. The engine applies contribution limits."
+      "notes": "Survey rows split measured RETCB_VAL across five accounts using ASEC earnings and the archived shares (9a823603e6b5fb916d65ec45d74c9c7eb0043db1). Copies keep the tax record's traditional IRA and self-employed pension deductions. The survey model supplies traditional and Roth 401(k) contributions and Roth IRA contributions. A positive IRA deduction clears both workplace draws for the head and spouse so plan coverage does not reduce the deduction again. It also clears the holder's own Roth IRA draw, which shares the traditional IRA's limit. The engine applies contribution limits."
     },
     {
       "stage": "childcare_inputs",

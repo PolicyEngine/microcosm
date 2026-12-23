@@ -1754,6 +1754,12 @@ def _canonical_late_transfer_receipt(
             for producer in stacked_spine_module.CANONICAL_US_LATE_PRODUCER_SCHEDULE.order
             if producer != stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE
         ],
+        "acs_retirement_removals": {
+            "people": 0,
+            "weighted_dollars": 0.0,
+            "roth_ira_returns": 0,
+            "roth_ira_weighted_dollars": 0.0,
+        },
         "groups": groups,
         "targets": targets,
         "completion": {

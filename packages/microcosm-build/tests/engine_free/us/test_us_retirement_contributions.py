@@ -493,7 +493,7 @@ def test_real_five_target_fit_keeps_survey_and_three_draws() -> None:
     pd.testing.assert_frame_equal(after.loc[copies, used], expected, check_exact=True)
 
 
-def test_acs_transfer_clears_only_new_draws_on_original_records() -> None:
+def test_acs_transfer_clears_only_new_draws() -> None:
     frame = _with_tax_unit_roles(_post_puf_transfer_fixture())
     person = frame.table("person")
     acs = person["person_support_channel"].eq("acs")
@@ -512,7 +512,13 @@ def test_acs_transfer_clears_only_new_draws_on_original_records() -> None:
     person.loc[spouse, WORKPLACE[0]] = 12.0
     person.loc[[head, spouse], ROTH_IRA] = np.nan
     person.loc[single, ROTH_IRA] = 16.0
-    person.loc[acs & ~native, [*WORKPLACE, ROTH_IRA]] = np.nan
+    # A copy's IRA deduction comes from its tax record. One copy has none.
+    copies = acs & ~native
+    person.loc[copies, [*WORKPLACE, ROTH_IRA]] = np.nan
+    without = person.index[
+        copies & ~person["person_tax_unit_id"].duplicated(keep=False)
+    ][0]
+    person.loc[without, IRA] = 0.0
     frame = frame.replace_tables(person=person)
     surface = {
         "person": {
@@ -530,18 +536,25 @@ def test_acs_transfer_clears_only_new_draws_on_original_records() -> None:
     expected = person[columns].fillna(
         {IRA: 50.0, WORKPLACE[0]: 1.0, WORKPLACE[1]: 2.0, ROTH_IRA: 4.0}
     )
+    holding = person.index[copies & person[IRA].gt(0)]
+    assert person.loc[holding, "tax_unit_role_input"].isin(["HEAD", "SPOUSE"]).all()
+    expected.loc[holding, [*WORKPLACE, ROTH_IRA]] = 0.0
     expected.loc[[head, spouse, single], [*WORKPLACE, ROTH_IRA]] = [
         [0, 0, 0],
         [12, 0, 4],
         [0, 0, 16],
     ]
     pd.testing.assert_frame_equal(after[columns], expected, check_exact=True)
-    weights = frame.resolve_weights("person").values
+    weights = pd.Series(frame.resolve_weights("person").values, index=person.index)
     assert result.receipt["acs_retirement_removals"] == {
-        "people": 3,
-        "weighted_dollars": pytest.approx(5 * weights[head] + 3 * weights[single]),
-        "roth_ira_returns": 1,
-        "roth_ira_weighted_dollars": 4 * weights[head],
+        "people": 3 + len(holding),
+        "weighted_dollars": pytest.approx(
+            5 * weights[head] + 3 * weights[single] + 3 * weights[holding].sum()
+        ),
+        "roth_ira_returns": 1 + person.loc[holding, "person_tax_unit_id"].nunique(),
+        "roth_ira_weighted_dollars": pytest.approx(
+            4 * weights[head] + 4 * weights[holding].sum()
+        ),
     }
 
 

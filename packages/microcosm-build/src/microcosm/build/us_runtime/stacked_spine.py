@@ -5356,6 +5356,19 @@ def validate_stacked_post_puf_transfer_receipt(
             "match the derived late-producer schedule; production manifest "
             "emission is forbidden."
         )
+    if legacy_worker_authentication is None:
+        removals = receipt.get("acs_retirement_removals")
+        if not isinstance(removals, Mapping) or set(removals) != {
+            "people",
+            "weighted_dollars",
+            "roth_ira_returns",
+            "roth_ira_weighted_dollars",
+        }:
+            raise ValueError(
+                f"{boundary}: stacked post-PUF transfer receipt does not count "
+                "the retirement draws cleared on ACS records; production "
+                "manifest emission is forbidden."
+            )
     expected_groups = {group.name: group for group in transfer_groups}
     groups = receipt.get("groups")
     if not isinstance(groups, Mapping) or set(groups) != set(expected_groups):
@@ -11151,23 +11164,29 @@ def _transfer_stacked_post_puf_inputs_with_test_authority(
 def finalize_pool_retirement_transfers(
     before: Frame, after: Frame
 ) -> tuple[Frame, dict[str, int | float]]:
-    """Protect IRA deductions after all retirement transfer groups have run."""
+    """Protect IRA deductions after all retirement transfer groups have run.
+
+    The transfer fills workplace and Roth IRA draws on every ACS record. An
+    original record's IRA deduction comes from the transfer too. A copy's comes
+    from its tax record, so it was there before the transfer.
+    """
 
     person = after.table("person")
     columns = list(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
     if not set(columns).issubset(person):
         return after, {}
-    native = person[support_channel_column("person")].eq(ACS_STACKED_SUPPORT_CHANNEL)
-    native &= pd.to_numeric(person[support_clone_index_column("person")]).eq(0)
+    acs = person[support_channel_column("person")].eq(ACS_STACKED_SUPPORT_CHANNEL)
+    copies = pd.to_numeric(person[support_clone_index_column("person")]).gt(0)
     # The source callback only writes ASEC rows. A missing column before
-    # that callback also counts as missing on each original ACS record.
+    # that callback also counts as missing on each ACS record.
     original = before.table("person")
     if not original["person_id"].equals(person["person_id"]):
         raise ValueError("Retirement transfer changed person order or identity.")
     filled = original.reindex(columns=columns).isna() & person[columns].notna()
+    filled["traditional_ira_contributions_desired"] |= copies
     receipt = clear_retirement_draws_for_ira(
         person,
-        rows=native.to_numpy(dtype=bool),
+        rows=acs.to_numpy(dtype=bool),
         weights=after.resolve_weights("person").values,
         filled=filled,
     )

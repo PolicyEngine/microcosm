@@ -1468,6 +1468,12 @@ def _canonical_stacked_late_dag_receipt(
             for producer in schedule.order
             if producer != stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE
         ],
+        "acs_retirement_removals": {
+            "people": 0,
+            "weighted_dollars": 0.0,
+            "roth_ira_returns": 0,
+            "roth_ira_weighted_dollars": 0.0,
+        },
         "groups": group_receipts,
         "targets": aggregate_targets,
         "completion": {

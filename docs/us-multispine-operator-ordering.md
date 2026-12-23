@@ -322,9 +322,13 @@ us_immigration_composition_gate
    writes only the two 401(k) amounts and the Roth IRA. When the tax unit
    has an IRA deduction, the callback clears both workplace plans for its
    head and spouse. This keeps a predicted plan from reducing the deduction
-   again. A partner or farmer can have a pension without Schedule C income.
-   The engine caps it at net earnings. The late transfer fills these two
-   deductions on the original ACS rows.
+   again. It also clears the Roth IRA of the person who holds the deduction,
+   because the two accounts share one limit. A partner or farmer can have a
+   pension without Schedule C income. The engine caps it at net earnings. The
+   late transfer fills these two deductions on the original ACS rows. It fills
+   workplace plans and the Roth IRA on every ACS row, copies included. After
+   its last group, the pool applies the same two rules to the cells that the
+   transfer filled. Each group's own output digest comes before that step.
 7. The transferred checkpoint records the early gap-fill banks, 19 distinct
    late-transfer banks, the primary-QRF bank, the complete 38-node DAG receipt,
    tail manifest and its per-status support receipt, weights audit,
@@ -1169,7 +1173,7 @@ runs:
 | Childcare | post | Role-aware QRF uses remapped SPM-unit IDs. |
 | Adult care | post | Clone-local unit imputation requires support roles. |
 | Energy subsidy | post | Role-aware QRF uses remapped SPM-unit IDs. |
-| Retirement contributions | post | Copies keep both PUF deductions. The stage uses remapped tax units to clear workplace draws for filers with an IRA deduction. |
+| Retirement contributions | post | Copies keep both PUF deductions. The stage uses remapped tax units to clear workplace draws for filers with an IRA deduction, and the holder's Roth IRA. |
 | Retirement distributions | post | Forced PUF imputation requires support roles. |
 | Immigration | post | Source-keyed draws preserve equality across clones. |
 | Education | post | Deterministic rowwise derivation follows PUF tuition imputation. |
