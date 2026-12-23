@@ -734,6 +734,8 @@ def test_mixed_capital_terms_age_by_the_sign_of_the_net() -> None:
     arrays = _synthetic_arrays(source, rng)
     table = _synthetic_table(declaration, source, arrays, rng)
     short, long = "short_term_capital_gains", "long_term_capital_gains_before_response"
+    # The table's random shares are 1 only up to rounding. Cancel exactly.
+    table.loc[2, long] = -table.loc[2, short]
     # Give every synthetic record the same net loss as the regular loss rows.
     table.loc[_REGULAR:, [short, long]] = table.loc[1, [short, long]].to_numpy()
     facts = _synthetic_facts(declaration)
