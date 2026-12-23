@@ -1,0 +1,34 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_owner_property_tax_carry.py
+# rule: carries before the pin
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -3086,6 +3086,14 @@
+                 tax_unit_clone_index=tax_unit_clone_index,
+                 puf_role_only=preserve_nulls,
+             )
++    if _OWNER_PROPERTY_TAX in person_outputs:
++        _carry_survey_property_tax_to_owners(
++            tables,
++            source_person=frame.table("person"),
++            person_puf_mask=copied_people,
++            household_weights=frame.weights_for("household").values,
++            diagnostics=tail_bound_diagnostics,
++        )
+     disclosed_terms: set[str] = set()
+     if pin_units:
+         disclosed_terms = _pin_puf_arm_levels_to_donor(
+@@ -3181,14 +3189,6 @@
+                 person, "taxable_federal_pension_income", preserve_nulls=preserve_nulls
+             )
+         person.loc[person_puf_mask, "taxable_federal_pension_income"] = federal
+-    if _OWNER_PROPERTY_TAX in person_outputs:
+-        _carry_survey_property_tax_to_owners(
+-            tables,
+-            source_person=frame.table("person"),
+-            person_puf_mask=copied_people,
+-            household_weights=frame.weights_for("household").values,
+-            diagnostics=tail_bound_diagnostics,
+-        )
+     _preserve_cps_reported_social_security(
+         tables["person"],
+         source_person=frame.table("person"),
