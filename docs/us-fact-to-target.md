@@ -157,8 +157,8 @@ The self-employed health insurance amount and return count have reviewed
 exclusions for every tax year. Too few records carry the deduction.
 Bind both when the tax records carry their own amounts.
 
-The traditional IRA amount will bind when Table 1.4 supplies
-`ira_deduction_amount` for all returns. It will sum
+For 2024, the traditional IRA amount will bind when the feed carries the 2023
+`ira_deduction_amount` of Table 1.4 for all returns. It will sum
 `traditional_ira_deduction` over filers. A count needs survey records
 that capture joint IRA and workplace-plan participation.
 [Chronicle #504](https://github.com/PolicyEngine/chronicle/issues/504)
