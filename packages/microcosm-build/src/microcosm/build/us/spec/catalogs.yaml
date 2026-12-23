@@ -190,6 +190,16 @@ columns:
     nullable: false
     domain: source_operator_education_inputs
     public_stability: internal
+- key: person.attends_eligible_educational_institution_for_lifetime_learning_credit
+  contract:
+    entity: person
+    dtype: bool
+    unit: boolean
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: source_operator_education_inputs
+    public_stability: internal
 - key: person.bank_account_assets
   contract:
     entity: person
@@ -429,6 +439,16 @@ columns:
     vintage: vintage:target_2024
     nullable: false
     domain: model_required_boolean
+    public_stability: internal
+- key: person.has_lifetime_learning_credit_1098_t_or_exception
+  contract:
+    entity: person
+    dtype: bool
+    unit: boolean
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: source_operator_education_inputs
     public_stability: internal
 - key: person.has_marketplace_health_coverage_at_interview
   contract:

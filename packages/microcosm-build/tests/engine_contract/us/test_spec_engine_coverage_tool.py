@@ -83,22 +83,22 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert_coverage_complete(coverage_report)
     assert coverage_report["status"] == "pass"
     fields = coverage_report["field_usage"]
-    assert fields["configuration_field_count"] == 53345
-    assert fields["authored_normative_field_count"] == 33773
-    assert fields["resolved_binding_field_count"] == 19572
-    assert fields["consumed_field_count"] == 53345
+    assert fields["configuration_field_count"] == 54320
+    assert fields["authored_normative_field_count"] == 34708
+    assert fields["resolved_binding_field_count"] == 19612
+    assert fields["consumed_field_count"] == 54320
     assert fields["unused_field_count"] == 0
     assert fields["multiple_primary_use_field_count"] == 0
     assert fields["claim_count"] == 49
     assert fields["mode_counts"] == {
-        "legacy_behavior": 23895,
-        "compiler_semantic": 28713,
+        "legacy_behavior": 23947,
+        "compiler_semantic": 29636,
         "front_end_validation": 633,
         "identity_only": 104,
     }
     assert fields["generation0_effect_counts"] == {
-        "legacy_behavior": 48676,
-        "no_generation0_effect": 4669,
+        "legacy_behavior": 49587,
+        "no_generation0_effect": 4733,
     }
 
     inventory = coverage_report["inventory_coverage"]
@@ -106,9 +106,9 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert inventory["covered_item_count"] == 41
     assert inventory["missing_item_count"] == 0
     assert inventory["missing_items"] == []
-    assert inventory["counts"]["producer_inputs"] == 2760
-    assert inventory["counts"]["ownership_rows"] == 18
-    assert inventory["counts"]["tail_control_fields"] == 944
+    assert inventory["counts"]["producer_inputs"] == 2786
+    assert inventory["counts"]["ownership_rows"] == 60
+    assert inventory["counts"]["tail_control_fields"] == 945
     assert inventory["counts"]["seed_owner_bindings"] == 144
 
 

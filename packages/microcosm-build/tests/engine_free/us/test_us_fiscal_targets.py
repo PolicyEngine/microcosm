@@ -1388,16 +1388,22 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     rows, and its 102 state rows and, in full, 858 district rows move by the
     pair's factor. The age 0 population row (chronicle#464, microcosm#1888)
     joins both surfaces: 34,738 (full bea881165cf3) and 6,458 (national_state
-    0e77d160e04c)."""
+    0e77d160e04c).
+
+    Measured again on 23 December 2026: 87 national rows join both surfaces
+    (49 Historic Table 2 deduction bands, 16 charity bands and 8 gift
+    comparisons from Table 2.1, 10 rows of Table 1.4 and 4 education credit
+    rows). No earlier value moves. Aging model 1.4.0 changes the metadata of
+    every aged row."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 34_807
+    assert len(registry.specs) == 34_825
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "ae8ff5443901"
-    assert len(surface.specs) == 6_527
-    assert surface.version == "fad29976a10b"
+    assert TargetRegistry(full, country="us").version == "83e1771a534a"
+    assert len(surface.specs) == 6_545
+    assert surface.version == "0a328c34252f"
     chip = [
         spec
         for spec in surface.specs
