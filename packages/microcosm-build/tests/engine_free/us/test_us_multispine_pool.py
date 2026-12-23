@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_us_multispine_pool.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from test_support.microcosm_build.us_multispine_pool import *
 
 
@@ -58,6 +59,40 @@ def test_source_overlap_finalizer_rejects_education_tuition_write(
             after,
             operator_name="with_us_education_inputs",
         )
+
+
+def test_source_overlap_finalizer_keeps_education_facts_on_copies() -> None:
+    before = _overlap_person_table()
+    copies = before["person_support_clone_index"].to_numpy() > 0
+    assert copies.any() and not copies.all()
+    for fact in EDUCATION_FACTS:
+        before[fact] = pd.array([None] * len(before), dtype="boolean")
+        before.loc[copies, fact] = np.arange(copies.sum()) % 2 == 0
+    after = before.copy()
+    for fact in EDUCATION_FACTS:
+        after[fact] = after[fact].fillna(True).to_numpy(dtype=bool)
+    operator = "with_us_education_inputs"
+    finalize = multispine_pool_module._finalize_source_overlap_output
+    _, receipt = finalize(before, after, operator_name=operator)
+    row = before.index[copies][0]
+    for fact in EDUCATION_FACTS:
+        assert receipt["targets"][f"person.{fact}"] == {
+            "action": "keep_placed_values_on_copies",
+            "verified_rows": int(copies.sum()),
+        }
+        changed = after.copy()
+        changed.loc[row, fact] = not changed.loc[row, fact]
+        for broken in (changed, after.drop(columns=fact)):
+            with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+                finalize(before, broken, operator_name=operator)
+        # Text and numbers are not facts, even where they read as true.
+        for wrong in ("True", 1):
+            changed = after.astype({fact: object})
+            changed.loc[row, fact] = wrong
+            with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+                finalize(before, changed, operator_name=operator)
+        with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+            finalize(before.drop(columns=fact), after, operator_name=operator)
 
 
 def test_postclone_chain_receipts_education_tuition_passthrough_noop() -> None:
@@ -609,10 +644,10 @@ def test_pool_transfer_plan_extends_legacy_except_receipted_asset_deferrals() ->
     assert "has_marketplace_health_coverage" not in owners
 
     target_names = sorted(owners)
-    assert len(target_names) == 123
+    assert len(target_names) == 125
     assert (
         hashlib.sha256(("\n".join(target_names) + "\n").encode()).hexdigest()
-        == "949f8bd5e4c6cbf421bf38c26586ad4ef575e70ff9a151ca16b3769dfc48776f"
+        == "4bd97c3f8c794abaded5ed8bfbfe390a2d2e8d65e877ae1398c91c59ed381bb8"
     )
 
 
@@ -632,12 +667,12 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     source_producers = keys(pool_post_puf_source_producer_target_families())
 
     assert len(early) == 51
-    assert len(late) == 72
+    assert len(late) == 74
     assert early.isdisjoint(late)
     assert early | late == full
-    assert len(puf_producers) == 44
-    assert len(source_producers) == 30
-    assert len(puf_producers & source_producers) == 2
+    assert len(puf_producers) == 51
+    assert len(source_producers) == 32
+    assert len(puf_producers & source_producers) == 9
     assert puf_producers | source_producers == late
     assert ("person", "source_operator_cps_carried", "strike_benefits") in early
     assert ("person", "puf_tax_itemization", "taxable_federal_pension_income") in early
@@ -664,17 +699,30 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     ) not in source_producers
 
 
+def test_pool_input_surface_contains_only_placed_education_inputs() -> None:
+    from microcosm.build.us_runtime.education_tuition import (
+        EDUCATION_FACTS,
+        EDUCATION_TOTALS,
+        TUITION,
+    )
+
+    surface = {entry.variable: entry.entity for entry in pool_input_surface()}
+    assert set(EDUCATION_TOTALS).isdisjoint(surface)
+    for name in (TUITION, *EDUCATION_FACTS):
+        assert surface[name] == "person"
+
+
 def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 150
+    assert len(surface) == len(by_name) == 152
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
     ) == Counter(
         {
-            "pool_transfer_target_families": 123,
+            "pool_transfer_target_families": 125,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
             "load_take_up_contract": 22,
@@ -769,8 +817,8 @@ def test_pool_input_surface_rejects_primary_qrf_target_without_entity(
 ) -> None:
     monkeypatch.setattr(
         multispine_pool_module,
-        "PRIMARY_QRF_TARGET_ORDER",
-        (*multispine_pool_module.PRIMARY_QRF_TARGET_ORDER, "orphan_qrf_target"),
+        "PUF_TAX_DETAIL_PERSON_OUTPUTS",
+        (*multispine_pool_module.PUF_TAX_DETAIL_PERSON_OUTPUTS, "orphan_qrf_target"),
     )
 
     with pytest.raises(
@@ -1155,7 +1203,7 @@ def test_every_pool_transfer_target_is_an_installed_engine_input_leaf() -> None:
         for columns in families.values()
         for target in columns
     }
-    assert len(targets) == 123
+    assert len(targets) == 125
     acs_transfer_module.assert_acs_transfer_targets_are_input_leaves(
         targets,
         require_known=True,
@@ -1180,11 +1228,11 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
         )
     )
 
-    assert len(targets) == 123
+    assert len(targets) == 125
     assert len(predictors) == 32 + len(
         acs_transfer_module._IMMIGRATION_REQUIRED_FEATURES
     )
-    assert len(primary_predictor_sets) == 65
+    assert len(primary_predictor_sets) == 66
     primary_targets = tuple(
         (
             *puf_support_module.PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
@@ -1197,9 +1245,9 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
         for position, target in enumerate(primary_targets)
     )
     assert len(primary_predictor_sets[0][1]) == 8
-    assert len(primary_predictor_sets[-1][1]) == 72
+    assert len(primary_predictor_sets[-1][1]) == 73
     assert len(POOL_DEFERRED_TRANSFER_INPUTS) == 3
-    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 126
+    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 128
     assert set(POOL_SOURCE_OPERATOR_ORDER) <= set(calls)
     assert all(calls[name] > 0 for name in POOL_SOURCE_OPERATOR_ORDER)
     assert calls["with_us_prior_year_income_inputs"] == 2

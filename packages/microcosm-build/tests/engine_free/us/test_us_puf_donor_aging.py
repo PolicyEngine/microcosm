@@ -351,6 +351,8 @@ def _synthetic_source(declaration, rng: np.random.Generator) -> pd.DataFrame:
             row = {field: 0.0 for field in PUF_SCHEDULE_E_PART_II_LEGS}
             row.update(_AGGREGATE_LEGS[index - _REGULAR])
         row[PUF_SCHEDULE_E_LINE_32] = _line_32(row)
+        # Keep the other synthetic source draws independent of these fields.
+        row.update(E87521=2_300.0, E87530=3_000.0)
         for field in declaration.source_fields():
             if field in row:
                 continue
@@ -539,6 +541,14 @@ def test_aging_reaches_each_anchor_and_moves_each_index_leg(synthetic) -> None:
         after = _member_sum(aged, group["members"])
         for leg in group["legs"]:
             mask = record_leg_masks(raw)[leg["leg"]]
+            if group["name"] == "puf_llc_tuition_total":
+                expected = np.zeros(len(table))
+                expected[:_REGULAR] = (
+                    aging.source_year_fields["E87530"]
+                    + aging.source_year_fields["E03230"]
+                ) * growth
+                np.testing.assert_allclose(after, expected)
+                continue
             if leg["basis"] == "index":
                 factor = growth / declaration.carried_factor(leg["carried"])
                 for member in group["members"]:
@@ -569,6 +579,81 @@ def test_aging_reaches_each_anchor_and_moves_each_index_leg(synthetic) -> None:
     assert receipt["index"]["growth_from_source_year"] == pytest.approx(growth)
     assert receipt["gate"] and all(check["passed"] for check in receipt["gate"])
     assert receipt["rebuild"]["passed"]
+
+
+@pytest.mark.parametrize("field", ["E87521", "E87530", "E03230"])
+def test_education_source_requires_each_field(synthetic, field) -> None:
+    declaration, source, facts, _, _ = synthetic
+    arrays = _synthetic_arrays(source, np.random.default_rng(1248))
+    with pytest.raises(ValueError, match=field):
+        prepare_us_puf_donor_aging(
+            facts=facts,
+            build_year=_BUILD_YEAR,
+            arrays=arrays,
+            source_year_puf_csv=source.drop(columns=field),
+            declaration=declaration,
+        )
+
+
+def test_education_uses_unscaled_credit_and_checks_only_the_deduction(
+    synthetic,
+) -> None:
+    _, source, _, table, aging = synthetic
+    table["puf_aotc_credit_total"] = 3_390.0
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    np.testing.assert_array_equal(
+        aged["puf_aotc_credit_total"][:_REGULAR],
+        source["E87521"][:_REGULAR],
+    )
+    assert not aged["puf_aotc_credit_total"][_REGULAR:].any()
+    table["puf_llc_tuition_total"] *= 2
+    with pytest.raises(ValueError, match="puf_llc_tuition_total"):
+        aging.apply(table, columns=_DEFAULT_OUTPUTS)
+
+
+@pytest.mark.parametrize("deduction", ["E03230", "qualified_tuition_expenses"])
+def test_join_ignores_the_processed_credit(synthetic, deduction) -> None:
+    declaration, source, facts, table, _ = synthetic
+    credit = "puf_aotc_credit_total"
+    tuition = "puf_llc_tuition_total"
+    arrays = _synthetic_arrays(source, np.random.default_rng(2))
+    count = len(arrays["tax_unit_id"])
+    arrays["filing_status"] = np.repeat("SINGLE", count)
+    arrays[deduction] = table[tuition].to_numpy()
+    arrays["E87521"] = arrays["american_opportunity_credit"] = np.full(count, 3_390.0)
+    arrays["E87530"] = np.zeros(count)
+    # Isolate the actual education leg and its source join.
+    plan = puf_donor_aging_module.UsPufDonorAgingDeclaration(
+        {
+            **declaration.payload,
+            "groups": [
+                group for group in declaration.groups if group["name"] == tuition
+            ],
+            "unaged": {credit: declaration.unaged[credit]},
+            "follows": [],
+            "helpers": {},
+            "term_sets": {},
+        }
+    )
+    aging = prepare_us_puf_donor_aging(
+        facts=facts,
+        build_year=_BUILD_YEAR,
+        arrays=arrays,
+        source_year_puf_csv=source,
+        declaration=plan,
+    )
+    donor = puf_tax_unit_donor_from_arrays(
+        arrays,
+        person_outputs=(credit, tuition),
+        tax_unit_outputs=(),
+        donor_aging=aging,
+    )
+    assert donor[credit].iloc[0] == 2_300
+    growth = (15e12 / 155e6 * 1.08) / (_AGI_2015 / _RETURNS_2015)
+    assert donor[tuition].iloc[0] == pytest.approx(
+        (3_000 + source["E03230"].iloc[0]) * growth
+    )
+    assert not donor[[credit, tuition]].iloc[_REGULAR:].any().any()
 
 
 def test_business_legs_take_net_business_income(synthetic) -> None:

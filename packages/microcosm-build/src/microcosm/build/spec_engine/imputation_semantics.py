@@ -758,6 +758,26 @@ def _project_gap_fill_schedule(
     return result
 
 
+def _primary_draws(
+    document: Mapping[str, object], family: Mapping[str, object]
+) -> list[Mapping[str, object]]:
+    """Expand build-only targets in place while keeping the graph's engine leaves."""
+    checkpoint = _mapping_like(document["primary_checkpoint"], "primary checkpoint")
+    substitutions = _mapping_like(
+        checkpoint.get("draws_by_output", {}), "draws by output"
+    )
+    draws = []
+    for value in _array_like(family["targets"], "primary targets"):
+        target = _mapping_like(value, "primary target")
+        names = substitutions.get(str(target["name"]), [target["name"]])
+        draws.extend(
+            {**target, "name": name} for name in _array_like(names, "raw draws")
+        )
+    if len({row["name"] for row in draws}) != len(draws):
+        raise RuntimeError("Primary QRF draws must have distinct names.")
+    return draws
+
+
 def _primary_family_from_document(
     document: Mapping[str, object],
 ) -> Mapping[str, object]:
@@ -930,10 +950,7 @@ def _inflate_virtual_resource(
         binding["seed"] = build_model_seed
     elif resource_kind == "primary_puf_execution_config":
         family = _primary_family_from_document(document)
-        targets = [
-            _mapping_like(value, "primary target")
-            for value in _array_like(family["targets"], "primary targets")
-        ]
+        targets = _primary_draws(document, family)
         qrf = deepcopy(dict(_mapping_like(binding["qrf"], "primary QRF binding")))
         predictor_ref = str(_array_like(family["predictors"], "primary predictors")[0])
         qrf.update(
@@ -1177,10 +1194,7 @@ def _inflate_virtual_resource(
             }
     elif resource_kind == "primary_qrf_checkpoint":
         family = _primary_family_from_document(document)
-        target_order = [
-            target["name"]
-            for target in _array_like(family["targets"], "primary targets")
-        ]
+        target_order = [target["name"] for target in _primary_draws(document, family)]
         checkpoint = _mapping_like(document["primary_checkpoint"], "primary checkpoint")
         binding.update(
             {
@@ -1703,8 +1717,7 @@ def derive_primary_effective_predictor_tuples(
     )
     preceding: list[object] = []
     result = []
-    for value in _array_like(primary["targets"], "primary targets"):
-        target = _mapping_like(value, "primary target")
+    for target in _primary_draws(document, primary):
         result.append(
             {
                 "target": target["name"],
@@ -1730,10 +1743,7 @@ def project_imputation_legacy_payloads(
     graph = _mapping_like(document["producer_graph"], "producer graph")
     ownership = _project_overlap_ownership(graph)
     primary_family = _primary_family_from_document(document)
-    primary_targets = [
-        _mapping_like(value, "primary target")
-        for value in _array_like(primary_family["targets"], "primary targets")
-    ]
+    primary_targets = _primary_draws(document, primary_family)
     target_order = [target["name"] for target in primary_targets]
     predictor_blocks = _mapping_like(document["predictor_blocks"], "predictor blocks")
     transfer_execution = _mapping_like(

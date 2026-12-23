@@ -1,10 +1,8 @@
 """Final-value ownership for late US targets touched by multiple producers.
 
-The stacked pipeline intentionally exposes three PUF-recipient targets to a
-second post-clone callback before the late ACS transfer pass.  This module
-turns that historical ordering into a closed, content-addressed owner matrix:
-one final owner for every target, origin, and clone role, plus an explicit
-disposition for each non-owner.
+Each target has one final owner for each origin and clone role.
+The education callback keeps the facts placed on copies and assigns
+facts to survey holders before the ACS transfer.
 """
 
 from __future__ import annotations
@@ -13,6 +11,8 @@ import hashlib
 import json
 from collections.abc import Mapping
 from types import MappingProxyType
+
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 
 __all__ = [
     "US_LATE_EDUCATION_NOOP_TARGETS",
@@ -47,6 +47,7 @@ US_LATE_OVERLAP_OWNERSHIP_TARGETS = tuple(
         _QUALIFIED_TUITION,
         _TRADITIONAL_IRA,
         _SELF_EMPLOYED_PENSION,
+        *EDUCATION_FACTS,
     )
 )
 US_LATE_SOURCE_CALLBACK_PASSTHROUGH_OUTPUTS: Mapping[
@@ -79,6 +80,16 @@ _TARGET_SPECS = (
         "source_touch": "source_direct_split",
         "transfer_producer": _SELF_EMPLOYED_PENSION_TRANSFER_PRODUCER,
     },
+    *(
+        {
+            "entity": "person",
+            "target": column,
+            "source_producer": _EDUCATION_SOURCE_PRODUCER,
+            "source_touch": "source_direct_split",
+            "transfer_producer": "transfer:person/source_operator_education_inputs",
+        }
+        for column in EDUCATION_FACTS
+    ),
 )
 
 
@@ -115,7 +126,7 @@ def _ownership_row(
         )
         primary_action = finalization
         transfer_action = "producer_masked_byte_exact_noop"
-    elif origin == "asec" and spec["target"] in US_LATE_RETIREMENT_PUF_TARGETS:
+    elif origin == "asec" and spec["source_touch"] == "source_direct_split":
         owner = source
         finalization = "source_direct_split"
         primary_action = "scope_masked_noop"
@@ -180,7 +191,7 @@ def _canonical_sha256(value: object) -> str:
 
 
 def us_late_overlap_ownership_receipt() -> Mapping[str, object]:
-    """Return the canonical content-addressed 3 x 2 x 3 owner matrix."""
+    """Return the canonical owner matrix for both origins and all clone roles."""
 
     payload = _ownership_payload()
     return MappingProxyType({**payload, "sha256": _canonical_sha256(payload)})
@@ -211,8 +222,8 @@ def validate_us_late_overlap_ownership_receipt(
         )
 
     ownership = observed["ownership"]
-    if not isinstance(ownership, list) or len(ownership) != 18:
-        raise ValueError("US late overlap ownership must contain exactly 18 rows.")
+    if not isinstance(ownership, list) or len(ownership) != 60:
+        raise ValueError("US late overlap ownership must contain exactly 60 rows.")
     for row in ownership:
         if not isinstance(row, Mapping):
             raise ValueError("US late overlap ownership rows must be mappings.")

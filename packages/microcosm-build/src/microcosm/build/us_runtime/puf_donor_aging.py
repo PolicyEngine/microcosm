@@ -20,6 +20,9 @@ Counts are not aged, as for the targets. So a donor column and the targets
 that bind it carry one level and one projection, whatever factor the file
 carried.
 
+Education. Use the aligned 2015 credit without uprating. After the
+deduction check, rebuild tuition from the deduction and Form 8863 line 10.
+
 Index (ruling R4). AGI per return at the build year is Table 1.1's TY2023 AGI
 per return times the targets' AGI factor. A column that carries factor ``c``
 from TY2015 takes ``AGI_pr(build) / (AGI_pr(2015) * c)``.
@@ -75,6 +78,7 @@ from microcosm.build.donor_aging import (
     age_donor,
     band_record_count,
 )
+from microcosm.build.us_runtime.education_tuition import AOTC_TOTAL, LLC_TOTAL
 from microcosm.build.us_runtime.puf_source_agi import source_year_puf_layout
 from microcosm.build.us_runtime.puf_source_schedule_e import (
     PUF_SOURCE_YEAR_SCHEDULE_E_REQUIRED_COLUMNS,
@@ -246,6 +250,8 @@ class UsPufDonorAgingDeclaration:
         for _, leg in self.gated_legs():
             for check in leg["gate"]:
                 fields.append(str(check["field"]))
+        if AOTC_TOTAL in self.unaged:
+            fields.extend(("E87521", "E87530", "E03230"))
         if any(rule.get("rebuild") for rule in self.follows):
             fields.extend(_REBUILD_FIELDS)
         return tuple(dict.fromkeys(fields))
@@ -823,6 +829,25 @@ class UsPufDonorAging:
                 "The PUF donor does not carry the levels its aging declares: "
                 + "; ".join(_failure_text(check) for check in failures)
             )
+        if AOTC_TOTAL in self.declaration.unaged:
+            # The gate saw the processed deduction alone. Now use the aligned
+            # source amounts. The processed E87521 has been scaled up.
+            regular = self.regular_count
+            fields = self.source_year_fields
+            credit = fields["E87521"]
+            # Section 222(c)(2)(A) rules out both claims for one student.
+            # Treat deduction students as Lifetime Learning students.
+            tuition = fields["E87530"] + fields["E03230"]
+            for name in ("E87521", "E87530", "E03230"):
+                if not np.isfinite(fields[name]).all() or (fields[name] < 0).any():
+                    raise ValueError(f"Invalid source education amounts for {name}.")
+            # Aggregate replacements have no student evidence. Give them
+            # zero. Restore the carried level so the existing index applies.
+            padding = (0, len(frame) - regular)
+            frame[AOTC_TOTAL] = np.pad(credit, padding)
+            frame[LLC_TOTAL] = np.pad(
+                tuition, padding
+            ) * self.declaration.carried_factor("agi_per_return")
         helper_columns = []
         for name, values in self.helper_values.items():
             frame[_helper(name)] = values

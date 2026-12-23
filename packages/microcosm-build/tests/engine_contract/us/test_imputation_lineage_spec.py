@@ -133,8 +133,8 @@ def test_complete_bundle_family_inventory(spec: dict[str, object]) -> None:
     }
     assert targets == {
         "gap_fill_stacked_spine": 51,
-        "primary_puf_qrf": 65,
-        "late_producer_dag": 72,
+        "primary_puf_qrf": 66,
+        "late_producer_dag": 74,
     }
     early_id = "early/asec_survey_to_acs/person/puf_tax_itemization"
     early = next(row for row in spec["families"] if row["id"] == early_id)

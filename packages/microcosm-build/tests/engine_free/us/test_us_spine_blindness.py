@@ -213,6 +213,7 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "disability_benefits.py",
     "domestic_production.py",
     "education_inputs.py",
+    "education_tuition.py",
     "educator_expenses.py",
     "energy_subsidy.py",
     "farm_business_income.py",
@@ -4325,9 +4326,10 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # puf_support.py (#2105). 94 adds scf_education_debt.py and
         # sipp_vehicles.py, whose rule names h5_io.py copies onto a written H5,
         # and scf_auto_loans.py, whose reference-person rule the first one uses.
-        # 96 includes the SCF retirement reader and the joint donor draw.
-        assert len(runtime_graph) == 96, (
-            f"{tool.name} must reach the pinned 96-module runtime graph; "
+        # 97 adds the SCF retirement reader, the joint donor draw and
+        # education_tuition.py, which places both education credits.
+        assert len(runtime_graph) == 97, (
+            f"{tool.name} must reach the pinned 97-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

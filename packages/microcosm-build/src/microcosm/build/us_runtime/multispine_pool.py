@@ -45,6 +45,7 @@ from microcosm.build.us_runtime.disability_benefits import (
     with_us_disability_benefits,
 )
 from microcosm.build.us_runtime.education_inputs import with_us_education_inputs
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
     with_us_eligibility_inputs,
@@ -77,8 +78,11 @@ from microcosm.build.us_runtime.pregnancy import with_us_pregnancy_inputs
 from microcosm.build.us_runtime.prior_year_income import (
     with_us_prior_year_income_inputs,
 )
-from microcosm.build.us_runtime.puf_qrf_chain import PRIMARY_QRF_TARGET_ORDER
-from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
+from microcosm.build.us_runtime.puf_support import (
+    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
+    clone_us_frame_for_puf_support,
+)
 from microcosm.build.us_runtime.qbi_inputs import (
     US_QBI_RECONCILED_PERSON_COLUMNS,
     bind_us_qbi_reconciliation_transition_authority,
@@ -1031,7 +1035,11 @@ def pool_input_surface(
         )
 
     primary_qrf_outputs = PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["primary_puf_qrf"]
-    for variable in PRIMARY_QRF_TARGET_ORDER:
+    # Keep the pool provenance label. Only the placed inputs reach the engine.
+    for variable in (
+        *PUF_TAX_DETAIL_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    ):
         entities = sorted(
             entity
             for entity, variables in primary_qrf_outputs.items()
@@ -2871,6 +2879,32 @@ def _finalize_source_overlap_output(
             "verified_rows": int(len(after_values)),
             "byte_identity": after_receipt,
         }
+    if not retirement:
+        # The tax step placed these facts on copies. The callback fills them on
+        # every other row, which changes the column type, so compare values.
+        clone = pd.to_numeric(
+            before[support_clone_index_column("person")], errors="raise"
+        )
+        copies = before.loc[clone > 0]
+        kept = after.set_index(person_id).loc[copies[person_id]]
+        for fact in EDUCATION_FACTS if len(copies) else ():
+            if (
+                any(
+                    fact not in table
+                    or table[fact].isna().any()
+                    or not _is_physical_boolean_series(table[fact])
+                    for table in (copies, kept)
+                )
+                or copies[fact].astype(bool).tolist()
+                != kept[fact].astype(bool).tolist()
+            ):
+                raise ValueError(
+                    f"US education overlap target person.{fact} changed on copies."
+                )
+            targets_receipt[f"person.{fact}"] = {
+                "action": "keep_placed_values_on_copies",
+                "verified_rows": int(len(copies)),
+            }
 
     ownership_receipt = us_late_overlap_ownership_receipt()
     return after, {

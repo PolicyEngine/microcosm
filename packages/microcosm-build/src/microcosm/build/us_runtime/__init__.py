@@ -273,6 +273,7 @@ from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_REQUIRED_SOURCE_COLUMNS,
     US_EDUCATION_INPUTS_STAGE_NAME,
+    US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
     derive_us_education_inputs_from_manifest,
     us_education_inputs_signal_gate,
     us_education_inputs_stage_spec,
@@ -698,6 +699,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_CLONE_INDEX,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_PUF_DONOR_MORTGAGE_OUTLIER_CEILING,
     US_PUF_SUPPORT_FIT_NAME,
@@ -1703,6 +1705,7 @@ __all__ = [
     "us_qbi_inputs_summary",
     "with_us_qbi_input_reconciliation",
     "US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS",
+    "US_LLC_ELIGIBILITY_OUTPUT_COLUMNS",
     "US_EDUCATION_INPUTS_NONCONSTANT_PERSON_COLUMNS",
     "US_EDUCATION_INPUTS_OUTPUT_COLUMNS",
     "US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS",
@@ -2133,6 +2136,7 @@ __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN",
     "PUF_DONOR_SOURCE_ADJUSTED_GROSS_INCOME_COLUMN",
     "PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS",
+    "PUF_TAX_DETAIL_PERSON_OUTPUTS",
     "PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS",
     "PUF_TAX_DETAIL_SUPPORT_CHANNEL",
     "PufTaxDetailChainInputs",
@@ -2723,10 +2727,9 @@ US_DONORS: Mapping[str, DonorSpec] = {
         survey="IRS PUF 2015 (uprated) + Census CPS ASEC",
         source="https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files",
         notes=(
-            "Qualified tuition comes from the PUF E03230/E87530 maximum; "
-            "the published retired path drops the reported AOTC output and its "
-            "five affirmative factual inputs therefore follow positive tuition; "
-            "educational assistance carries directly from ASEC ED_VAL."
+            "On copies, invert the unaged E87521 credit for students. "
+            "Age E87530 plus E03230 for Lifetime Learning. "
+            "Educational assistance comes from ASEC ED_VAL."
         ),
     ),
     US_RETIREMENT_CONTRIBUTION_STAGE_NAME: DonorSpec(

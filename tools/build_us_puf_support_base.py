@@ -151,6 +151,7 @@ from microcosm.build.us_runtime import (
     PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_IMMIGRATION_OUTPUT_COLUMNS,
     US_PUF_SUPPORT_FIT_NAME,
@@ -5540,7 +5541,7 @@ def _channel_weight_totals(frame: Frame) -> dict[str, float]:
 def _channel_output_totals(frame: Frame) -> dict[str, dict[str, float]]:
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
-    person_outputs = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    person_outputs = PUF_TAX_DETAIL_PERSON_OUTPUTS
     tax_unit_outputs = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
     result: dict[str, dict[str, float]] = {
         BASE_ASEC_SUPPORT_CHANNEL: {},

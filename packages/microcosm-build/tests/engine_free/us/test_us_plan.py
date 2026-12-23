@@ -62,6 +62,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
 )
 from test_support.paths import paths_for
 
@@ -865,7 +866,7 @@ class TestUsSources:
     def test_puf_stage_outputs_match_runtime_defaults(self) -> None:
         stage = US_SOURCE_MANIFEST.stage_map()["puf_tax_detail"]
         outputs = set(stage.outputs)
-        runtime_outputs = set(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS) | set(
+        runtime_outputs = set(PUF_TAX_DETAIL_PERSON_OUTPUTS) | set(
             PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS
         )
 
@@ -905,9 +906,9 @@ class TestUsSources:
             "qualified_dividend_source": "E00650",
             "qualified_dividend_output": "qualified_dividend_income",
             "non_qualified_dividend_output": "non_qualified_dividend_income",
-            "qualified_tuition_primary_source": "E03230",
-            "qualified_tuition_optional_source": "E87530",
-            "qualified_tuition_output": "qualified_tuition_expenses",
+            "aotc_credit_source": "E87521",
+            "llc_tuition_source": "E87530",
+            "tuition_deduction_source": "E03230",
             "alimony_income_source": "E00800",
             "alimony_income_output": "alimony_income",
             "alimony_expense_source": "E03500",

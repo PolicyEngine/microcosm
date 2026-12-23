@@ -1169,9 +1169,9 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for target in targets
     }
 
-    assert len(surface_targets) == 144
+    assert len(surface_targets) == 146
     assert Counter(entity for entity, _family, _target, _clone in surface_targets) == {
-        "person": 123,
+        "person": 125,
         "tax_unit": 12,
         "spm_unit": 9,
     }
@@ -1188,7 +1188,7 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
     assert set(registry) == surface_targets
     assert Counter(registry.values()) == {
         "monetary_sign_separated": 84,
-        "boolean_incidence": 56,
+        "boolean_incidence": 58,
         "categorical_tvd": 4,
     }
     assert (
@@ -1228,13 +1228,13 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for target in targets
     }
     assert len(gap_targets) == 51
-    assert len(post_puf_targets) == 72
-    assert len(puf_producer_targets) == 44
-    assert len(source_producer_targets) == 30
-    assert len(puf_producer_targets & source_producer_targets) == 2
+    assert len(post_puf_targets) == 74
+    assert len(puf_producer_targets) == 51
+    assert len(source_producer_targets) == 32
+    assert len(puf_producer_targets & source_producer_targets) == 9
     assert puf_producer_targets | source_producer_targets == post_puf_targets
     assert gap_targets.isdisjoint(post_puf_targets)
-    assert len(gap_targets | post_puf_targets) == 123
+    assert len(gap_targets | post_puf_targets) == 125
     assert gap_targets | post_puf_targets < surface_targets
     assert not {
         "bank_account_assets",
@@ -1259,7 +1259,7 @@ def test_canonical_metric_registry_drives_checkpoint_round_trip(
     nullable_booleans = _transferred_registry_boolean_targets()
     assert Counter(registry.values()) == {
         "monetary_sign_separated": 84,
-        "boolean_incidence": 56,
+        "boolean_incidence": 58,
         "categorical_tvd": 4,
     }
     for (entity, _family, column, _clone_index), metric in registry.items():
@@ -1431,7 +1431,7 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for (entity, _family, column, _clone_index), metric in registry.items()
     }
-    assert len(by_column) == len(registry) == 144
+    assert len(by_column) == len(registry) == 146
 
     representative = {
         "monetary_sign_separated": pd.Series([1.0, pd.NA], dtype="Float64"),
@@ -4254,7 +4254,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
     # Schema 9 preserves losses on both Schedule D terms.
-    assert execution["schema_version"] == 9
+    assert execution["schema_version"] == 10
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -8644,7 +8644,7 @@ def test_completeness_receipts_bind_live_authority_per_target() -> None:
     )
     canonical = stacked_completeness_gate(frame)
     assert canonical.passed, canonical.failures
-    assert canonical.details["declared_targets"] == 144
+    assert canonical.details["declared_targets"] == 146
     authority = canonical.details["authority"]
     assert authority["authority_form"] == "CANONICAL"
     assert authority["canonical"] is True
@@ -9132,7 +9132,7 @@ def test_fresh_gate_result_cannot_graft_canonical_authority_onto_test_surface() 
 
     with pytest.raises(
         ValueError,
-        match="must declare exactly 144 targets.*manifest emission is forbidden",
+        match="must declare exactly 146 targets.*manifest emission is forbidden",
     ):
         GateReport((grafted,)).to_manifest()
 
@@ -9267,7 +9267,7 @@ def test_fresh_battery_result_cannot_forge_canonical_coverage_receipts() -> None
 
     with pytest.raises(
         ValueError,
-        match="coverage receipt must bind all 144 targets.*emission is forbidden",
+        match="coverage receipt must bind all 146 targets.*emission is forbidden",
     ):
         GateReport((forged,)).to_manifest()
 
@@ -9681,7 +9681,7 @@ def test_battery_taxable_interest_metric_cannot_be_relabelled_rare_incidence() -
     assert not result.passed
     assert result.details["tested_comparisons"] == 0
     metric_receipt = result.details["authority"]["components"]["metric_registry"]
-    assert metric_receipt["target_count"] == 144
+    assert metric_receipt["target_count"] == 146
     assert any(
         "person/puf_tax_itemization/taxable_interest_income[clone_0]" in failure
         and "authoritative metric 'monetary_sign_separated'" in failure
@@ -10199,7 +10199,7 @@ def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
     # microcosm#2105: a pool pinned over everybody does not pass the check.
     current = _primary_execution_binding()
     earlier = _schema_7_execution_binding()
-    assert current["schema_version"] == 9
+    assert current["schema_version"] == 10
 
     _validate_primary_execution_binding(current)
     with pytest.raises(ValueError, match="donor-level pin changed"):

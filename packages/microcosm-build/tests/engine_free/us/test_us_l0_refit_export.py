@@ -77,7 +77,8 @@ def _us_frame(**person_extra: object) -> Frame:
             "investment_interest_expense": [0.0, 800.0, 200.0],
             "salt_refund_income": [0.0, 1_200.0, 400.0],
             "long_term_capital_gains_on_collectibles": [0.0, 2_500.0, 1_000.0],
-            "qualified_tuition_expenses": [1_000.0, 0.0, 2_500.0],
+            # The export keeps the last two people. One holds each credit.
+            "qualified_tuition_expenses": [1_000.0, 900.0, 2_500.0],
             "educational_assistance": [0.0, 500.0, 0.0],
             "traditional_401k_contributions_desired": [1_000.0, 0.0, 500.0],
             "roth_401k_contributions_desired": [200.0, 0.0, 100.0],
@@ -129,6 +130,12 @@ def _us_frame(**person_extra: object) -> Frame:
                 True,
                 False,
                 True,
+            ],
+            "has_lifetime_learning_credit_1098_t_or_exception": [False, True, False],
+            "attends_eligible_educational_institution_for_lifetime_learning_credit": [
+                False,
+                True,
+                False,
             ],
             "cps_race": [1, 2, 4],
             "is_hispanic": [False, True, False],

@@ -116,6 +116,7 @@ def _make_runtime_mini_puf() -> pd.DataFrame:
             }
         )
     result = pd.DataFrame(rows)
+    result["E87521"] = np.where(result["RECID"] % 3 == 0, 2_300.0, 0.0)
     result["E03230"] = np.where(result["RECID"] % 5 == 0, 1_500.0, 0.0)
     result["E87530"] = np.where(result["RECID"] % 7 == 0, 4_000.0, 0.0)
     result["E00800"] = np.where(result["RECID"] % 13 == 0, 3_000.0, 0.0)
@@ -314,8 +315,9 @@ def test_us_puf_manifest_prefix_runs_aggregate_disaggregation() -> None:
     expected = disaggregate_puf_aggregate_records(
         derive_puf_policyengine_variables(
             mini_puf,
-            qualified_tuition_primary_source="E03230",
-            qualified_tuition_optional_source="E87530",
+            aotc_credit_source="E87521",
+            llc_tuition_source="E87530",
+            tuition_deduction_source="E03230",
             alimony_income_source="E00800",
             alimony_expense_source="E03500",
             casualty_loss_source="E20500",
@@ -344,10 +346,17 @@ def test_us_puf_manifest_prefix_runs_aggregate_disaggregation() -> None:
         result["E00600"] - result["E00650"],
     )
     assert np.allclose(
-        result["qualified_tuition_expenses"],
-        np.maximum(result["E03230"], result["E87530"]),
+        result["puf_llc_tuition_total"],
+        np.where(
+            result["RECID"] < SYNTHETIC_RECID_START,
+            result["E03230"] + result["E87530"],
+            0,
+        ),
     )
-    assert (result["qualified_tuition_expenses"] >= 0.0).all()
+    np.testing.assert_allclose(
+        result["puf_aotc_credit_total"],
+        np.where(result["RECID"] < SYNTHETIC_RECID_START, result["E87521"], 0),
+    )
     assert np.allclose(result["alimony_income"], result["E00800"])
     assert np.allclose(result["alimony_expense"], result["E03500"])
     assert np.allclose(result["casualty_loss"], result["E20500"])

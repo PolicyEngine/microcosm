@@ -23,11 +23,13 @@ from hypothesis import strategies as st
 import microcosm.build.us_runtime.puf_support as puf_support
 from microcosm.build.us_runtime.acs_income_universe import ACS_INCOME_UNIVERSE_INPUTS
 from microcosm.build.us_runtime.cps_carried import CPS_CARRIED_PERSON_INPUTS
+from microcosm.build.us_runtime.education_tuition import EDUCATION_TOTALS
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
     PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE,
     clone_us_frame_for_puf_support,
@@ -161,9 +163,7 @@ def _place(
     every amount.
     """
 
-    person_outputs = [
-        name for name in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS if name in drawn
-    ]
+    person_outputs = [name for name in PUF_TAX_DETAIL_PERSON_OUTPUTS if name in drawn]
     tax_unit_outputs = [
         name for name in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS if name in drawn
     ]
@@ -239,7 +239,7 @@ def test_every_person_output_says_what_a_dependent_holds() -> None:
     holders = (_SURVEY_HELD, _FILER_ONLY, _ALL_MEMBER)
     declared = [name for names in holders for name in names]
     assert len(declared) == len(set(declared)), "an output is in two of the sets"
-    assert set(declared) == set(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS)
+    assert set(declared) == set(PUF_TAX_DETAIL_PERSON_OUTPUTS)
 
 
 def test_dependents_keep_the_outputs_the_survey_step_carries() -> None:
@@ -537,6 +537,7 @@ def test_an_acs_child_who_heads_a_unit_holds_no_income_output(
     drawn = {
         name: [1.0 if name in _FLAGS else 100.0] * 2
         for name in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+        if name not in EDUCATION_TOTALS
     }
     placed, unplaced = _placed(
         [[_person(_HEAD, 14)], [_person(_HEAD, 45)]],
@@ -547,7 +548,7 @@ def test_an_acs_child_who_heads_a_unit_holds_no_income_output(
     income = set(drawn) & set(ACS_INCOME_UNIVERSE_INPUTS)
     child, adult = (placed.loc[row, list(drawn)].astype("float64") for row in (0, 1))
     assert (adult > 0.0).all()
-    # Social Security, deductions and tuition are not income the rule covers.
+    # The rule doesn't cover Social Security or deductions.
     assert set(child.index[child.eq(0.0)]) == income
     assert {record["output"] for record in unplaced} == income
 

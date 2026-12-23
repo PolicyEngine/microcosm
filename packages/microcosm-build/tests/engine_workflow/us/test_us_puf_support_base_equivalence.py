@@ -445,7 +445,7 @@ def _assert_primary_qrf_raw_bits_identical(
     staged_root: Path,
 ) -> None:
     target_order = NATIONAL_QRF_TARGET_ORDER
-    assert len(target_order) == 66
+    assert len(target_order) == 67
     manifest = json.loads((staged_root / "manifest.json").read_text())
     assert tuple(manifest["target_order"]) == target_order
     expected_names = [
@@ -545,7 +545,7 @@ def _assert_successful_stage_profiles(
     profile = json.loads((checkpoint_dir / "stage_profile.json").read_text())
     records = profile["stages"]
     target_order = NATIONAL_QRF_TARGET_ORDER
-    assert len(target_order) == 66
+    assert len(target_order) == 67
     target_stages = tuple(
         f"primary_qrf_{index:03d}_{target}" for index, target in enumerate(target_order)
     )

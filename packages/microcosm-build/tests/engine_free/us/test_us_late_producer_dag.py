@@ -15,6 +15,7 @@ from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from microcosm.build.us_runtime.late_producer_dag import (
     ProducerContract,
     ProducerInput,
@@ -348,7 +349,7 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
 
     assert len(registry) == 38
     assert len(groups) == 19
-    assert sum(len(group.targets) for group in groups) == 72
+    assert sum(len(group.targets) for group in groups) == 74
     assert {contract.kind for contract in registry.values()} == {
         "primary_puf",
         "acs_earnings_universe",
@@ -358,8 +359,8 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
     }
     assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 122
     primary_outputs = registry[US_LATE_PRIMARY_PUF_STAGE].outputs
-    assert len(primary_outputs) == 101
-    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 66
+    assert len(primary_outputs) == 108
+    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 73
     assert (
         sum(output.coverage_scope == "whole_pool" for output in primary_outputs) == 34
     )
@@ -409,6 +410,52 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
         } == {(group.entity, target) for target in group.targets}
 
 
+def test_stacked_spine_import_includes_both_education_credits() -> None:
+    import microcosm.build.us_runtime.stacked_spine as stacked
+
+    groups = stacked.CANONICAL_US_LATE_TRANSFER_GROUPS
+    assert len(groups) == 19
+    assert sum(len(group.targets) for group in groups) == 74
+    education = next(
+        g for g in groups if g.family == "source_operator_education_inputs"
+    )
+    assert len(education.targets) == 8
+    assert set(stacked.US_LLC_ELIGIBILITY_OUTPUT_COLUMNS) <= set(education.targets)
+
+
+def test_education_copy_facts_are_declared_and_owned():
+    registry = CANONICAL_US_LATE_PRODUCER_REGISTRY
+    source = source_producer_name("with_us_education_inputs")
+    transfer = transfer_producer_name("person", "source_operator_education_inputs")
+    owned = us_late_overlap_ownership_receipt()["ownership"]
+    assert len(EDUCATION_FACTS) == 7
+    for column in EDUCATION_FACTS:
+        assert (
+            ProducerOutput("person", column, "puf_clone")
+            in registry[US_LATE_PRIMARY_PUF_STAGE].outputs
+        )
+        for stage in (source, transfer):
+            assert any(
+                item.column == column
+                and item.required_scope == "puf_clone"
+                and item.producing_stage == US_LATE_PRIMARY_PUF_STAGE
+                for item in registry[stage].inputs
+            )
+        assert {
+            (row["origin"], row["clone_index"]): row["final_owner"]
+            for row in owned
+            if row["target"] == column
+        } == {
+            ("asec", 0): source,
+            ("acs", 0): transfer,
+            **{
+                (origin, clone): US_LATE_PRIMARY_PUF_STAGE
+                for origin in ("asec", "acs")
+                for clone in (1, 2)
+            },
+        }
+
+
 def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     primary = {
         (entity, column)
@@ -443,15 +490,16 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     }
     recipient_owned = {
         *(("person", column) for column in PUF_TAX_DETAIL_PERSON_LEAVES),
+        *(("person", column) for column in EDUCATION_FACTS),
         *(("tax_unit", column) for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
 
-    assert len(primary) == 66
-    assert len(source_writes) == 36
-    assert len(source_writes & transfer) == 30
-    assert len(transfer) == 72
-    assert len(recipient_owned) == 59
+    assert len(primary) == 73
+    assert len(source_writes) == 38
+    assert len(source_writes & transfer) == 32
+    assert len(transfer) == 74
+    assert len(recipient_owned) == 66
     assert {
         ("person", "charitable_cash_donations"),
         ("person", "charitable_non_cash_donations"),
@@ -467,6 +515,7 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     )
     assert primary & source_touches & transfer & recipient_owned == declared
     assert primary & source_writes & transfer & recipient_owned == {
+        *(("person", column) for column in EDUCATION_FACTS),
         ("person", "traditional_ira_contributions_desired"),
         ("person", "self_employed_pension_contributions_desired"),
     }
@@ -474,8 +523,8 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
 
     receipt = dict(us_late_overlap_ownership_receipt())
     assert validate_us_late_overlap_ownership_receipt(receipt) == receipt["sha256"]
-    assert len(receipt["targets"]) == 3
-    assert len(receipt["ownership"]) == 18
+    assert len(receipt["targets"]) == 10
+    assert len(receipt["ownership"]) == 60
     assert {(row["entity"], row["target"]) for row in receipt["ownership"]} == declared
     assert {(row["origin"], row["clone_index"]) for row in receipt["ownership"]} == {
         (origin, clone) for origin in ("asec", "acs") for clone in range(3)
@@ -604,7 +653,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         requirements[f"tax_unit_output_passthrough:{column}"].optional
         for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
     )
-    assert requirements["qualified_tuition_allocation_fallback"].optional
+    assert not requirements["education_student"].optional
 
     primary = CANONICAL_US_LATE_PRODUCER_REGISTRY[US_LATE_PRIMARY_PUF_STAGE]
     contract_inputs = {item.column: item for item in primary.inputs}
@@ -628,15 +677,12 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         assert contract_inputs[f"@effective:{label}"].tolerated_absence_receipts == (
             f"optional_input:{US_LATE_PRIMARY_PUF_STAGE}:{label}",
         )
-    fallback = requirements["qualified_tuition_allocation_fallback"]
+    student = requirements["education_student"]
     assert tuple(
-        (item.entity, item.column, item.value_kind) for item in fallback.alternatives[0]
+        (item.entity, item.column, item.value_kind) for item in student.alternatives[0]
     ) == (("person", "is_full_time_college_student", "finite_numeric"),)
-    assert contract_inputs[
-        "@effective:qualified_tuition_allocation_fallback"
-    ].tolerated_absence_receipts == (
-        f"optional_input:{US_LATE_PRIMARY_PUF_STAGE}:"
-        "qualified_tuition_allocation_fallback",
+    assert (
+        contract_inputs["@effective:education_student"].tolerated_absence_receipts == ()
     )
     typehugq = requirements["validated_structure:TYPEHUGQ"]
     assert typehugq.required_scope == "acs_source"
@@ -817,7 +863,7 @@ def test_canonical_us_late_schedule_is_import_validated_and_byte_stable() -> Non
 
     assert reconstructed == CANONICAL_US_LATE_PRODUCER_SCHEDULE
     receipt = us_late_producer_schedule_receipt()
-    assert receipt["schema_version"] == 17
+    assert receipt["schema_version"] == 18
     assert receipt["execution_receipt_contract"] == {
         "version": 4,
         "row_binding": (
@@ -842,7 +888,7 @@ def test_canonical_us_late_schedule_is_import_validated_and_byte_stable() -> Non
     assert receipt["producer_count"] == 38
     assert receipt["source_producer_count"] == 16
     assert receipt["transfer_group_count"] == 19
-    assert receipt["transfer_target_count"] == 72
+    assert receipt["transfer_target_count"] == 74
     assert receipt["order"][:2] == [
         US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
         US_LATE_PRIMARY_PUF_STAGE,
@@ -1467,7 +1513,7 @@ def test_source_numeric_input_audit_is_fully_executable() -> None:
         } == {"finite_numeric"}
 
 
-def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string() -> (
+def test_late_target_dependency_kinds_partition_53_numeric_19_boolean_2_string() -> (
     None
 ):
     string_targets = {"ssn_card_type", "immigration_status_str"}
@@ -1483,8 +1529,10 @@ def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string()
         "sstb_self_employment_income_would_be_qualified",
         "business_is_sstb",
         "attends_eligible_educational_institution_for_american_opportunity_credit",
+        "attends_eligible_educational_institution_for_lifetime_learning_credit",
         "has_american_opportunity_credit_1098_t_or_exception",
         "has_american_opportunity_credit_institution_ein",
+        "has_lifetime_learning_credit_1098_t_or_exception",
         "is_enrolled_at_least_half_time_for_american_opportunity_credit",
         "is_pursuing_credential_for_american_opportunity_credit",
         "takes_up_medicare_if_eligible",
@@ -1505,7 +1553,7 @@ def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string()
     numeric_targets = set(observed) - boolean_targets - string_targets
     assert (len(numeric_targets), len(boolean_targets), len(string_targets)) == (
         53,
-        17,
+        19,
         2,
     )
     assert all(observed[target] == {"finite_numeric"} for target in numeric_targets)

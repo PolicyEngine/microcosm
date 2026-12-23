@@ -100,6 +100,10 @@ from microcosm.build.us_runtime.acs_transfer import (
     TargetFamilies,
     transfer_acs_inputs,
 )
+from microcosm.build.us_runtime.education_tuition import (
+    EDUCATION_FACTS,
+    US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.immigration import (
     _HUMANITARIAN_TARGET_RELATIVE_BAND,
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
@@ -187,6 +191,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_LEAVES,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_PUF_SUPPORT_FIT_NAME,
     bind_puf_clone_attachment_tail_descendant,
@@ -324,12 +329,15 @@ _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
 )
 _LEGACY_SCHEMA_9_PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS: tuple[str, ...] = tuple(
     column
-    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    for column in PUF_TAX_DETAIL_PERSON_OUTPUTS
     if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
 )
 _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER: tuple[str, ...] = tuple(
     column
-    for column in PRIMARY_QRF_TARGET_ORDER
+    for column in (
+        *PUF_TAX_DETAIL_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    )
     if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
 )
 _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256 = (
@@ -2969,12 +2977,22 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             (
                 "person",
                 "source_operator_education_inputs",
+                "attends_eligible_educational_institution_for_lifetime_learning_credit",
+            ),
+            (
+                "person",
+                "source_operator_education_inputs",
                 "has_american_opportunity_credit_1098_t_or_exception",
             ),
             (
                 "person",
                 "source_operator_education_inputs",
                 "has_american_opportunity_credit_institution_ein",
+            ),
+            (
+                "person",
+                "source_operator_education_inputs",
+                "has_lifetime_learning_credit_1098_t_or_exception",
             ),
             (
                 "person",
@@ -3721,6 +3739,7 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         ("person", column)
         for column in (
             *_LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS,
+            *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
             US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
         )
     )
@@ -3747,8 +3766,9 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         post_puf_transfer_surface=_without_target_columns(
             _CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE_ANCHOR, excluded_targets
         ),
-        post_puf_puf_producer_surface=(
-            _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR
+        post_puf_puf_producer_surface=_without_target_columns(
+            _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR,
+            frozenset(("person", column) for column in EDUCATION_FACTS),
         ),
         post_puf_source_producer_surface=_without_target_columns(
             _CANONICAL_STACKED_POST_PUF_SOURCE_PRODUCER_SURFACE_ANCHOR, excluded_targets
@@ -5374,7 +5394,13 @@ def validate_stacked_post_puf_transfer_receipt(
         transfer_groups = LEGACY_US_LATE_TRANSFER_GROUPS
         transfer_surface = _without_target_columns(
             CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE,
-            frozenset({("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}),
+            frozenset(
+                ("person", column)
+                for column in (
+                    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+                    *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+                )
+            ),
         )
     expected_policy_sha256 = str(
         _CANONICAL_STACKED_AUTHORITY.post_transfer_calibration["sha256"]
@@ -5745,7 +5771,7 @@ def validate_stacked_post_puf_transfer_receipt(
         )
     # The counts come from the canonical partition and surface checked above.
     # Their sizes are pinned once, at import: 19 groups in
-    # us_late_producer_registry and 72 targets in this module's surface check.
+    # us_late_producer_registry and 74 targets in this module's surface check.
     completion = receipt.get("completion")
     if completion != {
         "status": "complete",
@@ -6058,8 +6084,10 @@ def _late_virtual_resource_kind(column: str) -> str:
 #: or a checkpoint made under the earlier rule from being finished under this
 #: one. The builder, the late-resource validator, stacked publication and the
 #: pool loader all read this one value.
-#: Schema 9 keeps signed long-term capital gains through finalization.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 9
+#: Two branches each used schema 9: one keeps signed long-term capital gains
+#: through finalization, the other draws two education totals in the tuition
+#: slot. Schema 10 is the first with both.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 10
 
 
 def _late_resource_binding_schema_version(
@@ -6192,7 +6220,11 @@ def _validate_late_resource_binding(
         )
         expected = {
             "mode": "identity_bound_checkpoint",
-            "checkpoint_schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
+            "checkpoint_schema_version": (
+                6
+                if legacy_worker_authentication is not None
+                else PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION
+            ),
             "manifest_filename": PRIMARY_QRF_MANIFEST_FILENAME,
             "target_order": list(expected_target_order),
             "target_order_sha256": expected_target_order_sha256,
@@ -7434,7 +7466,9 @@ def _late_source_execution_config_binding(
     }
 
 
-def _legacy_late_source_execution_config_binding(producer_name: str) -> dict[str, object]:
+def _legacy_late_source_execution_config_binding(
+    producer_name: str,
+) -> dict[str, object]:
     """Reconstruct the source declaration sealed by schema 9."""
 
     binding = _late_source_execution_config_binding(producer_name, live_runtime=False)
@@ -9772,20 +9806,20 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 144
-    or len(set(_canonical_surface_keys)) != 144
+    len(_canonical_surface_keys) != 146
+    or len(set(_canonical_surface_keys)) != 146
     or len(_canonical_early_transfer_keys) != 51
-    or len(_canonical_late_transfer_keys) != 72
-    or len(_canonical_late_puf_producer_keys) != 44
-    or len(_canonical_late_source_producer_keys) != 30
+    or len(_canonical_late_transfer_keys) != 74
+    or len(_canonical_late_puf_producer_keys) != 51
+    or len(_canonical_late_source_producer_keys) != 32
     or len(_canonical_late_puf_producer_keys & _canonical_late_source_producer_keys)
-    != 2
+    != 9
     or _canonical_late_puf_producer_keys | _canonical_late_source_producer_keys
     != _canonical_late_transfer_keys
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 123
+    or len(_canonical_full_transfer_keys) != 125
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9805,11 +9839,11 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 123-target "
-        "transfer surface into 51 early gap-fill and 72 post-PUF targets "
-        "inside an exact 144-target terminal surface and metric registry; "
-        "the late surface must be exactly covered by 44 PUF-clone and 30 "
-        "ASEC-source producer targets with their declared two-target overlap."
+        "Canonical stacked authority must partition the exact 125-target "
+        "transfer surface into 51 early gap-fill and 74 post-PUF targets "
+        "inside an exact 146-target terminal surface and metric registry; "
+        "the late surface must be exactly covered by 51 PUF-clone and 32 "
+        "ASEC-source producer targets with their declared nine-target overlap."
     )
 
 
@@ -12061,7 +12095,7 @@ def _aggregate_late_transfer_result(
     ],
     execution_order: Sequence[str],
 ) -> StackedPostPufTransferResult:
-    """Bind all bounded group outcomes into the canonical 72-target receipt."""
+    """Bind all bounded group outcomes into the canonical 74-target receipt."""
 
     expected_groups = tuple(group.name for group in CANONICAL_US_LATE_TRANSFER_GROUPS)
     if set(group_results) != set(expected_groups):
