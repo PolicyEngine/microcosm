@@ -231,7 +231,7 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
             "the staging frame was read before the geography labels were checked"
         )
 
-    monkeypatch.setattr(module, "_load_staging_frame", engine_pass_started)
+    monkeypatch.setattr(module, "_load_staging_columns", engine_pass_started)
     monkeypatch.setattr(module, "prepare_materialize_chunks", engine_pass_started)
     staging_h5 = tmp_path / "staging.h5"
     staging_h5.write_bytes(b"staging")

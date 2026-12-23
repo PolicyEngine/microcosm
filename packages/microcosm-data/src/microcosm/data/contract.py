@@ -706,7 +706,24 @@ _UK_GATE_BATTERY_SCHEMA_VERSION = 5
 # the national line, the certification record.
 _UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 _UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
-# The stages of uk/checks.json, part.step, in declared order.
+# The stages of uk/checks.json, part.step, in declared order: the stages a
+# certification record declares.
+_UK_CHECK_FILE_STAGES = (
+    "spine.assembled",
+    "spine.transferred",
+    "calibration.household_base",
+    "calibration.end",
+    "national.preflight",
+    "national.end",
+    "national_release.final",
+    "local.end",
+    "local_diagnostic.end",
+    "local_release.final",
+)
+# The stages one full report of a build holds (``full_gates.uk_full_gate_manifest``):
+# the check file's, without ``calibration.household_base``, which a build
+# runs before its graph, the certifier's ``national_release.final``, and
+# ``local_release.final``, which the candidate pre-flight decides.
 _UK_GATE_BATTERY_PHASES = (
     "spine.assembled",
     "spine.transferred",
@@ -724,16 +741,32 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 _UK_GATE_BATTERY_RUN_POLICY_FIELDS = frozenset({"conditions", "waivers"})
 # Vintage pins over the committed uk/checks.json: the manifest digest covers
 # phase order and notes, the policy digest the reviewed thresholds, and the
-# fingerprint derives from the manifest digest. Editing the spec moves all
-# three here in the same reviewed change.
+# fingerprint derives from the manifest digest. Editing the spec moves the
+# pins here in the same reviewed change.
+#
+# These three pin the check file as an exact-record-count release's one
+# terminal_gates.json declares it: every stage of _UK_GATE_BATTERY_PHASES and
+# their entries, without calibration.household_base, national_release.final
+# and local_release.final, which run outside the full build.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "1e33c50d17b8e3e9cae4c34e5fa2a10f88ac8e668f0ad034ced2dd1fe932e28e"
+    "59068e21c833fbc2d2ea90723275b1f8a8ed468cf89413a325169121af00c732"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "cee01b77bc87a709da6fd67949cc24a044b152a0e50bd9cf50bc948a8427d1be"
+    "08a95efaff3d4c732de905bbed9f8e36daee776341112aa6c8ef6db0d53af2de"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "58109449b5ee095924ef8f4177309c1f9dcabd6365854ec67570e15b9ddd137a"
+    "bf0ab9077884245273aead6b06a75a68e133cedc7441483fcd4a5a878275702b"
+)
+# These three pin the whole check file, every stage of _UK_CHECK_FILE_STAGES,
+# which a certification record's spec names (_check_uk_certification_spec).
+_UK_CHECK_FILE_POLICY_SHA256 = (
+    "67a49b77d4b8d0007ad9af488d38649a37192782073afe675610348c4807a514"
+)
+_UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
+    "6dbe8c1f9c97aaf04c9762af27e7ff14bc2204b018f80338e061fa122843f6ad"
+)
+_UK_CHECK_FILE_SPEC_FINGERPRINT = (
+    "63438c29b7e72847ed10a303316f5ef71faf3fa13ef4f415fda935bb8cee8bdc"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1031,6 +1064,71 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     ),
 }
 _UK_GATE_BATTERY_ENTRY_IDS = frozenset(_UK_GATE_BATTERY_ENTRY_GATES)
+#: Spec entry id -> (check, stage) for the entries of the three stages one
+#: full report leaves out: the household base's (``calibration.household_base``),
+#: the certifier's own (``national_release.final``) and the candidate
+#: pre-flight's (``local_release.final``).
+_UK_CHECK_FILE_ENTRY_GATES = {
+    "uk_household_base_spine_checks_passed": (
+        "uk_household_base_spine_checks",
+        "calibration.household_base",
+    ),
+    "uk_household_base_roster": (
+        "uk_household_base_roster",
+        "calibration.household_base",
+    ),
+    "uk_household_base_national_shape": (
+        "uk_household_base_national_shape",
+        "calibration.household_base",
+    ),
+    "uk_household_base_isa_income_contract": (
+        "uk_household_base_isa_income_contract",
+        "calibration.household_base",
+    ),
+    "uk_national_area_basis_exclusion_signed": (
+        "uk_national_area_basis_exclusion_signed",
+        "calibration.household_base",
+    ),
+    "uk_local_household_base_release_candidate": (
+        "uk_household_base_release_candidate",
+        "calibration.household_base",
+    ),
+    "uk_national_household_base_geography": (
+        "uk_household_base_geography",
+        "national_release.final",
+    ),
+    "uk_national_household_base_package": (
+        "uk_household_base_package",
+        "national_release.final",
+    ),
+    "uk_national_reform_validation_complete": (
+        "uk_reform_validation_complete",
+        "national_release.final",
+    ),
+    "uk_national_no_clone_index": ("uk_no_clone_index", "national_release.final"),
+    "uk_national_score_receipt": ("uk_score_receipt", "national_release.final"),
+    "uk_local_doctrine": ("uk_local_doctrine", "local_release.final"),
+    "uk_local_size_doctrine": ("uk_local_size_doctrine", "local_release.final"),
+    "uk_local_measure_resolution": (
+        "uk_local_measure_resolution",
+        "local_release.final",
+    ),
+    "uk_local_holdout_record": ("uk_local_holdout_record", "local_release.final"),
+    "uk_local_census_uprating": ("uk_local_census_uprating", "local_release.final"),
+    "uk_local_measure_exclusions_in_force": (
+        "uk_local_measure_exclusions_in_force",
+        "local_release.final",
+    ),
+    "uk_local_household_base_geography": (
+        "uk_household_base_geography",
+        "local_release.final",
+    ),
+}
+#: Every entry id of ``uk/checks.json``: what a certification record counts
+#: and what its parts and exclusions must cover.
+_UK_CHECK_FILE_ENTRY_IDS = _UK_GATE_BATTERY_ENTRY_IDS | frozenset(
+    _UK_CHECK_FILE_ENTRY_GATES
+)
 _UK_GATE_BATTERY_DIAGNOSTIC_IDS = frozenset(
     {
         "uk_high_value_homes_benchmarks",
@@ -1200,9 +1298,9 @@ _UK_DENSE_GATE_ENTRY_IDS = frozenset(
 _UK_DENSE_RELEASE_BLOCKING_IDS = _UK_DENSE_GATE_ENTRY_IDS
 _UK_DENSE_GATE_PHASES = ("local.end",)
 _UK_DENSE_GATE_DIGESTS = {
-    "gates_manifest_sha256": "f92883c384888ac954157a1de1f6fa9776a53014700e0089db400ac36ed28bde",
-    "policy_sha256": "3a75b557a7be0bb8d02251776ef1edcd318231144ab0fd969b9350234c6a4998",
-    "spec_fingerprint": "6399eefddc7de341657cb4b5c4822e16a985dd68ae51ffe78f48305829acfa89",
+    "gates_manifest_sha256": "5b0241cec247a8924a6e379c6d864605858c1a928b16900a2eee902042471b3a",
+    "policy_sha256": "207209d5b3c7caae2a7cdc618272568773d209c846725e7e866435e3d1c9357c",
+    "spec_fingerprint": "ce54815c18e9c9d2f26e42ce5371bc2d6821ddb0900ff12d9853de67bef7a3eb",
 }
 _UK_DENSE_SOURCE_COVERAGE_KEYS = (
     "spine",
@@ -1375,11 +1473,26 @@ _UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
         "uk_local_weight_ess",
         "uk_high_value_homes_benchmarks",
         "uk_high_value_homes_support",
+        # The candidate pre-flight's checks (local_release).
+        "uk_local_doctrine",
+        "uk_local_size_doctrine",
+        "uk_local_measure_resolution",
+        "uk_local_holdout_record",
+        "uk_local_census_uprating",
+        "uk_local_measure_exclusions_in_force",
+        "uk_local_household_base_geography",
+        # The certifier's own checks, decided in their own part file
+        # (national_release).
+        "uk_national_household_base_geography",
+        "uk_national_household_base_package",
+        "uk_national_reform_validation_complete",
+        "uk_national_no_clone_index",
+        "uk_national_score_receipt",
     }
 )
 _UK_CERTIFICATION_PART_PHASES: Mapping[str, tuple[str, ...]] = {
     "spine": ("spine.assembled", "spine.transferred"),
-    "calibration_seam": ("calibration.end",),
+    "calibration_seam": ("calibration.household_base", "calibration.end"),
     "release_cut": ("national.preflight", "national.end"),
 }
 _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
@@ -1455,6 +1568,12 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
     ),
     "calibration_seam": frozenset(
         {
+            "uk_household_base_spine_checks_passed",
+            "uk_household_base_roster",
+            "uk_household_base_national_shape",
+            "uk_household_base_isa_income_contract",
+            "uk_national_area_basis_exclusion_signed",
+            "uk_local_household_base_release_candidate",
             "uk_calibration_aggregate_admin",
             "uk_calibration_reference_coverage",
             "uk_cgt_projection_entrants",
@@ -1502,10 +1621,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "calibration_seam": {
         "gates_manifest_sha256": (
-            "b1156287bb30f720012b57dab0755d6ae14ad34348ad36d141c0fb4d57fcc50c"
+            "f0020105c2bc60aeb17bc22e1f114a68569007be392827e53349c97a35a103ed"
         ),
         "policy_sha256": (
-            "909f76c3447fdd82f05f4a7589c46d1bf1753b1f863a888d48f2bf133ebbd360"
+            "2f964d856bccab5fad366b36967d43562a5697588123ff9133bbf1017421b181"
         ),
     },
     "release_cut": {
@@ -3652,7 +3771,8 @@ def _check_uk_gate_battery_report(
         if status == "not_applicable":
             failures.append(
                 f"{owner} claims not_applicable, but no entry in this spec "
-                "vintage declares an excuse."
+                "vintage declares an excuse, and a release's report runs with "
+                "every run condition true."
             )
         pinned = _UK_GATE_BATTERY_ENTRY_GATES.get(str(entry_id))
         if pinned is not None:
@@ -4043,7 +4163,7 @@ def _check_uk_certification_mirrored_scopes(*, file: str, failures: list[str]) -
         for gate_id in scope:
             union[gate_id] = union.get(gate_id, 0) + 1
     if set(union) | set(_UK_CERTIFICATION_EXCLUDED_GATE_IDS) != (
-        _UK_GATE_BATTERY_ENTRY_IDS
+        _UK_CHECK_FILE_ENTRY_IDS
     ):
         failures.append(
             f"{file} mirrored part scopes plus certification exclusions do not "
@@ -4064,23 +4184,23 @@ def _check_uk_certification_spec(
         failures.append(f"{file} {field} must be an object.")
         return
     for digest, expected in (
-        ("gates_manifest_sha256", _UK_GATE_BATTERY_GATES_MANIFEST_SHA256),
-        ("policy_sha256", _UK_GATE_BATTERY_POLICY_SHA256),
-        ("spec_fingerprint", _UK_GATE_BATTERY_SPEC_FINGERPRINT),
+        ("gates_manifest_sha256", _UK_CHECK_FILE_GATES_MANIFEST_SHA256),
+        ("policy_sha256", _UK_CHECK_FILE_POLICY_SHA256),
+        ("spec_fingerprint", _UK_CHECK_FILE_SPEC_FINGERPRINT),
     ):
         if spec.get(digest) != expected:
             failures.append(
                 f"{file} {field}.{digest} does not match the committed "
                 "full-manifest pin."
             )
-    if spec.get("declared_entry_count") != len(_UK_GATE_BATTERY_ENTRY_IDS):
+    if spec.get("declared_entry_count") != len(_UK_CHECK_FILE_ENTRY_IDS):
         failures.append(
             f"{file} {field}.declared_entry_count must be "
-            f"{len(_UK_GATE_BATTERY_ENTRY_IDS)}."
+            f"{len(_UK_CHECK_FILE_ENTRY_IDS)}."
         )
-    if list(spec.get("declared_phases", ())) != list(_UK_GATE_BATTERY_PHASES):
+    if list(spec.get("declared_phases", ())) != list(_UK_CHECK_FILE_STAGES):
         failures.append(
-            f"{file} {field}.declared_phases must be {list(_UK_GATE_BATTERY_PHASES)}."
+            f"{file} {field}.declared_phases must be {list(_UK_CHECK_FILE_STAGES)}."
         )
     if list(spec.get("certification_excluded_gate_ids", ())) != sorted(
         _UK_CERTIFICATION_EXCLUDED_GATE_IDS

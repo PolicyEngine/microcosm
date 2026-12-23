@@ -724,7 +724,8 @@ estate taxes claims) to 1.092 (Tennessee's).
   re-pin to Chronicle `b3e7b412` (microcosm#2147) agrees within 0.9% in tax
   year 2022 and within 2.5% in tax year 2023, from the same files and feeds.
 
-**On the pinned feed** (Chronicle `b3e7b412`, tax year 2023): the
+**On the feed of the re-pin to `b3e7b412`** (tax year 2023; the re-pin to
+`54378082` moves no target): the
 tax-exempt interest pair of microcosm#2147 joins the pass. Its 102 state
 rows take a factor (1,734 all-returns state rows of 34 quantities take one,
 1,632 of 32 before); its 2 Historic Table 2 US rows stop binding beside the

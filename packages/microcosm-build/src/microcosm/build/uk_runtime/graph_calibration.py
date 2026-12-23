@@ -238,11 +238,8 @@ def restore_uk_graph_result(
     )
     if tuple(_axis(selected)) != problem.entity_ids:
         raise ValueError("Completed result is not an ordered subset of the pool.")
-    initial_frame = Frame(
-        {e: selected.table(e) for e in selected.entities},
-        selected.schema,
-        {"household": problem.problem.initial_weights},
-        selected.strata,
+    initial_frame = selected.replace_tables(
+        weights={"household": problem.problem.initial_weights},
         mass_log=pool.mass_log,
         metadata=pool.metadata,
     )
@@ -260,11 +257,8 @@ def restore_uk_graph_result(
         or not np.isclose(records[-1].new_total, float(result.weights.sum()))
     ):
         raise ValueError("Completed result mass evidence differs from its boundary.")
-    final_frame = Frame(
-        {e: selected.table(e) for e in selected.entities},
-        selected.schema,
-        {"household": result.frame.weights_for("household")},
-        selected.strata,
+    final_frame = selected.replace_tables(
+        weights={"household": result.frame.weights_for("household")},
         mass_log=(*pool.mass_log, *records),
         metadata=pool.metadata,
     )

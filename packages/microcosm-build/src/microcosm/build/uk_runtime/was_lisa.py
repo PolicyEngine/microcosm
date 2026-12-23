@@ -101,7 +101,11 @@ from microcosm.build.uk_runtime.was_wealth import (
 from microcosm.build.uk_runtime.was_wealth import (
     recipient_predictors as was_household_predictors,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 __all__ = [
@@ -1587,6 +1591,7 @@ class UKWASLISAStageTransform:
             columns=columns,
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         columns = WASLISAColumns.from_parameters(
@@ -1696,11 +1701,11 @@ class UKWASLISAStageTransform:
             household_weights=household_weights,
         )
         holds = capped > 0.0
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         # Declared output order (the graph's cell order).
         person[OWNERSHIP_COLUMN] = holds
         person[BALANCE_COLUMN] = capped
-        household = household_table.copy()
+        household = copy_for_pandas_writes(household_table)
         household[HOUSEHOLD_BALANCE_COLUMN] = _household_totals(
             recipient["person_household_id"].to_numpy(), capped, household_ids
         )
@@ -1764,7 +1769,7 @@ class UKWASLISAStageTransform:
         }
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),

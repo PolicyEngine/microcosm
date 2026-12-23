@@ -20,11 +20,8 @@ def test_strict_checkpoint_binds_contents_and_retains_gate_payload(tmp_path):
     [
         "missing_identity",
         "wrong_identity",
-        "bypass",
         "gate_bytes",
         "missing_gate_binding",
-        "gate_roster",
-        "gate_policy",
     ],
 )
 def test_strict_checkpoint_rejects_unbound_or_changed_evidence(tmp_path, mutation):
@@ -34,26 +31,10 @@ def test_strict_checkpoint_rejects_unbound_or_changed_evidence(tmp_path, mutatio
         sidecar.pop("uk_frame_content_identity")
     elif mutation == "wrong_identity":
         sidecar["uk_frame_content_identity"] = "f" * 64
-    elif mutation == "bypass":
-        sidecar["spine_gate_bypass"] = {"reviewed": True, "reason": "historical"}
     elif mutation == "gate_bytes":
         gate_path.write_text(gate_path.read_text() + "\n")
-    elif mutation == "missing_gate_binding":
-        sidecar.pop("spine_gate_report")
-    elif mutation == "gate_policy":
-        report = json.loads(gate_path.read_bytes())
-        report["policy_sha256"] = "f" * 64
-        gate_path.write_text(json.dumps(report))
-        sidecar["spine_gate_report"]["sha256"] = hashlib.sha256(
-            gate_path.read_bytes()
-        ).hexdigest()
     else:
-        report = json.loads(gate_path.read_bytes())
-        report["gates"].pop(next(iter(report["gates"])))
-        gate_path.write_text(json.dumps(report))
-        sidecar["spine_gate_report"]["sha256"] = hashlib.sha256(
-            gate_path.read_bytes()
-        ).hexdigest()
+        sidecar.pop("spine_gate_report")
     path.write_text(json.dumps(sidecar))
     with pytest.raises(ValueError):
         calibration_run.load_bound_spine_checkpoint(path, frame)
@@ -87,15 +68,116 @@ def test_strict_checkpoint_binds_the_recorded_output_digest(tmp_path):
 
 
 def test_the_seam_battery_is_the_calibration_part():
-    """The seam evaluates the entries the check file declares at
-    ``calibration.end``, in declared order, and no other."""
+    """The seam's part holds the entries the check file declares at
+    ``calibration.household_base`` and ``calibration.end``, in declared
+    order, and no other: 14, with 2.1 · 2's
+    ``uk_local_household_base_release_candidate``."""
     declared = load_country_spec("uk").gates
     manifest = calibration_run._calibration_gate_manifest()
-    assert manifest.phases == ("calibration.end",)
+    assert manifest.phases == ("calibration.household_base", "calibration.end")
     assert [entry.id for entry in manifest.gates] == [
-        entry.id for entry in declared.gates if entry.phase == "calibration.end"
+        entry.id for entry in declared.gates if entry.phase in manifest.phases
     ]
-    assert len(manifest.gates) == 8
+    assert len(manifest.gates) == 14
+
+
+def test_a_bound_checkpoint_keeps_its_authentication_only(tmp_path):
+    """The bound checkpoint authenticates the household-base checks report
+    it embeds (its digest binding and bytes) and no longer judges it: a
+    reviewed bypass and a report of another policy load, and stage
+    ``calibration.household_base`` refuses them."""
+    frame = _frame()
+    path, gate_path, sidecar = _bound_checkpoint(tmp_path, frame)
+    sidecar["spine_gate_bypass"] = {"reviewed": True, "reason": "historical"}
+    report = json.loads(gate_path.read_bytes())
+    report["policy_sha256"] = "f" * 64
+    gate_path.write_text(json.dumps(report))
+    sidecar["spine_gate_report"]["sha256"] = hashlib.sha256(
+        gate_path.read_bytes()
+    ).hexdigest()
+    path.write_text(json.dumps(sidecar))
+    calibration_run.load_bound_spine_checkpoint(path, frame)
+    assert not hasattr(calibration_run, "load_bound_spine_sidecar")
+    assert not hasattr(calibration_run, "_assert_spine_gate_report_passed")
+
+
+def test_the_household_base_part_file_is_authenticated_against_its_sidecar(
+    tmp_path,
+):
+    """The household base's part file is read only through its sidecar's
+    binding: a sidecar that binds none gives nothing (the stage's entry then
+    has no evidence), and a bound file that is missing or whose bytes differ
+    is refused."""
+    frame = _frame()
+    path, _, sidecar = _bound_checkpoint(tmp_path, frame)
+    results = calibration_run.load_household_base_check_results(path, sidecar)
+    (part,) = results["parts"]
+    assert (part["part"], part["finished"]) == ("spine", True)
+    unbound = {key: value for key, value in sidecar.items()}
+    del unbound["spine_check_results"]
+    assert calibration_run.load_household_base_check_results(path, unbound) is None
+    bound = tmp_path / sidecar["spine_check_results"]["filename"]
+    bound.write_text(bound.read_text() + "\n")
+    with pytest.raises(ValueError, match="SHA-256"):
+        calibration_run.load_household_base_check_results(path, sidecar)
+    bound.unlink()
+    with pytest.raises(ValueError, match="absent"):
+        calibration_run.load_household_base_check_results(path, sidecar)
+
+
+@pytest.mark.parametrize(
+    ("release_candidate", "reduced_build", "conditions"),
+    [
+        pytest.param(
+            False,
+            None,
+            {"uk_national_role": True, "uk_household_base_from_file": True},
+            id="national",
+        ),
+        pytest.param(
+            True,
+            None,
+            {"uk_national_role": False, "uk_household_base_from_file": True},
+            id="local-area",
+        ),
+        pytest.param(
+            False,
+            {"sample_fraction": 0.5},
+            {"uk_national_role": False, "uk_household_base_from_file": False},
+            id="local-area-sample",
+        ),
+    ],
+)
+def test_the_household_base_stage_records_its_callers_settings(
+    tmp_path, release_candidate, reduced_build, conditions
+):
+    """The household-base stage's saved file records the release-candidate
+    setting, the reduction and the conditions its caller gives, which every
+    other run of the calibration part states the same."""
+    from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
+    from test_support.microcosm_build.uk_household_base import passing_registry
+
+    manifest = part_manifest(load_country_spec("uk").gates, "calibration")
+    save_path = tmp_path / ".check_runs" / "calibration.household_base.json"
+    result = calibration_run.run_household_base_stage(
+        EvidenceContext(),
+        release_id="uk-household-base-settings",
+        results_path=tmp_path / "calibration.check_results.json",
+        save_path=save_path,
+        release_candidate=release_candidate,
+        reduced_build=None if reduced_build is None else ReducedBuild(**reduced_build),
+        conditions=conditions,
+        registry=passing_registry(manifest),
+    )
+    assert result.stage == "calibration.household_base"
+    (part,) = json.loads(save_path.read_text())["parts"]
+    assert part["run"]["release_candidate"] is release_candidate
+    assert part["run"]["conditions"] == conditions
+    recorded = part["run"]["reduced_build"]
+    if reduced_build is None:
+        assert recorded is None
+    else:
+        assert recorded["sample_fraction"] == reduced_build["sample_fraction"]
 
 
 def test_import_hygiene_does_not_load_national_build_in_fresh_subprocess():

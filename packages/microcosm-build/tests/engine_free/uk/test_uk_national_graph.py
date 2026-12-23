@@ -25,9 +25,6 @@ import pytest
 
 from microcosm.build.uk_runtime import calibration_run, full_targets, graph_national
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
-from microcosm.build.uk_runtime.geography_first_roster import (
-    GEOGRAPHY_FIRST_STAGES,
-)
 from microcosm.build.uk_runtime.graph_build import (
     UKBoundSpineKernel,
     bound_spine_graph,
@@ -37,7 +34,6 @@ from microcosm.build.uk_runtime.graph_national import (
     NATIONAL_GATES_NODE,
     NATIONAL_PROBLEM_NODE,
     NATIONAL_TARGETS_NODE,
-    SPINE_SIDECAR_SOURCE,
     UKNationalBuildConfig,
     register_uk_national_kernels,
     uk_national_graph,
@@ -482,8 +478,20 @@ def test_national_gates_evaluate_the_calibration_part_and_record_the_evidence(
     assert not {"policy_suffix", "scope", "scope_exclusions"} & set(report)
     assert report["report"]["phase"] == "calibration.end"
     outcomes = {row["id"]: row for row in report["report"]["outcomes"]}
-    assert list(outcomes) == list(uk_part_ids("calibration"))
+    assert list(outcomes) == list(_calibration_end_ids())
     assert report["blocking"] == []
+    saved = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "check_results"))
+    (part,) = saved["parts"]
+    assert (part["part"], part["finished"], part["run"]["mode"]) == (
+        "calibration",
+        False,
+        "report",
+    )
+    assert part["run"]["conditions"] == {
+        "uk_national_role": True,
+        "uk_household_base_from_file": True,
+    }
+    assert [row["stage"] for row in part["stages"]] == ["calibration.end"]
     assert report["artifact_permitted"] is True
     assert manifest.nodes[NATIONAL_GATES_NODE].receipt["outcome"] == "pass"
     evidence = json.loads(
@@ -709,130 +717,27 @@ def test_the_national_problem_is_the_first_national_node_to_read_the_frame():
     assert not national.graph.node(NATIONAL_TARGETS_NODE).inputs
 
 
-def test_the_national_problem_reads_the_bound_spines_build_sidecar():
-    """The problem's refusal reads the bound spine's build sidecar, the source
-    the bound checkpoint authenticates against its frame (microcosm#931), so
-    the problem node declares it; the targets read only their own sources. A
-    spine population that does not read its sidecar is refused when the line
-    is composed."""
-    from dataclasses import replace
+def test_the_national_problem_reads_no_build_sidecar():
+    """The household base's admission is decided before the graph, in stage
+    ``calibration.household_base``, so the national problem reads no build
+    sidecar of its own (2.1 · 1)."""
 
-    spine = bound_spine_graph(seam._frame())
     national = uk_national_graph(
         _config(),
-        spine=spine,
+        spine=bound_spine_graph(seam._frame()),
         spine_population="uk.full.spine_checkpoint",
         review_date=REVIEW_DATE,
     )
-    assert national.graph.node(NATIONAL_PROBLEM_NODE).sources == (SPINE_SIDECAR_SOURCE,)
-    assert SPINE_SIDECAR_SOURCE in spine.node("uk.full.spine_checkpoint").sources
-    assert (
-        SPINE_SIDECAR_SOURCE not in national.graph.node(NATIONAL_TARGETS_NODE).sources
-    )
-    unread = replace(
-        spine,
-        nodes=tuple(
-            replace(
-                node,
-                sources=tuple(
-                    name for name in node.sources if name != SPINE_SIDECAR_SOURCE
-                ),
-            )
-            for node in spine.nodes
-        ),
-    )
-    with pytest.raises(ValueError, match="reads its build sidecar"):
-        uk_national_graph(
-            _config(),
-            spine=unread,
-            spine_population="uk.full.spine_checkpoint",
-            review_date=REVIEW_DATE,
-        )
-
-
-def _national_run_refusal(tmp_path, monkeypatch, frame, **sidecar_fields) -> str:
-    """Run the national line on ``frame``, bound with a sidecar whose fields
-    ``sidecar_fields`` replace, and return its refusal's text, which the
-    national problem must raise: the checkpoint authenticated the spine, and
-    no node after the problem ran."""
-    pytest.importorskip("tables")
-    _patch_target_inputs(monkeypatch, seam._registry())
-    sources = _bound_inputs(tmp_path, frame, **sidecar_fields)
-    national = uk_national_graph(
-        _config(),
-        spine=bound_spine_graph(frame),
-        spine_population="uk.full.spine_checkpoint",
-        review_date=REVIEW_DATE,
-    )
-    store = ContentStore(tmp_path / "store")
-    with pytest.raises(Exception) as refused:
-        run_graph(
-            compile_graph(national.graph),
-            sources=sources,
-            store=store,
-            kernels=_registry_for_run(),
-        )
-    message = str(refused.value)
-    assert message.startswith(f"Node {NATIONAL_PROBLEM_NODE!r} kernel"), message
-    return message.split(" failed: ", 1)[1]
-
-
-def test_the_national_problem_refuses_a_spine_of_another_clone_count(
-    tmp_path, monkeypatch
-):
-    """The national line builds at one geographic clone (microcosm#931): a
-    bound spine of three, whose sidecar records its K as the checkpoint
-    requires, is refused by the problem before anything is resolved or
-    solved, naming K and nothing else."""
-
-    message = _national_run_refusal(
-        tmp_path, monkeypatch, clone_first_frame(seam._frame(), 3)
-    )
-    assert message == (
-        "The national line builds only on a geography-first spine of one "
-        "geographic clone, one that assigns every household its area "
-        "(microcosm#931); the bound spine's geographic clone count is K = 3."
-    )
-
-
-def test_the_national_problem_refuses_a_spine_from_before_its_area_stages(
-    tmp_path, monkeypatch
-):
-    """A one-clone spine built before the area stages (the roster group (b)
-    left: the clones and their keys, and the WAS chain without the
-    main-residence localiser, and no geography block) is refused by the
-    problem, naming what its roster lacks (microcosm#931)."""
-
-    pre_areas = ["frs_spine", "geographic_expand", "geographic_identity", "was_wealth"]
-    message = _national_run_refusal(
-        tmp_path,
-        monkeypatch,
-        clone_first_frame(seam._frame(), 1),
-        stages=pre_areas,
-        operations={name: [] for name in pre_areas},
-        geography=None,
-    )
-    lacking = [
-        *(f"stage {stage}" for stage in GEOGRAPHY_FIRST_STAGES[2:]),
-        "operation derive in spi_housing_shell",
-        "operation localise_main_residence_value in was_wealth",
-        "geography block",
-    ]
-    assert message == (
-        "The national line builds only on a geography-first spine of one "
-        "geographic clone, one that assigns every household its area "
-        "(microcosm#931); the bound spine's build sidecar lacks: "
-        + "; ".join(lacking)
-        + "."
-    )
+    assert national.graph.node(NATIONAL_PROBLEM_NODE).sources == ()
+    assert not hasattr(graph_national, "require_national_bound_spine")
 
 
 def test_the_national_problem_builds_on_a_one_clone_geography_first_spine(
     tmp_path, monkeypatch
 ):
     """A geography-first spine of one clone, which carries the geographic
-    clone index as every clone-first spine does, passes the problem's refusal,
-    and the problem is encoded on its households (microcosm#931). What its
+    clone index as every clone-first spine does, is encoded on its households
+    (microcosm#931). What its
     export and degenerate gate do with the clone indices is the national
     frame's and battery's to test."""
 
@@ -878,50 +783,193 @@ def test_the_national_problem_builds_on_a_one_clone_geography_first_spine(
     assert problem.entity_ids == tuple(frame.table("household")["household_id"])
 
 
-def test_the_national_refusal_reads_the_sidecar_and_returns_nothing(tmp_path):
-    """The problem's refusal reads only the sidecar file it is handed, which
-    the checkpoint authenticated: it passes a geography-first one-clone
-    sidecar, a sidecar that records no clone count among them (one clone, as
-    the checkpoint reads it), and refuses any other K (microcosm#931)."""
+def _calibration_end_ids() -> tuple[str, ...]:
+    """The entries of stage ``calibration.end``, in file order."""
+    from microcosm.build.country_spec import load_country_spec
 
-    path = tmp_path / "spine.build.json"
-    fields = geography_first_sidecar_fields("frs_spine")
-    for sidecar in (fields, {**fields, "geographic_clone_count": 1}):
-        path.write_text(json.dumps(sidecar))
-        assert graph_national.require_national_bound_spine(path) is None
-        assert graph_national.require_national_bound_spine(str(path)) is None
-    for clones in (0, 2, 15, True, "1", 1.0):
-        path.write_text(json.dumps({**fields, "geographic_clone_count": clones}))
-        with pytest.raises(ValueError, match=r"geographic clone count is K = "):
-            graph_national.require_national_bound_spine(path)
-
-
-@pytest.mark.parametrize(
-    "written",
-    [
-        pytest.param(b'{"stages": ["frs_spine"], 4321: 1}', id="invalid-json"),
-        pytest.param(b"\xff\xfe\x00not json", id="not-utf8"),
-        pytest.param(b"[1, 2, 3]", id="not-an-object"),
-    ],
-)
-def test_the_national_refusal_names_no_position_of_a_sidecar_it_cannot_read(
-    tmp_path, written
-):
-    """A sidecar that is not a JSON object, unparseable bytes among them, is
-    refused in one fixed sentence: no line, column or character position of
-    the parser's own message, and no figure but the issue's number
-    (microcosm#931). In a composed graph the bound checkpoint refuses such a
-    sidecar first; the helper refuses it alike when called directly."""
-
-    path = tmp_path / "spine.build.json"
-    path.write_bytes(written)
-    with pytest.raises(ValueError) as refused:
-        graph_national.require_national_bound_spine(path)
-    message = str(refused.value)
-    assert message == (
-        "The national line builds only on a bound spine whose build sidecar is "
-        "a JSON object (microcosm#931)."
+    return tuple(
+        entry.id
+        for entry in load_country_spec("uk").gates.gates
+        if entry.phase == "calibration.end"
     )
-    # The parser's own error, whose text gives positions, is not chained on.
-    assert refused.value.__cause__ is None
-    assert refused.value.__suppress_context__ or refused.value.__context__ is None
+
+
+def _household_base_stage(tmp_path):
+    """The ``calibration.household_base`` stage as a national build's
+    preparation saves it, every entry passed."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import EvidenceContext, part_manifest
+    from microcosm.build.uk_runtime.calibration_run import run_household_base_stage
+    from test_support.microcosm_build.uk_household_base import passing_registry
+
+    manifest = part_manifest(load_country_spec("uk").gates, "calibration")
+    return run_household_base_stage(
+        EvidenceContext(),
+        release_id="uk-national-replay-test",
+        results_path=tmp_path / "household_base" / "calibration.check_results.json",
+        save_path=tmp_path / "household_base" / "calibration.household_base.json",
+        release_candidate=False,
+        reduced_build=None,
+        conditions={"uk_national_role": True, "uk_household_base_from_file": True},
+        registry=passing_registry(manifest),
+    )
+
+
+def _replay(tmp_path, document, household_base):
+    return graph_national.replay_uk_national_gate_battery(
+        document,
+        report_path=tmp_path / "terminal_gates.json",
+        release_id="uk-national-replay-test",
+        diagnostics_sha256="a" * 64,
+        household_base=household_base,
+    )
+
+
+def test_the_replay_records_both_calibration_stages(tmp_path, monkeypatch):
+    """The national replay records the saved household-base stage before the
+    node's ``calibration.end``: ``terminal_gates.json`` names both stages,
+    holds one outcome per entry of the calibration part, and states the run's
+    condition."""
+
+    national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
+    document = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
+    payload = _replay(tmp_path, document, _household_base_stage(tmp_path))
+    written = json.loads((tmp_path / "terminal_gates.json").read_text())
+    for report in (payload, written):
+        assert report["phases"] == ["calibration.household_base", "calibration.end"]
+        assert set(report["gates"]) == set(uk_part_ids("calibration"))
+        assert report["conditions"] == {
+            "uk_national_role": True,
+            "uk_household_base_from_file": True,
+        }
+        assert report["blocked_at_phase"] is None
+        assert report["posture"] == "calibration_seam"
+
+
+def test_the_replay_refuses_a_run_without_the_household_base_stage(
+    tmp_path, monkeypatch
+):
+    """The replay records the household-base stage first, so it refuses to
+    run without it, or with a stage of another name."""
+
+    national, manifest, store, frame, registry = _run(
+        tmp_path, monkeypatch, endpoint=NATIONAL_GATES_NODE
+    )
+    document = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
+    with pytest.raises(ValueError, match="calibration.household_base"):
+        _replay(tmp_path, document, None)
+    from dataclasses import replace
+
+    other = replace(_household_base_stage(tmp_path), stage="calibration.end")
+    with pytest.raises(ValueError, match="calibration.household_base"):
+        _replay(tmp_path, document, other)
+    assert not (tmp_path / "terminal_gates.json").exists()
+
+
+def test_a_blocked_national_replay_records_its_block_and_no_finalized_fields(
+    tmp_path, monkeypatch
+):
+    """A node report whose ``calibration.end`` blocks is recorded with its
+    block, and the replay returns without raising: ``terminal_gates.json``
+    names the stage in ``blocked_at_phase`` and, as today, has neither of
+    the fields a finished report gets (``posture``,
+    ``aggregate_admin_measurement``). The build stops when it finishes the
+    calibration part."""
+
+    national, manifest, store, frame, registry = _run(
+        tmp_path,
+        monkeypatch,
+        endpoint=NATIONAL_GATES_NODE,
+        registry=seam._registry([seam._uc_households_spec()]),
+    )
+    document = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
+    payload = _replay(tmp_path, document, _household_base_stage(tmp_path))
+    written = json.loads((tmp_path / "terminal_gates.json").read_text())
+    for report in (payload, written):
+        assert report["blocked_at_phase"] == "calibration.end"
+        assert report["gates"]["uk_universal_credit_coverage"]["status"] == "failed"
+        assert "posture" not in report
+        assert "aggregate_admin_measurement" not in report
+
+
+def _finish(tmp_path, manifest, store):
+    """Finish the national build's checks as its driver does after the
+    graph: the replay, then the calibration part, carrying the saved
+    household-base stage and the node's ``calibration.end``."""
+    household_base = _household_base_stage(tmp_path)
+    return graph_national.finish_uk_national_checks(
+        manifest,
+        store,
+        household_base=household_base,
+        household_base_save_path=(
+            tmp_path / "household_base" / "calibration.household_base.json"
+        ),
+        report_path=tmp_path / "build" / "terminal_gates.json",
+        results_path=tmp_path / "build" / _CALIBRATION_PART_FILE,
+        release_id="uk-national-replay-test",
+        diagnostics_sha256="a" * 64,
+    )
+
+
+_CALIBRATION_PART_FILE = "microcosm_uk_2024_25.calibration.check_results.json"
+
+
+def test_uk_national_build_writes_its_part(tmp_path, monkeypatch):
+    """The national build writes its ``calibration`` part, finished, with
+    the household-base stage its preparation saved and the stage its check
+    node saved, both passed, and ``terminal_gates.json`` as today with both
+    stages."""
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
+    payload = _finish(tmp_path, manifest, store)
+    document = json.loads((tmp_path / "build" / _CALIBRATION_PART_FILE).read_text())
+    CheckResultsV1.model_validate(document)
+    (part,) = document["parts"]
+    assert (part["part"], part["finished"], part["stopped_at"]) == (
+        "calibration",
+        True,
+        None,
+    )
+    assert part["run"]["mode"] == "enforce"
+    assert part["run"]["conditions"] == {
+        "uk_national_role": True,
+        "uk_household_base_from_file": True,
+    }
+    assert [(row["stage"], row["status"]) for row in part["stages"]] == [
+        ("calibration.household_base", "passed"),
+        ("calibration.end", "passed"),
+    ]
+    assert payload["phases"] == ["calibration.household_base", "calibration.end"]
+    assert payload["posture"] == "calibration_seam"
+
+
+def test_uk_national_build_blocks_through_finish(tmp_path, monkeypatch):
+    """A national build whose ``calibration.end`` blocks stops when it
+    finishes its calibration part, with the part file stopped there, and
+    ``terminal_gates.json`` written blocked as today, the passed
+    household-base stage before it."""
+    from microcosm.build.check_run import StageBlockedError
+
+    national, manifest, store, frame, registry = _run(
+        tmp_path,
+        monkeypatch,
+        endpoint=NATIONAL_GATES_NODE,
+        registry=seam._registry([seam._uc_households_spec()]),
+    )
+    with pytest.raises(StageBlockedError) as stopped:
+        _finish(tmp_path, manifest, store)
+    assert stopped.value.stopped_at == "calibration.end"
+    assert "uk_universal_credit_coverage" in stopped.value.blocking_gate_ids
+    (part,) = json.loads((tmp_path / "build" / _CALIBRATION_PART_FILE).read_text())[
+        "parts"
+    ]
+    assert part["stopped_at"] == "calibration.end"
+    assert [(row["stage"], row["status"]) for row in part["stages"]] == [
+        ("calibration.household_base", "passed"),
+        ("calibration.end", "failed"),
+    ]
+    written = json.loads((tmp_path / "build" / "terminal_gates.json").read_text())
+    assert written["blocked_at_phase"] == "calibration.end"
+    assert written["phases"] == ["calibration.household_base", "calibration.end"]
+    assert "posture" not in written

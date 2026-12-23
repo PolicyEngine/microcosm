@@ -116,7 +116,10 @@ class TestUniqueness:
 
     def test_the_counts(self) -> None:
         assert len(SHARED_CHECK_BINDINGS) == 18
-        assert len(UK_CHECK_BINDINGS) == 77
+        # 2.1 · 1 binds ten checks: the household-base stage's five and the
+        # certifier's five; 2.1 · 2 the candidate pre-flight's six and the
+        # local-area release candidate's household-base check.
+        assert len(UK_CHECK_BINDINGS) == 94
         assert len(US_CHECK_SPECS) == len(check_bindings("us"))
         assert all(name.startswith("us_") for name in US_CHECK_SPECS)
 

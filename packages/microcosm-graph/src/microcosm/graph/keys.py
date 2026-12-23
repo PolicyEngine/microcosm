@@ -61,9 +61,14 @@ def source_content_key(name: str, path: str | Path) -> str:
 
     source_path = Path(path)
     if source_path.is_file():
-        content = source_path.read_bytes()
-        content_hash = hashlib.sha256(content).hexdigest()
-        size = len(content)
+        # Read in blocks: a source can be several gigabytes.
+        digest = hashlib.sha256()
+        size = 0
+        with source_path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
+        content_hash = digest.hexdigest()
     elif source_path.is_dir():
         content_hash, size = _directory_identity(source_path)
     else:

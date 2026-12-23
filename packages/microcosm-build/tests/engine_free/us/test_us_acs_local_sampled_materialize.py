@@ -6,18 +6,15 @@ write a staging H5 fixture and hold a reduced-size materialize to the
 whole-file load it replaces: the frame it hands to the steps after the draw,
 the take-up and sampling receipts, and the files it writes are the ones the
 whole load gives (with run metadata excluded), at every fraction and at full
-size. They also check that its peak memory falls with the fraction, that it
-never loads the whole staging frame, and that its refusals still cover every
-row of the file.
+size. They also check that it never loads the whole staging frame, at full
+size either, and that its refusals still cover every row of the file.
 """
 
 from __future__ import annotations
 
-import gc
 import hashlib
 import importlib.util
 import json
-import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,6 +24,7 @@ import pytest
 from scipy import sparse
 
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.us_runtime import snap_fill_asset_propensity as snap_fill
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.h5_io import (
@@ -528,6 +526,8 @@ def _run_materialize(
     monkeypatch.setattr(module, "_write_snap_take_up", write_ssi_medicaid_assignment)
 
     def materialize_chunked(frame, specs, **_kwargs):
+        # The frame holds only the columns materialize loads, so the stand-in
+        # reads two of them (tracker task 3.1 · 8).
         person = frame.table("person")
         medicare = (
             person["takes_up_medicare_if_eligible"]
@@ -537,7 +537,7 @@ def _run_materialize(
         )
         rows = [
             _household_sums(frame, np.ones(len(person))),
-            _household_sums(frame, medicare + person["extra_value_0"].to_numpy()),
+            _household_sums(frame, medicare + person["age"].to_numpy()),
         ]
         return SimpleNamespace(
             compiled_specs=list(specs),
@@ -580,11 +580,19 @@ def _whole_load_rung(module, staging: Path, fraction: float, *, seed: int, sampl
     return sampled, take_up, sampling
 
 
-def _assert_same_frame(actual: Frame, expected: Frame) -> None:
+def _assert_same_frame(
+    actual: Frame, expected: Frame, *, actual_table_type: type | None = None
+) -> None:
+    """``actual`` and ``expected`` hold the same tables, weights, strata,
+    mass log and metadata. Each of ``actual``'s tables is of
+    ``actual_table_type``, by default of the type of ``expected``'s."""
+
     for entity in US_SCHEMA.entities:
         actual_table = actual.table(entity)
         expected_table = expected.table(entity)
-        assert type(actual_table) is type(expected_table), entity
+        assert type(actual_table) is (
+            type(expected_table) if actual_table_type is None else actual_table_type
+        ), entity
         pd.testing.assert_frame_equal(
             actual_table, expected_table, check_exact=True, check_index_type=True
         )
@@ -621,11 +629,39 @@ def _without_run_metadata(identity: dict) -> dict:
     return {key: value for key, value in identity.items() if key != "lean_h5_sha256"}
 
 
+def _with_columns_of(frame: Frame, other: Frame) -> Frame:
+    """``frame`` with only the columns of each of ``other``'s tables, in
+    ``other``'s column order."""
+
+    return Frame.adopt(
+        {
+            entity: frame.table(entity)[list(other.table(entity).columns)]
+            for entity in frame.entities
+        },
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
+
+
 @pytest.mark.parametrize("fraction", _FRACTIONS)
 def test_sampled_materialize_hands_on_the_whole_load_frame_and_receipts(
     module, monkeypatch, tmp_path, small_staging, fraction
 ) -> None:
-    """The frame after the draw and both receipts are the whole load's."""
+    """The frame after the draw and both receipts are the whole load's.
+
+    The take-up steps are handed only the columns the steps before them and
+    the steps themselves read, at every size (tracker task 3.1 · 7): their
+    engine runs read every other stored column from the staging file. Those
+    columns are the whole load's, rows, labels, weights and all; a column no
+    step reads (``extra_value_1``) is not among them. Each table is the
+    column load's ``TableWithUnloadedColumns``, which raises ``KeyError``
+    when a step asks for a stored column that was not loaded.
+    """
+
+    from microcosm.build.fixed_frame_tables import TableWithUnloadedColumns
 
     seen: list[Frame] = []
     args = _run_materialize(
@@ -639,7 +675,16 @@ def test_sampled_materialize_hands_on_the_whole_load_frame_and_receipts(
         sample_seed=args.sample_seed,
     )
     (handed_on,) = seen
-    _assert_same_frame(handed_on, expected_frame)
+    for entity in expected_frame.entities:
+        assert set(handed_on.table(entity).columns) <= set(
+            expected_frame.table(entity).columns
+        ), entity
+    assert "extra_value_1" not in handed_on.table("person").columns
+    _assert_same_frame(
+        handed_on,
+        _with_columns_of(expected_frame, handed_on),
+        actual_table_type=TableWithUnloadedColumns,
+    )
     if fraction in (0.01, 1.0):
         person = handed_on.table("person")
         pensioners = person.loc[person["taxable_public_pension_income"] > 0]
@@ -670,13 +715,18 @@ def test_sampled_materialize_writes_the_whole_load_checkpoint(
 ) -> None:
     """Every file materialize writes is the one the whole load's frame gives.
 
-    A second run hands the whole load's frame to the steps after the draw;
-    the two checkpoints must be the same, apart from the lean checkpoint's
-    file digest (see :func:`_without_run_metadata`).
+    A second run hands the whole load's frame to the steps after the draw,
+    with the columns the take-up steps are handed (tracker task 3.1 · 7:
+    they get only the columns they read, and the stand-in steps here record
+    a digest of every column they get); materialize then reads every other
+    column from the staging file in both runs. The two checkpoints must be
+    the same, apart from the lean checkpoint's file digest (see
+    :func:`_without_run_metadata`).
     """
 
+    seen: list[Frame] = []
     args = _run_materialize(
-        module, monkeypatch, small_staging, tmp_path / "sampled", fraction
+        module, monkeypatch, small_staging, tmp_path / "sampled", fraction, seen=seen
     )
     expected_frame, _take_up, _sampling = _whole_load_rung(
         module,
@@ -685,13 +735,14 @@ def test_sampled_materialize_writes_the_whole_load_checkpoint(
         seed=args.seed,
         sample_seed=args.sample_seed,
     )
+    (handed_on,) = seen
     _run_materialize(
         module,
         monkeypatch,
         small_staging,
         tmp_path / "whole",
         fraction,
-        replacement=expected_frame,
+        replacement=_with_columns_of(expected_frame, handed_on),
     )
     sampled, whole = tmp_path / "sampled", tmp_path / "whole"
     assert _without_run_metadata(
@@ -726,35 +777,32 @@ def test_sampled_materialize_writes_the_whole_load_checkpoint(
             pd.testing.assert_frame_equal(stored, whole_lean[key], check_exact=True)
 
 
-@pytest.mark.parametrize("fraction", (0.01, 0.10, 0.25))
-def test_sampled_materialize_never_loads_the_whole_staging_frame(
-    module, monkeypatch, tmp_path, small_staging, fraction
-) -> None:
-    """Neither the stage's whole load nor the loaders' whole-load fallback runs.
+def test_materialize_loads_every_person_column_the_snap_fill_can_read(module) -> None:
+    """The SNAP fill picks its income columns by the names the person table
+    has, and counts an optional group with no column there as zero. So a
+    column the file stores but the run doesn't load would lower a unit's
+    income without the ``KeyError`` that reading an unloaded column raises
+    (tracker task 3.1 · 7)."""
 
-    The column loader and the household reader load the whole file when it
-    has a table they cannot read in parts; this fixture has none.
-    """
+    components = set(snap_fill.SOCIAL_SECURITY_COMPONENTS)
+    reported_components = {f"{name}_reported" for name in components}
+    optional = {
+        column for group in snap_fill._SNAP_FILL_OLDER_BASE_GROUPS for column in group
+    }
+    stored = {*snap_fill.SNAP_FILL_PERSON_INPUT_COLUMNS, *optional, *components}
+    income = {
+        *snap_fill.us_snap_fill_income_columns(stored),
+        *snap_fill.us_snap_fill_income_columns(stored | reported_components),
+    }
+    # Both names of each component, and every optional group, are in the check.
+    assert optional | components | reported_components <= income
 
-    import microcosm.build.us_runtime.h5_io as h5_io
-
-    whole_loads: list[Path] = []
-    stage_load = module._load_staging_frame
-    monkeypatch.setattr(
-        module,
-        "_load_staging_frame",
-        lambda path: (whole_loads.append(Path(path)), stage_load(path))[1],
-    )
-    loader = h5_io.load_legacy_calibrated_us_h5
-    monkeypatch.setattr(
-        h5_io,
-        "load_legacy_calibrated_us_h5",
-        lambda path: (whole_loads.append(Path(path)), loader(path))[1],
-    )
-    _run_materialize(
-        module, monkeypatch, small_staging, tmp_path / "checkpoint", fraction
-    )
-    assert whole_loads == []
+    can_read = {
+        *income,
+        *snap_fill.SNAP_FILL_PERSON_INPUT_COLUMNS,
+        *snap_fill.SNAP_FILL_LIQUID_ASSET_COLUMNS,
+    }
+    assert can_read - set(module._materialize_columns()["person"]) == set()
 
 
 #: The entries of materialize's two checks on the staging frame.
@@ -769,76 +817,40 @@ def test_sampled_materialize_grades_its_staging_checks_as_full_size_does(
 ) -> None:
     """The hours and self-employment checks are stages of the step's check
     run (microcosm#2172), graded on the frame before the draw. On the column
-    subset a reduced-size run loads, the run records the outcomes it records
-    on the whole frame, and neither fails closed."""
+    subset a run loads at every size (tracker task 3.1 · 7), at 10% and at
+    full size, the run records the outcomes it records on the whole frame,
+    which a third, full-size run loads in place of the subset, and none
+    fails closed."""
 
-    saved = {}
-    for fraction in (0.10, 1.0):
-        checkpoint_dir = tmp_path / f"checkpoint_{fraction}"
+    def outcomes_of(run: str, fraction: float) -> dict:
+        checkpoint_dir = tmp_path / f"checkpoint_{run}"
         _run_materialize(module, monkeypatch, small_staging, checkpoint_dir, fraction)
         (part,) = json.loads(
             (checkpoint_dir / "check_results" / "materialize.json").read_text()
         )["parts"]
-        saved[fraction] = {
+        return {
             outcome["entry"]: outcome
             for stage in part["stages"]
             for outcome in stage["outcomes"]
             if outcome["entry"] in _STAGING_CHECKS
         }
-    assert set(saved[0.10]) == set(_STAGING_CHECKS)
-    assert {row["status"] for row in saved[0.10].values()} == {"passed"}
-    assert saved[0.10] == saved[1.0]
 
+    saved = {"subset_10": outcomes_of("subset_10", 0.10)}
+    saved["subset_100"] = outcomes_of("subset_100", 1.0)
+    whole_load = module._load_staging_frame
 
-@pytest.fixture(scope="module")
-def wide_staging(tmp_path_factory) -> Path:
-    """A staging file whose person table is mostly columns no step before the
-    draw reads, as in the real staging file (337 person columns)."""
+    def load_whole(path, _columns, *, column_prefixes=None, **options):
+        # The whole load holds every column, so it needs no prefixes of the
+        # columns to load (tracker task 3.1 · 8).
+        del column_prefixes
+        return whole_load(path, **options)
 
-    return _write_staging(
-        tmp_path_factory.mktemp("wide_staging"),
-        _staging_frame(households_per_stratum=600, extra_person_columns=300),
-    )
-
-
-def test_sampled_materialize_peak_memory_falls_with_the_fraction(
-    module, monkeypatch, tmp_path, wide_staging
-) -> None:
-    """Traced peak memory from the start of materialize to the end of the draw.
-
-    At full size the whole frame is loaded. A reduced-size run holds the
-    columns the steps before the draw read and then the drawn households'
-    rows, so its peak grows with the fraction. Its smallest peak is set by
-    the reader's row ranges (up to 64 MiB of one stored array at a time),
-    which in this fixture cover the whole person table; in a real staging
-    file they are a small part of it, so the test compares each run's growth
-    above the 1% run's peak rather than the peaks themselves. ``tracemalloc``
-    counts what Python and NumPy allocate, not pyarrow's or the HDF5 library's
-    own buffers.
-    """
-
-    peaks: dict[float, int] = {}
-    for fraction in (0.01, 0.10, 0.25, 1.0):
-        gc.collect()
-        tracemalloc.start()
-        try:
-            tracemalloc.reset_peak()
-            _run_materialize(
-                module,
-                monkeypatch,
-                wide_staging,
-                tmp_path / f"checkpoint_{fraction}",
-                fraction,
-                stop_after_draw=lambda _frame, fraction=fraction: peaks.__setitem__(
-                    fraction, tracemalloc.get_traced_memory()[1]
-                ),
-            )
-        finally:
-            tracemalloc.stop()
-    assert peaks[0.01] < peaks[0.10] < peaks[0.25] < peaks[1.0], peaks
-    growth_at_a_quarter = peaks[0.25] - peaks[0.01]
-    growth_at_full_size = peaks[1.0] - peaks[0.01]
-    assert growth_at_a_quarter < 0.5 * growth_at_full_size, peaks
+    with monkeypatch.context() as whole:
+        whole.setattr(module, "_load_staging_columns", load_whole)
+        saved["whole"] = outcomes_of("whole", 1.0)
+    assert set(saved["subset_10"]) == set(_STAGING_CHECKS)
+    assert {row["status"] for row in saved["subset_10"].values()} == {"passed"}
+    assert saved["subset_10"] == saved["subset_100"] == saved["whole"]
 
 
 def _write_variant(
@@ -979,28 +991,42 @@ def test_sampled_materialize_refuses_a_file_swapped_and_restored_between_its_rea
         _run_materialize(module, monkeypatch, staging, tmp_path / "checkpoint", 0.10)
 
 
-def test_full_size_materialize_refuses_a_file_swapped_and_restored_around_its_load(
-    module, monkeypatch, tmp_path
+@pytest.mark.parametrize("swapped", ["column load", "other columns"])
+def test_full_size_materialize_refuses_a_file_swapped_before_any_of_its_reads(
+    module, monkeypatch, tmp_path, swapped
 ) -> None:
     """A full-size run refuses a staging file replaced after materialize
-    hashed it for the run identity, before any step reads the frame.
+    hashed it for the run identity, at the read of the columns its steps
+    read and at the read of the other columns (tracker task 3.1 · 7).
 
-    The file is put back as soon as the whole load returns, so the load is
-    consistent with itself and the run identity would name the bytes now on
-    disk: only a load that compares the file with that digest when it opens
-    it can refuse it.
+    - ``column load``: the file is replaced just before the column load and
+      put back as soon as it returns, so the load is consistent with itself
+      and the run identity would name the bytes now on disk; no step reads
+      the frame.
+    - ``other columns``: the file is replaced once the column load returns.
+      This run's take-up steps are stand-ins that write no batch file, so
+      the next read is that of the other columns of the households the run
+      keeps, which refuses it. (The take-up runs' own read of the file is
+      tested in ``test_take_up_batch_files_refuse_a_staging_file_replaced_after_it_was_hashed``.)
+
+    Only a read that compares the file with that digest when it opens it can
+    refuse it. No run identity is written.
     """
 
     staging, replacement = _replacement_staging(module, tmp_path)
     original_bytes = staging.read_bytes()
-    load_whole = module._load_staging_frame
+    load_columns = module._load_staging_columns
 
-    def replace_load_restore(path, **kwargs):
+    def swapped_column_load(path, columns, **kwargs):
+        if swapped == "column load":
+            staging.write_bytes(replacement.read_bytes())
+            try:
+                return load_columns(path, columns, **kwargs)
+            finally:
+                staging.write_bytes(original_bytes)
+        loaded = load_columns(path, columns, **kwargs)
         staging.write_bytes(replacement.read_bytes())
-        try:
-            return load_whole(path, **kwargs)
-        finally:
-            staging.write_bytes(original_bytes)
+        return loaded
 
     take_up_inputs: list[Frame] = []
     take_up = module._with_local_take_up
@@ -1009,12 +1035,12 @@ def test_full_size_materialize_refuses_a_file_swapped_and_restored_around_its_lo
         take_up_inputs.append(frame)
         return take_up(frame, **kwargs)
 
-    monkeypatch.setattr(module, "_load_staging_frame", replace_load_restore)
+    monkeypatch.setattr(module, "_load_staging_columns", swapped_column_load)
     monkeypatch.setattr(module, "_with_local_take_up", recorded_take_up)
     checkpoint = tmp_path / "checkpoint"
     with pytest.raises(ValueError, match=_NOT_THE_HASHED_FILE):
         _run_materialize(module, monkeypatch, staging, checkpoint, 1.0)
-    assert take_up_inputs == []
+    assert len(take_up_inputs) == (0 if swapped == "column load" else 1)
     assert not (checkpoint / "run_identity.json").exists()
 
 

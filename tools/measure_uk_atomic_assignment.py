@@ -122,7 +122,10 @@ from microcosm.build.uk_runtime.atomic_area_support import (
     uk_atomic_assignment_definition,
     uk_conditioned_support_base,
 )
-from microcosm.build.uk_runtime.calibration_run import load_bound_spine_checkpoint
+from microcosm.build.uk_runtime.calibration_run import (
+    load_bound_spine_checkpoint,
+    load_household_base_check_results,
+)
 from microcosm.build.uk_runtime.country_adapter import uk_atomic_support_register
 from microcosm.build.uk_runtime.frs_area_draw_columns import (
     FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
@@ -144,6 +147,9 @@ from microcosm.build.uk_runtime.geography_ladder import (
     UK_GEOGRAPHY_LADDER_COLUMNS,
     UK_LONDON_REGION_CODE,
     uk_geography_ladder_gate,
+)
+from microcosm.build.uk_runtime.household_base_checks import (
+    require_household_base_checks_passed,
 )
 from microcosm.build.uk_runtime.household_lineage import (
     GEOGRAPHIC_SUPPORT_BRANCH,
@@ -605,8 +611,13 @@ def load_spine(args: argparse.Namespace) -> tuple[Frame, dict, str]:
     The H5 is hashed first and held to ``--input-sha256`` where one is given,
     then loaded and authenticated by ``calibration_run.load_bound_spine_checkpoint``
     against its build sidecar and spine gate report, as the dense and national
-    lines bind a spine. The loaders' refusals can count the spine's rows and
-    weights, so the tool keeps only the name of the check that refused.
+    lines bind a spine. The household base's own checks must have passed, as
+    the part file its sidecar binds records them
+    (``household_base_checks.require_household_base_checks_passed``, the
+    builds' entry ``uk_household_base_spine_checks_passed``); a measurement
+    writes no release, so it runs no check of its own. The loaders' refusals
+    can count the spine's rows and weights, so the tool keeps only the name of
+    the check that refused.
     """
 
     input_h5 = Path(args.input_h5)
@@ -625,20 +636,29 @@ def load_spine(args: argparse.Namespace) -> tuple[Frame, dict, str]:
             "(national_frame.load_uk_national_frame refused it; its text, which "
             "can count rows, is withheld)."
         ) from None
+    sidecar_path = Path(args.input_sidecar or input_h5.with_suffix(".build.json"))
     try:
         sidecar = load_bound_spine_checkpoint(
-            args.input_sidecar or input_h5.with_suffix(".build.json"),
+            sidecar_path,
             frame,
             gate_report_path=args.input_spine_gates
             or input_h5.with_suffix(".spine_gates.json"),
             input_sha256=digest,
         )
+        spine_check_results = load_household_base_check_results(sidecar_path, sidecar)
+        if spine_check_results is None:
+            raise ValueError(
+                "input H5 build sidecar binds no spine check results "
+                "(spine_check_results)."
+            )
+        require_household_base_checks_passed(sidecar, spine_check_results)
     except ValueError as error:
         check = str(error).split(":", 1)[0].strip()
         raise ValueError(
             f"The spine checkpoint does not bind: {check} "
-            "(calibration_run.load_bound_spine_checkpoint; the rest of its text, "
-            "which can count rows, is withheld)."
+            "(calibration_run.load_bound_spine_checkpoint and "
+            "household_base_checks.require_household_base_checks_passed; the rest "
+            "of its text, which can count rows, is withheld)."
         ) from None
     return frame, sidecar, digest
 

@@ -555,7 +555,9 @@ class TestBelgianPackage:
             "target_references.json",
             "precal_references.json",
             "holdout_references.json",
+            "diagnostic_references.json",
             "money_normalization.json",
+            "money_normalization_hold_fixed.json",
             "quantile_surfaces.json",
             "receipt_contract.json",
             "reference_aging.json",
@@ -573,6 +575,7 @@ class TestBelgianPackage:
             "calibration_settings.json",
             "concept_mapping.json",
             "donor_profile.json",
+            "earnings_bands.json",
             "reference_selection.json",
             "scenarios.json",
             "transport_graph.json",
@@ -582,11 +585,17 @@ class TestBelgianPackage:
         }
 
     def test_source_stage_pins_the_us_donor_support_contract(self, spec) -> None:
+        from microcosm.frame.transport import _PROFILE_COLUMNS
+
         assert tuple(spec.sources.stage_map()) == ("load_populace_us_support_pool",)
         stage = spec.sources.stage_map()["load_populace_us_support_pool"]
         assert stage.grain == "person"
         assert [operation.kind for operation in stage.operations] == ["read_tables"]
         assert stage.operations[0].parameters["weight"] == "household_weight"
+        # The stage declares every donor table the profile reader opens.
+        tables = stage.operations[0].parameters["tables"]
+        assert tables == ["person", "household", "spm_unit"]
+        assert set(_PROFILE_COLUMNS) <= set(tables)
         assert len(stage.artifacts) == 3
         artifact = stage.artifacts[0]
         assert artifact["kind"] == "public_microdata"
@@ -681,16 +690,15 @@ class TestBelgianPackage:
             "statbel_a1_standin_taxable_income_by_band",
             "statbel_b4_declarations_by_type",
             "statbel_b1_enrolled_tax_by_rank_group",
-            "onss_worker_personal_contributions",
             "onem_complete_unemployment_recipients",
             "fpb_unemployment_benefit_expenditure",
             "fpb_grapa_expenditure",
-            "fpb_net_mixed_income",
         }
         for name in (
             "target_references.json",
             "precal_references.json",
             "holdout_references.json",
+            "diagnostic_references.json",
             "reference_intervals.json",
             "reference_profiles.json",
         ):
@@ -711,7 +719,7 @@ class TestBelgianPackage:
                 "statbel_population_structure",
                 "people",
                 "calendar_year",
-                2026,
+                2025,
                 "nuts1",
                 "identity",
             ),
@@ -747,14 +755,6 @@ class TestBelgianPackage:
                 "country",
                 "identity",
             ),
-            "onss_worker_personal_contributions": (
-                "onss_contributions",
-                "worker_article_17_uncapped_component_contribution",
-                "calendar_year",
-                2024,
-                "country",
-                rolled,
-            ),
             "onem_complete_unemployment_recipients": (
                 "onem_rva_unemployment",
                 "receives_unemployment_benefit",
@@ -770,12 +770,11 @@ class TestBelgianPackage:
                     "calendar_year",
                     2025,
                     "country",
-                    rolled,
+                    "identity",
                 )
                 for contract in (
                     "fpb_unemployment_benefit_expenditure",
                     "fpb_grapa_expenditure",
-                    "fpb_net_mixed_income",
                 )
             },
         }
@@ -796,12 +795,13 @@ class TestBelgianPackage:
             assert selector["geography_level"] == geography_level
             assert reference.value_operation == operation
             if operation == rolled:
-                assert reference.period == 2026
+                assert reference.period == 2025
                 assert reference.period_match_policy == "latest_not_after"
-                assert reference.assertion_policy == "allow_source_projection"
+                assert reference.assertion_policy == "observed_only"
             else:
-                # Identity rows never relabel a period: the 2026 cells are
-                # 2026 observations, and parked rows keep source periods.
+                # Identity rows never relabel a period: the 2025 cells and FPB
+                # levels are 2025 observations, and other parked rows keep
+                # their source periods.
                 assert reference.period == source_period
                 assert reference.period_match_policy == "exact"
                 assert reference.assertion_policy == "observed_only"
@@ -838,7 +838,7 @@ class TestBelgianPackage:
         assert {
             reference.metadata["method_card_status"]
             for reference in spec.target_references
-        } == {"adopted_d3517", "proposed_pending_d1902"}
+        } == {"adopted_d3517", "pending_d4553", "pending_session_decision"}
 
     def test_target_tolerances_and_roles_are_declaration_only(self, spec) -> None:
         assert all(reference.tolerance is None for reference in spec.target_references)
@@ -848,7 +848,8 @@ class TestBelgianPackage:
             )
         )["description"]
         assert "Selectors only" in description
-        assert "proposed pending d1902" in description
+        assert "pending_d4553" in description
+        assert "pending_session_decision" in description
         assert "BE-MC6 was adopted (Max, 2026-12-07, d3517)" in description
         assert "Belgian terminal gate posture" in spec.gates.policy
         assert "not implemented here" in spec.gates.policy
@@ -859,7 +860,7 @@ class TestBelgianPackage:
             for reference in spec.target_references
             if reference.metadata["activation_status"] != "active"
         ]
-        assert len(parked) == 42
+        assert len(parked) == 40
         for reference in parked:
             with pytest.raises(
                 ValueError,
@@ -1738,11 +1739,16 @@ class TestUKGatesManifest:
         assert manifest.phases == (
             "spine.assembled",
             "spine.transferred",
+            # 2.1 · 1: the household base's admission checks, run before the
+            # graph, and the certifier's own checks.
+            "calibration.household_base",
             "calibration.end",
             "national.preflight",
             "national.end",
+            "national_release.final",
             "local.end",
             "local_diagnostic.end",
+            "local_release.final",
         )
 
     def test_declares_the_full_june_battery(self, manifest) -> None:
@@ -1844,6 +1850,20 @@ class TestUKGatesManifest:
             "uk_universal_credit_coverage",
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
+            # 2.1 · 1: the household base's admission checks.
+            "uk_household_base_spine_checks_passed",
+            "uk_household_base_roster",
+            "uk_household_base_national_shape",
+            "uk_household_base_isa_income_contract",
+            "uk_national_area_basis_exclusion_signed",
+            # 2.1 · 2: a local-area release candidate's household base.
+            "uk_local_household_base_release_candidate",
+            # 2.1 · 1: the certifier's own checks.
+            "uk_national_household_base_geography",
+            "uk_national_household_base_package",
+            "uk_national_reform_validation_complete",
+            "uk_national_no_clone_index",
+            "uk_national_score_receipt",
             "uk_local_geography_ladder_post_calibration",
             "uk_local_area_support",
             "uk_local_target_fit",
@@ -1853,6 +1873,16 @@ class TestUKGatesManifest:
             # microcosm#1240: the two report-only high-value homes gates.
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
+            # The local-area release candidate's data checks, which the
+            # candidate preflight decides on the finished build.
+            "uk_local_doctrine",
+            "uk_local_size_doctrine",
+            "uk_local_measure_resolution",
+            "uk_local_holdout_record",
+            "uk_local_census_uprating",
+            "uk_local_measure_exclusions_in_force",
+            # 2.1 · 2: the candidate's household-base geography.
+            "uk_local_household_base_geography",
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the
@@ -1976,6 +2006,9 @@ class TestUKGatesManifest:
             # The #970 projection fence: a seam that cannot project cannot
             # certify the candidate's sub-exempt gainers.
             "uk_cgt_projection_entrants",
+            # 2.1 · 1: a household base whose own check results are missing
+            # is refused, whatever the build.
+            "uk_household_base_spine_checks_passed",
         ]
         assert all(g.not_applicable is None for g in manifest.gates)
 

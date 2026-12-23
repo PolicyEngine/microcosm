@@ -12,7 +12,6 @@ from microcosm.build.uk_runtime.age_tail import (
 from microcosm.build.uk_runtime.battery_bindings import UKGateBinding
 from microcosm.build.uk_runtime.calibration_run import (
     load_bound_spine_checkpoint,
-    load_bound_spine_sidecar,
     runtime_provenance,
     spine_provenance_from_sidecar,
     strict_spine_provenance_from_sidecar,
@@ -976,7 +975,6 @@ __all__ = [
     "write_geography_crosswalk",
     "write_uk_firm_population",
     "write_uk_calibration_diagnostics",
-    "load_bound_spine_sidecar",
     "spine_provenance_from_sidecar",
     "load_uk_rowwise_dataset",
     "write_uk_rowwise_dataset",

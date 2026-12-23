@@ -5468,8 +5468,15 @@ class _InputRunWorker:
     (the other-health-insurance premiums') is this worker's own and serves
     every batch it runs. The local-area release's take-up runs
     (``tools/build_us_acs_local_release.py``) run their batches in these
-    workers too (tracker tasks 3.1 · 4a and 3.1 · 5). (A plain class, for the
-    reason :class:`_ReleaseDryRun` gives.)
+    workers too (tracker tasks 3.1 · 4a and 3.1 · 5), through a worker of
+    their own that holds one of these and hands it ``prepare_batch``
+    (tracker task 3.1 · 7). ``prepare_batch(batch_frame, unit)``, if given,
+    is called on each batch after the unit's cells are set and before the
+    per-batch function, and returns the frame the function gets (a batch
+    frame's tables are read-only, so it builds a new frame rather than
+    writing into them); what it raises is the unit's failure, as the
+    function's is. (A plain class, for the reason
+    :class:`_ReleaseDryRun` gives.)
     """
 
     def __init__(
@@ -5477,6 +5484,7 @@ class _InputRunWorker:
         batch_files: Sequence[tuple[str, str]],
         run: str,
         arguments: Mapping[str, Any],
+        prepare_batch: Callable[[Frame, InputRunUnit], Frame] | None = None,
     ) -> None:
         self._batches = HouseholdBatchFiles.written(
             batch_files,
@@ -5485,6 +5493,7 @@ class _InputRunWorker:
         )
         self._run = run
         self._arguments = dict(arguments)
+        self._prepare_batch = prepare_batch
 
     def run(self, unit: InputRunUnit) -> InputRunUnitResult:
         """The batch's values, or the failure that stopped it.
@@ -5493,26 +5502,8 @@ class _InputRunWorker:
         new worker; any other exception is returned as data, which the build
         process raises when it reaches the unit, in batch order.
         """
-        if unit.run != self._run or unit.n_batches != len(self._batches):
-            raise ValueError(
-                f"{unit.describe()} is not a unit of this worker's run: "
-                f"{_input_run_batch_file_label(self._run)} over "
-                f"{len(self._batches)} batches."
-            )
         try:
-            with automatic_gc_suspended():
-                batch_frame = self._batches[unit.batch]
-                if unit.columns is not None:
-                    batch_frame = _with_input_run_unit_columns(batch_frame, unit)
-                values = _input_run_batch_function(unit.run)(
-                    batch_frame,
-                    batch=unit.batch + 1,
-                    batches=unit.n_batches,
-                    refuse_population_aggregates=unit.refuse_population_aggregates,
-                    **self._arguments,
-                )
-                del batch_frame
-            collect_batch_garbage()
+            values = self.compute(unit)
         except MemoryError:
             raise
         except Exception as error:
@@ -5524,6 +5515,37 @@ class _InputRunWorker:
                 worker_pid=os.getpid(),
             )
         return InputRunUnitResult(values=values, failure=None, worker_pid=os.getpid())
+
+    def compute(self, unit: InputRunUnit) -> Any:
+        """The batch's values; what the batch raises is raised as it is.
+
+        :meth:`run` returns it as the unit's failure instead. A run that
+        computes its units in the build process, one after another, calls
+        this, so a batch's exception reaches its caller unchanged (tracker
+        task 3.1 · 7, the local-area take-up runs without pool workers).
+        """
+        if unit.run != self._run or unit.n_batches != len(self._batches):
+            raise ValueError(
+                f"{unit.describe()} is not a unit of this worker's run: "
+                f"{_input_run_batch_file_label(self._run)} over "
+                f"{len(self._batches)} batches."
+            )
+        with automatic_gc_suspended():
+            batch_frame = self._batches[unit.batch]
+            if unit.columns is not None:
+                batch_frame = _with_input_run_unit_columns(batch_frame, unit)
+            if self._prepare_batch is not None:
+                batch_frame = self._prepare_batch(batch_frame, unit)
+            values = _input_run_batch_function(unit.run)(
+                batch_frame,
+                batch=unit.batch + 1,
+                batches=unit.n_batches,
+                refuse_population_aggregates=unit.refuse_population_aggregates,
+                **self._arguments,
+            )
+            del batch_frame
+        collect_batch_garbage()
+        return values
 
 
 def _with_input_run_unit_columns(batch_frame: Frame, unit: InputRunUnit) -> Frame:
@@ -5572,6 +5594,7 @@ def _run_input_batches_in_pool(
     settings: WorkerPoolSettings,
     worker_setup: Callable[[Any], None] | None,
     arguments: Mapping[str, Any],
+    worker: tuple[str, str, str | None, str, tuple[Any, ...]] | None = None,
 ) -> WorkerPoolReport:
     """Run one input run's units, one per batch file, in one pool of its own
     and place their results.
@@ -5588,6 +5611,13 @@ def _run_input_batches_in_pool(
     collection suspended, as the run in this process places them; the first
     failure in batch order is raised as that run would raise it
     (:func:`_raise_pool_unit_failure`). Returns the pool's report.
+
+    ``worker`` names another tool's worker class instead: its module name,
+    path, recorded SHA-256 and class name, and the arguments its constructor
+    takes after the batch files, the run and the run's arguments. The shared
+    loader loads that tool, calls ``worker_setup`` with it and builds the
+    class; its ``run(unit)`` must give what :meth:`_InputRunWorker.run`
+    gives (tracker task 3.1 · 7, the local-area take-up runs).
 
     The national input runs call this from :func:`_run_input_batches`; the
     local-area release's take-up runs
@@ -5608,19 +5638,26 @@ def _run_input_batches_in_pool(
         f"batches on up to {settings.workers} pool worker(s).",
         flush=True,
     )
+    module_name, tool_path, sha256, worker_class, worker_arguments = (
+        (__name__, str(Path(__file__).resolve()), _RELEASE_TOOL_SHA256)
+        + ("_InputRunWorker", ())
+        if worker is None
+        else worker
+    )
     with WorkerPool(
         settings,
         unit_function=run_release_tool_unit,
         initializer=start_release_tool_worker,
         initargs=(
-            __name__,
-            str(Path(__file__).resolve()),
-            _RELEASE_TOOL_SHA256,
+            module_name,
+            tool_path,
+            sha256,
             worker_setup,
-            "_InputRunWorker",
+            worker_class,
             files.files,
             run,
             dict(arguments),
+            *worker_arguments,
         ),
         describe_unit=_describe_input_run_unit,
         report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),

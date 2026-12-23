@@ -70,7 +70,14 @@ from microcosm.build.uk_runtime.spi_support import (
     _exact_total_correction,
     _importance_weights_with_exact_total,
 )
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 CGT_RESIDENTIAL_SPLIT_STAGE_NAME = "cgt_residential_split"
 CGT_RESIDENTIAL_SPLIT_OPERATION_KIND = "split_liable_gainers_by_residential_probability"
@@ -217,6 +224,7 @@ def residential_arm_factors(probabilities: np.ndarray) -> np.ndarray:
     return np.where(bits, p[None, :], 1.0 - p[None, :]).prod(axis=1)
 
 
+@fragmentation_warnings_silenced()
 def split_cgt_residential_households(
     frame: Frame,
     *,
@@ -240,9 +248,11 @@ def split_cgt_residential_households(
     """
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy().reset_index(drop=True)
-    benunit = frame.table("benunit").copy().reset_index(drop=True)
-    household = frame.table("household").copy().reset_index(drop=True)
+    # The person and household tables gain the stage's columns; the
+    # benefit-unit table is only read and joined.
+    person = copy_for_pandas_writes(frame.table("person").reset_index(drop=True))
+    benunit = frame.table("benunit").reset_index(drop=True)
+    household = copy_for_pandas_writes(frame.table("household").reset_index(drop=True))
     if "capital_gains" not in person.columns:
         raise ValueError("Person table has no capital_gains column to split on.")
     for column, table in (

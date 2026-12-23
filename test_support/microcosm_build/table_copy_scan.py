@@ -31,14 +31,13 @@ that entity, such as ``ready[entity].copy()``.
 
 It reads names, not types, and one function at a time. So it also finds a copy of
 a ``person`` attribute, or of a ``table(...)`` result, of an object that isn't a
-``Frame``: the UK's ``spi_income.impute_uk_spi_income_support`` copies the person
-table of the table bundle that the UK income-survey clones are built in. It finds
-a copy of a name that the function bound to a whole table and then to selected
-rows. It doesn't find a copy of a table that another function returned, or of a
-``pd.DataFrame`` parameter with any other name, which can hold a whole table or a
-raw survey file: ``table_names`` gives those that hold a table. It doesn't follow
-a mapping filled by ``update`` or built from pairs, or one kept on an object under
-another name.
+``Frame``, such as ``support.person.copy()`` on the table bundle that the UK
+income-survey clones are built in. It finds a copy of a name that the function
+bound to a whole table and then to selected rows. It doesn't find a copy of a
+table that another function returned, or of a ``pd.DataFrame`` parameter with any
+other name, which can hold a whole table or a raw survey file: ``table_names``
+gives those that hold a table. It doesn't follow a mapping filled by ``update`` or
+built from pairs, or one kept on an object under another name.
 
 It leaves out a ``.copy()`` of selected rows or columns, the shared copying
 functions (``copy_table``, ``copy_for_pandas_writes``, ``engine_tables``) and

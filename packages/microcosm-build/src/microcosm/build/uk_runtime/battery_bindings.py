@@ -49,6 +49,7 @@ from microcosm.build.country_spec import country_resource, load_country_spec
 from microcosm.build.gate_battery import (
     EvaluatorBinding,
     EvidenceContext,
+    FunctionBinding,
     GateBinding,
 )
 from microcosm.build.gates import (
@@ -85,10 +86,34 @@ from microcosm.build.uk_runtime.hmrc_capital_gains import (
     HMRC_CGT_CONDITIONING_RESOURCE,
     load_hmrc_cgt_conditioning_facts,
 )
+from microcosm.build.uk_runtime.household_base_checks import (
+    HOUSEHOLD_BASE_CHECK_ARTIFACTS,
+    evaluate_household_base_geography,
+    evaluate_household_base_isa_income_contract,
+    evaluate_household_base_national_shape,
+    evaluate_household_base_package,
+    evaluate_household_base_release_candidate,
+    evaluate_household_base_roster,
+    evaluate_household_base_spine_checks,
+    evaluate_national_area_basis_exclusion_signed,
+    evaluate_no_clone_index,
+    evaluate_reform_validation_complete,
+    evaluate_score_receipt,
+)
 from microcosm.build.uk_runtime.ledger_targets import (
     LOCAL_REGISTRY_PARITY_FIXTURE_RESOURCE,
     align_uk_local_registry_parity_fixture,
     align_uk_national_registry_parity_fixture,
+)
+from microcosm.build.uk_runtime.local_release_checks import (
+    CANDIDATE_MANIFEST,
+    EVALUATED_ON,
+    local_census_uprating,
+    local_doctrine,
+    local_holdout_record,
+    local_measure_exclusions_in_force,
+    local_measure_resolution,
+    local_size_doctrine,
 )
 from microcosm.build.uk_runtime.local_targets import (
     load_uk_local_geography_contract,
@@ -2774,9 +2799,142 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         evidence=_ledger_compile_parity_evidence,
         legacy_names=frozenset({"ledger_compile_parity"}),
     ),
+    # The local-area release candidate's data checks, which the candidate
+    # preflight decides on the finished build's candidate manifest
+    # (local_release.final).
+    FunctionBinding(
+        name="uk_local_doctrine",
+        gate=local_doctrine,
+        parameter_keys=frozenset(
+            {
+                "max_weight_ratio",
+                "target_weight_rule",
+                "solve_epochs",
+                "clone_count",
+                "frs_vintages",
+            }
+        ),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_size_doctrine",
+        gate=local_size_doctrine,
+        parameter_keys=frozenset(
+            {
+                "dataset_households",
+                "selection_pi_hi",
+                "baseline_pi_floor",
+                "refit_l2",
+                "selection_search_bracket",
+            }
+        ),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_measure_resolution",
+        gate=local_measure_resolution,
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_holdout_record",
+        gate=local_holdout_record,
+        parameter_keys=frozenset({"folds"}),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_census_uprating",
+        gate=local_census_uprating,
+        parameter_keys=frozenset({"grains"}),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_measure_exclusions_in_force",
+        gate=local_measure_exclusions_in_force,
+        artifact_arguments={
+            "manifest": CANDIDATE_MANIFEST,
+            "evaluated_on": EVALUATED_ON,
+        },
+    ),
     *(
         UKStageReceiptBinding(name=f"uk_stage_{check}", check=check)
         for check in UK_STAGE_RECEIPT_CHECKS
+    ),
+    # The household base's admission checks (stage calibration.household_base)
+    # and the certifier's own checks (stage national_release.final).
+    UKGateBinding(
+        name="uk_household_base_spine_checks",
+        evaluator=evaluate_household_base_spine_checks,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_household_base_spine_checks"],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_household_base_roster",
+        evaluator=evaluate_household_base_roster,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_household_base_roster"],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_household_base_national_shape",
+        evaluator=evaluate_household_base_national_shape,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS[
+            "uk_household_base_national_shape"
+        ],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_household_base_isa_income_contract",
+        evaluator=evaluate_household_base_isa_income_contract,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS[
+            "uk_household_base_isa_income_contract"
+        ],
+        needs_frame=True,
+    ),
+    UKGateBinding(
+        name="uk_national_area_basis_exclusion_signed",
+        evaluator=evaluate_national_area_basis_exclusion_signed,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS[
+            "uk_national_area_basis_exclusion_signed"
+        ],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_household_base_release_candidate",
+        evaluator=evaluate_household_base_release_candidate,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS[
+            "uk_household_base_release_candidate"
+        ],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_household_base_geography",
+        evaluator=evaluate_household_base_geography,
+        parameter_keys=frozenset({"clone_count"}),
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_household_base_geography"],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_household_base_package",
+        evaluator=evaluate_household_base_package,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_household_base_package"],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_reform_validation_complete",
+        evaluator=evaluate_reform_validation_complete,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_reform_validation_complete"],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_no_clone_index",
+        evaluator=evaluate_no_clone_index,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_no_clone_index"],
+        needs_frame=True,
+    ),
+    UKGateBinding(
+        name="uk_score_receipt",
+        evaluator=evaluate_score_receipt,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_score_receipt"],
+        needs_frame=False,
     ),
 )
 
@@ -2806,9 +2964,15 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.input_mass",
     "microcosm.build.input_mass_policy",
     "microcosm.build.ledger_targets",
+    "microcosm.build.plan",
     "microcosm.build.reviewed_exclusions",
     "microcosm.build.source_lineage",
+    "microcosm.build.spec_release_files",
     "microcosm.build.stochastic_assignment",
+    "microcosm.build.trace",
+    "microcosm.build.transport.evidence_contract",
+    "microcosm.build.transport.gate_bindings",
+    "microcosm.build.transport.weight_quality",
     "microcosm.build.uk_runtime.area_home_values",
     "microcosm.build.uk_runtime.atomic_area_conditioning",
     "microcosm.build.uk_runtime.atomic_area_support",
@@ -2817,11 +2981,14 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.bus_fare_pricing",
     "microcosm.build.uk_runtime.bus_support_pricing",
     "microcosm.build.uk_runtime.bus_use_incidence",
+    "microcosm.build.uk_runtime.calibration_run",
+    "microcosm.build.uk_runtime.candidate_score",
     "microcosm.build.uk_runtime.cgt_projection",
     "microcosm.build.uk_runtime.chronicle_feed",
     "microcosm.build.uk_runtime.copy_id_table",
     "microcosm.build.uk_runtime.council_tax_band_d",
     "microcosm.build.uk_runtime.council_tax_constants",
+    "microcosm.build.uk_runtime.country_adapter",
     "microcosm.build.uk_runtime.cut_reference",
     "microcosm.build.uk_runtime.dfe_spring_term",
     "microcosm.build.uk_runtime.diagnostics",
@@ -2831,30 +2998,39 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.float_tolerance",
     "microcosm.build.uk_runtime.frs_annual_income",
     "microcosm.build.uk_runtime.frs_area_draw_columns",
+    "microcosm.build.uk_runtime.frs_release",
     "microcosm.build.uk_runtime.frs_take_up",
     "microcosm.build.uk_runtime.gambling_participation",
+    "microcosm.build.uk_runtime.geography_first_roster",
     "microcosm.build.uk_runtime.geography_ladder",
     "microcosm.build.uk_runtime.high_value_home_gates",
     "microcosm.build.uk_runtime.high_value_homes",
     "microcosm.build.uk_runtime.hmrc_capital_gains",
+    "microcosm.build.uk_runtime.household_base_checks",
     "microcosm.build.uk_runtime.household_lineage",
     "microcosm.build.uk_runtime.lcfs_consumption",
     "microcosm.build.uk_runtime.ledger_fact_vendoring",
     "microcosm.build.uk_runtime.ledger_targets",
     "microcosm.build.uk_runtime.local_authority_input",
+    "microcosm.build.uk_runtime.local_doctrine",
+    "microcosm.build.uk_runtime.local_release_checks",
     "microcosm.build.uk_runtime.local_targets",
     "microcosm.build.uk_runtime.national_frame",
     "microcosm.build.uk_runtime.nts_bus_travel",
     "microcosm.build.uk_runtime.property_localisation",
     "microcosm.build.uk_runtime.receipt_counts",
     "microcosm.build.uk_runtime.reference_surface",
+    "microcosm.build.uk_runtime.reform_validation",
+    "microcosm.build.uk_runtime.release_certification",
     "microcosm.build.uk_runtime.release_identity",
     "microcosm.build.uk_runtime.release_input_coverage",
     "microcosm.build.uk_runtime.rfdr_area_layer",
     "microcosm.build.uk_runtime.rowwise_geography",
     "microcosm.build.uk_runtime.source_runtime",
+    "microcosm.build.uk_runtime.spine_build",
     "microcosm.build.uk_runtime.spine_council_tax",
     "microcosm.build.uk_runtime.spine_geography",
+    "microcosm.build.uk_runtime.spine_posture",
     "microcosm.build.uk_runtime.stage_health",
     "microcosm.build.uk_runtime.stock_cell_declarations",
     "microcosm.build.uk_runtime.stock_cells",
@@ -2864,12 +3040,17 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.terminal_gates",
     "microcosm.build.uk_runtime.uc_capital_coherence",
     "microcosm.build.uk_runtime.weighted_integrity",
+    "microcosm.build.us_runtime.battery_bindings",
     "microcosm.build.weighted_quantiles",
     "microcosm.calibrate.geography_constants",
     "microcosm.calibrate.hierarchy",
     "microcosm.calibrate.registry",
     "microcosm.calibrate.solve",
     "microcosm.calibrate.target",
+    "microcosm.data.contract",
+    "microcosm.diagnostics.check_constants",
+    "microcosm.diagnostics.check_results",
+    "microcosm.diagnostics.schema",
     "microcosm.frame.adapters.policyengine_uk",
     "microcosm.frame.materialize",
     "microcosm.graph.canonical",

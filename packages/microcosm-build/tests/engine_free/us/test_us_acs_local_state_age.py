@@ -51,6 +51,7 @@ from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
 from test_support.microcosm_build import us_population_tier
 from test_support.microcosm_build.us_acs_local_release_tool import (
     passing_self_employment_identity,
+    serve_staging_frame,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
@@ -840,7 +841,9 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         "_require_acs_self_employment_identity",
         passing_self_employment_identity,
     )
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
+    # Materialize reads the staging H5 in parts (tracker task 3.1 · 7); this
+    # fixture's frame stands for each.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(
         module,
         "_with_local_take_up",

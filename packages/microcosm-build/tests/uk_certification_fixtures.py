@@ -18,6 +18,7 @@ from microcosm.build.gate_battery import (
     part_manifest,
 )
 from microcosm.build.gates import GateResult
+from test_support.microcosm_build.uk_check_parts import uk_conditions_holding
 from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_spine_geography,
@@ -94,7 +95,9 @@ def write_part(
     augment=None,
 ):
     """Run every stage of one part of ``uk/checks.json`` with passing gates
-    and write its report to ``path``."""
+    and write its report to ``path``. The run states each condition the
+    part's entries apply under as true, as a national build states
+    ``uk_national_role``."""
 
     registry = stub_registry()
     manifest = part_manifest(load_country_spec("uk").gates, part)
@@ -106,6 +109,7 @@ def write_part(
         release_candidate=release_candidate,
         registry=registry,
         release_evidence=release_evidence or {},
+        conditions=uk_conditions_holding(manifest),
     )
     for phase in phases:
         battery.run_phase(phase, EvidenceContext(artifacts={}))

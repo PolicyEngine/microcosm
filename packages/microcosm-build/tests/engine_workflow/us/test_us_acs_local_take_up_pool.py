@@ -1,5 +1,5 @@
 """The take-up steps' engine runs with policyengine-us, in this process and
-in the shared worker pool (tracker tasks 2.5 · 2 and 3.1 · 5).
+in the shared worker pool (tracker tasks 2.5 · 2, 3.1 · 5 and 3.1 · 7).
 
 Before materialize's chunks, ``_with_local_ssi_medicaid_take_up``
 (``tools/build_us_acs_local_release.py``) runs policyengine-us four times:
@@ -7,13 +7,19 @@ December ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor
 households, then over the ACS households, the second with the SSI take-up the
 step has just assigned. ``_with_local_aca_take_up`` then runs the national
 release tool's ACA source-input run twice, over the donor households and
-then the ACS households, in the same context (``_TakeUpEngineRuns``). With
-materialize's request to plan each run's pool when it starts, each run's
-household batches run in spawned pool workers of the national release tool's
-pooled runner (tracker tasks 3.1 · 4a and 3.1 · 5), each loading
-policyengine-us and the national release tool itself. Two workers must give
-the serial steps' engine values and tables, assignment files, assignment
-digests and take-up columns, byte for byte.
+then the ACS households, in the same context (``_TakeUpEngineRuns``). The
+steps' first run reads the staging H5, here the frame the steps are given
+written as one, and writes two sets of household batch files, the donor
+households' and the ACS households', which all six runs read; leaving the
+context removes them (tracker task 3.1 · 7). Each run's units carry the
+take-up columns as the frame its step handed it holds them. With
+materialize's request to plan each run's pool, each run's batches run in
+spawned pool workers of the national release tool's pooled runner (tracker
+tasks 3.1 · 4a and 3.1 · 5), each a ``_StagingBatchWorker`` of the local-area
+tool that loads policyengine-us and runs the national release tool's input
+run worker. Two workers must give the serial steps' engine values and
+tables, assignment files, assignment digests and take-up columns, byte for
+byte.
 ``engine_free/us/test_us_acs_local_take_up_pool.py`` checks the same over
 more batches and worker counts with a stand-in engine.
 
@@ -39,6 +45,9 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    take_up_engine_runs,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     RENT,
     load_tool_module,
@@ -272,18 +281,23 @@ class _Step:
         self.aca_tables = []
         self.frame = _frame()
         batch_parent = self.tmp_path / f"batches-{label}"
-        engine = self.module._TakeUpEngineRuns(
+        # The steps' engine runs read their household batches from the
+        # staging H5 (tracker task 3.1 · 7): here, the frame they are given.
+        with take_up_engine_runs(
+            self.module,
+            self.frame,
+            self.tmp_path / f"staging-{label}",
             summary_path=self.summary,
             hh_chunk=_HH_CHUNK,
-            workers=workers,
             batch_parent=batch_parent,
-        )
-        result, receipt = self.module._with_local_ssi_medicaid_take_up(
-            self.frame, seed=5, targets=_targets(), engine=engine
-        )
-        result, aca_receipt = self.module._with_local_aca_take_up(
-            result, seed=5, targets=_aca_targets(), engine=engine
-        )
+            workers=workers,
+        ) as engine:
+            result, receipt = self.module._with_local_ssi_medicaid_take_up(
+                self.frame, seed=5, targets=_targets(), engine=engine
+            )
+            result, aca_receipt = self.module._with_local_aca_take_up(
+                result, seed=5, targets=_aca_targets(), engine=engine
+            )
         assert not batch_parent.exists(), label
         path = self.tmp_path / f"assignment-{label}.npz"
         self.module._write_ssi_medicaid_take_up(result, path)
@@ -310,7 +324,8 @@ def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real
 ) -> None:
     """Both steps in one context: two pool workers give the serial steps'
     engine values, ACA tables, assignments and digests, byte for byte, and
-    every run, the ACA step's two included, runs in the pool."""
+    every run, the ACA step's two included, runs in the pool, from the two
+    batch file sets the steps' first run wrote."""
     step = _Step(monkeypatch, tmp_path)
     serial, _receipt, _aca_receipt = step.run(label="serial")
     uncapped_donor, eligible_donor, uncapped_acs, eligible_acs = serial["engine_values"]
@@ -339,11 +354,18 @@ def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 4
     assert [entry["batches"] for entry in engine_runs] == [2, 2, 2, 2]
+    assert [entry["batch_files"] for entry in engine_runs] == [
+        "written",
+        "reused",
+        "reused",
+        "reused",
+    ]
     aca_runs = aca_receipt["engine_prepass"].get("engine_runs")
     assert aca_runs is not None
     assert [entry["run"] for entry in aca_runs] == ["aca_source_inputs"] * 2
     assert [entry["plan"]["mode"] for entry in aca_runs] == ["pooled"] * 2
     assert [entry["batches"] for entry in aca_runs] == [2, 2]
+    assert [entry["batch_files"] for entry in aca_runs] == ["reused", "reused"]
     for entry in [*engine_runs, *aca_runs]:
         assert entry["pool"]["units_completed"] == 2
         assert entry["pool"]["worker_starts"] >= 1
@@ -459,17 +481,21 @@ class _SnapStep:
     def run(self, *, label: str, workers=None) -> tuple[dict, dict]:
         self.values = []
         batch_parent = self.tmp_path / f"snap-batches-{label}"
-        result, receipt = self.module._with_local_snap_take_up(
-            _snap_frame(),
-            seed=5,
-            targets=_snap_targets(),
-            engine=self.module._TakeUpEngineRuns(
-                summary_path=self.summary,
-                hh_chunk=_HH_CHUNK,
-                workers=workers,
-                batch_parent=batch_parent,
-            ),
-        )
+        frame = _snap_frame()
+        # The step's engine runs read their household batches from the
+        # staging H5 (tracker task 3.1 · 7): here, the frame it is given.
+        with take_up_engine_runs(
+            self.module,
+            frame,
+            self.tmp_path / f"snap-staging-{label}",
+            summary_path=self.summary,
+            hh_chunk=_HH_CHUNK,
+            batch_parent=batch_parent,
+            workers=workers,
+        ) as engine:
+            result, receipt = self.module._with_local_snap_take_up(
+                frame, seed=5, targets=_snap_targets(), engine=engine
+            )
         assert not batch_parent.exists(), label
         path = self.tmp_path / f"snap-assignment-{label}.npz"
         self.module._write_snap_take_up(result, path)
@@ -517,6 +543,7 @@ def test_pooled_snap_runs_give_the_serial_month_shares_and_assignment_with_the_r
     assert [entry["run"] for entry in engine_runs] == ["snap_eligibility"] * 2
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["pooled"] * 2
     assert [entry["batches"] for entry in engine_runs] == [2, 2]
+    assert [entry["batch_files"] for entry in engine_runs] == ["written", "reused"]
     assert [entry["spm_units"] for entry in engine_runs] == [3, 5]
     for entry in engine_runs:
         assert entry["pool"]["units_completed"] == 2

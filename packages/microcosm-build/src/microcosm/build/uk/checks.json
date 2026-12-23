@@ -10,6 +10,9 @@
       "name": "spine.transferred"
     },
     {
+      "name": "calibration.household_base"
+    },
+    {
       "name": "calibration.end"
     },
     {
@@ -19,10 +22,16 @@
       "name": "national.end"
     },
     {
+      "name": "national_release.final"
+    },
+    {
       "name": "local.end"
     },
     {
       "name": "local_diagnostic.end"
+    },
+    {
+      "name": "local_release.final"
     }
   ],
   "checks": [
@@ -1873,6 +1882,113 @@
       "notes": "Weighted input-mass parity against the current build of the cut's own line (microcosm#1095, replacing the enhanced-FRS reference): the national line against the national current build, the dense line against the dense one. The spec names the reference kind, not a file; each report records the build it compared with, its identity and the totals digest. A zeroed or missing column fails at any tolerance, the #278 signature. The tolerance is the exact maximum drift between the consecutive promoted national cuts a6299504 and eeb6093e over the 259 columns carried by at least three distinct source households, with no headroom (median 0.020, p90 0.22, p99 1.06; none zeroed or dropped), signed by María on 2026-11-10; it ratchets down as each newly certified pair is measured, the release-arm method of weighted_integrity.py. The tolerance is symmetric, so above one it fails no drop short of zero: maximum_relative_drop bounds the share of its reference total a column may lose, 0.9, the same pair's largest drop (0.8831 of its reference total) rounded up for headroom (María, 2026-11-10). Reviewed exclusions are signed for one reference build and go dormant once a promotion moves the reference past it. A column one or two source households carry on either side is checked but its figures are withheld from the report. The totals are licensed-data aggregates written beside the cut's reference, never committed; missing evidence records evidence_absent. The 0.0 floor excludes only arithmetically meaningless zero-mass denominators."
     },
     {
+      "id": "uk_household_base_spine_checks_passed",
+      "check": "uk_household_base_spine_checks",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "evidence_absent_blocks": true,
+      "parameters": {},
+      "applies_when": {
+        "condition": "uk_household_base_from_file",
+        "otherwise": "The build composes its household base in its own graph (--spine-request) and reads no household-base file, so no part file of the household base's own checks exists; the spine's checks stop that graph themselves."
+      },
+      "notes": "The household base the build reads passed its own checks (microcosm#931): its household-base (spine) part file, which its sidecar binds by SHA-256, is finished, stopped at no stage, has every stage passed, and holds the current spine part's stages, entries and criticalities; the sidecar's recorded spine_check_digests equal the current spine part's digests, and the sidecar records no spine_gate_bypass. Blocks when the evidence is absent, because the calibration part runs with release_candidate false: a household base made before its part file existed has none to read."
+    },
+    {
+      "id": "uk_household_base_roster",
+      "check": "uk_household_base_roster",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The household base is geography-first (microcosm#931): its sidecar's stages, operations and geography block hold every name spine_posture.roster_failures requires. The failure names what the roster lacks, in the national or the local-area build's sentence."
+    },
+    {
+      "id": "uk_household_base_national_shape",
+      "check": "uk_household_base_national_shape",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "uk_national_role",
+        "otherwise": "The build is a local-area build (--release-role dense), which builds on a household base of its own clone count and makes no national release."
+      },
+      "notes": "The national build reads a household base of one geographic clone, pooled from the national recipe's FRS years (microcosm#931, microcosm#1765): the sidecar's geographic_clone_count is the int one (a sidecar that records none describes one clone) and its frs_vintages, when recorded, are local_doctrine.UK_NATIONAL_FRS_YEARS."
+    },
+    {
+      "id": "uk_household_base_isa_income_contract",
+      "check": "uk_household_base_isa_income_contract",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "uk_household_base_from_file",
+        "otherwise": "The build composes its household base in its own graph (--spine-request) and reads no household-base file; the savings columns are checked only on a household base read from a file."
+      },
+      "notes": "The household base's savings columns are the producer's: it declares the producer's ISA income contract (national_frame.require_uk_producer_isa_income_contract); an older layout is rebuilt from source."
+    },
+    {
+      "id": "uk_national_area_basis_exclusion_signed",
+      "check": "uk_national_area_basis_exclusion_signed",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "uk_national_role",
+        "otherwise": "The build is a local-area build (--release-role dense), which builds on a household base of its own clone count and makes no national release."
+      },
+      "notes": "The degenerate-surface register's household.atomic_area_basis exclusion is signed for the national line and in force on the build's --review-date (spine_posture.require_national_exclusion_signed, microcosm#931)."
+    },
+    {
+      "id": "uk_local_household_base_release_candidate",
+      "check": "uk_household_base_release_candidate",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "A local-area release candidate (--release-role dense --release-candidate) builds only on a household base a release can build on (microcosm#931): the doctrine's clone count and FRS years (microcosm#1765), built as a release candidate, its geography binding a release's (country_adapter.uk_spine_geography_binding_failures), and on a household base read from a file, its package pins this checkout's and its area definition the one the conditioned supports compose. Every other build, the national one among them, passes it: the check reads the rest of its evidence only for a local-area release candidate."
+    },
+    {
+      "id": "uk_national_household_base_geography",
+      "check": "uk_household_base_geography",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "clone_count": 1
+      },
+      "notes": "The certifier's check of the household base's geography binding (microcosm#931): the sidecar records K = clone_count geographic clones and a geography block that is a release's (country_adapter.uk_spine_geography_binding_failures). Runs before the national part's entries."
+    },
+    {
+      "id": "uk_national_household_base_package",
+      "check": "uk_household_base_package",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The household base was built from the package the certifier runs from (microcosm#931): its sidecar's resource and stage artifact pins are the package's, its area definition is the one the three conditioned supports compose, and its FRS years, when recorded, are the national recipe's."
+    },
+    {
+      "id": "uk_national_reform_validation_complete",
+      "check": "uk_reform_validation_complete",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The candidate's reform validation (tools/validate_uk_reforms.py) exists, is JSON and is complete for this release and these candidate bytes: every configured HMRC ready-reckoner change scored, each with a finite effect (release_certification.uk_reform_validation_record)."
+    },
+    {
+      "id": "uk_national_no_clone_index",
+      "check": "uk_no_clone_index",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "A national candidate carries no geographic clone index (microcosm#931): none of the columns the national release drops at export (UK_NATIONAL_EXPORT_DROPPED_COLUMNS) is in the candidate."
+    },
+    {
+      "id": "uk_national_score_receipt",
+      "check": "uk_score_receipt",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The head-to-head score receipt measured this candidate against the cut's own reference, carries a schema-2 evaluation whose scored surface closes, and pruned targets only through reviewed reference-unresolvable entries in force on the certification's date (release_certification._verify_score_receipt, microcosm#1095)."
+    },
+    {
       "id": "uk_local_geography_ladder_post_calibration",
       "check": "uk_spine_agreement",
       "stage": "local.end",
@@ -1896,6 +2012,10 @@
         "minimum_distinct_sources": 50,
         "exclusions_resource": "local_area_support_exclusions.json"
       },
+      "applies_when": {
+        "condition": "uk_local_targets_selected",
+        "otherwise": "No local targets were selected; local fit and per-area fit-support claims are inapplicable."
+      },
       "notes": "Both local grains are blocking from birth. Each declared area needs at least 50 positive-weight rows, Kish ESS 50, and 50 distinct positive-weight source households. A reviewed exclusion, keyed local_authority/<code> or constituency/<code>, excuses its area's floor miss and is gate-only (microcosm#1301): it defers none of the area's cells, so signing an area leaves the solve unchanged; the Isles of Scilly and City of London cell deferrals are the local reference generator's own constants, lockstep-tested against this register. An exclusion records the floors its area misses, never the area's figures; a stale, expired or not-yet-in-force exclusion fails and must be retired or renewed, and one scoped to another release line stands aside. The constituency K=4 receipt measured minima of 101 rows, ESS 86.4, and 97 sources; a local-authority miss reopens K or requires a separately reviewed exclusion."
     },
     {
@@ -1907,6 +2027,10 @@
         "surface": "local_candidate",
         "max_abs_relative_error": 0.25,
         "reviewed_exclusions_resource": "local_target_fit_reviewed_exclusions.json"
+      },
+      "applies_when": {
+        "condition": "uk_local_targets_selected",
+        "otherwise": "No local targets were selected; local fit and per-area fit-support claims are inapplicable."
       },
       "notes": "Every bound target must be within 25% absolute relative error. Release-blocking following PR #870 review; the numeric threshold is unchanged. A breaching cell may stand on a reviewed exclusion in local_target_fit_reviewed_exclusions.json, keyed by the gate's family/area_code/metric cell name (microcosm#1301): the exclusion lifts this fence only, the cell stays bound in the solve, and a stale, expired or not-yet-in-force entry fails on the build's review date."
     },
@@ -1920,6 +2044,10 @@
         "min_family_share": 0.5,
         "hard_within": 0.25,
         "min_hard_family_share": 0.5
+      },
+      "applies_when": {
+        "condition": "uk_local_targets_selected",
+        "otherwise": "No local targets were selected; local fit and per-area fit-support claims are inapplicable."
       },
       "notes": "Each bound family of at least five rows needs at least half within 25%; the within-10% share remains diagnostic. Release-blocking following PR #870 review; existing evaluator thresholds and family-size policy are unchanged."
     },
@@ -1965,6 +2093,94 @@
         "dominance_share": 0.5
       },
       "notes": "microcosm#1240 fix 8, report-only. For every constituency and local authority where the derived stock places at least 100 owner-occupied homes over 1.5m or over 2m, the pool must carry at least three distinct source households above the threshold with no source household above half of the cell (UK_DISCLOSURE_FLOOR, CD171's absolute floor, to which María's ruling of 2026-10-29 moved every UK output, the Budget-day outputs included). The gate's details carry counts of areas by support band only; the per-area table is the candidate's high_value_home_support.csv, which stays in the run directory."
+    },
+    {
+      "id": "uk_local_doctrine",
+      "check": "uk_local_doctrine",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "max_weight_ratio": 10.0,
+        "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
+        "solve_epochs": 2000,
+        "clone_count": 5,
+        "frs_vintages": [
+          "2022_23",
+          "2023_24",
+          "2024_25"
+        ]
+      },
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir on the finished build's candidate manifest. The manifest's parameters.doctrine must record the ruled local solve doctrine held here (microcosm#495, the clone count and three pooled FRS years of microcosm#931 and microcosm#1765), the run's epochs and n_clones must be the doctrine's, and no selection L2 penalty may have been applied. The values are restated from the ruling, not read from uk_runtime.local_doctrine, so the candidate is checked against the ruling rather than against the code that ran it; the preflight's --env check holds the doctrine module to these values before a run."
+    },
+    {
+      "id": "uk_local_size_doctrine",
+      "check": "uk_local_size_doctrine",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "dataset_households": 150000,
+        "selection_pi_hi": 0.5,
+        "baseline_pi_floor": 0.5,
+        "refit_l2": {
+          "lambda": 0.0215748772773509,
+          "anchor": "uniform",
+          "basis": "chi_square"
+        },
+        "selection_search_bracket": {
+          "lower": 1e-10,
+          "upper": 10.0
+        }
+      },
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The local size doctrine (microcosm#1124, ruling of 2026-10-13, as amended for microcosm#1301): a sized release candidate ships this many households, drawn and refit under these settings, not resumed from a size checkpoint, selected by a size search over this L0 bracket, with release_posture.size_doctrine true; a run with no size request applies no refit L2 penalty."
+    },
+    {
+      "id": "uk_local_measure_resolution",
+      "check": "uk_local_measure_resolution",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The engine resolved the population in one block, or in one block per clone that the build recorded exact (block weights scaled to the pool, microcosm#931), and no target-weight-rule override was applied."
+    },
+    {
+      "id": "uk_local_holdout_record",
+      "check": "uk_local_holdout_record",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "folds": 5
+      },
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The rotated holdout is an opt-in diagnostic (microcosm#1301): a run that did not request it records the skip marker, and a run that did records this many measured folds and a finite mean loss. The record must agree with the request either way."
+    },
+    {
+      "id": "uk_local_census_uprating",
+      "check": "uk_local_census_uprating",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "grains": [
+          "constituency",
+          "local_authority"
+        ]
+      },
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The A15 census household uprating is applied with a positive finite factor at each of these grains, and the A15 household-cell and A17 tenure-cell upratings are applied and measured, each count closing over its hold receipt, with no attempted hold left unapplied."
+    },
+    {
+      "id": "uk_local_measure_exclusions_in_force",
+      "check": "uk_local_measure_exclusions_in_force",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir, on the day it runs. Every measure exclusion the build applied is a time-limited approval record with its provenance, approved and not expired on that day, by the release contract's own check (microcosm-data contract._check_uk_measure_exclusions)."
+    },
+    {
+      "id": "uk_local_household_base_geography",
+      "check": "uk_household_base_geography",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "clone_count": 5
+      },
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The candidate's areas are its household base's (microcosm#931): the binding the manifest records as geography.assignment is the release's, at the doctrine's clone_count geographic clones (country_adapter.uk_spine_geography_binding_failures)."
     }
   ]
 }

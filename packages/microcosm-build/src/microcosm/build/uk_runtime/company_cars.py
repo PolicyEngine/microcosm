@@ -142,7 +142,11 @@ from microcosm.build.uk_runtime.spi_support import (
     SPI_SYNTHETIC_SUPPORT_CHANNEL,
     support_channel_column,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 UK_COMPANY_CARS_STAGE_NAME = "company_cars"
@@ -1266,8 +1270,8 @@ def _frame_with(frame: Frame, person: pd.DataFrame, reason: str | None) -> Frame
         mass_log = (*mass_log, uk_household_mass_conservation_receipt(frame, reason))
     result = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit").copy(),
-        household=frame.table("household").copy(),
+        benunit=frame.table("benunit"),
+        household=frame.table("household"),
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
         household_weights=np.asarray(
@@ -1327,6 +1331,7 @@ def co2_share_receipt(
     }
 
 
+@fragmentation_warnings_silenced()
 def impute_company_cars(
     frame: Frame,
     *,
@@ -1402,7 +1407,7 @@ def impute_company_cars(
     )
     private = reported_fuel[holders] & ~electric
 
-    person = frame.table("person").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
     columns = {
         LIST_PRICE: np.zeros(len(person)),
         CO2_EMISSIONS: np.zeros(len(person)),

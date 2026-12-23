@@ -68,7 +68,17 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "diagnostic_references.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "donor_profile.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "earnings_bands.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -99,6 +109,11 @@
     },
     {
       "path": "money_normalization.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "money_normalization_hold_fixed.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },

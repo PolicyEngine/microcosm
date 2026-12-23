@@ -55,6 +55,7 @@ from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import engine_tables
 from test_support.microcosm_build.uk_check_parts import (
     evaluate_uk_end_stages,
+    uk_conditions_holding,
     uk_part_ids,
 )
 from test_support.microcosm_build.uk_cut_reference import reference_surface
@@ -1115,6 +1116,7 @@ class TestUKCompatibility:
                 report_path=tmp_path / report_name,
                 release_candidate=True,
                 registry=UK_BINDINGS,
+                conditions=uk_conditions_holding(uk_gates),
             )
             for stage in stages:
                 run.run_phase(stage, EvidenceContext())
@@ -1747,6 +1749,7 @@ class TestPreflightBindings:
                 }
             ),
             registry=UK_BINDINGS,
+            conditions=uk_conditions_holding(uk_gates),
         )
         statuses = {o.entry.id: o.status for o in phase.outcomes}
         assert statuses == {
@@ -2064,6 +2067,7 @@ class TestPreflightBindings:
                 artifacts={"coverage_engine": None, "build_stage_names": ()}
             ),
             registry=UK_BINDINGS,
+            conditions=uk_conditions_holding(uk_gates),
         )
         stages = {o.entry.id: o for o in phase.outcomes}[
             "uk_release_family_build_stages"
@@ -2348,6 +2352,7 @@ def test_measured_local_quality_failure_blocks_release(
         report_path=report_path,
         release_candidate=True,
         registry=UK_BINDINGS,
+        conditions=uk_conditions_holding(manifest),
     )
     battery.run_phase(
         "local.end",
@@ -2880,6 +2885,7 @@ class TestLocalTargetFitRegister:
                 artifacts={"local_target_diagnostics": self._diagnostics(-0.30)}
             ),
             registry=UK_BINDINGS,
+            conditions=uk_conditions_holding(uk_gates),
         )
         outcome = {o.entry.id: o for o in phase.outcomes}["uk_local_target_fit"]
         assert outcome.status is GateStatus.EVIDENCE_ABSENT

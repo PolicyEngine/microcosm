@@ -324,7 +324,6 @@
   "packages/microcosm-build/tests/engine_free/uk/test_uk_frs_spine.py": 268.4,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_frs_stochastic.py": 8.9,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_full_build_preparation.py": 85.9,
-  "packages/microcosm-build/tests/engine_free/uk/test_uk_full_certification.py": 0.5,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_full_gates.py": 0.5,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_full_measure.py": 2.1,
   "packages/microcosm-build/tests/engine_free/uk/test_uk_full_target_graph.py": 17.8,

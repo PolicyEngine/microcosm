@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gc
 import tracemalloc
-from collections import Counter
 from dataclasses import replace
 
 import numpy as np
@@ -32,7 +31,11 @@ from microcosm.build.uk_runtime.frs_take_up import (
 )
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
-from test_support.microcosm_frame.table_layouts import column_arrays
+from test_support.microcosm_build.traced_memory import (
+    column_bytes,
+    column_kinds,
+    with_columns_of_kinds,
+)
 
 _NATIVES = 6_000
 _OFFSET = 100_000
@@ -430,12 +433,6 @@ _BUILD_COLUMNS = {
 _HOUSEHOLD_SHAPES = ((1,),) * 8 + ((2,),) * 6 + ((3,),) * 2 + ((2, 2),) * 3 + ((5,),)
 
 
-def _kind(dtype) -> str:
-    if pd.api.types.is_bool_dtype(dtype):
-        return "flag"
-    return "number" if pd.api.types.is_numeric_dtype(dtype) else "text"
-
-
 def _build_sized_frame(contract, *, people: int):
     """Tables with the one-copy build's columns and its share of copies.
 
@@ -495,20 +492,8 @@ def _build_sized_frame(contract, *, people: int):
     values = np.random.default_rng(34)
     tables = {"person": person, "benunit": benunit, "household": household}
     for entity, counts in _BUILD_COLUMNS.items():
-        rows = len(tables[entity])
-        more = {
-            "number": lambda rows=rows: values.random(rows),
-            "flag": lambda rows=rows: values.random(rows) < 0.5,
-            "text": lambda rows=rows: pd.array(["value"] * rows, dtype="str"),
-        }
-        held = Counter(map(_kind, tables[entity].dtypes))
-        others = {
-            f"{entity}_{kind}_{number}": more[kind]()
-            for kind, count in counts.items()
-            for number in range(count - held[kind])
-        }
-        tables[entity] = pd.concat(
-            [tables[entity], pd.DataFrame(others, copy=False)], axis="columns"
+        tables[entity] = with_columns_of_kinds(
+            tables[entity], counts, values=values, prefix=entity
         )
     return uk_national_frame(
         **tables, household_weights=np.ones(households), time_period="2024"
@@ -529,17 +514,10 @@ def test_stage_needs_a_fifth_of_its_input_above_it_at_its_peak() -> None:
     frame = _build_sized_frame(contract, people=200_000)
     tables = [frame.table(entity) for entity in _BUILD_COLUMNS]
     copies = copy_benunits(*tables)
-    assert [Counter(map(_kind, table.dtypes)) for table in tables] == list(
-        _BUILD_COLUMNS.values()
-    )
+    assert [column_kinds(table) for table in tables] == list(_BUILD_COLUMNS.values())
     assert len(tables[0]) == pytest.approx(200_000, rel=0.01)
     assert copies.mean() == pytest.approx(11 / 16, abs=0.01)
-    input_bytes = sum(
-        array.nbytes
-        for table in tables
-        for _, column in table.items()
-        for array in column_arrays(column)
-    )
+    input_bytes = column_bytes(tables)
 
     gc.collect()
     tracemalloc.start()
