@@ -147,6 +147,10 @@ when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
 ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned PUMA ladder. The
 county mode (``state_county``) needs the pinned county facts and a household
 frame for its support moves; it is not pinned here.
+The registry digests of every mode were measured again when the Medicaid row
+that stands in for Rhode Island took its own state's name in place of
+Virginia's (microcosm#2297). No count, value, role, receipt or population
+digest moves.
 """
 
 from __future__ import annotations
@@ -193,7 +197,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "1b9999c6da3e8523f2a57e387ea32059be54beae73689b079d7563dbdec10a31"
+            "b5c0cd1a566c650fa38992c20ba065e4cba44aa12501f1dd9a6e0f8d448317a1"
         ),
         "target_roles_sha256": (
             "febe0a627f375ff69744f344d1944dc106d5d770a4aefd6795cf4b1d4572d025"
@@ -208,7 +212,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "8d9536898445f7cdb55fffe61c2708d65234ce9eec42415ca8982d7de60e2ce2"
+            "a782f24eda0d0a367c9b7b684ef253f6a41795fbdee2082ffbe738012cc1be95"
         ),
         "target_roles_sha256": (
             "2faa3c47ad236c704778b61c459dfb7a45dc76e22dd6c4277cfd5f1b8dd68e09"
@@ -223,7 +227,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "1b9999c6da3e8523f2a57e387ea32059be54beae73689b079d7563dbdec10a31"
+            "b5c0cd1a566c650fa38992c20ba065e4cba44aa12501f1dd9a6e0f8d448317a1"
         ),
         "target_roles_sha256": (
             "f4fa78a309c81ba7d469b74e410a8b50dfe5cc41f5ba01d49e8c0438ee7805d6"

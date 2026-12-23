@@ -161,7 +161,7 @@ three columns give the counts on
 |---|---|---:|---|---:|---:|---:|
 | `national` | `full` | 34,737 | `1dde64c64242` | 27,653 | 28,099 | 31,748 |
 | `national` | `national_state` | 6,457 | `7142c569e357` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `84c021a306a8` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `84c021a306a8` (without population), `e1c97d3abaae` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `full` | 33,017 compiled | `0808ed6c07f0` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 33,017 compiled | `0808ed6c07f0` | 25,941 | 25,463 | 26,425 |
 | `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `4ed7e0a048fd` | 4,635 | 4,584 | 4,380 |
@@ -471,7 +471,9 @@ count or value moves. Every version measured from the pinned feed does
 (`8dabea77d5cb`, `961cbfaa6a6c`, `fb4907bb22e7`, `5959a2b0411f` and
 `85ec12b04df8` before; with the `age` clause, `da86efe7c1e5`,
 `641866f5536d` and `4187cc2c840d`). The move to policyengine-us 2.247.2
-changes no row.
+changes no row. The two `state` versions with population rows moved for the
+same label (`1e01235179c8` and, with the `age` clause, `d0d5e1db6998`
+before).
 
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
@@ -500,7 +502,7 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `94487c9f2626` (without population), `d0d5e1db6998` (with population) |
+| `state` | 5,502 compiled + 487 population = **5,989** | `94487c9f2626` (without population), `610cd2ddf4c8` (with population) |
 | `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `ec97c6a6abc2` |
 | `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `ec97c6a6abc2` |
 | `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `bb2296bff35d` |
