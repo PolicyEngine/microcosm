@@ -274,7 +274,9 @@ def asec_education_cache_paths(
     ``archive`` and ``person_member`` are the verified archive and its
     extracted person file. :func:`fetch_asec_education_assistance_source`
     writes each through a fresh temporary file it creates beside it, so it
-    never opens, replaces or removes any other existing file.
+    opens, replaces or removes no other existing file. A symlink at either
+    name whose target is missing counts as no file there: the fetch replaces
+    the link itself and never creates or touches its target.
     """
 
     pins = ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year]
@@ -293,11 +295,18 @@ def _fresh_temporary(path: Path) -> tuple[int, Path]:
 
     The name is new (``mkstemp`` creates it exclusively), so writing it can
     truncate no existing file, whatever links sit at other names nearby.
+    ``mkstemp`` makes the file readable by its owner alone; it is given the
+    mode a plain ``open`` would give it under the process umask, as the
+    cache's files had before.
     """
 
     handle, name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".part", dir=path.parent
     )
+    # os.umask is the only way to read the mask; it is set back at once.
+    mask = os.umask(0o077)
+    os.umask(mask)
+    os.fchmod(handle, 0o666 & ~mask)
     return handle, Path(name)
 
 

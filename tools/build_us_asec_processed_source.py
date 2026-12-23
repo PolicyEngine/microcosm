@@ -26,8 +26,9 @@ refuses:
   pinned input's bytes (a processed file, a Census archive or its extracted
   person file);
 * an output that is the archive, the comparison reference, or a file the
-  archive cache keeps (its archive and person file, in ``--cache-dir`` or else
-  the default cache, which is checked with ``--archive`` too);
+  archive cache keeps for any registered income year (each year's archive and
+  person file, in ``--cache-dir`` or else the default cache, which is checked
+  with ``--archive`` too);
 * a receipt that is any of those or the output;
 * a comparison reference that does not exist or is one of the cache's files.
 
@@ -58,6 +59,7 @@ from typing import Any
 
 from microcosm.build.us_runtime import asec_processed_source
 from microcosm.build.us_runtime.asec_processed_source import (
+    asec_cache_files,
     asec_processed_archive_pins,
     build_asec_processed_source,
     compare_asec_processed_stores,
@@ -69,9 +71,6 @@ from microcosm.build.us_runtime.asec_processed_source import (
 from microcosm.build.us_runtime.asec_sources import (
     asec_source_artifact,
     fetch_asec_source,
-)
-from microcosm.build.us_runtime.education_assistance_source import (
-    asec_education_cache_paths,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,6 +183,7 @@ def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
             "only_reference": table["only_reference"],
             "dtype_mismatches": table["dtype_mismatches"],
             "value_mismatches": table["value_mismatches"],
+            "frame_read_error": table["frame_read_error"],
             "hdf5_storage": {
                 name: storage[name]
                 for name in (
@@ -195,6 +195,7 @@ def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
                     "axes_equal",
                     "group_attrs_equal",
                     "duplicate_labels",
+                    "labels_cover_axis",
                     "unexpected_nodes",
                     "block_layout_equal",
                 )
@@ -210,6 +211,8 @@ def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
         "keys_only_candidate": report["keys_only_candidate"],
         "keys_only_reference": report["keys_only_reference"],
         "nodes_outside_frames": report["nodes_outside_frames"],
+        "named_datatypes": report["named_datatypes"],
+        "outside_attributes_equal": report["outside_attributes_equal"],
         "tables": tables,
     }
 
@@ -224,28 +227,22 @@ def _refuse_aliased_paths(
 
     ``archive`` is the archive (a cached one once resolved), ``reference``
     the comparison reference, and ``cache`` the files the archive cache keeps
-    or writes. The output must be none of them; the receipt none of them nor
-    the output; the reference none of the cache's files, since fetching the
-    archive may write them. The receipt must not hold a pinned input's bytes.
+    for every registered income year, by label (:func:`asec_cache_files`).
+    The output must be none of them; the receipt none of them nor the
+    output; the reference none of the cache's files, since fetching the
+    archive writes this year's. The receipt must not hold a pinned input's
+    bytes.
     """
 
-    inputs = {
-        "archive": archive,
-        "comparison reference": reference,
-        **{
-            f"archive cache's {name.replace('_', ' ')}": path
-            for name, path in cache.items()
-        },
-    }
+    inputs = {"archive": archive, "comparison reference": reference, **cache}
     for label, path in inputs.items():
         if path is not None and names_one_file(args.output, path):
             raise SystemExit(f"error: --output {args.output} is the {label}.")
     if reference is not None:
-        for name, path in cache.items():
+        for label, path in cache.items():
             if names_one_file(reference, path):
                 raise SystemExit(
-                    f"error: the comparison reference {reference} is the archive "
-                    f"cache's {name.replace('_', ' ')}."
+                    f"error: the comparison reference {reference} is the {label}."
                 )
     if args.receipt is None:
         return
@@ -270,8 +267,9 @@ def main(argv: list[str] | None = None) -> int:
         asec_processed_archive_pins(args.income_year)
     except ValueError as error:
         raise SystemExit(f"error: {error}") from error
-    # With or without --archive: a later run without it reads the cache.
-    cache = asec_education_cache_paths(args.income_year, args.cache_dir)
+    # With or without --archive: a later run without it reads the cache, and
+    # a run for another year reads that year's files.
+    cache = asec_cache_files(args.cache_dir)
     if reference_path is not None and not reference_path.is_file():
         raise SystemExit(f"error: --compare-to {reference_path} is not a file.")
     # Before anything is fetched: fetching the archive writes into the cache.
@@ -302,6 +300,9 @@ def main(argv: list[str] | None = None) -> int:
     except (FileExistsError, FileNotFoundError, KeyError, ValueError) as error:
         raise SystemExit(f"error: {error}") from error
     built = time.monotonic()
+    # The file the writer wrote: it resolves the output's directory, so
+    # "absent/../x.h5" is "x.h5", and "absent" need not exist.
+    written = Path(summary["output"]["path"])
     summary["archive"]["path"] = _display_path(summary["archive"]["path"])
     summary["output"]["path"] = _display_path(summary["output"]["path"])
     receipt: dict[str, Any] = {"schema": RECEIPT_SCHEMA, **summary}
@@ -309,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     equal = True
     if reference_path is not None:
         try:
-            report = compare_asec_processed_stores(args.output, reference_path)
+            report = compare_asec_processed_stores(written, reference_path)
         except ValueError as error:
             raise SystemExit(f"error: {error}") from error
         equal = bool(report["equal"])
@@ -339,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     print(text, end="")
     if not equal:
         print(
-            f"error: {args.output} differs from {reference_path}; see the "
+            f"error: {written} differs from {reference_path}; see the "
             "comparison above.",
             file=sys.stderr,
         )

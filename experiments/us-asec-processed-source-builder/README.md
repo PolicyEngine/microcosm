@@ -3,16 +3,20 @@
 These receipts cover `microcosm.build.us_runtime.asec_processed_source` and
 `tools/build_us_asec_processed_source.py`, Microcosm's builder for the
 processed CPS ASEC inputs (`census_cps_YYYY.h5`). The builder replaces the
-archived US data package's `CensusCPS` loader, at the revision that wrote the
-pinned 2024 file (`40314a75`, #824) plus the income-year 2025 patch
-(`9f177ddd`). `docs/us-asec-source-pins.md` describes the builder; this folder
+archived US data package's `CensusCPS` loader, at a revision that reproduces
+the pinned 2024 file (`40314a75`, #824) plus the income-year 2025 patch
+(`9f177ddd`). No one recorded which revision wrote that file;
+`experiments/us-asec-2025-source` shows that `40314a75` and `cabe62d2` both
+reproduce it. `docs/us-asec-source-pins.md` describes the builder; this folder
 shows that it reproduces the pinned files.
 
-None of it runs in CI. The rebuilds need the full Census archives and the
-pinned processed files, which CI does not download, and the tax-unit
-differential needs the archived construction's own environment. CI runs
-`test_us_asec_processed_source.py` on synthetic archives, including the golden
-cases generated here.
+The real-data runs do not run in CI. The rebuilds need the full Census
+archives and the pinned processed files, which CI does not download, and the
+tax-unit differential needs the archived construction's own environment. CI
+runs `test_us_asec_processed_source.py` on synthetic archives, including the
+golden cases generated here, and on synthetic data it tests the scripts'
+receipt guards, `characterize_older_pins.store_structure` and
+`count_family_keys.count_family_keys`.
 
 ## Inputs
 
@@ -46,7 +50,7 @@ HDF5 files are not byte-deterministic, so a rebuilt file's SHA-256 (`output.sha2
 
 "Equal" means two checks pass:
 - the tables are equal as pandas frames (`assert_frame_equal(check_exact=True)`);
-- they are equal column by column in HDF5 storage: atom, byte order, user attributes, block variety, bit-identical values, axes and frame attributes, with no repeated label and no node outside the frames.
+- they are equal column by column in HDF5 storage: dataset class, atom (its default to the bit), filters, chunk shape, byte order, user attributes, block variety, bit-identical values, axes and frame attributes, with block labels that label the columns exactly once, no repeated label, no node or named datatype outside the frames, and the same attributes on the root and any group outside the frames.
 
 Only pandas' grouping of same-dtype columns into blocks differs, for `household` and `spm_unit`. pandas 3 orders the blocks differently from pandas 2.3, and readers place columns by label.
 
@@ -55,7 +59,7 @@ Each receipt also records the tax-unit input audit. In every year it finds:
 - each household in contiguous rows, with exactly one reference person;
 - among married spouse-present people, no one-sided spouse pointer and no
   pointer to an absent line (the audit does not count other people's
-  pointers, which the construction does not read);
+  pointers, which form no pair);
 - every construction column present once, with a supported dtype, and no
   repeated or missing index label.
 
@@ -63,7 +67,8 @@ Each receipt also records the tax-unit input audit. In every year it finds:
 
 These pins predate loader commit `40314a75`. They were written with an older person column list and with Census's own tax units. `receipts/characterize_YYYY.json` (from `scripts/characterize_older_pins.py`) confirms the difference is confined to that:
 
-- Every person column the pin carries is equal, in the same order, except `TAX_ID`.
+- Every person column the pin carries is equal as pandas compares columns (`Series.equals`, which does not tell `0.0` from `-0.0`), in the same order, except `TAX_ID`.
+- Nothing else in the two stores' structure differs (`store_structure`): the same keys, no node or named datatype outside the frames, the same attributes above the frames, and in `person` and `tax_unit` the same frame attributes, block labels that label the columns exactly once, and frames pandas reads.
 - The rebuild's `CENSUS_TAX_ID` equals the pin's `TAX_ID`.
 - The rebuild adds the columns the older list lacked: 25 for 2022, 24 for 2023.
 - The pin's `tax_unit` table is `person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()` with the `TAX_ID` index copied into a column, the pre-#824 loader's rule.
@@ -106,8 +111,8 @@ It assigns tax units twice for each income year 2022-2025:
 - **Archived.** The loader's `tax_unit_construction.py` at `9f177ddd` (equal to
   `40314a75`), under pandas 2.3.3. Its rule helpers are
   `policyengine_us.tools.tax_unit_construction` from the PolicyEngine-US
-  1.729.0 wheel, as in the environment that built the 2025 file. The receipt
-  records the SHA-256 of that module and of its exemption-amount parameter.
+  1.729.0 wheel. The receipt records the SHA-256 of that module and of its
+  exemption-amount parameter.
 - **Builder.** `construct_asec_tax_units` (microunit 0.1.0), under pandas 3.0.3.
 
 `TAX_ID` and role agree person by person in all four years. The households
@@ -135,19 +140,20 @@ of some kinds.
 ## Reproduce
 
 ```bash
+# Each script refuses an existing receipt, so write to a new path.
 # Rebuild and compare one year (the tool hashes the archive and the pin first).
 uv run python tools/build_us_asec_processed_source.py --income-year 2024 \
     --archive <dir>/asecpub25csv.zip --output /tmp/census_cps_2024.h5 \
-    --compare-to-pinned --receipt receipts/build_2024.json
+    --compare-to-pinned --receipt /tmp/build_2024.json
 
 # Explain an older pin.
 uv run python experiments/us-asec-processed-source-builder/scripts/characterize_older_pins.py \
     --year 2022 --rebuilt /tmp/census_cps_2022.h5 --pinned <pinned census_cps_2022.h5> \
-    --receipt receipts/characterize_2022.json
+    --receipt /tmp/characterize_2022.json
 
 # Count how the loader's family key meets each year's files (counts only).
 uv run python experiments/us-asec-processed-source-builder/scripts/count_family_keys.py \
-    --archive-dir <dir> --receipt receipts/family_keys.json
+    --archive-dir <dir> --receipt /tmp/family_keys.json
 
 # Tax-unit differential and golden cases.
 uv run python experiments/us-asec-processed-source-builder/scripts/differential_tax_units.py \

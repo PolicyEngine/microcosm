@@ -349,10 +349,14 @@ HDF_WRITE_EXCLUSIONS = (
             "Writes a processed CPS ASEC source file (census_cps_YYYY.h5) in "
             "the archived loader's format: the Census person, family, "
             "household, tax_unit and spm_unit tables as fixed-format pandas "
-            "frames. It accepts only an AsecProcessedTables, the five tables "
-            "build_asec_processed_tables reads from a verified Census archive, "
-            "and refuses any other object, a mapping of tables included; "
-            "accepts no Frame or table collection (microcosm#1204)."
+            "frames. It accepts only an AsecProcessedTables, and refuses any "
+            "other object, a mapping of tables included. The container does "
+            "not vouch for its tables, so before writing anything it refuses "
+            "any table with an extension dtype (the nullable string, Int64 "
+            "and boolean dtypes a Frame uses, categoricals and Arrow "
+            "included; only pandas 3's default str is converted, to object "
+            "text), a missing value, or object values other than str and "
+            "int. No Frame dtype reaches the file (microcosm#1204)."
         ),
     ),
     HdfWriteExclusion(

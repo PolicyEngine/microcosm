@@ -2,7 +2,7 @@
 
     uv run python experiments/us-asec-processed-source-builder/scripts/characterize_older_pins.py \\
         --year 2022 --rebuilt /tmp/census_cps_2022.h5 --pinned <pinned census_cps_2022.h5> \\
-        --receipt experiments/us-asec-processed-source-builder/receipts/characterize_2022.json
+        --receipt /tmp/characterize_2022.json
 
 The pinned 2022 and 2023 files predate loader commit ``40314a75`` (#824): they
 were written with an older person column list and Census's own tax units. A
@@ -10,10 +10,17 @@ rebuild follows ``40314a75`` and so differs by design. This script checks, and
 records, that the difference is confined to that:
 
 * ``family``, ``household`` and ``spm_unit`` are equal (the tool's comparison);
-* both stores hold the same five keys and no node outside their frames, and
-  in the ``person`` and ``tax_unit`` frames, which differ by design, no
-  repeated column label and no node besides the frame's axes and blocks;
-* every person column the pinned file carries is equal, except ``TAX_ID``;
+* the store holds nothing the comparison flags outside the expected
+  difference (:func:`store_structure`): both stores hold the same five keys,
+  no node outside their frames and no named datatype, with the same user
+  attributes on the root and any other group outside the frames; and in the
+  ``person`` and ``tax_unit`` frames, which differ by design, the frame
+  groups' user attributes agree, pandas reads both, and each holds block
+  labels that label its column axis exactly once, no repeated column label
+  and no node besides the frame's axes and blocks;
+* every person column the pinned file carries is equal as pandas compares
+  columns (``Series.equals``, which does not tell ``0.0`` from ``-0.0``),
+  except ``TAX_ID``;
 * the rebuild's ``CENSUS_TAX_ID`` equals the pinned ``TAX_ID``;
 * the pinned ``person`` columns keep their order in the rebuild, and the
   rebuild's extra columns are listed;
@@ -98,6 +105,56 @@ def _unit_members(tax_id: pd.Series) -> pd.Series:
     return pd.Series(members.loc[tax_id.to_numpy()].to_numpy(), index=tax_id.index)
 
 
+def store_structure(comparison: dict) -> dict:
+    """Whether two stores differ only where a pre-#824 pin differs by design.
+
+    ``comparison`` is :func:`compare_asec_processed_stores` of the rebuild
+    against the pin. The ``person`` and ``tax_unit`` frames differ in their
+    columns, so the comparison's ``equal`` cannot vouch for them; this
+    checks everything else it flags: keys, nodes outside the frames, named
+    datatypes and attributes above the frames for the whole store, and for
+    those two frames their group attributes, label cover, repeated labels,
+    stray nodes and whether pandas reads them.
+    """
+
+    tables = comparison["tables"]
+    differing = {
+        key: {
+            "group_attrs_equal": tables[key]["hdf5"]["group_attrs_equal"],
+            "labels_cover_axis": tables[key]["hdf5"]["labels_cover_axis"],
+            "duplicate_labels": tables[key]["hdf5"]["duplicate_labels"],
+            "unexpected_nodes": tables[key]["hdf5"]["unexpected_nodes"],
+            "frame_read_error": tables[key]["frame_read_error"],
+        }
+        for key in ("person", "tax_unit")
+        if key in tables
+    }
+    structure = {
+        "store_keys_equal": not comparison["keys_only_candidate"]
+        and not comparison["keys_only_reference"],
+        "nodes_outside_frames": comparison["nodes_outside_frames"],
+        "named_datatypes": comparison["named_datatypes"],
+        "outside_attributes_equal": comparison["outside_attributes_equal"],
+        "differing_frames": differing,
+    }
+    structure["sound"] = bool(
+        structure["store_keys_equal"]
+        and not any(structure["nodes_outside_frames"].values())
+        and not any(structure["named_datatypes"].values())
+        and structure["outside_attributes_equal"]
+        and len(differing) == 2
+        and all(
+            frame["group_attrs_equal"]
+            and all(frame["labels_cover_axis"].values())
+            and not any(frame["duplicate_labels"].values())
+            and not any(frame["unexpected_nodes"].values())
+            and not any(frame["frame_read_error"].values())
+            for frame in differing.values()
+        )
+    )
+    return structure
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--year", type=int, required=True)
@@ -164,31 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
     }
 
-    hdf5 = {key: table["hdf5"] for key, table in comparison["tables"].items()}
-    structure = {
-        "store_keys_equal": not comparison["keys_only_candidate"]
-        and not comparison["keys_only_reference"],
-        "nodes_outside_frames": comparison["nodes_outside_frames"],
-        "differing_frames": {
-            key: {
-                "duplicate_labels": hdf5[key]["duplicate_labels"],
-                "unexpected_nodes": hdf5[key]["unexpected_nodes"],
-            }
-            for key in ("person", "tax_unit")
-            if key in hdf5
-        },
-    }
-    structure["sound"] = bool(
-        structure["store_keys_equal"]
-        and not any(structure["nodes_outside_frames"].values())
-        and len(structure["differing_frames"]) == 2
-        and not any(
-            side
-            for frame in structure["differing_frames"].values()
-            for report in frame.values()
-            for side in report.values()
-        )
-    )
+    structure = store_structure(comparison)
 
     receipt = {
         "income_year": args.year,

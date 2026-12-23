@@ -2,7 +2,7 @@
 
     uv run python experiments/us-asec-processed-source-builder/scripts/count_family_keys.py \\
         --archive-dir <folder holding asecpubYYcsv.zip> \\
-        --receipt experiments/us-asec-processed-source-builder/receipts/family_keys.json
+        --receipt /tmp/family_keys.json
 
 The loader kept the family rows whose ``FH_SEQ * 10 + FFPOS`` equals some
 person's ``PH_SEQ * 10 + PF_SEQ``. The key assumes one-digit family positions:

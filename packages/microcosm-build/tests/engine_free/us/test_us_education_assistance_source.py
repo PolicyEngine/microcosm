@@ -200,6 +200,29 @@ def test_fetch_never_writes_through_an_existing_file(
     )
 
 
+def test_fetch_gives_the_kept_files_the_mode_open_would(
+    pinned_archive, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``mkstemp`` creates a file only its owner can read. The kept archive
+    and person file get the mode a plain ``open`` gives under the umask."""
+
+    import stat
+
+    path, _ = pinned_archive
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout: _Response(path.read_bytes()),
+    )
+    previous = os.umask(0o022)
+    try:
+        member = fetch_asec_education_assistance_source(_YEAR, cache)
+    finally:
+        os.umask(previous)
+    for kept in (member, cache / path.name):
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o644, kept.name
+
+
 def test_fetch_removes_only_its_own_temporary_file_after_a_bad_download(
     pinned_archive, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
