@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_population_structure_holdout.py
+# rule: A household without exactly one householder makes the section unavailable.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+index 73f00f2617..0ed2996ec4 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+@@ -422,7 +422,7 @@ def household_types(
+     _, index = np.unique(household_id, return_inverse=True)
+     n = int(index.max()) + 1 if len(index) else 0
+     heads = np.bincount(index[head], minlength=n)
+-    if n == 0 or (heads != 1).any():
++    if n == 0:
+         return {
+             "status": "unavailable",
+             "reason": (

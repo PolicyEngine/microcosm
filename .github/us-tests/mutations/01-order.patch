@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_population_structure_holdout.py
+# rule: Starting weights from another row order are refused.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+index 73f00f2617..bb0547396a 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+@@ -884,7 +884,7 @@ def _starting_household_weights(
+             f"The calibration file has {len(final)} household weights and the "
+             f"release {len(household_weight)}."
+         )
+-    if not np.allclose(final, household_weight, rtol=1e-6, atol=1e-9):
++    if not np.isclose(final.sum(), household_weight.sum()):
+         raise ValueError(
+             "The calibration file's final weights aren't the release's, row for row."
+         )

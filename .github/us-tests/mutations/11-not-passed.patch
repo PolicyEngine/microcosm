@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py
+# rule: The release passes its calibration file to the report.
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index 3939b5f43c..f931c80300 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -16609,7 +16609,7 @@ def _write_population_structure_holdout(
+                 dataset_path,
+                 period=PERIOD,
+                 release_id=release_id,
+-                calibration_path=calibration_path,
++                calibration_path=None,
+             ),
+             path,
+         )

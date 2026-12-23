@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_population_structure_holdout.py
+# rule: The starting column reads the starting weights.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+index 73f00f2617..065e544455 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+@@ -455,7 +455,7 @@ def household_types(
+             own_child = any_member((code == _PERRP_CHILD).to_numpy() & (age < 18))
+     bases = {"final": of_head(weights)}
+     if starting_weights is not None:
+-        bases["starting"] = of_head(starting_weights)
++        bases["starting"] = of_head(weights)
+ 
+     def row(mask: np.ndarray | None, benchmark: int) -> dict[str, Any]:
+         out: dict[str, Any] = {

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_population_structure_holdout.py
+# rule: Missing relationship codes leave the children rows out.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+index 73f00f2617..5db4754533 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+@@ -451,7 +451,7 @@ def household_types(
+     own_child = None
+     if relationship_code is not None:
+         code = pd.to_numeric(pd.Series(relationship_code), errors="coerce")
+-        if code.notna().all():
++        if True:
+             own_child = any_member((code == _PERRP_CHILD).to_numpy() & (age < 18))
+     bases = {"final": of_head(weights)}
+     if starting_weights is not None:

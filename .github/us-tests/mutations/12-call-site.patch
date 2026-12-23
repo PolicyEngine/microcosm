@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py
+# rule: Certification names the calibration file.
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index 3939b5f43c..28fff9b75a 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -26336,7 +26336,6 @@ def _certify_us_build(
+         release_dir=release_dir,
+         dataset_path=dataset_path,
+         release_id=release_id,
+-        calibration_path=artifact_root / calibration_filename,
+     )
+     if telemetry is not None:
+         telemetry.attach_artifact(

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_population_structure_holdout.py
+# rule: A bad calibration file leaves out only the starting weights.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+index 73f00f2617..cbe4c28a14 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+@@ -953,7 +953,7 @@ def population_structure_holdout_from_h5(
+             starting = _starting_household_weights(
+                 calibration_path, weight_by_household.to_numpy()
+             )
+-        except (OSError, KeyError, ValueError) as error:
++        except KeyError as error:
+             starting_weights_note = f"{type(error).__name__}: {error}"
+         else:
+             starting_weights = (

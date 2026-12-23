@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_population_structure_holdout.py
+# rule: Shares are of all households.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+index 73f00f2617..e4bccd46b9 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+@@ -468,7 +468,7 @@ def household_types(
+                 out[basis] = None
+                 continue
+             weighted = float(w[mask].sum())
+-            share = _share(weighted, float(w.sum()))
++            share = _share(weighted, float(w[married].sum()))
+             out[basis] = {
+                 "weighted_households": weighted,
+                 "share": share,

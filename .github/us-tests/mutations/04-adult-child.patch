@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_population_structure_holdout.py
+# rule: Own children are under 18.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+index 73f00f2617..9c2a6ad46c 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/population_structure_holdout.py
+@@ -452,7 +452,7 @@ def household_types(
+     if relationship_code is not None:
+         code = pd.to_numeric(pd.Series(relationship_code), errors="coerce")
+         if code.notna().all():
+-            own_child = any_member((code == _PERRP_CHILD).to_numpy() & (age < 18))
++            own_child = any_member((code == _PERRP_CHILD).to_numpy())
+     bases = {"final": of_head(weights)}
+     if starting_weights is not None:
+         bases["starting"] = of_head(starting_weights)
