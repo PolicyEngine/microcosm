@@ -3652,6 +3652,12 @@
                     "type": "string"
                    }
                   },
+                  "excluded_outputs": {
+                   "type": "array",
+                   "items": {
+                    "type": "string"
+                   }
+                  },
                   "joint_outputs": {
                    "type": "object",
                    "additionalProperties": {
@@ -3716,6 +3722,7 @@
                   "schema_version",
                   "scope",
                   "excluded_output_classes",
+                  "excluded_outputs",
                   "joint_outputs",
                   "unit",
                   "arm_people",

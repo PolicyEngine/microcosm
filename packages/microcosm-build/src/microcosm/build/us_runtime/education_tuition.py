@@ -38,6 +38,11 @@ _INCOME_CUTS = (25_000, 50_000, 100_000, 200_000, 500_000)
 _CREDIT_LIMIT = 2_500.0
 
 
+def credit_student_counts(credit: np.ndarray) -> np.ndarray:
+    """Count students implied by the tentative credit on each return."""
+    return np.ceil(credit / _CREDIT_LIMIT)
+
+
 def _receivers(
     candidates: np.ndarray,
     weight: np.ndarray,
@@ -46,35 +51,48 @@ def _receivers(
     dollars: float,
 ) -> np.ndarray:
     """Walk a random order, fitting the last whole return to the remaining weight."""
-    if not len(candidates) or (count == 0 and dollars <= 0):
+    if not len(candidates) or count <= 0:
         return candidates[:0]
-    sizes = weight[candidates]
-    cumulative = sizes.cumsum()
+    cumulative = weight[candidates].cumsum()
     if cumulative[-1] <= count:
         return candidates
-    # A single large return can overshoot. Try the closest remaining weight
-    # at the boundary. Keep enough capacity for the dollars to be moved.
     stop = int(cumulative.searchsorted(count))
     remainder = count - (cumulative[stop - 1] if stop else 0)
     remaining = candidates[stop:]
     last = stop + int(np.argmin(abs(weight[remaining] - remainder)))
-    candidates[[stop, last]] = candidates[[last, stop]]
-    if (stop == 0 and dollars > 0) or weight[candidates[stop]] <= 2 * remainder:
+    if weight[candidates[last]] <= 2 * remainder:
+        candidates[[stop, last]] = candidates[[last, stop]]
         stop += 1
-    # Prefer returns with enough students when the first sample is short.
-    if weight[candidates[:stop]] @ capacity[candidates[:stop]] < dollars:
-        candidates = candidates[np.argsort(-capacity[candidates], kind="stable")]
-        stop = (
-            int(
-                (weight[candidates] * capacity[candidates])
-                .cumsum()
-                .searchsorted(dollars)
-            )
-            + 1
-        )
-        count_stop = int(weight[candidates].cumsum().searchsorted(count)) + 1
-        stop = max(stop, count_stop)
-    return candidates[:stop]
+    if not stop:
+        return candidates[:0]
+
+    # Keep the random sample except for the fewest swaps needed to fit
+    # the credit. Each replacement must still fit the weight budget.
+    chosen = candidates[:stop].copy()
+    spare = candidates[stop:]
+    room = weight[chosen] * capacity[chosen]
+    gap = dollars - room.sum()
+    if gap > 0 and len(spare):
+        extra = weight[spare] * capacity[spare]
+        replacements = np.argsort(-extra, kind="stable")
+        remaining_weight = count - weight[chosen].sum()
+        slots = iter(np.argsort(room, kind="stable"))
+        i = next(slots)
+        for k in replacements:
+            gain = extra[k] - room[i]
+            if gain <= 0:
+                break
+            if weight[spare[k]] > 2 * (remaining_weight + weight[chosen[i]]):
+                continue
+            remaining_weight += weight[chosen[i]] - weight[spare[k]]
+            chosen[i] = spare[k]
+            gap -= gain
+            if gap <= 0:
+                break
+            i = next(slots, None)
+            if i is None:
+                break
+    return chosen
 
 
 def _move_credit(
@@ -83,7 +101,7 @@ def _move_credit(
     """Match displaced returns by income and filing type within one half."""
     credit = units[AOTC_TOTAL].to_numpy(dtype=float)
     weight = units["weight"].to_numpy(dtype=float)
-    capacity = _CREDIT_LIMIT * students
+    capacity = _CREDIT_LIMIT * np.where(units["separate"], 0, students)
     placed = np.minimum(credit, capacity)
     excess = credit - placed
     band = np.searchsorted(_INCOME_CUTS, units["total_income"], side="right")
@@ -129,6 +147,14 @@ def _move_credit(
     for (b, j), (donors, selected) in groups.items():
         dollars = float(weight[donors] @ excess[donors])
         count = float(weight[donors].sum())
+        # Only use an oversized return after trying every band and filing
+        # type. A tiny shortfall on an existing sample stays unplaced.
+        if not selected and dollars > 0:
+            spare = order[available[order]]
+            if len(spare):
+                nearest = spare[np.argmin(abs(weight[spare] - count))]
+                selected.append(int(nearest))
+                available[nearest] = False
         receiver_weight = float(weight[selected].sum())
         if selected and dollars > 0:
             # Pair large credits with multi-student returns. Integrating
@@ -139,14 +165,18 @@ def _move_credit(
                 np.argsort(capacity[selected], kind="stable")
             ]
             w = weight[recipients]
-            caps = capacity[recipients]
             boundaries = np.r_[0, w.cumsum()] * (count / receiver_weight)
             cumulative = np.interp(
                 boundaries,
                 np.r_[0, weight[donors].cumsum()],
                 np.r_[0, (weight[donors] * excess[donors]).cumsum()],
             )
-            amounts = np.minimum(np.diff(cumulative) / w, caps)
+            # Fix the number of students before spreading spare dollars.
+            # Allow a 2% weight mismatch at each full credit boundary.
+            shares = np.diff(cumulative) / w
+            needed = credit_student_counts(shares / 1.02)
+            caps = np.minimum(capacity[recipients], _CREDIT_LIMIT * needed)
+            amounts = np.minimum(shares, caps)
             remaining = dollars - w @ amounts
             while remaining > 1e-7 and (amounts < caps).any():
                 active = amounts < caps
@@ -166,6 +196,12 @@ def _move_credit(
                 "displaced_returns": len(donors),
                 "displaced_weight": count,
                 "displaced_credit": dollars,
+                "weighted_students_in": float(
+                    weight[donors] @ credit_student_counts(excess[donors])
+                ),
+                "weighted_students_out": float(
+                    weight[selected] @ credit_student_counts(placed[selected])
+                ),
                 "receiver_weight": receiver_weight,
                 "moved_credit": moved,
                 "unplaced_credit": max(0.0, dollars - moved),
@@ -181,7 +217,7 @@ def place_education_tuition(
     """Return aligned person inputs and aggregate losses for one support role.
 
     Units are indexed by tax unit ID and carry both draws, total income,
-    joint status and the design weight. Stable IDs break age ties.
+    joint and separate status and the design weight. Stable IDs break age ties.
     """
     units = units.sort_index()
     values = units[[*EDUCATION_TOTALS, "weight", "total_income"]].to_numpy(dtype=float)
@@ -202,7 +238,7 @@ def place_education_tuition(
     ids = people["person_id"].to_numpy()
     students = np.bincount(unit[student], minlength=len(units))
     credit, moves = _move_credit(units, students, seed=seed)
-    needed = np.ceil(credit / _CREDIT_LIMIT)
+    needed = credit_student_counts(credit)
     ordered = np.lexsort((ids, ages, unit))
     ordered = ordered[student[ordered]]
     rank = np.arange(len(ordered)) - np.repeat(students.cumsum() - students, students)
@@ -225,6 +261,8 @@ def place_education_tuition(
     tuition[llc] = lifetime[unit[llc]]
     unplaced = lifetime > 0
     unplaced[returns] = False
+    # Separate filers keep their tuition but cannot claim either credit.
+    separate_llc = (lifetime > 0) & units["separate"].to_numpy(dtype=bool)
     weights = units["weight"].to_numpy(dtype=float)
     outputs = pd.DataFrame(
         {
@@ -237,6 +275,9 @@ def place_education_tuition(
     return outputs, {
         "aotc_moves": moves,
         "unplaced_aotc_credit": sum(row["unplaced_credit"] for row in moves),
+        "separate_llc_returns": int(separate_llc.sum()),
+        "separate_llc_weight": float(weights[separate_llc].sum()),
+        "separate_llc_tuition": float(weights[separate_llc] @ lifetime[separate_llc]),
         "unplaced_llc_returns": int(unplaced.sum()),
         "unplaced_llc_weight": float(weights[unplaced].sum()),
         "unplaced_llc_tuition": float(weights[unplaced] @ lifetime[unplaced]),

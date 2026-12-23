@@ -311,7 +311,10 @@ us_immigration_composition_gate
    facts before the transfer. See [education credits](us-puf-donor-aging.md#education-credits).
    Batch 2 owns final person tuition on clone zero. The education callback
    must preserve its bytes. The survey transfer has no return totals or
-   credit split. The ASEC callback keeps its positive-tuition fallback there.
+   credit split. The ASEC callback assigns American Opportunity facts to
+   full-time college students with positive tuition through $4,000. Other
+   holders get Lifetime Learning facts. Copies keep the seven facts set
+   by the primary step. The late transfer fills the ACS survey facts.
 
    The complete model donor is the ASEC-origin PUF-detail role. Authority is
    target-specific: every live positive-index clone must already observe a
@@ -754,7 +757,7 @@ excuse a present invalid raw value.
 | `with_us_child_support_inputs` | `C + p.CSP_VAL + p.CHSP_VAL` |
 | `with_us_childcare_inputs` | `C + F(p.person_spm_unit_id) + F(p.SPM_CHILDCAREXPNS) + s.spm_unit_id` |
 | `with_us_disability_benefits` | `C + p.DIS_VAL1 + p.DIS_SC1 + p.DIS_VAL2 + p.DIS_SC2` |
-| `with_us_education_inputs` | `F(p.ED_VAL) + F(p.qualified_tuition_expenses) + p.person_id + p.@weight` |
+| `with_us_education_inputs` | `F(p.ED_VAL) + F(p.qualified_tuition_expenses) + p.is_full_time_college_student + p.person_id + p.@weight` and the seven credit facts on copies |
 | `with_us_energy_subsidy_input` | `C + F(p.person_spm_unit_id) + F(p.SPM_ENGVAL) + s.spm_unit_id` |
 | `with_us_immigration_inputs` | `p.PRCITSHP + p.PEINUSYR + p.PENATVTY + p.A_AGE + p.A_MARITL + p.A_SPOUSE + p.A_HSCOL + p.A_LFSR + p.MCARE + p.CAID + p.IHSFLG + p.CHAMPVA + p.MIL + p.PEN_SC1 + p.PEN_SC2 + p.RESNSS1 + p.RESNSS2 + p.SS_YN + p.SSI_YN + p.PEIO1COW + p.A_MJOCC + p.PEAFEVER + p.SPM_CAPHOUSESUB + p.person_id + p.@weight + ([p.source_year + p.source_household_id + p.source_person_id] | [p.source_year + p.source_person_id] | p.person_id)` |
 | `with_us_medicare_take_up_input` | `p.MCARE + p.person_id + p.@weight` |

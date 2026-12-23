@@ -15,6 +15,7 @@ from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from microcosm.build.us_runtime.late_producer_dag import (
     ProducerContract,
     ProducerInput,
@@ -409,6 +410,52 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
         } == {(group.entity, target) for target in group.targets}
 
 
+def test_stacked_spine_import_includes_both_education_credits() -> None:
+    import microcosm.build.us_runtime.stacked_spine as stacked
+
+    groups = stacked.CANONICAL_US_LATE_TRANSFER_GROUPS
+    assert len(groups) == 19
+    assert sum(len(group.targets) for group in groups) == 74
+    education = next(
+        g for g in groups if g.family == "source_operator_education_inputs"
+    )
+    assert len(education.targets) == 8
+    assert set(stacked.US_LLC_ELIGIBILITY_OUTPUT_COLUMNS) <= set(education.targets)
+
+
+def test_education_copy_facts_are_declared_and_owned():
+    registry = CANONICAL_US_LATE_PRODUCER_REGISTRY
+    source = source_producer_name("with_us_education_inputs")
+    transfer = transfer_producer_name("person", "source_operator_education_inputs")
+    owned = us_late_overlap_ownership_receipt()["ownership"]
+    assert len(EDUCATION_FACTS) == 7
+    for column in EDUCATION_FACTS:
+        assert (
+            ProducerOutput("person", column, "puf_clone")
+            in registry[US_LATE_PRIMARY_PUF_STAGE].outputs
+        )
+        for stage in (source, transfer):
+            assert any(
+                item.column == column
+                and item.required_scope == "puf_clone"
+                and item.producing_stage == US_LATE_PRIMARY_PUF_STAGE
+                for item in registry[stage].inputs
+            )
+        assert {
+            (row["origin"], row["clone_index"]): row["final_owner"]
+            for row in owned
+            if row["target"] == column
+        } == {
+            ("asec", 0): source,
+            ("acs", 0): transfer,
+            **{
+                (origin, clone): US_LATE_PRIMARY_PUF_STAGE
+                for origin in ("asec", "acs")
+                for clone in (1, 2)
+            },
+        }
+
+
 def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     primary = {
         (entity, column)
@@ -443,15 +490,16 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     }
     recipient_owned = {
         *(("person", column) for column in PUF_TAX_DETAIL_PERSON_LEAVES),
+        *(("person", column) for column in EDUCATION_FACTS),
         *(("tax_unit", column) for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
 
-    assert len(primary) == 66
-    assert len(source_writes) == 36
-    assert len(source_writes & transfer) == 30
-    assert len(transfer) == 72
-    assert len(recipient_owned) == 61
+    assert len(primary) == 73
+    assert len(source_writes) == 38
+    assert len(source_writes & transfer) == 32
+    assert len(transfer) == 74
+    assert len(recipient_owned) == 68
     assert (
         callback_passthroughs
         == {
@@ -463,6 +511,7 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     )
     assert primary & source_touches & transfer & recipient_owned == declared
     assert primary & source_writes & transfer & recipient_owned == {
+        *(("person", column) for column in EDUCATION_FACTS),
         ("person", "traditional_ira_contributions_desired"),
         ("person", "self_employed_pension_contributions_desired"),
     }
@@ -470,8 +519,8 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
 
     receipt = dict(us_late_overlap_ownership_receipt())
     assert validate_us_late_overlap_ownership_receipt(receipt) == receipt["sha256"]
-    assert len(receipt["targets"]) == 3
-    assert len(receipt["ownership"]) == 18
+    assert len(receipt["targets"]) == 10
+    assert len(receipt["ownership"]) == 60
     assert {(row["entity"], row["target"]) for row in receipt["ownership"]} == declared
     assert {(row["origin"], row["clone_index"]) for row in receipt["ownership"]} == {
         (origin, clone) for origin in ("asec", "acs") for clone in range(3)

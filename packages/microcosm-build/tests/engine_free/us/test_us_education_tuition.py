@@ -15,6 +15,7 @@ from microcosm.build.us_runtime.education_tuition import (
     EDUCATION_TOTALS,
     LLC_TOTAL,
     TUITION,
+    _receivers,
     place_education_tuition,
 )
 from microcosm.build.us_runtime.education_tuition import (
@@ -31,13 +32,14 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_LEAVES,
     PUF_TAX_DETAIL_PERSON_OUTPUTS,
+    puf_tax_detail_donor_level_pin_identity,
 )
 from microcosm.build.us_runtime.source_runtime import (
     _PUF_POLICYENGINE_VARIABLE_PARAMETER_KEYS,
 )
 
 
-def _units(credit, tuition=0, weight=1, income=30_000, joint=False):
+def _units(credit, tuition=0, weight=1, income=30_000, joint=False, separate=False):
     return pd.DataFrame(
         {
             AOTC_TOTAL: credit,
@@ -45,6 +47,7 @@ def _units(credit, tuition=0, weight=1, income=30_000, joint=False):
             "weight": weight,
             "total_income": income,
             "joint": joint,
+            "separate": separate,
         },
         index=np.arange(1, len(credit) + 1),
     )
@@ -194,9 +197,10 @@ def test_hand_kept_schemas_and_effective_predictors():
 
     def blocks(node):
         if isinstance(node, dict):
+            properties = node.get("properties", {})
             if (
-                node.get("properties", {}).get("kind", {}).get("const")
-                == operation["kind"]
+                properties.get("kind", {}).get("const") == operation["kind"]
+                or "leg_the_donor_lacks" in properties
             ):
                 yield node
             for value in node.values():
@@ -209,9 +213,13 @@ def test_hand_kept_schemas_and_effective_predictors():
     assert matches
     for block in matches:
         assert set(operation) == set(block["properties"]) == set(block["required"])
-    checkpoint = json.loads((schema / "imputation.schema.json").read_text())[
-        "properties"
-    ]["primary_checkpoint"]
+    imputation = json.loads((schema / "imputation.schema.json").read_text())
+    pins = list(blocks(imputation))
+    assert pins
+    identity = puf_tax_detail_donor_level_pin_identity()
+    for pin in pins:
+        assert set(pin["required"]) == set(pin["properties"]) == set(identity)
+    checkpoint = imputation["properties"]["primary_checkpoint"]
     assert (
         set(checkpoint["properties"])
         == set(checkpoint["required"])
@@ -255,3 +263,66 @@ def test_receiver_weight_can_require_widening_even_when_dollars_fit():
     placed, report = place_education_tuition(people, units, seed=4)
     assert placed[TUITION].tolist() == [0, 0, 1_000, 1_200]
     assert report["aotc_moves"][0]["weight_difference"] == 0
+
+
+def test_receivers_set_student_counts_before_spreading_credit():
+    units = _units([2_500] * 3 + [0] * 3, weight=[10] * 3 + [9.9] * 3)
+    people = _people([1, 2, 3, 4, 5, 5, 6, 6], [False] * 3 + [True] * 5)
+    placed, receipt = place_education_tuition(people, units, seed=2)
+    assert placed[TUITION].tolist() == [0, 0, 0, 4_000, 4_000, 0, 4_000, 0]
+    (group,) = receipt["aotc_moves"]
+    assert group["weighted_students_in"] == 30
+    assert group["weighted_students_out"] == pytest.approx(29.7)
+    assert group["unplaced_credit"] == pytest.approx(750)
+    assert group["moved_credit"] + group["unplaced_credit"] == pytest.approx(75_000)
+
+
+def test_spare_dollars_cannot_add_a_student_to_another_share():
+    units = _units([2_500, 5_000, 0, 0], weight=[1, 1, 1.5, 0.5])
+    people = _people([1, 2, 3, 4, 4, 4], [False, False, True, True, True, True])
+    placed, receipt = place_education_tuition(people, units, seed=2)
+    assert placed[TUITION].tolist() == [0, 0, 4_000, 4_000, 4_000, 0]
+    assert receipt["unplaced_aotc_credit"] == 1_250
+
+
+@pytest.mark.parametrize("next_weight", [1, 4])
+def test_heavy_receiver_waits_for_nearer_weight_in_next_band(next_weight):
+    units = _units(
+        [2_500, 0, 0], weight=[1, 100, next_weight], income=[20_000, 20_000, 30_000]
+    )
+    people = _people([1, 2, 3], [False, True, True])
+    placed, receipt = place_education_tuition(people, units, seed=13)
+    assert placed.loc[1, TUITION] == 0
+    assert _credit(placed.loc[2, TUITION]) * next_weight == 2_500
+    assert receipt["aotc_moves"][0]["receiver_weight"] == next_weight
+
+
+def test_separate_returns_cannot_keep_or_receive_a_credit():
+    units = _units(
+        [2_500, 0, 0],
+        tuition=[7_000, 800, 0],
+        weight=3,
+        separate=[True, True, False],
+        income=[10_000, 10_000, 30_000],
+    )
+    placed, receipt = place_education_tuition(_people(units.index, True), units, seed=4)
+    assert placed[TUITION].tolist() == [7_000, 800, 4_000]
+    assert placed[list(AOTC)].all(axis=1).tolist() == [False, False, True]
+    assert placed[list(LLC)].all(axis=1).tolist() == [True, True, False]
+    assert receipt["separate_llc_returns"] == 2
+    assert receipt["separate_llc_weight"] == 6
+    assert receipt["separate_llc_tuition"] == 23_400
+    assert receipt["unplaced_llc_tuition"] == 0
+
+
+def test_only_one_capacity_swap_when_the_gap_is_small():
+    chosen = _receivers(
+        np.arange(6),
+        np.ones(6),
+        2_500 * np.array([1, 1, 1, 2, 2, 2]),
+        count=3,
+        dollars=7_501,
+    )
+    assert len(chosen) == 3
+    assert sum(chosen < 3) == 2
+    assert chosen[chosen < 3].tolist() == sorted(chosen[chosen < 3])

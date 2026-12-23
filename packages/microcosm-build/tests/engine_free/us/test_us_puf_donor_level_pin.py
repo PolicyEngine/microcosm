@@ -211,7 +211,11 @@ def test_every_amount_output_is_in_exactly_one_pinned_unit() -> None:
             *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
         )
     )
-    assert sorted(members) == sorted(amounts)
+    assert puf_support_module.AOTC_TOTAL in amounts
+    assert sorted(members) == sorted(
+        name for name in amounts if name != puf_support_module.AOTC_TOTAL
+    )
+    assert puf_support_module.LLC_TOTAL in members
     assert len(members) == len(set(members))
     joint = puf_tax_detail_donor_level_pin_identity()["joint_outputs"]
     assert {name: list(unit) for name, _, unit in units if len(unit) > 1} == joint
@@ -252,9 +256,8 @@ def test_the_identity_is_json_and_names_the_rule() -> None:
     assert identity["rule"] == PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE
     assert identity["scope"] == "every_amount_output_of_the_invocation"
     assert identity["receipt_min_carriers"] == _MIN_CARRIERS
-    # microcosm#2105: version 2 reads the head and spouse, and everybody for
-    # tuition. A pool pinned the earlier way records version 1 and no people.
-    assert identity["schema_version"] == 2
+    assert identity["schema_version"] == 3
+    assert identity["excluded_outputs"] == [puf_support_module.AOTC_TOTAL]
     assert identity["arm_people"] == "head_and_spouse"
     assert identity["all_member_outputs"] == ["qualified_tuition_expenses"]
 

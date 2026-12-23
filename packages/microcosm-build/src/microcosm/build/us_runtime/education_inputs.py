@@ -116,7 +116,12 @@ def derive_us_education_inputs_from_manifest(
     operation: SourceOperationSpec,
     _context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """Carry assistance and complete the survey facts without rewriting tuition."""
+    """Classify survey tuition and preserve the facts on copies.
+
+    American Opportunity stops earning credit at $4,000 of tuition.
+    Its inverse on a copied full-time student cannot exceed that amount.
+    Treat larger transfers and other holders as Lifetime Learning.
+    """
 
     if operation.kind != "derive_education_inputs":
         raise SourceRuntimeError(
@@ -167,8 +172,17 @@ def derive_us_education_inputs_from_manifest(
     assistance = _strict_nonnegative("ED_VAL")
     result = copy_for_pandas_writes(frame)
     result["educational_assistance"] = assistance
-    # The late survey transfer supplies only person tuition. Retain its
-    # existing AOTC fallback. Copies have already been placed by kind.
+    _check_education_provenance(frame)
+    student = (
+        frame["is_full_time_college_student"]
+        .eq(True)
+        .fillna(False)
+        .to_numpy(dtype=bool)
+        if "is_full_time_college_student" in frame
+        else np.zeros(len(frame), dtype=bool)
+    )
+    opportunity = student & (tuition > 0) & (tuition <= 4_000)
+    lifetime = (tuition > 0) & ~opportunity
     placed = np.zeros(len(frame), dtype=bool)
     if has_support_role_metadata(frame, entity="person"):
         placed = (
@@ -182,7 +196,9 @@ def derive_us_education_inputs_from_manifest(
             f"Copied education facts missing: {sorted(missing_facts)}."
         )
     for column in EDUCATION_FACTS:
-        values = (tuition > 0) & (column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS)
+        values = (
+            opportunity if column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS else lifetime
+        ).copy()
         if placed.any():
             values[placed] = frame.loc[placed, column].to_numpy(dtype=bool)
         result[column] = values
@@ -207,10 +223,11 @@ def with_us_education_inputs(
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US education inputs require the US schema.")
+    person = frame.table("person")
+    _check_education_provenance(person)
     if _education_surface_carries_signal(frame):
         return frame
 
-    person = frame.table("person")
     stage_person = copy_for_pandas_writes(person)
     if "ED_VAL" not in stage_person.columns:
         if asec_education_source is None:
@@ -389,6 +406,33 @@ def us_education_inputs_signal_gate(frame: Frame) -> GateResult:
         failures=tuple(failures),
         details=summary,
     )
+
+
+def _check_education_provenance(person: pd.DataFrame) -> None:
+    """Refuse ambiguous placements before restoring assistance or deriving facts."""
+    has_roles = has_support_role_metadata(person, entity="person")
+    if not has_roles and any(
+        column in person and person[column].any()
+        for column in US_LLC_ELIGIBILITY_OUTPUT_COLUMNS
+    ):
+        raise SourceRuntimeError("Lifetime Learning facts require support metadata.")
+    missing = set(US_LLC_ELIGIBILITY_OUTPUT_COLUMNS).difference(person.columns)
+    if not missing:
+        return
+    copies = (
+        has_roles
+        and support_role_series(person, entity="person")
+        .eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+        .any()
+    )
+    previous = set(US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS).issubset(person.columns) and (
+        "ED_VAL" not in person
+        or any(person[c].any() for c in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS)
+    )
+    if copies or previous:
+        raise SourceRuntimeError(
+            "This base predates the Lifetime Learning facts and must be rebuilt."
+        )
 
 
 def _education_surface_carries_signal(frame: Frame) -> bool:

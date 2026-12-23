@@ -101,6 +101,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.education_tuition import (
+    EDUCATION_FACTS,
     US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.immigration import (
@@ -3711,8 +3712,9 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         post_puf_transfer_surface=_without_target_columns(
             _CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE_ANCHOR, excluded_targets
         ),
-        post_puf_puf_producer_surface=(
-            _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR
+        post_puf_puf_producer_surface=_without_target_columns(
+            _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR,
+            frozenset(("person", column) for column in EDUCATION_FACTS),
         ),
         post_puf_source_producer_surface=_without_target_columns(
             _CANONICAL_STACKED_POST_PUF_SOURCE_PRODUCER_SURFACE_ANCHOR, excluded_targets
@@ -5337,7 +5339,13 @@ def validate_stacked_post_puf_transfer_receipt(
         transfer_groups = LEGACY_US_LATE_TRANSFER_GROUPS
         transfer_surface = _without_target_columns(
             CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE,
-            frozenset({("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}),
+            frozenset(
+                ("person", column)
+                for column in (
+                    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+                    *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+                )
+            ),
         )
     expected_policy_sha256 = str(
         _CANONICAL_STACKED_AUTHORITY.post_transfer_calibration["sha256"]
@@ -5708,7 +5716,7 @@ def validate_stacked_post_puf_transfer_receipt(
         )
     # The counts come from the canonical partition and surface checked above.
     # Their sizes are pinned once, at import: 19 groups in
-    # us_late_producer_registry and 72 targets in this module's surface check.
+    # us_late_producer_registry and 74 targets in this module's surface check.
     completion = receipt.get("completion")
     if completion != {
         "status": "complete",
@@ -9735,20 +9743,20 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 144
-    or len(set(_canonical_surface_keys)) != 144
+    len(_canonical_surface_keys) != 146
+    or len(set(_canonical_surface_keys)) != 146
     or len(_canonical_early_transfer_keys) != 51
-    or len(_canonical_late_transfer_keys) != 72
-    or len(_canonical_late_puf_producer_keys) != 44
-    or len(_canonical_late_source_producer_keys) != 30
+    or len(_canonical_late_transfer_keys) != 74
+    or len(_canonical_late_puf_producer_keys) != 51
+    or len(_canonical_late_source_producer_keys) != 32
     or len(_canonical_late_puf_producer_keys & _canonical_late_source_producer_keys)
-    != 2
+    != 9
     or _canonical_late_puf_producer_keys | _canonical_late_source_producer_keys
     != _canonical_late_transfer_keys
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 123
+    or len(_canonical_full_transfer_keys) != 125
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9768,11 +9776,11 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 123-target "
-        "transfer surface into 51 early gap-fill and 72 post-PUF targets "
-        "inside an exact 144-target terminal surface and metric registry; "
-        "the late surface must be exactly covered by 44 PUF-clone and 30 "
-        "ASEC-source producer targets with their declared two-target overlap."
+        "Canonical stacked authority must partition the exact 125-target "
+        "transfer surface into 51 early gap-fill and 74 post-PUF targets "
+        "inside an exact 146-target terminal surface and metric registry; "
+        "the late surface must be exactly covered by 51 PUF-clone and 32 "
+        "ASEC-source producer targets with their declared nine-target overlap."
     )
 
 
@@ -12024,7 +12032,7 @@ def _aggregate_late_transfer_result(
     ],
     execution_order: Sequence[str],
 ) -> StackedPostPufTransferResult:
-    """Bind all bounded group outcomes into the canonical 72-target receipt."""
+    """Bind all bounded group outcomes into the canonical 74-target receipt."""
 
     expected_groups = tuple(group.name for group in CANONICAL_US_LATE_TRANSFER_GROUPS)
     if set(group_results) != set(expected_groups):

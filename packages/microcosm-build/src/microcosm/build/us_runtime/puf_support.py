@@ -36,6 +36,7 @@ from microcosm.build.us_runtime.education_tuition import (
     EDUCATION_TOTALS,
     LLC_TOTAL,
     TUITION,
+    credit_student_counts,
     place_education_tuition,
 )
 from microcosm.build.us_runtime.eligibility_inputs import (
@@ -672,15 +673,16 @@ _PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS = frozenset({"alimony_income"})
 # column's legs toward balance, and the bounds clip draws. On the 16 Dec
 # measure, with the donor aged, the arm's level per carrier was 0.31 to 2.59
 # times the 2024 level on the anchored rows.
-# The pin scales each sign leg of every amount output so its weighted level per
-# carrier equals the donor's: the level is the aging's, the shape is the draw's.
+# The pin matches each sign leg to the donor's weighted level per carrier.
+# It skips the tentative credit because scaling it can change student counts.
 # It generalizes the signed-mass calibration that held three sparse sign-mixed
 # outputs (farm operations, partnership self-employment earnings and the passive
 # subset, microcosm#432 and #1239) to their donor's leg mass per unit of weight.
 PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE = "donor_level_per_carrier"
 # 2: The arm's amount for a tax unit is its head's and spouse's
 # (microcosm#2105). Version 1 read and scaled everybody's.
-_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_SCHEMA_VERSION = 2
+# Version 3 exempts the tentative American Opportunity credit.
+_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_SCHEMA_VERSION = 3
 
 # Outputs that the build splits again after the draw keep one level as a total.
 # Finalization splits the drawn Social Security and pension totals by CPS
@@ -720,6 +722,7 @@ def puf_tax_detail_donor_level_pin_identity() -> dict[str, object]:
             "boolean_person_outputs",
             "discrete_tax_unit_outputs",
         ],
+        "excluded_outputs": [AOTC_TOTAL],
         "joint_outputs": {
             name: list(members)
             for name, members in _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS
@@ -2481,13 +2484,14 @@ def finalize_us_puf_tax_detail_predictions(
     output's cap is never below its smallest positive donor value, so the
     bound moves no draw to zero. Later steps move bounded values. The donor-rate
     sparsification of sparse outputs restores the column's mass after zeroing
-    carriers. The Social Security reconciliation re-splits the four
+    carriers, except for the tentative credit. That credit stays on the
+    donor grid. The Social Security reconciliation re-splits the four
     components' bounded total by the CPS shares, keeping the total. The national
     base supplies ``survey_rental_map`` to thin rental carriers separately for
     gains and losses, without restoring the previous mass. Last, the
     donor-level pin (see :func:`puf_tax_detail_donor_level_pin_identity`)
-    multiplies each sign leg of every amount output by one factor, so the PUF
-    arm's weighted level per carrier equals the donor's; it can add or remove
+    skips the tentative credit and multiplies each other amount by one
+    factor per sign leg to match the donor's level. It can add or remove
     mass, and a snapped value leaves its grid. So the bounds limit a draw's
     share of its leg, and the donor sets the leg's level. An explicit
     ``donor_level_pin_outputs`` narrows the pin for tests to the units that
@@ -2582,7 +2586,7 @@ def finalize_us_puf_tax_detail_predictions(
                 f"outputs of this invocation; got {not_amounts or 'duplicates'}."
             )
     # The education draws occupy the old tuition slot in the chain. Keep
-    # them at return grain through sparsification and the donor-level pin.
+    # them at return grain. Only Lifetime Learning tuition takes a level pin.
     education = AOTC_TOTAL in person_outputs
     if education:
         person_outputs = tuple(c for c in person_outputs if c not in EDUCATION_TOTALS)
@@ -2824,6 +2828,7 @@ def finalize_us_puf_tax_detail_predictions(
                 household_weights=frame.weights_for("household").values,
                 tax_unit_clone_index=tax_unit_clone_index,
                 puf_role_only=preserve_nulls,
+                seed=seed,
             )
 
     _require_signed_subset_outputs_after_their_basis(person_outputs)
@@ -2989,11 +2994,14 @@ def finalize_us_puf_tax_detail_predictions(
         if not np.isfinite(status).all():
             raise ValueError("Education placement requires known filing status.")
         units["joint"] = status == _FILING_STATUS_CODES["JOINT"]
+        units["separate"] = status == _FILING_STATUS_CODES["SEPARATE"]
         # Use the drawn income of both filers, with losses signed. Exclude
         # subsets, memo lines and self-employment earnings counted elsewhere.
         income = [c for c in _EDUCATION_INCOME if c in predictions]
         units["total_income"] = predictions[income].sum(axis=1).to_numpy()
+        before = _credit_before_placement(donor, units)
         placed, receipt = place_education_tuition(copied, units, seed=seed)
+        receipt["aotc_before_placement"] = before
         tail_bound_diagnostics.append(
             {"output": TUITION, "rule": "education_placement", **receipt}
         )
@@ -5304,6 +5312,7 @@ def _sparsify_tax_unit_output_to_donor_positive_rate(
     tax_unit_clone_index: str | None = None,
     tax_unit_channel: str | None = None,
     puf_role_only: bool = False,
+    seed: int | None = None,
 ) -> None:
     """Prune a sparse tax-unit amount to the donor's weighted positive rate.
 
@@ -5366,7 +5375,24 @@ def _sparsify_tax_unit_output_to_donor_positive_rate(
         ranked = pd.DataFrame(
             {"amount": amounts[positive], "weight": weights[positive]}
         )
-        if column in EDUCATION_TOTALS:
+        if column == AOTC_TOTAL:
+            # Scaling a full credit even slightly can add a student. Keep
+            # whole draws in keyed order, including the empty prefix.
+            if seed is None:
+                raise ValueError("Credit thinning needs the build seed.")
+            order = keyed_tie_order(
+                np.zeros(len(ranked)),
+                ranked.index.to_numpy(),
+                seed=seed,
+                salt="education_credit_carriers",
+            )
+            ordered = ranked.iloc[order]
+            cumulative = np.r_[0.0, ordered["weight"].to_numpy().cumsum()]
+            stop = int(np.argmin(abs(cumulative - desired_positive_weight)))
+            kept = amounts.index.isin(ordered.index[:stop])
+            tax_unit.loc[clone_mask, column] = amounts.where(kept, 0.0).to_numpy()
+            continue
+        if column == LLC_TOTAL:
             # Equal education draws must survive pruning by ID regardless of row order.
             ranked = ranked.sort_index().sort_values(
                 "amount", ascending=False, kind="stable"
@@ -5615,6 +5641,27 @@ def _donor_level_pin_legs(
     return legs
 
 
+def _credit_before_placement(
+    donor: pd.DataFrame, copies: pd.DataFrame
+) -> dict[str, object]:
+    """Withhold both sides when either has too few positive-weight carriers."""
+    receipt: dict[str, object] = {"withheld": False}
+    for name, frame in (("donor", donor), ("copies", copies)):
+        credit = frame[AOTC_TOTAL].to_numpy(dtype=float)
+        weight = frame["weight"].to_numpy(dtype=float)
+        positive = (credit > 0) & (weight > 0)
+        if positive.sum() < _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS:
+            return {"withheld": True, "donor": None, "copies": None}
+        w = weight[positive]
+        amounts = credit[positive]
+        receipt[name] = {
+            "weighted_returns": float(w.sum()),
+            "weighted_students": float(w @ credit_student_counts(amounts)),
+            "average_credit": float(np.average(amounts, weights=w)),
+        }
+    return receipt
+
+
 def _donor_level_pin_units(
     person_outputs: Sequence[str],
     tax_unit_outputs: Sequence[str],
@@ -5622,15 +5669,16 @@ def _donor_level_pin_units(
 ) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     """Return the pinned units as (name, entity, members), in chain order.
 
-    Every amount output is its own unit, except the members of a joint output
+    The tentative credit is never scaled. Other amounts are separate units
+    except the members of a joint output
     in :data:`_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS`, which form one
     unit of the members this invocation imputes. ``selected`` narrows the pin
     for tests to the units that hold one of the named amount outputs.
     """
 
-    amount_outputs = _recipient_share_bound_amount_outputs(
-        (*person_outputs, *tax_unit_outputs)
-    )
+    amount_outputs = set(
+        _recipient_share_bound_amount_outputs((*person_outputs, *tax_unit_outputs))
+    ) - {AOTC_TOTAL}
     if selected is not None:
         selected = tuple(selected)
         not_amounts = [output for output in selected if output not in amount_outputs]

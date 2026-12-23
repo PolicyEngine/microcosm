@@ -39,6 +39,7 @@ from microcosm.build.us_runtime.disability_benefits import (
 from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
 )
@@ -354,7 +355,7 @@ PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES: OperatorOutputFamilies = {
         "person": frozenset(US_IMMIGRATION_OWNED_PERSON_COLUMNS),
     },
     "primary_puf_qrf": {
-        "person": frozenset(PUF_TAX_DETAIL_PERSON_LEAVES),
+        "person": frozenset((*PUF_TAX_DETAIL_PERSON_LEAVES, *EDUCATION_FACTS)),
         "tax_unit": frozenset(PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     },
     "capital_gains_tail": {

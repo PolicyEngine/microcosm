@@ -37,6 +37,7 @@ from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
     US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from microcosm.build.us_runtime.immigration import (
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
 )
@@ -1037,6 +1038,11 @@ _source_input_inventories = {
             _QUALIFIED_TUITION,
             value_kind="finite_numeric",
         ),
+        _single("education_student", "person", "is_full_time_college_student"),
+        *(
+            _single(column, "person", column, required_scope=_PUF_CLONE_SCOPE)
+            for column in EDUCATION_FACTS
+        ),
         _single("person_id", "person", "person_id"),
         _single("resolved_person_weight", "person", "@resolved_weight"),
     ),
@@ -1536,26 +1542,26 @@ CANONICAL_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
 )
 if (
     len(CANONICAL_US_LATE_TRANSFER_GROUPS) != 19
-    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 72
+    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 74
 ):
-    # The entry clock adds one target to the 71 remaining after removal
-    # of the second-home mortgage interest leg (policyengine-us#9605).
+    # The two Lifetime Learning facts bring the education group to eight.
+    # It still fits in one batch.
     raise RuntimeError(
         "Canonical US late transfer must contain exactly 19 bounded groups "
-        "and 72 ordered targets."
+        "and 74 ordered targets."
     )
 _canonical_late_targets = {
     target for group in CANONICAL_US_LATE_TRANSFER_GROUPS for target in group.targets
 }
 if (
-    len(_BOOLEAN_LATE_TARGETS) != 17
+    len(_BOOLEAN_LATE_TARGETS) != 19
     or len(_STRING_LATE_TARGETS) != 2
     or not (_BOOLEAN_LATE_TARGETS | _STRING_LATE_TARGETS) <= _canonical_late_targets
     or len(_canonical_late_targets - _BOOLEAN_LATE_TARGETS - _STRING_LATE_TARGETS) != 53
 ):
     raise RuntimeError(
-        "Canonical US late target kinds must partition 72 targets into "
-        "53 numeric, 17 boolean, and 2 string inputs."
+        "Canonical US late target kinds must partition 74 targets into "
+        "53 numeric, 19 boolean, and 2 string inputs."
     )
 US_LATE_TRANSFER_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] = (
     MappingProxyType(
@@ -1642,6 +1648,7 @@ def _assert_exhaustive_late_overlap_ownership() -> None:
     }
     recipient_owned = {
         *(("person", column) for column in PUF_TAX_DETAIL_PERSON_LEAVES),
+        *(("person", column) for column in EDUCATION_FACTS),
         *(("tax_unit", column) for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
@@ -1753,7 +1760,10 @@ def _build_registry(
 ) -> dict[str, ProducerContract]:
     late_surface = pool_post_puf_transfer_target_families()
     late_keys = _target_key_rows(late_surface) - excluded_late_outputs
-    puf_keys = _target_key_rows(pool_post_puf_puf_producer_target_families())
+    puf_keys = (
+        _target_key_rows(pool_post_puf_puf_producer_target_families())
+        - excluded_primary_puf_outputs
+    )
     declared_primary_outputs = tuple(
         ProducerOutput(entity, column, _PUF_CLONE_SCOPE)
         for entity, columns in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
@@ -2171,9 +2181,13 @@ CANONICAL_US_LATE_PRODUCER_SCHEDULE: ProducerSchedule = derive_producer_schedule
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     external_stages=US_LATE_EXTERNAL_STAGES,
 )
-# Schema 16 sealed only the two immigration labels on both producer surfaces.
+# Schema 16 predates the entry clock and Lifetime Learning facts.
 _LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS = frozenset(
-    {("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}
+    ("person", column)
+    for column in (
+        US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+        *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+    )
 )
 LEGACY_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
     {
@@ -2199,6 +2213,7 @@ _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS = frozenset(
 )
 _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_OUTPUTS = frozenset(
     {
+        *(("person", column) for column in EDUCATION_FACTS),
         ("person", "taxable_public_pension_income"),
         ("person", "taxable_federal_pension_income"),
     }
@@ -2212,6 +2227,9 @@ _LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS = frozenset(
 _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
     MappingProxyType(
         {
+            "with_us_education_inputs": frozenset(
+                (*EDUCATION_FACTS, "education_student")
+            ),
             "impute_us_housing_assistance_to_puf_support": frozenset(
                 {"spm_unit_tenure_type"}
             ),
@@ -2281,7 +2299,11 @@ _LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] =
 _LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY = SourceInputInventory(
     operator=US_LATE_PRIMARY_PUF_INPUT_INVENTORY.operator,
     requirements=tuple(
-        requirement
+        replace(
+            requirement, label="qualified_tuition_allocation_fallback", optional=True
+        )
+        if requirement.label == "education_student"
+        else requirement
         for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
         if requirement.label not in _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS
     ),

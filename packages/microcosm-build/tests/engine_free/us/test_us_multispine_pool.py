@@ -664,6 +664,19 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     ) not in source_producers
 
 
+def test_pool_input_surface_contains_only_placed_education_inputs() -> None:
+    from microcosm.build.us_runtime.education_tuition import (
+        EDUCATION_FACTS,
+        EDUCATION_TOTALS,
+        TUITION,
+    )
+
+    surface = {entry.variable: entry.entity for entry in pool_input_surface()}
+    assert set(EDUCATION_TOTALS).isdisjoint(surface)
+    for name in (TUITION, *EDUCATION_FACTS):
+        assert surface[name] == "person"
+
+
 def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
@@ -769,8 +782,8 @@ def test_pool_input_surface_rejects_primary_qrf_target_without_entity(
 ) -> None:
     monkeypatch.setattr(
         multispine_pool_module,
-        "PRIMARY_QRF_TARGET_ORDER",
-        (*multispine_pool_module.PRIMARY_QRF_TARGET_ORDER, "orphan_qrf_target"),
+        "PUF_TAX_DETAIL_PERSON_OUTPUTS",
+        (*multispine_pool_module.PUF_TAX_DETAIL_PERSON_OUTPUTS, "orphan_qrf_target"),
     )
 
     with pytest.raises(

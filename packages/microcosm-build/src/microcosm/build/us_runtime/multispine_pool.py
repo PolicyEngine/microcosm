@@ -77,8 +77,11 @@ from microcosm.build.us_runtime.pregnancy import with_us_pregnancy_inputs
 from microcosm.build.us_runtime.prior_year_income import (
     with_us_prior_year_income_inputs,
 )
-from microcosm.build.us_runtime.puf_qrf_chain import PRIMARY_QRF_TARGET_ORDER
-from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
+from microcosm.build.us_runtime.puf_support import (
+    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
+    clone_us_frame_for_puf_support,
+)
 from microcosm.build.us_runtime.qbi_inputs import (
     US_QBI_RECONCILED_PERSON_COLUMNS,
     bind_us_qbi_reconciliation_transition_authority,
@@ -1029,7 +1032,11 @@ def pool_input_surface(
         )
 
     primary_qrf_outputs = PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES["primary_puf_qrf"]
-    for variable in PRIMARY_QRF_TARGET_ORDER:
+    # Keep the pool provenance label. Only the placed inputs reach the engine.
+    for variable in (
+        *PUF_TAX_DETAIL_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    ):
         entities = sorted(
             entity
             for entity, variables in primary_qrf_outputs.items()

@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 281f231deec2d6a2484288f8ff51254c8599d61595ddeb8cf6ae20a8e3267907
+  sha256: 59bb5b72b7942e6f22fe93224be49789680bb242fca52875bf6266b625176649
 stage_manifest:
   version: 1
   country: us
@@ -115,12 +115,12 @@ stages:
   - kind: public_microdata
     format: fixed_width_or_csv
     vintage: '2015'
-    locator: IRS SOI Public Use File, including source-year adjusted gross income E00100, weight S006,
-      total interest paid deduction E19200, state and local tax refunds E00700, educator expense E03220,
-      alimony income E00800, alimony expense E03500, domestic-production deduction E03240, casualty-loss
-      E20500, unreimbursed employee business expense E20400, farm operations E02100, farm rent E27200,
-      Form 4952 elected investment income E58990, collectibles gain E24518, and unrecaptured section 1250
-      gain E24515
+    locator: IRS SOI Public Use File, including source-year education fields E87521, E87530 and E03230,
+      adjusted gross income E00100, weight S006, total interest paid deduction E19200, state and local
+      tax refunds E00700, educator expense E03220, alimony income E00800, alimony expense E03500, domestic-production
+      deduction E03240, casualty-loss E20500, unreimbursed employee business expense E20400, farm operations
+      E02100, farm rent E27200, Form 4952 elected investment income E58990, collectibles gain E24518,
+      and unrecaptured section 1250 gain E24515
   - kind: published_aggregate_table
     format: xls_and_pdf
     vintage: tax year 2015
@@ -189,9 +189,9 @@ stages:
     qualified_dividend_source: E00650
     qualified_dividend_output: qualified_dividend_income
     non_qualified_dividend_output: non_qualified_dividend_income
-    qualified_tuition_primary_source: E03230
-    qualified_tuition_optional_source: E87530
-    qualified_tuition_output: qualified_tuition_expenses
+    aotc_credit_source: E87521
+    llc_tuition_source: E87530
+    tuition_deduction_source: E03230
     alimony_income_source: E00800
     alimony_income_output: alimony_income
     alimony_expense_source: E03500
@@ -378,15 +378,15 @@ stages:
     lines 55-60 and 85-123), producing the 3,900-record open tail retained by puf_2024.h5. This build
     consumes that versioned H5 and does not request unsupported Forbes synthesis from the source-stage
     runtime. That uprating reached TY2021 levels only: its 2021-2024 leg never ran (microcosm#1248). The
-    donor build ages every donor dollar column to the build year by the declared plan in puf_donor_aging.json,
+    donor build ages indexed dollar columns to the build year by the declared plan in puf_donor_aging.json,
     from the feed''s SOI amount per carrier and the targets'' projection, and refuses a column the plan
     does not declare; finalization then pins the PUF arm''s level per carrier to the aged donor''s. For
     rent and royalties the national base first thins excess PUF carriers by sign, then maps the pinned
-    Schedule E line 26 distribution to survey filers ranked by RNT_VAL within income groups. Qualified
-    tuition reproduces the retired source transform as max(E03230, E87530), falling back to E03230 when
-    the optional field is absent. Educator expense reproduces the retired direct mapping educator_expense
-    = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 636-649,
-    with filer/spouse allocation by earnings share at lines 617-620 and export at lines 804-815; the processed
+    Schedule E line 26 distribution to survey filers ranked by RNT_VAL within income groups. The processed
+    deduction is checked against source E03230. The credit cap is fixed, so the donor uses source E87521
+    without aging. Educator expense reproduces the retired direct mapping educator_expense = E03220 at
+    archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 636-649, with
+    filer/spouse allocation by earnings share at lines 617-620 and export at lines 804-815; the processed
     1.8.0 artifact carries the leaf. Microcosm places this PUF-only detail on its dedicated PUF support
     channel and sparsifies to the donor positive rate, rather than reproducing the retired both-half override.
     Form 4952 elected investment income reproduces the archived direct mapping investment_income_elected_form_4952
@@ -402,33 +402,35 @@ stages:
     by their copied ASEC amounts, else by a leaf-specific allocation basis, else it goes to the head,
     or to the spouse where the head may not hold it; this preserves person-sensitive caps and eligibility
     where a defensible allocation basis exists. A dependent keeps the copied ASEC amount of the 18 leaves
-    the survey asks each person about and holds zero in every other leaf except qualified tuition, which
-    goes to the unit''s students, dependents included, else to its head. A total that no head or spouse
-    may hold is left out and recorded (microcosm#2105). Alimony reproduces the retired direct PUF mappings
-    alimony_income = E00800 and alimony_expense = E03500 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
-    datasets/puf/puf.py lines 640-641, and is re-derived after aggregate-row disaggregation; reported
-    ASEC OI_VAL with OI_OFF = 20 remains on the ASEC half while codes 20 (alimony) and 12 (strike benefits)
-    are excluded from miscellaneous_income per datasets/cps/cps.py lines 1481-1492. Domestic production
-    reproduces the retired direct mapping domestic_production_ald = E03240 at archived puf.py line 646,
-    appears in the exported field list at lines 808-815, and is re-derived after aggregate-row disaggregation;
-    it is the former Section 199 deduction, not Section 199A QBI. The retired weighted-QRF target and
-    override lists include it at calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075.
-    Casualty loss reproduces the retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py
-    lines 636-643, and is re-derived after aggregate-row disaggregation. Unreimbursed employee business
-    expenses reproduce the archived E20400 proxy for all deductible miscellaneous expenses at the same
-    commit, datasets/puf/puf.py lines 663-665, and are likewise re-derived after disaggregation. Signed
-    farm business inputs reproduce farm_operations_income = E02100 and farm_rent_income = E27200 at archived
-    puf.py lines 636-704 and are re-derived after disaggregation without clipping; ASEC farm_operations_income
-    = FRSE_VAL at archived cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income
-    = T27800 is a distinct Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote
-    both clone halves (calibration/puf_impute.py lines 513-672); Microcosm deliberately preserves measured
-    ASEC operations income and replaces only the PUF support channel. Section 199A inputs are carried
-    from the versioned processed PUF artifact rather than redrawn: archived puf.py lines 105-405 define
-    the seeded qualification, investment-income, SSTB, W-2, and UBIA simulations; lines 748-787 enforce
-    the all-or-nothing SSTB split; lines 860-879 export the 15 leaves; qbi_assumptions.yaml lines 1-118
-    pin the assumptions; calibration/puf_impute.py lines 90-198 and 940-1075 pin the retired QRF targets
-    and fit. Microcosm source-aligns boolean person counts and restores the archived split/exposure identities
-    after its weighted PUF QRF.'
+    the survey asks each person about and holds zero in every other leaf except tuition. Draw source E87521
+    at its fixed level and E87530 plus E03230 at the build year level. Place the first on full-time college
+    students, youngest first. Move excess within income and filing groups where possible. Place the second
+    on another student, else the head or spouse. Record unmatched amounts. Only person tuition and facts
+    survive placement. A total that no head or spouse may hold is left out and recorded (microcosm#2105).
+    Alimony reproduces the retired direct PUF mappings alimony_income = E00800 and alimony_expense = E03500
+    at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 640-641, and
+    is re-derived after aggregate-row disaggregation; reported ASEC OI_VAL with OI_OFF = 20 remains on
+    the ASEC half while codes 20 (alimony) and 12 (strike benefits) are excluded from miscellaneous_income
+    per datasets/cps/cps.py lines 1481-1492. Domestic production reproduces the retired direct mapping
+    domestic_production_ald = E03240 at archived puf.py line 646, appears in the exported field list at
+    lines 808-815, and is re-derived after aggregate-row disaggregation; it is the former Section 199
+    deduction, not Section 199A QBI. The retired weighted-QRF target and override lists include it at
+    calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075. Casualty loss reproduces the
+    retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py lines 636-643,
+    and is re-derived after aggregate-row disaggregation. Unreimbursed employee business expenses reproduce
+    the archived E20400 proxy for all deductible miscellaneous expenses at the same commit, datasets/puf/puf.py
+    lines 663-665, and are likewise re-derived after disaggregation. Signed farm business inputs reproduce
+    farm_operations_income = E02100 and farm_rent_income = E27200 at archived puf.py lines 636-704 and
+    are re-derived after disaggregation without clipping; ASEC farm_operations_income = FRSE_VAL at archived
+    cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income = T27800 is a distinct
+    Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote both clone halves (calibration/puf_impute.py
+    lines 513-672); Microcosm deliberately preserves measured ASEC operations income and replaces only
+    the PUF support channel. Section 199A inputs are carried from the versioned processed PUF artifact
+    rather than redrawn: archived puf.py lines 105-405 define the seeded qualification, investment-income,
+    SSTB, W-2, and UBIA simulations; lines 748-787 enforce the all-or-nothing SSTB split; lines 860-879
+    export the 15 leaves; qbi_assumptions.yaml lines 1-118 pin the assumptions; calibration/puf_impute.py
+    lines 90-198 and 940-1075 pin the retired QRF targets and fit. Microcosm source-aligns boolean person
+    counts and restores the archived split/exposure identities after its weighted PUF QRF.'
 - stage: education_inputs
   survey: IRS PUF 2015 (uprated) + Census CPS ASEC
   source: https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files
@@ -438,7 +440,7 @@ stages:
     format: fixed_width_or_csv
     vintage: '2015'
     source: https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files
-    locator: IRS SOI Public Use File E03230 and optional E87530 tuition fields
+    locator: IRS SOI Public Use File E87521, E87530 and E03230 in the 2015 source
   - kind: public_microdata
     format: census_asec
     vintage: build_year
@@ -457,14 +459,14 @@ stages:
   - is_enrolled_at_least_half_time_for_american_opportunity_credit
   - has_american_opportunity_credit_1098_t_or_exception
   - has_american_opportunity_credit_institution_ein
+  - has_lifetime_learning_credit_1098_t_or_exception
+  - attends_eligible_educational_institution_for_lifetime_learning_credit
   nonnegative_outputs:
   - qualified_tuition_expenses
   - educational_assistance
-  notes: 'Retired published-eCPS construction: the PUF publication path drops the reported american_opportunity_credit
-    tax output before AOTC factual-input postprocessing, so archived extended_cps.py takes its positive-qualified-tuition
-    fallback and sets all five affirmative AOTC inputs on that mask (publication candidate 9f8db56e9ed1ca25f0ed16285fcc928343d2e474).
-    educational_assistance carries directly from measured ASEC ED_VAL (archived cps.py at 9a823603e6b5fb916d65ec45d74c9c7eb0043db1).
-    The pinned export independently confirms that the five flags and tuition share one support mask.'
+  notes: Keep the two credit groups separate on copied returns. Each person with tuition holds exactly
+    one complete set of facts. The survey transfer supplies only person tuition. ASEC ED_VAL gives educational
+    assistance.
 - stage: retirement_contributions
   survey: Census CPS ASEC + published retirement-contribution shares
   source: https://www.census.gov/programs-surveys/cps.html
@@ -538,7 +540,8 @@ stages:
     shares (9a823603e6b5fb916d65ec45d74c9c7eb0043db1). Copies keep the tax record's traditional IRA and
     self-employed pension deductions. The survey model supplies traditional and Roth 401(k) contributions
     and Roth IRA contributions. A positive IRA deduction clears both workplace draws for the head and
-    spouse so plan coverage does not reduce the deduction again. The engine applies contribution limits.
+    spouse so plan coverage does not reduce the deduction again. It also clears the holder's own Roth
+    IRA draw, which shares the traditional IRA's limit. The engine applies contribution limits.
 - stage: childcare_inputs
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html

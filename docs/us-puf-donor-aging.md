@@ -130,7 +130,9 @@ student evidence. Both amounts are zero on those rows.
 
 The primary QRF draws `puf_aotc_credit_total` then `puf_llc_tuition_total`
 in the former tuition slot. Later targets condition on both raw draws.
-The build applies the amount bounds, donor rate and level pin by return.
+The build thins tentative credits in seeded tax unit order. It keeps
+the whole draws nearest the donor share by weight. It never scales them.
+Lifetime Learning tuition keeps the dollar adjustment and level pin.
 Only the student amounts and facts survive placement.
 
 Divide the tentative credit by $2,500 and round up. Use that many
@@ -143,9 +145,11 @@ Move the excess to student returns with zero credit. First match joint
 status and signed return income within bands cut at $25,000, $50,000,
 $100,000, $200,000 and $500,000. Try neighboring bands before relaxing
 joint status. The build seed orders receivers by stable tax unit ID.
-Use whole returns and record the weight difference. Match weighted credit
-amounts to receiver capacity. The placement receipt reports credit left
-over and Lifetime Learning tuition without a holder.
+Skip separate filers. Try wider groups before taking a return more than
+twice the remaining weight. Set the student count from each share with
+a 2% allowance for weight differences. Cap the credit at $2,500 per
+student. The receipt reports weighted students before and after the move,
+unplaced credit and tuition, and tuition on separate returns.
 
 Place all Lifetime Learning tuition on the youngest remaining full-time
 student, else the head, else the spouse. Never use a holder of American
@@ -155,16 +159,18 @@ American Opportunity student or above the old deduction limit.
 Education checks one complete set of facts per positive tuition amount.
 It reports weighted students and tuition for each kind and support role.
 The survey transfer still supplies only person tuition. The education
-callback must preserve it byte for byte. See
+callback preserves it byte for byte. Full-time college students with
+tuition through $4,000 get American Opportunity facts. Other holders
+get Lifetime Learning facts. See
 [operator ordering](us-multispine-operator-ordering.md).
 
 ## The donor-level pin
 
 After placement and sparsification, finalization pins the PUF arm's level
-per carrier to the aged donor's, by sign leg, for every amount output. A
-donor record is a return, so the arm's amount for a tax unit is what its head
-and spouse hold. The two education amounts stay on the return until after
-the pin. The pin neither counts
+per carrier to the aged donor's by sign leg. The tentative American
+Opportunity credit is exempt. A donor record is a return, so the arm's
+amount for a tax unit is what its head and spouse hold. The two education
+amounts stay on the return until after the pin. The pin neither counts
 nor moves a dependent's own amounts (microcosm#2105). Social Security (four
 columns), taxable pensions (two) and self-employment income with its SSTB
 share are joint units. The pin runs before the CPS Social Security restore

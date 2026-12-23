@@ -8,6 +8,7 @@ import pytest
 
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.source_runtime import SourceRuntimeError
+from microcosm.build.stochastic_assignment import keyed_tie_order
 from microcosm.build.us_runtime import (
     BASE_ASEC_SUPPORT_CHANNEL,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -28,8 +29,13 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
 )
-from microcosm.build.us_runtime.education_tuition import EDUCATION_TOTALS
+from microcosm.build.us_runtime.education_tuition import (
+    AOTC_TOTAL,
+    EDUCATION_TOTALS,
+    LLC_TOTAL,
+)
 from microcosm.build.us_runtime.puf_support import (
+    _credit_before_placement,
     finalize_us_puf_tax_detail_predictions,
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
@@ -67,6 +73,7 @@ def _person_table(rows: list[dict]) -> pd.DataFrame:
     records: list[dict] = []
     for index, row in enumerate(rows):
         record = {
+            "is_full_time_college_student": True,
             "ED_VAL": 0.0,
             "qualified_tuition_expenses": 0.0,
         }
@@ -567,3 +574,162 @@ def test_gate_requires_one_whole_set_or_neither():
     gate = us_education_inputs_signal_gate(frame.replace_tables(person=person))
     assert not gate.passed
     assert gate.details["incoherent_credit_facts"] == 4
+
+
+def test_survey_credit_requires_student_and_tuition_at_most_four_thousand():
+    table = _person_table(
+        [
+            {"qualified_tuition_expenses": 4_000.0},
+            {"qualified_tuition_expenses": 4_000.01},
+            {
+                "qualified_tuition_expenses": 200.0,
+                "is_full_time_college_student": False,
+            },
+            {"qualified_tuition_expenses": 0.0},
+        ]
+    )
+    result = derive_us_education_inputs_from_manifest(table, _operation(), None)
+    pd.testing.assert_series_equal(
+        result["qualified_tuition_expenses"], table["qualified_tuition_expenses"]
+    )
+    for name in _EXPECTED_AOTC_COLUMNS:
+        assert result[name].tolist() == [True, False, False, False]
+    for name in _EXPECTED_LLC_COLUMNS:
+        assert result[name].tolist() == [False, True, True, False]
+
+
+@pytest.mark.parametrize("fact", _EXPECTED_LLC_COLUMNS)
+def test_lifetime_fact_without_support_metadata_is_refused(fact):
+    frame = _us_frame([{fact: True, "qualified_tuition_expenses": 1_000.0}])
+    with pytest.raises(SourceRuntimeError, match="support metadata"):
+        with_us_education_inputs(frame, seed=0, time_period=TIME_PERIOD)
+    with pytest.raises(SourceRuntimeError, match="support metadata"):
+        derive_us_education_inputs_from_manifest(
+            frame.table("person"), _operation(), None
+        )
+
+
+def test_old_base_requires_rebuild_before_sidecar_lookup():
+    frame = _us_frame([dict.fromkeys(_EXPECTED_AOTC_COLUMNS, True)])
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = tables["person"].drop(columns=["ED_VAL"])
+    old = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+    with pytest.raises(SourceRuntimeError, match="predates.*must be rebuilt"):
+        with_us_education_inputs(old, seed=0, time_period=TIME_PERIOD)
+
+
+def test_thinning_and_level_gap_keep_whole_credits():
+    rows = [
+        {
+            "person_household_id": h,
+            "age": age,
+            "is_full_time_college_student": age < 25,
+            "tax_unit_role_input": "HEAD" if age == 50 else "DEPENDENT",
+        }
+        for h in range(1, 41)
+        for age in (50, 19, 20)
+    ]
+    frame = clone_us_frame_for_puf_support(
+        _us_frame(rows, household_weights=[2.0] * 40)
+    )
+    copies = frame.table("tax_unit").iloc[40:]
+    ids = copies["tax_unit_id"].to_numpy()
+    order = keyed_tie_order(
+        np.zeros(40), ids, seed=73, salt="education_credit_carriers"
+    )
+    draws = np.empty(40)
+    draws[order] = [2_500.0, 5_000.0] * 20
+    predictions = pd.DataFrame(
+        {AOTC_TOTAL: draws, LLC_TOTAL: 1_000.0}, index=copies.index
+    )
+    # The donor share calls for 19.75 returns. The nearest prefix has 20.
+    donor = pd.DataFrame(
+        {
+            AOTC_TOTAL: [2_500.0, *([5_000.0] * 18), 0.0],
+            LLC_TOTAL: [1_000.0, *([2_000.0] * 18), 0.0],
+            "weight": [1.75, *([1.0] * 18), 20.25],
+        }
+    )
+    records = []
+    result = finalize_us_puf_tax_detail_predictions(
+        frame,
+        donor,
+        predictions,
+        person_outputs=EDUCATION_TOTALS,
+        tax_unit_outputs=(),
+        seed=73,
+        tail_bound_diagnostics=records,
+        recipient_share_bound_outputs=(),
+    )
+    people = result.table("person").iloc[len(rows) :]
+    tuition = people["qualified_tuition_expenses"]
+    opportunity = tuition.where(people[_EXPECTED_AOTC_COLUMNS[0]], 0)
+    students = (
+        opportunity.gt(0).groupby(people["person_tax_unit_id"]).sum().reindex(ids)
+    )
+    assert students.to_numpy()[order].tolist() == [1, 2] * 10 + [0] * 20
+    assert set(opportunity.unique()) == {0, 4_000}
+    lifetime = tuition.loc[people[_EXPECTED_LLC_COLUMNS[0]]]
+    assert len(lifetime) == 19
+    np.testing.assert_allclose(lifetime, (1_750 + 36_000) / 19.75)
+    receipt = records[-1]["aotc_before_placement"]
+    assert receipt == {
+        "withheld": False,
+        "donor": {
+            "weighted_returns": 19.75,
+            "weighted_students": 37.75,
+            "average_credit": (4_375 + 90_000) / 19.75,
+        },
+        "copies": {
+            "weighted_returns": 20,
+            "weighted_students": 30,
+            "average_credit": 3_750,
+        },
+    }
+
+
+def test_credit_receipt_withholds_both_sides_below_carrier_floor():
+    enough = pd.DataFrame({AOTC_TOTAL: [2_500] * 10, "weight": 1})
+    small = enough.copy()
+    small.loc[0, "weight"] = 0
+    for donor, copies in ((small, enough), (enough, small)):
+        assert _credit_before_placement(donor, copies) == {
+            "withheld": True,
+            "donor": None,
+            "copies": None,
+        }
+
+
+def test_separate_filing_status_reaches_placement():
+    rows = [
+        {"age": 20, "tax_unit_role_input": "HEAD", "is_full_time_college_student": True}
+        for _ in range(3)
+    ]
+    frame = clone_us_frame_for_puf_support(_us_frame(rows, household_weights=[2.0] * 3))
+    frame = frame.with_columns(
+        "tax_unit", filing_status_input=np.array(["SEPARATE", "SEPARATE", "SINGLE"] * 2)
+    )
+    predictions = pd.DataFrame(
+        {AOTC_TOTAL: [2_500.0, 0.0, 0.0], LLC_TOTAL: [0.0, 800.0, 0.0]},
+        index=frame.table("tax_unit").index[3:],
+    )
+    records = []
+    placed = finalize_us_puf_tax_detail_predictions(
+        frame,
+        predictions.assign(weight=1.0),
+        predictions.copy(),
+        person_outputs=EDUCATION_TOTALS,
+        tax_unit_outputs=(),
+        seed=73,
+        tail_bound_diagnostics=records,
+    )
+    assert placed.table("person")["qualified_tuition_expenses"].iloc[3:].tolist() == [
+        0,
+        800,
+        4_000,
+    ]
+    assert records[-1]["separate_llc_tuition"] == 800
