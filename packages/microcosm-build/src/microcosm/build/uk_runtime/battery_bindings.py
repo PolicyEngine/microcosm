@@ -2956,7 +2956,13 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         name="uk_current_build_comparison",
         evaluator=_evaluate_current_build_comparison,
         parameter_keys=frozenset(
-            {"release", "tolerance", "strictly_lower", "same_target_rows"}
+            {
+                "release",
+                "tolerance",
+                "strictly_lower",
+                "same_target_rows",
+                "minimum_current_target_share",
+            }
         ),
         artifact_keys=frozenset({"candidate_build_folder", "current_build_folder"}),
         needs_frame=False,

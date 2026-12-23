@@ -1734,7 +1734,13 @@ def _us_promotion_specs() -> tuple[USGateSpec, ...]:
                 "current_build_folder": "current_build_folder",
             },
             parameters=frozenset(
-                {"release", "tolerance", "strictly_lower", "same_target_rows"}
+                {
+                    "release",
+                    "tolerance",
+                    "strictly_lower",
+                    "same_target_rows",
+                    "minimum_current_target_share",
+                }
             ),
         ),
     )

@@ -12,12 +12,21 @@ current build's.
 
 A tolerance above zero lets through a build whose loss differs from the
 current build's by the small amount two builds' random draws move it, and
-stops a build that is clearly worse. ``strictly_lower`` and
+stops a build that is clearly worse.
+
+The loss is summed only over the targets both builds store with the same
+value, so a build that drops or revises most of the current build's targets
+would be judged on the few left. ``minimum_current_target_share`` sets how many
+of the current build's targets in the declared set the build must store with
+the same value; targets only the build adds don't count against it. Each
+promotion entry sets 0.8 (Anthony, 2026-12-24); below it the check raises
+:class:`~microcosm.build.gate_battery.EvidenceAbsent`. ``strictly_lower`` and
 ``same_target_rows`` give the exact-k arm's stricter rule: a loss strictly
 below the bound, on exactly the current build's target rows.
 
-When the two builds share no row that can be compared, or none of the
-compared rows is in the declared target set, the check raises
+When the two builds share no row that can be compared, none of the
+compared rows is in the declared target set, or the build stores too few of
+the current build's targets with the same value, the check raises
 :class:`~microcosm.build.gate_battery.EvidenceAbsent`: the battery records
 ``evidence_absent``, which every promotion entry declares blocking. Any other
 error a reader or the comparison raises (a missing file, a digest that does
@@ -27,14 +36,17 @@ not match) fails the check with that error.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from importlib import import_module
 from os import PathLike
 from typing import Any
 
 from microcosm.build.gate_battery import EvidenceAbsent
 from microcosm.build.gates import GateResult
-from microcosm.build.stored_target_comparison import compare_stored_builds
+from microcosm.build.stored_target_comparison import (
+    StoredTarget,
+    compare_stored_builds,
+)
 
 __all__ = ["CURRENT_BUILD_COMPARISON", "RELEASE_READERS", "current_build_comparison"]
 
@@ -90,6 +102,41 @@ def _checked_tolerance(tolerance: object) -> float:
     return float(tolerance)
 
 
+def _checked_minimum_share(minimum: object) -> float:
+    if (
+        isinstance(minimum, bool)
+        or not isinstance(minimum, (int, float))
+        or not math.isfinite(minimum)
+        or not 0 <= minimum <= 1
+    ):
+        raise ValueError(
+            "minimum_current_target_share must be a number from 0 to 1, not "
+            f"{minimum!r}."
+        )
+    return float(minimum)
+
+
+def _current_targets_shared(
+    current_targets: Iterable[StoredTarget], surface: Mapping[str, Any]
+) -> dict[str, Any]:
+    """How many of the current build's targets in the declared set the build
+    also stores with the same value: every one not left out of the
+    comparison and not held by the current build only."""
+
+    declared = {row.key for row in current_targets if row.blocking_clause is not None}
+    not_shared = {
+        (row["name"], row["period"])
+        for rows in (surface["left_out"]["rows"], surface["only_in_reference"]["rows"])
+        for row in rows
+    }
+    shared = len(declared - not_shared)
+    return {
+        "current_targets": len(declared),
+        "shared": shared,
+        "share": shared / len(declared) if declared else math.nan,
+    }
+
+
 def _row_differences(surface: Mapping[str, Any]) -> dict[str, int]:
     """How many target rows the two builds do not share, by reason."""
 
@@ -108,6 +155,7 @@ def current_build_comparison(
     tolerance: float,
     strictly_lower: bool = False,
     same_target_rows: bool = False,
+    minimum_current_target_share: float = 0.0,
 ) -> GateResult:
     """Whether a build's loss is within ``tolerance`` of the current build's.
 
@@ -122,20 +170,29 @@ def current_build_comparison(
             bound, not at most it.
         same_target_rows: Require both builds to store the same target rows,
             with no row left out of the comparison or held by one build only.
+        minimum_current_target_share: The least share of the current build's
+            targets in the declared set that the build must store with the
+            same value, from 0 to 1; 0 sets no minimum.
 
     Returns:
         The verdict, named :data:`CURRENT_BUILD_COMPARISON`. Its details name
         the release, both builds and their folders, the rule, both losses and
         their ratio, the compared rows and their share of the declared target
-        set, the builds' effective sample sizes and the comparison's limits.
+        set, how many of the current build's targets the build stores with the
+        same value, the builds' effective sample sizes and the comparison's
+        limits.
 
     Raises:
-        ValueError: ``tolerance`` is not a finite number of zero or more.
-        EvidenceAbsent: The builds share no row that can be compared, or no
-            compared row is in the declared target set.
+        ValueError: ``tolerance`` is not a finite number of zero or more, or
+            ``minimum_current_target_share`` is not a number from 0 to 1.
+        EvidenceAbsent: The builds share no row that can be compared, no
+            compared row is in the declared target set, or the build stores
+            less than ``minimum_current_target_share`` of the current build's
+            targets in that set with the same value.
     """
 
     bound_share = _checked_tolerance(tolerance)
+    minimum_share = _checked_minimum_share(minimum_current_target_share)
     reader = _reader_of(release)
     if reader is None:
         return GateResult(
@@ -172,6 +229,18 @@ def current_build_comparison(
         raise EvidenceAbsent(
             f"{candidate_build} and {current_build} share comparable target rows, "
             "but none of them is in the release's declared target set."
+        )
+    targets_shared = {
+        **_current_targets_shared(inputs.reference.targets, scorecard["surface"]),
+        "minimum": minimum_share,
+    }
+    if minimum_share > 0 and not targets_shared["share"] >= minimum_share:
+        raise EvidenceAbsent(
+            f"{candidate_build} stores {targets_shared['shared']} of the current "
+            f"build {current_build}'s {targets_shared['current_targets']} targets "
+            "in the release's declared target set with the same value, a share "
+            f"of {targets_shared['share']:.3g}, below the minimum of "
+            f"{minimum_share:g}: too few to judge it against the current build."
         )
     candidate_loss = float(totals["weighted_loss"]["candidate"])
     current_loss = float(totals["weighted_loss"]["reference"])
@@ -228,6 +297,7 @@ def current_build_comparison(
                 scorecard["comparison"]["candidate_rules"]["compared_share"][_SCOPE]
             ),
             "rows_not_shared": differences,
+            "current_targets_shared": targets_shared,
             "effective_sample_size": scorecard["effective_sample_size"],
             "limits": list(scorecard["limits"]),
         },

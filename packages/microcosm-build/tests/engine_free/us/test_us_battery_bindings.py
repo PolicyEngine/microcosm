@@ -169,27 +169,29 @@ PART_PINS: dict[str, dict[str, str]] = {
         # The comparison with the national release's current build and the
         # exact-k frozen-register fit (2.1 · 5); the exact-k entry's notes
         # name the reader's weighting and the rows it checks (review rounds 1
-        # and 2).
+        # and 2); the comparison's minimum share of the current build's
+        # targets (Vahid's review, Anthony's answer of 2026-12-24).
         "gates_manifest_sha256": (
-            "b5f111a7c62bd2d2b8810b94407c9e8e67231694b4e6b49abd30771fe6602a23"
+            "afa7303556b5ce20c96caade990fb38cf3205952714e09eec21ed3c688e1753f"
         ),
         "policy_sha256": (
-            "bac2e165ed9f721a51288dbd2c282f67789691869a40ea164a22f6e43d714e3e"
+            "f722d0f11883c392652a17b1f8a5e650fd4b46bf115d348f941ca5f360b58735"
         ),
         "spec_fingerprint": (
-            "d51bbfc5ddc74515654f59956a958471dbec7a31e9c361408c3d1a4c7867c228"
+            "652c1cb34adfe8cf07d155768863317b311c01c0d79d263a5ceaa5fde24ce561"
         ),
     },
     "local_promotion": {
-        # The comparison with the local-area release's current build (2.1 · 5).
+        # The comparison with the local-area release's current build (2.1 · 5),
+        # with its minimum share of the current build's targets.
         "gates_manifest_sha256": (
-            "98e2340132ff89845ec06b6f4de7a1f37f8024f68cf62d9d3f5cb41267f5a714"
+            "6bfe0df83349a4bda1a0511a4c26c0681260119f4fd3f85544e569ad90825e00"
         ),
         "policy_sha256": (
-            "027c467ee77df4674bf27943825c86eb1b005c2c055fe738d061a55335e3afaf"
+            "7883e92f498479948b10d47b2aa56e702fa33e6af0a1e0e8eaf283c288aa6361"
         ),
         "spec_fingerprint": (
-            "3d4ed7b9b23082e3e650704d8d19413804891df0e50942ff8cfb566ace4019a0"
+            "aff215947a96b1a20bb744714d64e7c1fc764a8109046eee6fd394fdef20dd95"
         ),
     },
     "local": {
