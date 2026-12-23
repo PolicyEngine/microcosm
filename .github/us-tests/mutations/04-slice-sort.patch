@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_spine_blindness.py::test_runtime_population_operators_are_source_spine_blind
+# rule: the source-blindness check refuses a selector it can't read
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3708,7 +3708,7 @@
+             continue
+         # The count breaks ties, so the sort never compares two facts.
+         rows.append((lower, upper, len(rows), fact))
+-    rows.sort()
++    rows.sort(key=lambda row: row[:3])
+     lower = -math.inf
+     groups = []
+     for label, edges in _CHARITY_BANDS:

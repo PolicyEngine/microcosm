@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: classes are read in order of income
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3708,7 +3708,6 @@
+             continue
+         # The count breaks ties, so the sort never compares two facts.
+         rows.append((lower, upper, len(rows), fact))
+-    rows.sort()
+     lower = -math.inf
+     groups = []
+     for label, edges in _CHARITY_BANDS:

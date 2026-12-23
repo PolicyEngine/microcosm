@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_broken_table_21_refuses_both_measures_without_fallback
+# rule: the sort never compares two facts
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3707,7 +3707,7 @@
+             reason = f"Invalid Table 2.1 class. {exc}"
+             continue
+         # The count breaks ties, so the sort never compares two facts.
+-        rows.append((lower, upper, len(rows), fact))
++        rows.append((lower, upper, 0, fact))
+     rows.sort()
+     lower = -math.inf
+     groups = []
