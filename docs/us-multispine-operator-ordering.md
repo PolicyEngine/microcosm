@@ -459,10 +459,10 @@ under-15 structural universe, and emits both mapped earnings columns plus
 `frame.@acs_pums_earnings_universe_application`. Primary PUF consumes all
 three outputs directly, making the universe-to-primary edge unavoidable.
 
-The primary PUF producer has 116 external logical requirements across the
-85-input QRF/tail/tenure bundle `Q85` and the 31-item validation bundle `V0`.
-`Q85` consists of 17 required core rows, the optional finite
-`is_full_time_college_student` tuition fallback, all 58 optional person-output
+The primary PUF producer has 117 external logical requirements across the
+86-input QRF/tail/tenure bundle `Q86` and the 31-item validation bundle `V0`.
+`Q86` consists of 17 required core rows, the optional finite
+`is_full_time_college_student` tuition fallback, all 59 optional person-output
 allocation bases, all seven optional tax-unit passthroughs, and the two
 optional housing-tenure columns (`household.tenure_type` and
 `spm_unit.spm_unit_tenure_type`). Each optional
@@ -472,7 +472,7 @@ only the post-PUF clone-attachment manifest removed, because primary PUF
 creates that manifest.
 The raw ACS `WAGP`/`SEMP` authority, the two ACS-scoped mapped-earnings outputs,
 and the application receipt add five direct dependencies, giving the executable
-primary contract exactly 121 inputs.
+primary contract exactly 122 inputs.
 
 ```text
 F(p.age)
@@ -500,7 +500,7 @@ tu.@primary_qrf_checkpoint
 tu.@primary_puf_execution_config
 ```
 
-The 58 optional finite person allocation bases appear below in canonical order.
+The 59 optional finite person allocation bases appear below in canonical order.
 
 ```text
 employment_income_before_lsr, self_employment_income_before_lsr,
@@ -509,7 +509,7 @@ non_qualified_dividend_income, tax_exempt_interest_income,
 short_term_capital_gains, long_term_capital_gains_before_response,
 long_term_capital_gains_on_collectibles, non_sch_d_capital_gains,
 taxable_private_pension_income, taxable_public_pension_income,
-taxable_ira_distributions,
+taxable_federal_pension_income, taxable_ira_distributions,
 social_security_retirement, social_security_disability,
 social_security_dependents, social_security_survivors, alimony_income,
 alimony_expense, salt_refund_income, charitable_cash_donations,
@@ -639,7 +639,7 @@ receipt contract v3 and transition authority v1) and the input inventories of
 `with_us_immigration_inputs` and `transfer:person/source_operator_immigration`.
 Their historical contracts must match the two sealed digests. The source
 has 57 historical inputs and 56 today. The transfer has 93 historical inputs
-and 102 today, including seven requirements for humanitarian reconciliation,
+and 101 today, including seven requirements for humanitarian reconciliation,
 the entry clock and the public pension dependency.
 
 The reconstruction also applies the historical pension, housing tenure and
@@ -762,7 +762,7 @@ table. These counts make that expansion auditable:
 | `with_us_energy_subsidy_input` | 33 | 54 |
 | `with_us_immigration_inputs` | 42 | 56 |
 | `with_us_medicare_take_up_input` | 19 | 33 |
-| `with_us_pregnancy_inputs` | 21 | 35 |
+| `with_us_pregnancy_inputs` | 22 | 37 |
 | `with_us_prior_year_income_inputs` | 38 | 59 |
 | `with_us_retirement_contribution_inputs` | 33 | 54 |
 | `with_us_retirement_distribution_inputs` | 39 | 61 |
@@ -890,31 +890,31 @@ finalizer applies the same rule to each of its sixteen source-receipt inputs.
 | `tax_unit/puf_tax_itemization` | `domestic_production_ald`, `unrecaptured_section_1250_gain`, `first_home_mortgage_balance`, `first_home_mortgage_origination_year`, `health_savings_account_ald` | all targets | — |
 | `spm_unit/source_operator_energy_subsidy` | `spm_unit_energy_subsidy` | — | from `with_us_energy_subsidy_input` |
 
-The executable transfer contracts contain 93–102 inputs. Immigration has
-53 logical requirements, 46 direct primary-PUF dependencies and three
-source targets, for a total of 102.
+The executable transfer contracts contain 92–101 inputs. Immigration has
+53 logical requirements, 45 direct primary-PUF dependencies and three
+source targets, for a total of 101.
 
 | Transfer producer | Executable contract inputs |
 |---|---:|
-| `person/adult_care` | 95 |
-| `person/model_required_boolean` | 93 |
-| `person/puf_tax_itemization__batch_1` | 99 |
-| `person/puf_tax_itemization__batch_2` | 101 |
-| `person/puf_tax_itemization__batch_3` | 100 |
-| `person/puf_tax_itemization__batch_4` | 100 |
-| `person/puf_tax_itemization__batch_5` | 99 |
-| `person/source_operator_child_support` | 94 |
-| `person/source_operator_disability_benefits` | 93 |
-| `person/source_operator_education_inputs` | 98 |
-| `person/source_operator_immigration` | 102 |
-| `person/source_operator_medicare_take_up` | 93 |
-| `person/source_operator_retirement_contributions` | 95 |
-| `person/source_operator_retirement_distributions` | 97 |
-| `person/source_operator_weeks_unemployed` | 93 |
-| `person/source_operator_wic_claim` | 93 |
-| `person/source_operator_workers_compensation` | 93 |
-| `spm_unit/source_operator_energy_subsidy` | 94 |
-| `tax_unit/puf_tax_itemization` | 98 |
+| `person/adult_care` | 94 |
+| `person/model_required_boolean` | 92 |
+| `person/puf_tax_itemization__batch_1` | 98 |
+| `person/puf_tax_itemization__batch_2` | 100 |
+| `person/puf_tax_itemization__batch_3` | 99 |
+| `person/puf_tax_itemization__batch_4` | 99 |
+| `person/puf_tax_itemization__batch_5` | 98 |
+| `person/source_operator_child_support` | 93 |
+| `person/source_operator_disability_benefits` | 92 |
+| `person/source_operator_education_inputs` | 97 |
+| `person/source_operator_immigration` | 101 |
+| `person/source_operator_medicare_take_up` | 92 |
+| `person/source_operator_retirement_contributions` | 94 |
+| `person/source_operator_retirement_distributions` | 96 |
+| `person/source_operator_weeks_unemployed` | 92 |
+| `person/source_operator_wic_claim` | 92 |
+| `person/source_operator_workers_compensation` | 92 |
+| `spm_unit/source_operator_energy_subsidy` | 93 |
+| `tax_unit/puf_tax_itemization` | 97 |
 
 #### Complete dependency edges
 
@@ -963,9 +963,9 @@ primary-PUF-to-source edges:
 Each of the 19 transfers has an edge from primary PUF. `B(E)` contains the
 distinct primary-owned inputs in `V + T(E)`. For person transfers, these
 are 28 physical validation columns, the clone-attachment manifest, the
-household and person weights, and 15 income predictors, including
-`taxable_public_pension_income`. This gives `B(person)` 46 inputs.
-`B(tax_unit)` and `B(spm_unit)` each have 47 because their target weight
+household and person weights, and 14 income predictors, including
+`taxable_public_pension_income`. This gives `B(person)` 45 inputs.
+`B(tax_unit)` and `B(spm_unit)` each have 46 because their target weight
 is distinct from the person weight. Each edge carries `B(E)` plus the
 PUF-owned targets in that row. The registry counts `tax_exempt_interest_income`
 and `estate_income` only once each where they serve as both predictor and
@@ -1020,9 +1020,9 @@ Registry schema version 17 and execution-receipt contract version 4 bind the
 canonical input declarations, outputs, edges, waves, exact kind-specific
 virtual-resource bindings, content-hashed execution-row schema, and immutable
 transition authority version 2. The schedule SHA-256 is
-`0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926`;
+`aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0`;
 the full payload SHA-256 is
-`e81a44d2d8a34d2a57d42e458f27311da407718510d1c2e4cecfe154fb1370d3`.
+`8ab87f81a98860fa183b9d453c407740828c57cc6487b30941c1fccbf1c888c3`.
 Reversing registry iteration produces those same bytes.
 
 The virtual-resource payload ledger is independently versioned: ACS-universe
