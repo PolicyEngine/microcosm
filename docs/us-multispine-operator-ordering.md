@@ -279,14 +279,15 @@ us_immigration_composition_gate
    and the loss limits used to match hosts. Older checkpoints cannot resume.
    The canonical stacked authority is version 12, the outer stacked checkpoint
    materializer uses version 15, and the stacked pool stage checkpoint
-   materializer uses version 11 for the joint retirement draw.
+   materializer uses version 12 for the retirement draw with net business income.
    The outer base identity binds primary-QRF version 7, the ACS universe and
    QBI reconciliation contracts, the tail schema and support contract, and
    late-producer registry schema version 18, including execution-receipt
    contract 4, transition authority 2, resource-semantics receipt 2, and the
    signed static and derivation-mode semantics of every virtual DAG resource.
-   Primary execution config version 11 preserves long-term capital losses
-   and Schedule C losses.
+   Primary execution config version 12 preserves long-term capital losses
+   and Schedule C losses. It places service draws with their flags and
+   splits retirement deductions using both business columns.
    It binds the recipient-share bound and the donor-level pin. It assigns a
    drawn total to the unit's head and spouse. The portable worker identity
    and checkpoint input sidecar use version 2. The companion pool manifest
@@ -317,9 +318,10 @@ us_immigration_composition_gate
    make the order independent of registry iteration. The universe node is the
    unique first wave, the primary PUF pass is the unique second wave, and later
    waves interleave source and transfer work. In particular, PUF batch 5 transfers
-   `sstb_self_employment_income_before_lsr` before adult care consumes it, PUF
-   batch 2 transfers `qualified_tuition_expenses` before education consumes it,
-   pregnancy precedes WIC, and childcare precedes adult care. This order is
+   `sstb_self_employment_income_before_lsr` before adult care and retirement
+   contributions use it. PUF batch 2 transfers `qualified_tuition_expenses`
+   before education consumes it.
+   Pregnancy precedes WIC, and childcare precedes adult care. This order is
    derived from producer/input edges, never imposed as a second hand-written
    list. Thus the ACS structural-zero rule is also scheduled from declared
    inputs rather than hidden inside the primary callback.
@@ -383,7 +385,9 @@ us_immigration_composition_gate
    apart. A missing denominator gives a null share.
 
    On copies, the primary PUF draw supplies
-   the traditional IRA and self-employed pension deductions. Later copies
+   the traditional IRA and self-employed pension deductions. The pension
+   follows positive net Schedule C income per filer. The IRA also counts
+   wages. The forest reads the signed sum of both business columns. Later copies
    inherit both amounts from clone 1. The callback checks their bytes.
    The same five-target quantile regression forest learns from the new
    survey amounts, so its predictions can change. It supplies only the
@@ -393,8 +397,8 @@ us_immigration_composition_gate
    has an IRA deduction, the callback clears both workplace plans for its
    head and spouse. This keeps a predicted plan from reducing the deduction
    again. It also clears the Roth IRA of the person who holds the deduction,
-   because the two accounts share one limit. A partner or farmer can have a
-   pension without Schedule C income. The engine caps it at net earnings. The
+   because the two accounts share one limit. A partner or farmer can report a
+   pension without Schedule C profit. The engine then limits it to zero. The
    late transfer fills these two deductions on the original ACS rows. It fills
    workplace plans and the Roth IRA on every ACS row, copies included. After
    its last group, the pool applies the same two rules to the cells that the
@@ -403,8 +407,8 @@ us_immigration_composition_gate
    late-transfer banks, the primary-QRF bank, the complete 38-node DAG receipt,
    tail manifest and its per-status support receipt, weights audit,
    stack-manifest digest, fraction/seed, clone controls, and the channel-aware
-   producer-precedence schedule. The DAG receipt binds all 71 edges, all input
-   inventories, six derived waves, exact execution rows, the once-only source
+   producer-precedence schedule. The DAG receipt binds all 72 edges, all input
+   inventories, seven derived waves, exact execution rows, the once-only source
    finalizer, and the 19-group/74-target aggregate. Every row hashes the live
    content of every declared alternative and output, the callback receipt, and
    the preceding row. The top receipt hashes the entry/output frames and chain
@@ -823,7 +827,7 @@ excuse a present invalid raw value.
 | `with_us_medicare_take_up_input` | `p.MCARE + p.person_id + p.@weight` |
 | `with_us_pregnancy_inputs` | `p.A_SEX + p.A_AGE + p.person_id + p.@weight + ([p.source_year + p.source_household_id + p.source_person_id] | p.person_id)` |
 | `with_us_prior_year_income_inputs` | `C + F(p.source_year) + F(p.PERIDNUM) + F(p.WSAL_VAL) + F(p.SEMP_VAL) + F(p.I_ERNVAL) + F(p.I_SEVAL) + F(p.employment_income_last_year) + F(p.self_employment_income_last_year)` |
-| `with_us_retirement_contribution_inputs` | `C + p.RETCB_VAL + p.WSAL_VAL + p.SEMP_VAL` and, on copies, `F(p.traditional_ira_contributions_desired) + F(p.self_employed_pension_contributions_desired)` |
+| `with_us_retirement_contribution_inputs` | `C + p.RETCB_VAL + p.WSAL_VAL + p.SEMP_VAL + F(p.sstb_self_employment_income_before_lsr)` and, on copies, `F(p.traditional_ira_contributions_desired) + F(p.self_employed_pension_contributions_desired)` |
 | `with_us_retirement_distribution_inputs` | `C + p.DST_SC1 + p.DST_VAL1 + p.DST_SC2 + p.DST_VAL2 + p.DST_SC1_YNG + p.DST_VAL1_YNG + p.DST_SC2_YNG + p.DST_VAL2_YNG + p.taxable_ira_distributions` |
 | `with_us_weeks_unemployed` | `F(p.source_year) + F(p.PERIDNUM) + F(p.LKWEEKS) + (F(p.age) | F(p.A_AGE)) + (F(p.is_male) | F(p.is_female) | F(p.A_SEX)) + (F(p.tax_unit_is_joint) | [p.person_tax_unit_id + tu.tax_unit_id + tu.filing_status_input] | [p.person_tax_unit_id + tu.tax_unit_id + tu.filing_status]) + (p.tax_unit_role_input | [F(p.is_tax_unit_head) + F(p.is_tax_unit_spouse) + F(p.is_tax_unit_dependent)]) + (F(p.unemployment_compensation) | F(p.UC_VAL)) ?R + p.person_support_channel + p.@weight` |
 | `with_us_wic_claim_input` | `F(p.age) + F(p.is_female) + F(p.is_pregnant) + F(p.own_children_in_household) + F(p.person_family_id) + p.@weight + ([p.source_year + p.source_household_id + p.source_person_id] | p.person_support_source_id | p.person_id)` |
@@ -1001,7 +1005,7 @@ source targets, for a total of 101.
 
 #### Complete dependency edges
 
-The following grouped tables enumerate all 71 unique producer-to-consumer edges.
+The following grouped tables enumerate all 72 unique producer-to-consumer edges.
 Multiple values on one row are the input reasons carried by that edge. Bare
 source names carry the registry prefix `source:` and transfer paths carry
 `transfer:`.
@@ -1054,7 +1058,7 @@ PUF-owned targets in that row. The registry counts `tax_exempt_interest_income`
 and `estate_income` only once each where they serve as both predictor and
 target.
 
-The remaining 19 edges are:
+The next table lists 20 more edges.
 
 | Producer | Consumer | Input reason |
 |---|---|---|
@@ -1077,39 +1081,42 @@ The remaining 19 edges are:
 | `with_us_workers_compensation` | `transfer:person/source_operator_workers_compensation` | `workers_compensation` |
 | `transfer:person/puf_tax_itemization__batch_2` | `with_us_education_inputs` | `qualified_tuition_expenses` |
 | `transfer:person/puf_tax_itemization__batch_5` | `with_us_adult_care_inputs` | `sstb_self_employment_income_before_lsr` |
+| `transfer:person/puf_tax_itemization__batch_5` | `with_us_retirement_contribution_inputs` | `sstb_self_employment_income_before_lsr` |
 
 Finally, there are 16 source-to-finalizer edges: each of the 16 source
 producers in the source-input table has one edge to `source_finalizer`, carried
 by its exact `p.@source_receipt:<operator>` resource. Thus the exhaustive count
-is 1 universe-to-primary + 16 primary-to-source + 19 primary-to-transfer + 19
-cross/source-to-transfer + 16 source-to-finalizer = 71.
+is 1 universe-to-primary + 16 primary-to-source + 19 primary-to-transfer + 20
+cross/source-to-transfer + 16 source-to-finalizer = 72.
 
-The lexically canonical waves have sizes `(1, 1, 17, 14, 3, 2)`:
+The seven waves have sizes `(1, 1, 16, 12, 5, 1, 2)`.
 
 1. `acs_pums_earnings_universe`.
 2. `primary_puf_qrf`.
-3. Housing assistance; child support; childcare; disability; energy;
-   immigration; Medicare; pregnancy; prior-year income; retirement
-   contributions; retirement distributions; weeks unemployed; workers'
-   compensation; person PUF batches 1, 4, and 5; tax-unit PUF transfer.
-4. Adult care; WIC; pregnancy transfer; person PUF batches 2 and 3; child
-   support, disability, immigration, Medicare, retirement-contribution,
-   retirement-distribution, weeks-unemployed, workers'-compensation, and
-   SPM-energy transfers.
-5. Education; adult-care transfer; WIC transfer.
-6. `source_finalizer` and education transfer.
+3. Housing assistance, child support, childcare, disability, energy,
+   immigration, Medicare, pregnancy, prior-year income, retirement
+   distributions, weeks unemployed and workers' compensation. Transfers
+   cover person PUF batches 1, 4 and 5 and the tax unit.
+4. Adult care, retirement contributions and WIC. Transfers cover pregnancy,
+   child support, disability, immigration, Medicare, retirement distributions,
+   weeks unemployed, workers' compensation and SPM energy.
+5. Transfers for adult care, person PUF batches 2 and 3, retirement
+   contributions and WIC.
+6. Education.
+7. `source_finalizer` and education transfer.
 
 Registry schema version 18 and execution-receipt contract version 4 bind the
 canonical input declarations, outputs, edges, waves, exact kind-specific
 virtual-resource bindings, content-hashed execution-row schema, and immutable
-transition authority version 2. The schedule SHA-256 is
-`840e8a0e1c170f764eab31b81be47d64888dea86494f4a9bcd1c178e1ee962af`;
-the full payload SHA-256 is
+transition authority version 2. Before retirement used the service transfer,
+the recorded schedule SHA-256 was
+`840e8a0e1c170f764eab31b81be47d64888dea86494f4a9bcd1c178e1ee962af`.
+The recorded payload SHA-256 was
 `19878515611fd3c3ebe5418391e600a72119955e389b6b8ab0a9c5233b9be22a`.
-Reversing registry iteration produces those same bytes.
+Reversing registry iteration leaves each digest unchanged.
 
 The virtual-resource payload ledger is independently versioned: ACS-universe
-config v2, primary execution config v10, source execution config v3, source
+config v2, primary execution config v12, source execution config v3, source
 finalizer config v2, and transfer model config v3. Donor content,
 primary-checkpoint routing, source callback receipts, and transfer-bank routing
 remain v1. The outer all-producer resource-semantics receipt is v2 and binds
@@ -1131,9 +1138,9 @@ and valid. Neither receipt authorizes an upstream null.
 | PUF raw predictor sources | Every filing-status, count, and income component is observed in its declared source universe. Raw WAGP/SEMP authority is present and agrees with mapped leaves; a cross-grain source collision is rejected. A null on any eligible member fails before coercion. | Structure supplies status/count; ACS-native or ASEC-carried earnings supply earnings; early transfer supplies interest, dividends, and gains. | No. ACS under-15 WAGP/SEMP blanks are an exact source-universe state, not transfer starvation; all other source nulls fail. |
 | PUF tax-unit features | Every clone-1 recipient has a finite feature vector. Post-aggregation NaN, `+inf`, and `-inf` are counted by named predictor and rejected before fitting; none is coerced or snapped to zero. | Universe-aware person sums plus tax-unit structural inputs. | No. Eligible member values must be complete; the only special case is an all-child unit whose numeric-zero predictor is explicitly owned and counted by the named universe-zero rule. |
 | Primary QRF banks and chain | Donor/recipient banks are immutable; target order and RNG prefix are contiguous; all targets complete; live recipient identity, source-universe receipt, and feature digest match before finalization. | The processed full PUF donor and strict recipient checkpoint initialized above. | No. Mutation or missing receipt invalidates the bank; it cannot resume under legacy semantics. |
-| Outer pool checkpoint identity and resume | Primary-QRF schema v7, primary execution config v10, portable worker identity v2, tail-manifest schema v4, late-registry schema v18/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v11, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v10. Published schema-4 pools remain readable at materializer versions 3 through 10. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v7 is current. |
+| Outer pool checkpoint identity and resume | Primary-QRF schema v7, primary execution config v12, portable worker identity v2, tail-manifest schema v4, late-registry schema v18/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v12, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v11. Published schema-4 pools remain readable at materializer versions 3 through 11. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v7 is current. |
 | Clone-2 capital-gains tail | Each filing status needs one eligible household per donor strictly above the lower of the weighted 99.5th percentile of positive gains and the ASEC ceiling. Eligibility requires unique single-tax-unit PUF-detail lineage and half-weight capacity for the global maximum assigned donor weight. An adequate status assigns every selected donor once. A thin status skips as a whole and records `insufficient_support`. | Completed clone-1 QRF output and full PUF tail donors. A status with no selected donors records `not_applicable`. | No widening or partial attachment is permitted. All 22 AGI bands provide nearest-first fallback only inside a status. Universe-aware PUF recipients remain eligible, except a tax unit headed by an ACS person under 15, who holds no drawn income (microcosm#2105). |
-| Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in six derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
+| Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in seven derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
 | Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Fifty-one PUF and 32 source targets, with nine overlaps, supply the 74-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |
 | Fit-weight audit | Every primary and post-PUF QRF fit receipts its resolved entity weight kind, and the collected fit records pass the weights audit before a transferred checkpoint can exist. | Calibrated household weights mapped by the frame to each modeled entity. | No. A missing, inconsistent, or manually substituted weight declaration fails before checkpoint emission. |
 | Tail preservation | Tail manifest, support decisions, attached descendants, IDs, weights, provenance, gains, gifts, and non-tail QRF cells remain exact after completion, transfer, derive, seed, and simulation. | The schema-v4 tail manifest and support receipt bound during the PUF pass and projected into the completeness gate and by-origin battery. | A support receipt cannot authorize mutation. Any byte or identity change in an attached status, any descendant for a skipped status, or any receipt change fails. |
@@ -1156,10 +1163,10 @@ complete terminal comparison is testable.
 
 The compatibility flag keeps the previous assemble-first pool path for
 lineage comparisons. Fresh runs use manifest schema 4 and checkpoint
-materializer version 10. They use the joint retirement draw on survey rows.
+materializer version 11. They use the joint retirement draw on survey rows.
 They assign a tax unit's drawn totals to its head and spouse, keep long-term
 capital and Schedule C losses and place education credits on students. Published schema-4 pools
-remain readable at versions 3 through 10. The loader uses the complete
+remain readable at versions 3 through 11. The loader uses the complete
 schema/envelope surface and rejects a stacked artifact whose pipeline markers
 were stripped, so schema lowering cannot bypass late-DAG validation:
 

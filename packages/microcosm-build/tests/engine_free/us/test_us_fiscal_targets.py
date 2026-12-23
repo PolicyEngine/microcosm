@@ -1668,13 +1668,71 @@ def test_net_income_less_loss_binding_depends_only_on_the_family() -> None:
     check()
 
 
+def _assert_only_national_business_legs(specs):
+    allowed = {
+        "business_net_income_amount": "business_net_profits",
+        "business_net_income_returns": "business_net_profits",
+        "business_net_loss_amount": "business_net_losses",
+        "business_net_loss_returns": "business_net_losses",
+    }
+    for spec in specs:
+        concept = spec.metadata.get("source_variable")
+        if concept not in _ONE_SIDED_INCOME_LEGS:
+            continue
+        measure = spec.metadata["source_measure_id"]
+        assert allowed.get(measure) == concept, spec.name
+        assert spec.name == f"irs_soi.ty2023.table_1_4.all.{measure}"
+        assert spec.metadata["ledger_geography_level"] == "country"
+
+
+@pytest.mark.parametrize("include_business_rows", [False, True])
+def test_feed_allows_only_the_four_table_1_4_business_legs(include_business_rows):
+    facts = [
+        *packaged_reference_facts(),
+        _net_income_less_loss_fact("schedule_c_income_amount", 200),
+    ]
+    if include_business_rows:
+        for side in ("income", "loss"):
+            for kind in ("amount", "returns"):
+                fact = _net_income_less_loss_fact(
+                    f"business_net_{side}_{kind}",
+                    100,
+                    record_set_id="irs_soi.ty2023.table_1_4",
+                )
+                if kind == "returns":
+                    fact["observed_measure"]["unit"] = "count"
+                facts.append(fact)
+    registry = compile_us_fiscal_target_registry(
+        facts, allow_unaged_dollar_targets=True
+    )
+    _assert_only_national_business_legs(registry.specs)
+    legs = [
+        spec
+        for spec in registry.specs
+        if spec.metadata.get("source_variable") in _ONE_SIDED_INCOME_LEGS
+    ]
+    assert len(legs) == (4 if include_business_rows else 0)
+    if legs:
+        leg = legs[0]
+        with pytest.raises(AssertionError):
+            _assert_only_national_business_legs(
+                [dataclasses.replace(leg, name=leg.name.replace(".all.", ".band."))]
+            )
+        with pytest.raises(AssertionError):
+            other = {**leg.metadata, "source_variable": "rent_and_royalty_net_losses"}
+            _assert_only_national_business_legs(
+                [dataclasses.replace(leg, metadata=other)]
+            )
+
+
 def test_pinned_feed_net_income_less_loss_rows_bind_signed_concepts(
     pinned_feed_national_state_surface,
 ) -> None:
-    """Pinned-feed invariant (microcosm#1228): every business, partnership
-    and rental row binds the signed concept of its line, only those rows bind
-    a signed concept, every one comes from Historic Table 2 or the district
-    file, and no row binds a one-sided Table 1.4 leg. national_state carries
+    """Only the six net income less loss measures bind signed concepts.
+
+    They come from Historic Table 2 or the district file. Only the four
+    national Table 1.4 business rows may bind one-sided legs of these
+    concepts. The national_state surface carries
     the 6 ids x (51 states + the US) = 312 Historic Table 2 rows. The full
     surface adds district rows nested in their states. As a data
     pin (the US row includes territories and other areas, so it is not a law
@@ -1698,11 +1756,7 @@ def test_pinned_feed_net_income_less_loss_rows_bind_signed_concepts(
         if spec.metadata.get("source_variable")
         in fiscal_targets.SOI_NET_INCOME_LESS_LOSS_VARIABLES
     } == {spec.name for spec in rows}
-    assert not [
-        spec.name
-        for spec in registry.specs
-        if spec.metadata.get("source_variable") in _ONE_SIDED_INCOME_LEGS
-    ]
+    _assert_only_national_business_legs(registry.specs)
 
     surface_rows = [
         spec

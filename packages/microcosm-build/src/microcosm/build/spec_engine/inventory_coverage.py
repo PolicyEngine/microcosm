@@ -238,7 +238,6 @@ EXPECTED_PRODUCER_ORDER = (
     "source:with_us_medicare_take_up_input",
     "source:with_us_pregnancy_inputs",
     "source:with_us_prior_year_income_inputs",
-    "source:with_us_retirement_contribution_inputs",
     "source:with_us_retirement_distribution_inputs",
     "source:with_us_weeks_unemployed",
     "source:with_us_workers_compensation",
@@ -247,22 +246,23 @@ EXPECTED_PRODUCER_ORDER = (
     "transfer:person/puf_tax_itemization__batch_5",
     "transfer:tax_unit/puf_tax_itemization",
     "source:with_us_adult_care_inputs",
+    "source:with_us_retirement_contribution_inputs",
     "source:with_us_wic_claim_input",
     "transfer:person/model_required_boolean",
-    "transfer:person/puf_tax_itemization__batch_2",
-    "transfer:person/puf_tax_itemization__batch_3",
     "transfer:person/source_operator_child_support",
     "transfer:person/source_operator_disability_benefits",
     "transfer:person/source_operator_immigration",
     "transfer:person/source_operator_medicare_take_up",
-    "transfer:person/source_operator_retirement_contributions",
     "transfer:person/source_operator_retirement_distributions",
     "transfer:person/source_operator_weeks_unemployed",
     "transfer:person/source_operator_workers_compensation",
     "transfer:spm_unit/source_operator_energy_subsidy",
-    "source:with_us_education_inputs",
     "transfer:person/adult_care",
+    "transfer:person/puf_tax_itemization__batch_2",
+    "transfer:person/puf_tax_itemization__batch_3",
+    "transfer:person/source_operator_retirement_contributions",
     "transfer:person/source_operator_wic_claim",
+    "source:with_us_education_inputs",
     "source_finalizer",
     "transfer:person/source_operator_education_inputs",
 )
@@ -1172,8 +1172,8 @@ def build_inventory_coverage(
         clauses={
             "producer order differs": compiled.producer_graph.order
             == EXPECTED_PRODUCER_ORDER,
-            "edge count differs": len(compiled.producer_graph.edges) == 71,
-            "wave count differs": len(compiled.producer_graph.waves) == 6,
+            "edge count differs": len(compiled.producer_graph.edges) == 72,
+            "wave count differs": len(compiled.producer_graph.waves) == 7,
             "stage DAG differs": (
                 compiled.stage_dag.edges == compiled.producer_graph.edges
                 and compiled.stage_dag.waves == compiled.producer_graph.waves
@@ -1203,8 +1203,8 @@ def build_inventory_coverage(
         },
         expected={
             "nodes": 38,
-            "edges": 71,
-            "waves": 6,
+            "edges": 72,
+            "waves": 7,
             "schedule_sha256": EXPECTED_HASHES["late_schedule"],
         },
     )

@@ -163,8 +163,8 @@ def test_constant_derived_domain_counts_are_complete(
         spine_document=spine,
         bundle_document=bundle,
     )["late_producer_schedule_receipt"]
-    assert len(compiled_schedule["edges"]) == 71
-    assert len(compiled_schedule["waves"]) == 6
+    assert len(compiled_schedule["edges"]) == 72
+    assert len(compiled_schedule["waves"]) == 7
     assert (
         compiled_schedule["schedule_sha256"]
         == '15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905'

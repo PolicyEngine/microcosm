@@ -90,6 +90,9 @@ pinned 2023 IRS SOI Table 1.4 gives the self-employed pension total without
 a count of returns. It has no IRA deduction line. Neither amount has an
 anchor per claimant. The source checks use `E03300` for the pension and
 `E03150` for the traditional IRA. Tax-file copies keep both aged draws.
+The pension split uses each filer's positive net Schedule C income.
+The IRA split adds wages to that amount. The forest uses the signed sum
+of both business columns to predict the other three amounts.
 On original ASEC rows the [retirement stage](us-multispine-operator-ordering.md)
 scales one SCF contributor's account mix to the reported total. Only
 proportions are used. The 2021 IRA and 2022 workplace amounts are not aged.
@@ -112,6 +115,14 @@ A loss takes `business_net_loss_amount` per `business_net_loss_returns`.
 The IRS gives the size of the loss. Both columns keep their signs and take
 the factor for their sum. The donor build requires all four national rows
 for 2023. A missing row stops it and the error names the missing measure.
+
+When the draw has only service income, both service flags favor the
+filer with the larger survey amount on the drawn side of zero. Next
+comes the size on the other side, then the usual business activity
+measure, then the head. If either filer has the service flag, only
+flagged filers share the draw. Otherwise the usual survey split applies.
+Reconciliation keeps a qualified loss in the service column when its
+holder has the service flag.
 
 The targets age both dollar amounts and the Historic Table 2 net by the
 same net business income factor. Counts stay at source. This preserves
@@ -238,10 +249,11 @@ columns), taxable pensions (two) and self-employment income with its SSTB
 share are joint units. The pin runs before the CPS Social Security restore
 (#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 11) requires signed long-term gains,
-signed Schedule C amounts and the two education totals. It binds the pin's identity too.
+primary PUF execution config (schema 12) requires signed long-term gains,
+signed Schedule C amounts and the two education totals. It also covers
+service placement and the retirement splits and binds the pin's identity.
 The late-resource check rejects older stacked configurations. Published
-two-spine pools with materializer versions 3 through 10 remain readable.
+two-spine pools with materializer versions 3 through 11 remain readable.
 The pin matches positive and negative levels separately for each term.
 
 When matching a tail donor to a host, the build estimates the host's

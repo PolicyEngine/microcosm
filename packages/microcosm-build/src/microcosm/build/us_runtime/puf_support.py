@@ -885,11 +885,9 @@ _PERSON_OUTPUT_DISTRIBUTION_BASIS: Mapping[str, tuple[str, ...]] = {
     "educator_expense": ("employment_income_before_lsr",),
     "traditional_ira_contributions_desired": (
         "employment_income_before_lsr",
-        "self_employment_income_before_lsr",
+        *_SCHEDULE_C_COLUMNS,
     ),
-    "self_employed_pension_contributions_desired": (
-        "self_employment_income_before_lsr",
-    ),
+    "self_employed_pension_contributions_desired": _SCHEDULE_C_COLUMNS,
     "qualified_tuition_expenses": ("is_full_time_college_student",),
     "estate_income_would_be_qualified": ("estate_income",),
     "farm_operations_income_would_be_qualified": ("farm_operations_income",),
@@ -2932,29 +2930,34 @@ def finalize_us_puf_tax_detail_predictions(
     # evidence as the service column's own basis until its draw replaces it.
     main, service = _SCHEDULE_C_COLUMNS
     person = tables["person"]
+    service_survey = None
     if main in person and {main, service}.issubset(person_outputs):
         service_only = predictions[main].eq(0) & predictions[service].ne(0)
         if service_only.any():
             _ensure_float_output_column(person, service, preserve_nulls=preserve_nulls)
             units = tax_unit_ids[service_only.to_numpy()]
-            use_survey = (
-                filers
-                & person["person_tax_unit_id"].isin(units)
-                & person[service].fillna(0).eq(0)
+            sides = pd.Series(
+                np.sign(predictions.loc[service_only, service].to_numpy()), index=units
             )
+            unit = person["person_tax_unit_id"]
+            service_filers = filers & unit.isin(units)
+            # Positive scores match the draw's sign. Save them before the
+            # main draw replaces the survey, even if service is populated.
+            survey = person.loc[service_filers, main].fillna(0.0)
+            service_survey = survey * unit[service_filers].map(sides)
+            use_survey = service_filers & person[service].fillna(0).eq(0)
             person.loc[use_survey, service] = person.loc[use_survey, main]
+    # Keep the draw and the table's column order. Split the deductions only
+    # after placing wages and both parts of Schedule C.
     for column in person_outputs:
+        if column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls:
+            _ensure_boolean_output_column(person, column)
+        else:
+            _ensure_float_output_column(person, column, preserve_nulls=preserve_nulls)
+    for column in sorted(person_outputs, key=_PERSON_OUTPUT_EARNINGS_ONLY.__contains__):
         is_boolean_column = (
             column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls
         )
-        if is_boolean_column:
-            _ensure_boolean_output_column(tables["person"], column)
-        else:
-            _ensure_float_output_column(
-                tables["person"],
-                column,
-                preserve_nulls=preserve_nulls,
-            )
         allocation_mask = person_puf_mask
         if column in _PUF_EARNINGS_UNIVERSE_PERSON_OUTPUTS:
             if earnings_eligible_mask is None:  # pragma: no cover - loop invariant
@@ -2991,6 +2994,16 @@ def finalize_us_puf_tax_detail_predictions(
             tables["person"].loc[keeps_survey_amount, column].fillna(0.0)
         )
         totals = pd.Series(predictions[column].to_numpy(), index=tax_unit_ids)
+        if (
+            column == service
+            and service_survey is not None
+            and "business_is_sstb" in person
+        ):
+            # Own amounts take precedence over flags in the split. Keep that
+            # evidence only on flagged filers unless nobody has the flag.
+            flagged = service_filers & person["business_is_sstb"].eq(1).fillna(False)
+            clear = service_filers & ~flagged & unit.isin(unit[flagged])
+            person.loc[clear, service] = 0.0
         if column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS:
             unplaced = _write_person_tax_unit_boolean_counts(
                 tables["person"],
@@ -2999,6 +3012,7 @@ def finalize_us_puf_tax_detail_predictions(
                 totals=totals,
                 unit_weights=unit_weights,
                 preserve_boolean_dtype=preserve_nulls,
+                service_survey=service_survey,
                 fallback_basis_columns=_PERSON_OUTPUT_DISTRIBUTION_BASIS.get(
                     column, ()
                 ),
@@ -5294,6 +5308,7 @@ def _write_person_tax_unit_boolean_counts(
     unit_weights: pd.Series,
     preserve_boolean_dtype: bool = False,
     fallback_basis_columns: tuple[str, ...] = (),
+    service_survey: pd.Series | None = None,
 ) -> DroppedUnitTotals:
     """Place a predicted number of true people among each tax unit's holders.
 
@@ -5308,7 +5323,17 @@ def _write_person_tax_unit_boolean_counts(
     ``unit_weights``.
     """
 
-    basis_columns = [name for name in fallback_basis_columns if name in person.columns]
+    rank_service = service_survey is not None and column in {
+        "business_is_sstb",
+        "sstb_self_employment_income_would_be_qualified",
+    }
+    # Both flags use the classifier's usual basis to break survey ties.
+    basis = (
+        _PERSON_OUTPUT_DISTRIBUTION_BASIS["business_is_sstb"]
+        if rank_service
+        else fallback_basis_columns
+    )
+    basis_columns = [name for name in basis if name in person.columns]
     rows = person.loc[
         mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN, *basis_columns]
     ]
@@ -5320,13 +5345,18 @@ def _write_person_tax_unit_boolean_counts(
     )
     if row_ids.empty:
         return unplaced
+    if rank_service:
+        survey = service_survey.reindex(rows.index)
     score = np.zeros(len(row_ids), dtype=np.float64)
     for basis_column in basis_columns:
-        score += _nonnegative_allocation_basis_values(
+        values = _nonnegative_allocation_basis_values(
             rows[basis_column],
             output_column=column,
             basis_column=basis_column,
         )
+        if rank_service and basis_column not in fallback_basis_columns:
+            values[survey.isna().to_numpy()] = 0.0
+        score += values
 
     # A unit has one carrier and at most two filers, so the carrier settles
     # every tie between filers.
@@ -5337,10 +5367,14 @@ def _write_person_tax_unit_boolean_counts(
             "carrier": tax_unit_carrier_mask(row_ids, rows[TAX_UNIT_ROLE_COLUMN]),
         },
         index=row_ids.index,
-    ).sort_values(
-        ["tax_unit_id", "score", "carrier"],
-        ascending=[True, False, False],
-        kind="mergesort",
+    )
+    keys = ["score", "carrier"]
+    if rank_service:
+        placement["same_side"] = survey.fillna(0.0).clip(lower=0.0)
+        placement["survey"] = survey.fillna(0.0).abs()
+        keys = ["same_side", "survey", *keys]
+    placement = placement.sort_values(
+        ["tax_unit_id", *keys], ascending=[True] + [False] * len(keys), kind="mergesort"
     )
     rank = placement.groupby("tax_unit_id", sort=False).cumcount().to_numpy()
     placement["selected"] = rank < placement["tax_unit_id"].map(counts).fillna(0.0)
@@ -5396,24 +5430,34 @@ def _write_person_tax_unit_totals(
         mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN, column, *basis_columns]
     ]
     basis = np.zeros(len(rows), dtype=np.float64)
-    basis_values = (
-        _allocation_basis_values
-        if fallback_basis_is_signed_superset
-        else _nonnegative_allocation_basis_values
-    )
+    earnings_only = column in _PERSON_OUTPUT_EARNINGS_ONLY
+    if earnings_only:
+        business = np.zeros(len(rows), dtype=np.float64)
     for basis_column in basis_columns:
-        basis += basis_values(
+        net_business = earnings_only and basis_column in _SCHEDULE_C_COLUMNS
+        basis_values = (
+            _allocation_basis_values
+            if fallback_basis_is_signed_superset or net_business
+            else _nonnegative_allocation_basis_values
+        )
+        values = basis_values(
             rows[basis_column],
             output_column=column,
             basis_column=basis_column,
             allow_legacy_numeric_boolean=allow_legacy_numeric_boolean_basis,
         )
+        if net_business:
+            business += values
+        else:
+            basis += values
+    if earnings_only:
+        basis += np.maximum(business, 0.0)
     split = split_unit_totals(
         rows["person_tax_unit_id"],
         rows[TAX_UNIT_ROLE_COLUMN],
         totals=totals,
         unit_weights=unit_weights,
-        own=basis if column in _PERSON_OUTPUT_EARNINGS_ONLY else rows[column],
+        own=basis if earnings_only else rows[column],
         allowed=np.ones(len(rows), dtype=bool),
         basis=basis,
         superset=basis if fallback_basis_is_signed_superset else None,

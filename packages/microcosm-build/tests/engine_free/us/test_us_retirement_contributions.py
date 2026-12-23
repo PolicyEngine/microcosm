@@ -316,6 +316,33 @@ def test_stacked_gate_validates_physical_source_and_reconciles_direct_role() -> 
         us_retirement_contributions_summary(stacked)
 
 
+def test_retirement_forest_sees_signed_net_business_income(qrf):
+    frame = _tax_draw().with_columns(
+        "person",
+        self_employment_income_before_lsr=[200, -300, 0, 40] * 2,
+        sstb_self_employment_income_before_lsr=[-500, 1_000, 80, 0] * 2,
+    )
+    with_us_retirement_contribution_inputs(frame, seed=7, time_period=2024)
+    for rows in (qrf["training"], qrf["test"]):
+        np.testing.assert_array_equal(
+            rows["self_employment_income"], [-300, 700, 80, 40]
+        )
+
+
+def test_retirement_predictor_accepts_main_alone_or_the_survey_total():
+    main = "self_employment_income_before_lsr"
+    frame = _frame().with_columns("person", **{main: [200, -300, 0, 40]})
+    predictors = module._person_retirement_predictors(frame)
+    np.testing.assert_array_equal(
+        predictors["self_employment_income"], frame.person[main]
+    )
+    survey = frame.replace_tables(person=frame.person.drop(columns=main))
+    predictors = module._person_retirement_predictors(survey)
+    np.testing.assert_array_equal(
+        predictors["self_employment_income"], survey.person["SEMP_VAL"]
+    )
+
+
 def test_a_loss_supplies_no_self_employed_pension_earnings() -> None:
     pension = "self_employed_pension_contributions_desired"
     predictions = pd.DataFrame({pension: [9.0, 8.0, 7.0]})

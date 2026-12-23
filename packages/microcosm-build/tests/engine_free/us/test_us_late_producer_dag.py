@@ -705,7 +705,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
 def test_canonical_us_late_registry_declares_required_cross_producer_edges() -> None:
     edges = set(CANONICAL_US_LATE_PRODUCER_SCHEDULE.edges)
 
-    assert len(edges) == 71
+    assert len(edges) == 72
     assert (
         US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
         US_LATE_PRIMARY_PUF_STAGE,
@@ -721,6 +721,10 @@ def test_canonical_us_late_registry_declares_required_cross_producer_edges() -> 
     assert (
         transfer_producer_name("person", "puf_tax_itemization__batch_5"),
         source_producer_name("with_us_adult_care_inputs"),
+    ) in edges
+    assert (
+        transfer_producer_name("person", "puf_tax_itemization__batch_5"),
+        source_producer_name("with_us_retirement_contribution_inputs"),
     ) in edges
     assert (
         transfer_producer_name("person", "puf_tax_itemization__batch_2"),
@@ -1436,6 +1440,7 @@ def test_source_numeric_input_audit_is_fully_executable() -> None:
             "RETCB_VAL",
             "WSAL_VAL",
             "SEMP_VAL",
+            "sstb_self_employment_income_before_lsr",
             "traditional_ira_contributions_desired",
             "self_employed_pension_contributions_desired",
         },

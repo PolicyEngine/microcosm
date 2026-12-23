@@ -667,6 +667,11 @@ def _inventory(
     return SourceInputInventory(operator, tuple(requirements))
 
 
+_SSTB_EARNINGS_INPUT = _single(
+    "sstb_earned_income", "person", _SSTB_EARNED_INCOME, value_kind="finite_numeric"
+)
+
+
 # These inventories spell out what the wrappers read, including alternate
 # canonical/raw spellings and inputs which are optional only because a pinned
 # sidecar or stable identity fallback exists.  ``@resolved_weight`` denotes a
@@ -883,12 +888,7 @@ _source_input_inventories = {
             "self_employment_income_before_lsr",
             value_kind="finite_numeric",
         ),
-        _single(
-            "sstb_earned_income",
-            "person",
-            _SSTB_EARNED_INCOME,
-            value_kind="finite_numeric",
-        ),
+        _SSTB_EARNINGS_INPUT,
         _single("tax_unit_role", "person", "tax_unit_role_input"),
         _single(
             "person_tax_unit_link",
@@ -953,6 +953,7 @@ _source_input_inventories = {
         # config binds the SCF file and draw parameters through the stage spec.
         *_raw_person_requirements(US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS),
         *_COMMON_ROLE_AWARE_INPUTS,
+        _SSTB_EARNINGS_INPUT,
         *(
             _single(
                 column,
@@ -1917,23 +1918,23 @@ def _build_registry(
             ),
         )
     )
-    source_dependencies["with_us_adult_care_inputs"].extend(
-        (
-            ProducerInput(
-                "spm_unit",
-                _CHILDCARE_OUTPUT,
-                _ASEC_SOURCE_SCOPE,
-                source_producer_name("with_us_childcare_inputs"),
-                alternatives=(
-                    (
-                        ProducerInputColumn(
-                            "spm_unit",
-                            _CHILDCARE_OUTPUT,
-                            "finite_numeric",
-                        ),
-                    ),
-                ),
+    source_dependencies["with_us_adult_care_inputs"].append(
+        ProducerInput(
+            "spm_unit",
+            _CHILDCARE_OUTPUT,
+            _ASEC_SOURCE_SCOPE,
+            source_producer_name("with_us_childcare_inputs"),
+            alternatives=(
+                (ProducerInputColumn("spm_unit", _CHILDCARE_OUTPUT, "finite_numeric"),),
             ),
+        )
+    )
+    # Original survey rows receive their service amounts in the transfer.
+    # Historical retirement contracts read only the main column.
+    for operator, inventory in source_input_inventories.items():
+        if _SSTB_EARNINGS_INPUT not in inventory.requirements:
+            continue
+        source_dependencies[operator].append(
             ProducerInput(
                 "person",
                 _SSTB_EARNED_INCOME,
@@ -1948,9 +1949,8 @@ def _build_registry(
                         ),
                     ),
                 ),
-            ),
+            )
         )
-    )
     source_dependencies["with_us_education_inputs"].append(
         ProducerInput(
             "person",
@@ -2239,7 +2239,7 @@ _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
                 {"spm_unit_tenure_type"}
             ),
             "with_us_retirement_contribution_inputs": frozenset(
-                US_LATE_RETIREMENT_PUF_TARGETS
+                (*US_LATE_RETIREMENT_PUF_TARGETS, _SSTB_EARNINGS_INPUT.label)
             ),
         }
     )

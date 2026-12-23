@@ -31,6 +31,10 @@ from microcosm.build.us_runtime.puf_support import (
     support_channel_column,
     support_source_id_column,
 )
+from microcosm.build.us_runtime.qbi_inputs import (
+    US_QBI_OUTPUT_COLUMNS,
+    with_us_qbi_input_reconciliation,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 _MIN_CARRIERS = puf_support_module._PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
@@ -738,6 +742,194 @@ def test_signed_capital_gains_survive_bounds_placement_and_pin() -> None:
 
 _MAIN = "self_employment_income_before_lsr"
 _SERVICE = "sstb_self_employment_income_before_lsr"
+_SSTB = "business_is_sstb"
+_QUALIFIED = "sstb_self_employment_income_would_be_qualified"
+_IRA = "traditional_ira_contributions_desired"
+_PENSION = "self_employed_pension_contributions_desired"
+_WAGES = "employment_income_before_lsr"
+
+
+def _place_business(frame, draws):
+    frame = frame.with_columns("tax_unit", filing_status_input="JOINT")
+    draws = draws.set_axis(_predictions(frame).index)
+    return finalize_us_puf_tax_detail_predictions(
+        frame,
+        draws.assign(weight=1.0),
+        draws,
+        person_outputs=tuple(draws),
+        tax_unit_outputs=(),
+        recipient_share_bound_outputs=(),
+        donor_level_pin_outputs=(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("survey", "partnership", "draw", "count", "owner"),
+    [
+        ((0, 50_000), (80_000, 0), 50_000, 1, 1),
+        ((50_000, 0), (0, 80_000), 50_000, 1, 0),
+        ((50_000, -10_000), (0, 0), -500, 1, 1),
+        ((-10_000, 50_000), (0, 0), -500, 1, 0),
+        ((60_000, 40_000), (0, 0), 100_000, 1, 0),
+        ((40_000, 60_000), (0, 0), 100_000, 1, 1),
+        ((0, 0), (0, 0), 100_000, 1, 0),
+        ((0, 50_000), (80_000, 0), 50_000, 2, 1),
+        # With no match on sign, use size. Break equal amounts by activity.
+        ((-10, -20), (100, 0), 500, 1, 1),
+        ((10, 10), (0, 100), 500, 1, 1),
+    ],
+)
+def test_service_only_flags_and_amount_survive_reconciliation(
+    survey, partnership, draw, count, owner
+):
+    frame = _two_person_frame(1).with_columns(
+        "person", age=40, **{_MAIN: list(survey) * 2, _SIGNED: list(partnership) * 2}
+    )
+    draws = pd.DataFrame(
+        [
+            {
+                _MAIN: 0,
+                _SIGNED: sum(partnership),
+                **dict.fromkeys(US_QBI_OUTPUT_COLUMNS, 0),
+            }
+        ],
+        dtype=float,
+    )
+    draws.loc[0, [_SSTB, _QUALIFIED, _SERVICE]] = [count, count, draw]
+    placed = _place_business(frame, draws)
+    expected = np.arange(2) == owner
+    before = _arm_rows(placed, "person")
+    for flag in (_SSTB, _QUALIFIED):
+        np.testing.assert_array_equal(before[flag], expected | (count == 2))
+    after = _arm_rows(with_us_qbi_input_reconciliation(placed), "person")
+    for people in (before, after):
+        np.testing.assert_array_equal(people[_MAIN], [0, 0])
+        np.testing.assert_array_equal(people[_SERVICE], expected * draw)
+    for flag in (_SSTB, _QUALIFIED):
+        np.testing.assert_array_equal(after[flag], expected)
+
+
+@pytest.mark.parametrize(
+    ("count", "service", "expected"),
+    [(0, [0, 0], [-300, -200]), (1, [0, -80], [-500, 0])],
+)
+def test_service_only_replaces_every_loan_and_keeps_unflagged_split(
+    count, service, expected
+):
+    frame = _two_person_frame(1).with_columns(
+        "person", age=40, **{_MAIN: [60.0, 40.0] * 2, _SERVICE: service * 2}
+    )
+    draws = pd.DataFrame([{_MAIN: 0, _SSTB: count, _SERVICE: -500}], dtype=float)
+    placed = _arm_rows(_place_business(frame, draws), "person")
+    np.testing.assert_array_equal(placed[_SSTB], [count, 0])
+    np.testing.assert_array_equal(placed[_SERVICE], expected)
+
+
+def test_other_draws_keep_the_previous_placement_bytes():
+    rng = np.random.default_rng(174)
+    n = 128
+    survey = rng.integers(-4, 5, size=(n, 2)).astype(float)
+    partnership = rng.integers(-20, 21, size=(n, 2))
+    wages = rng.integers(0, 41, size=(n, 2))
+    frame = _two_person_frame(n).with_columns(
+        "person",
+        age=40,
+        **{
+            _MAIN: np.tile(survey.ravel(), 2),
+            _SIGNED: np.tile(partnership.ravel(), 2),
+            _WAGES: np.tile(wages.ravel(), 2),
+        },
+    )
+    draws = pd.DataFrame(
+        {
+            _MAIN: rng.integers(-8, 9, n),
+            _IRA: rng.random(n),
+            _PENSION: rng.random(n),
+            _QUALIFIED: rng.integers(0, 3, n),
+            _SSTB: rng.integers(0, 3, n),
+            _SERVICE: rng.integers(-8, 9, n),
+        },
+        dtype=float,
+    )
+    draws.loc[::2, _SERVICE] = 0
+    # Exercise the new rule in the same batch as the unchanged returns.
+    draws.loc[1, [_MAIN, _SERVICE]] = [0, 100]
+    placed = _arm_rows(_place_business(frame, draws), "person")
+
+    def split(amount, weights):
+        if not weights.any():
+            return np.array([amount, 0.0])
+        return np.where(weights > 0, amount * weights / weights.sum(), 0.0)
+
+    def flags(count, scores):
+        if count == 1:
+            return (np.arange(2) == scores.argmax()).astype(float)
+        return np.full(2, float(count > 0))
+
+    for i, row in draws.iterrows():
+        if row[_MAIN] == 0 and row[_SERVICE] != 0:
+            continue
+        # Previous rule. Main follows survey amounts on its side first.
+        # Flags follow placed activity. Service follows its fallback basis.
+        own = np.maximum(np.sign(row[_MAIN]) * survey[i], 0)
+        main = split(row[_MAIN], own if own.any() else np.abs(survey[i]))
+        activity = np.abs(main)
+        sstb = flags(row[_SSTB], activity + np.maximum(partnership[i], 0))
+        expected = {
+            _MAIN: main,
+            _QUALIFIED: flags(row[_QUALIFIED], activity),
+            _SSTB: sstb,
+            _SERVICE: split(row[_SERVICE], sstb + activity),
+        }
+        if row[_SERVICE] == 0:
+            profit = np.maximum(main, 0)
+            expected[_PENSION] = split(row[_PENSION], profit)
+            expected[_IRA] = split(row[_IRA], wages[i] + profit)
+        for column, values in expected.items():
+            actual = placed[column].iloc[2 * i : 2 * i + 2].to_numpy()
+            assert actual.tobytes() == values.tobytes(), (i, column)
+
+
+@pytest.mark.parametrize(
+    ("survey", "service", "main_draw", "service_draw", "wages", "ira"),
+    [
+        ([0, 50_000], [0, 0], 0, 100_000, [50_000, 0], [100, 200]),
+        ([200, 100], [-5, 0], 300, -500, [50, 0], [100, 200]),
+    ],
+)
+def test_deductions_follow_each_filers_net_business_profit(
+    survey, service, main_draw, service_draw, wages, ira
+):
+    frame = _two_person_frame(1).with_columns(
+        "person",
+        age=40,
+        **{_MAIN: survey * 2, _SERVICE: service * 2, _WAGES: wages * 2},
+    )
+    draws = pd.DataFrame(
+        [
+            {
+                _WAGES: sum(wages),
+                _MAIN: main_draw,
+                _IRA: 300,
+                _PENSION: 20_000,
+                _SSTB: 1,
+                _SERVICE: service_draw,
+            }
+        ],
+        dtype=float,
+    )
+    placed = _arm_rows(_place_business(frame, draws), "person")
+    other = draws.drop(columns=[_IRA, _PENSION])
+    baseline = _arm_rows(_place_business(frame, other), "person")
+    pd.testing.assert_frame_equal(
+        placed[list(other)], baseline[list(other)], check_exact=True
+    )
+    np.testing.assert_array_equal(placed[_MAIN], [0, 0] if not main_draw else survey)
+    np.testing.assert_array_equal(
+        placed[_SERVICE], [0, 100_000] if not main_draw else [-500, 0]
+    )
+    np.testing.assert_array_equal(placed[_PENSION], [0, 20_000])
+    np.testing.assert_array_equal(placed[_IRA], ira)
 
 
 def test_schedule_c_survives_placement_bounds_and_pin() -> None:

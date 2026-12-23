@@ -62,8 +62,8 @@ def test_us_compiles_exact_stage_dag_and_lossless_producer_graph(
     graph = compiled_us.producer_graph
     assert graph.present
     assert len(graph.nodes) == 38
-    assert len(graph.edges) == 71
-    assert len(graph.waves) == 6
+    assert len(graph.edges) == 72
+    assert len(graph.waves) == 7
     assert len(graph.order) == 38
     assert len(set(graph.order)) == 38
     assert len(graph.ownership_matrix) == 60

@@ -6141,7 +6141,9 @@ def _late_virtual_resource_kind(column: str) -> str:
 #: slot. Schema 10 is the first with both.
 #: Schema 11 also keeps Schedule C losses and uses them to place business
 #: inputs.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 11
+#: Schema 12 places service draws with their flags and splits retirement
+#: deductions using both business columns.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 12
 
 
 def _late_resource_binding_schema_version(

@@ -665,10 +665,13 @@ def _person_retirement_predictors(frame: Frame) -> pd.DataFrame:
         "employment_income_before_lsr",
         "WSAL_VAL",
     )
-    predictors["self_employment_income"] = _numeric(
-        "self_employment_income_before_lsr",
-        "SEMP_VAL",
-    )
+    main = "self_employment_income_before_lsr"
+    service = "sstb_self_employment_income_before_lsr"
+    # The survey fallback already covers the whole business.
+    earnings = _numeric(main, "SEMP_VAL")
+    if main in person and service in person:
+        earnings = earnings + _numeric(service)
+    predictors["self_employment_income"] = earnings
     social_security_columns = (
         "social_security_retirement",
         "social_security_disability",

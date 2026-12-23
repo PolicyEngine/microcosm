@@ -132,8 +132,15 @@ lineage:
   counts below zero and contributes its size in dollars. No income band
   binds. The other one-sided concepts remain available for matching rows.
 
-On the pinned feed (`consumer_facts_us_51aa40f`, compile at 2024 with aging,
-the packaged district crosswalk and Medicaid substitution) the change:
+As soon as the feed supplies `business_net_income_amount` and
+`business_net_loss_amount`, the release checks each against the 25% error
+limit for Table 1.4 national dollar rows
+(`US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT`). Check both fits on
+the first sample build.
+
+The original comparison used `consumer_facts_us_51aa40f` at 2024 with
+aging, the packaged district crosswalk and Medicaid substitution.
+On that feed, the change
 
 - rebinds 3,294 specs. 312 are the Historic Table 2 rows on
   `national_state` (6 ids × 51 states + the US row). The other 2,982 sit on
@@ -175,11 +182,12 @@ the packaged district crosswalk and Medicaid substitution) the change:
   `test_net_income_less_loss_binding_depends_only_on_the_family`.
 - **Pinned feed.** `test_pinned_feed_net_income_less_loss_rows_bind_signed_concepts`
   checks:
-  - every business, partnership and rental row binds its line's concept;
-  - only those rows bind a signed concept;
-  - no row binds a one-sided leg;
-  - `national_state` carries 312 of them;
-  - each family's 51 state rows sum to at most the US row. This is a data
+  - Each signed business, partnership and rental row binds its line's concept.
+  - Only those rows bind a signed concept.
+  - Only the national Table 1.4 all-returns rows for business profit and
+    loss may bind one-sided legs of these concepts, in dollars and returns.
+  - `national_state` carries 312 signed rows.
+  - Each family's 51 state rows sum to at most the US row. This is a data
     pin, not a law: the US row includes territories and other areas, which
     could be net negative for a signed amount.
 
@@ -203,8 +211,9 @@ drops the Schedule C counts:
 
 The historical comparison below used a draw that clipped ordinary
 Schedule C losses. The current draw preserves both signs in both columns.
-The pin uses their sum. QBI reconciliation keeps the sum on each person
-and preserves the service classification for qualified losses.
+The pin uses their sum. QBI reconciliation keeps each filer's sum.
+A qualified loss stays in the service column when that filer has the
+service flag.
 
 ## Effect on the Route A calibration
 

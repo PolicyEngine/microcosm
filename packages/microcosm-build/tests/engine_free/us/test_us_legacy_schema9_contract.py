@@ -129,6 +129,7 @@ def test_legacy_receipt_restores_schema16_inventories_and_groups() -> None:
         "transfer_target_count",
         "edges",
         "waves",
+        "order",
     }
     assert {
         "schema_version",
@@ -142,7 +143,16 @@ def test_legacy_receipt_restores_schema16_inventories_and_groups() -> None:
         "transfer_groups",
         "transfer_target_count",
     } <= changed
-    assert legacy["order"] == live["order"]
+    assert legacy["order"] == _frozen()["order"]
+    assert live["edges"] == sorted(
+        [
+            *legacy["edges"],
+            [
+                "transfer:person/puf_tax_itemization__batch_5",
+                "source:with_us_retirement_contribution_inputs",
+            ],
+        ]
+    )
     assert legacy["transfer_target_count"] + 3 == live["transfer_target_count"]
     for key, expected in (
         (

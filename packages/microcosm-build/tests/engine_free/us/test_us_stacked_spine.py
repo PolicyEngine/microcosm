@@ -4258,8 +4258,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    # Schema 11 keeps losses on both Schedule D terms and on Schedule C.
-    assert execution["schema_version"] == 11
+    # Schema 12 places service draws and deductions on the business owner.
+    assert execution["schema_version"] == 12
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -5650,6 +5650,9 @@ def test_real_late_executor_follows_canonical_order_and_finalizes_sources_once(
     )
     assert events.index("transfer:person/puf_tax_itemization__batch_5") < events.index(
         "source:with_us_adult_care_inputs"
+    )
+    assert events.index("transfer:person/puf_tax_itemization__batch_5") < events.index(
+        "source:with_us_retirement_contribution_inputs"
     )
     assert (
         result.transition_authority_sha256
@@ -10204,14 +10207,14 @@ def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
     # microcosm#2105: a pool pinned over everybody does not pass the check.
     current = _primary_execution_binding()
     earlier = _schema_7_execution_binding()
-    assert current["schema_version"] == 11
+    assert current["schema_version"] == 12
 
     _validate_primary_execution_binding(current)
     with pytest.raises(ValueError, match="donor-level pin changed"):
         _validate_primary_execution_binding(earlier)
 
 
-@pytest.mark.parametrize("version", [8, 9, 10])
+@pytest.mark.parametrize("version", [8, 9, 10, 11])
 def test_clipped_losses_in_primary_execution_config_are_refused(version) -> None:
     resource = {
         "producer": stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE,
@@ -10221,7 +10224,7 @@ def test_clipped_losses_in_primary_execution_config_are_refused(version) -> None
     receipt = stacked_spine_module._late_available_input_receipt(
         **resource, rows=1, binding=_primary_execution_binding()
     )
-    # A valid digest must not let a pool with clipped losses pass.
+    # A valid digest cannot restore the earlier placement rules.
     receipt["binding"]["schema_version"] = version
     receipt["binding_sha256"] = stacked_spine_module._canonical_sha256(
         receipt["binding"]
