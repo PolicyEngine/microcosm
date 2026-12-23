@@ -432,7 +432,7 @@ def test_each_comparator_names_its_accounts_and_its_people():
     contributions = text("onss_worker_personal_contributions")
     assert "employers declare for the workers it covers" in contributions
     assert "residents who have pay" in contributions
-    # As in be_work_income.json: a condition on the 108%, and an open question.
+    # As in be_work_income.json: a condition on the 108%, and the excluded contribution.
     assert "holiday pay comes through a holiday fund pay on 108%" in contributions
     assert "a line of its own: EUR 1,333.3m in 2025" in contributions
     assert "special social security contribution is in neither figure" in contributions
@@ -655,7 +655,8 @@ def test_each_run_has_its_text():
     for name in ("residents_low", "residents_high"):
         caveat = report.RUNS[name]["caveat"]
         assert "1% of the 3,926,862 workers with known pay" in caveat
-        assert "73,630" in caveat and "1.8% of 4,133,126" in caveat
+        assert "73,630" in caveat and "1.8% of all 4,133,126 employees" in caveat
+        assert "couldn't place another 26,218" in caveat
         assert round(100 * 73_630 / 4_133_126, 1) == 1.8
     uneven = report.RUNS["uneven_work_time"]
     assert "bonus is too high" in uneven["caveat"]

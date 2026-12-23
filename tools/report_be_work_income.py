@@ -155,8 +155,9 @@ UNKNOWN_PAY = "the 5.0% of workers with unknown pay"
 LIVE_ABROAD = "people who work in Belgium and live abroad"
 PER_1_PERCENT = (
     "Read it per 1% of the 3,926,862 workers with known pay. ONSS counted 73,630 "
-    "employees with a known home abroad on 31 March 2025, 1.8% of 4,133,126. It "
-    "publishes no pay classes for them."
+    "employees with a known home abroad on 31 March 2025, 1.8% of all 4,133,126 "
+    "employees. It couldn't place another 26,218. Its quarterly tables don't break "
+    "pay classes down by residence."
 )
 # The ten runs of build_be_transport_graph.run_documents. weak_spot is the one
 # that card d4552 names and the run covers, or None.
