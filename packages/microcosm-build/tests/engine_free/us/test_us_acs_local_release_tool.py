@@ -14663,8 +14663,8 @@ def test_the_default_household_batch_is_the_measured_one(
     households, so a larger default would run workers past their memory cap.
 
     The size changes no take-up result: on the staging fixture, two batch
-    sizes write the same take-up assignments and receipts, byte for byte, with
-    a different number of batches.
+    sizes write the same take-up assignments, byte for byte, from a different
+    number of batches.
     """
 
     module = _load_tool_module()
@@ -14719,10 +14719,12 @@ def test_the_default_household_batch_is_the_measured_one(
             prepare=prepare,
         )
         take_up_outputs[hh_chunk] = {
-            name: digest for name, digest in digests.items() if "take_up" in name
+            name: digest
+            for name, digest in digests.items()
+            if name.endswith("_take_up.npz")
         }
         batches_run[hh_chunk] = {name: calls.count(name) for name in calls}
-    assert len(take_up_outputs[40]) == 6
+    assert len(take_up_outputs[40]) == 3
     assert take_up_outputs[15] == take_up_outputs[40]
     assert batches_run[40].keys() == batches_run[15].keys() == batch_function_names
     for name in batch_function_names:

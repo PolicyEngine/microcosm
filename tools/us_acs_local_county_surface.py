@@ -1452,8 +1452,11 @@ def reliability_csv(report):
 # ---------------------------------------------------------------------------
 
 DEFAULT_COUNTY_MIN_SUPPORT = 3
-# R2 and the county support pre-check share the same simulation bounds.
-DEFAULT_MATERIALIZE_HH_CHUNK = 40_000
+# R2 and the county support pre-check share the same simulation bounds. 20,000
+# households is the size every documented local-area command sets, and the one
+# the cost model's worker figures for larger batches are read at: it keeps one
+# figure for every batch of more than 2,000 households (tracker task 4.1 · 2).
+DEFAULT_MATERIALIZE_HH_CHUNK = 20_000
 DEFAULT_MATERIALIZE_BATCH = 5_000
 MAX_COUNTY_MIN_SUPPORT = 50
 COUNTY_MIN_SUPPORT_KEY = "acs-local-county-support-v1"
