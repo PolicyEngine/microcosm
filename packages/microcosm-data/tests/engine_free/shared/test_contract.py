@@ -7145,17 +7145,19 @@ def test_uk_release_certification_refusals() -> None:
 
 
 def test_a_uk_certification_declares_every_check_file_stage() -> None:
-    """A UK certification declares the check file's ten stages and counts
+    """A UK certification declares the check file's eleven stages and counts
     its entries, the household-base and the certifier's own among them: a
     record that lists today's seven stages, or counts the entries without
     the ten 2.1 · 1 added, is refused, and the record leaves out the
-    certifier's own entries, which are decided in their own part file, and
-    the candidate pre-flight's (``local_release``)."""
+    certifier's own entries, which are decided in their own part file, the
+    candidate pre-flight's (``local_release``) and the national build's feed
+    pin (``national_feed``, 2.1 · 4), decided in its part file too."""
     assert contract._UK_CHECK_FILE_STAGES == (
         "spine.assembled",
         "spine.transferred",
         "calibration.household_base",
         "calibration.end",
+        "national_feed.pin",
         "national.preflight",
         "national.end",
         "national_release.final",
@@ -7186,16 +7188,26 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         and entry_id != "uk_national_area_basis_exclusion_signed"
     }
     assert certification["parts"]["calibration_seam"]["statuses"] == {"passed": 14}
-
-    certification = _green_uk_certification()
-    certification["spec"]["declared_phases"] = [
-        stage
-        for stage in contract._UK_CHECK_FILE_STAGES
-        if stage not in ("calibration.household_base", "national_release.final")
-    ]
-    assert any(
-        "declared_phases" in line for line in _certification_failures(certification)
+    feed_pin = "uk_national_ledger_feed_pin"
+    assert contract._UK_CHECK_FILE_ENTRY_GATES[feed_pin] == (
+        "uk_ledger_feed_pin",
+        "national_feed.pin",
     )
+    assert feed_pin not in contract._UK_GATE_BATTERY_ENTRY_IDS
+    assert feed_pin in certification["spec"]["certification_excluded_gate_ids"]
+
+    for left_out in (
+        ("calibration.household_base", "national_release.final"),
+        ("national_feed.pin",),
+    ):
+        certification = _green_uk_certification()
+        certification["spec"]["declared_phases"] = [
+            stage for stage in contract._UK_CHECK_FILE_STAGES if stage not in left_out
+        ]
+        assert any(
+            "declared_phases" in line
+            for line in _certification_failures(certification)
+        ), left_out
     certification = _green_uk_certification()
     certification["spec"]["declared_entry_count"] -= len(added)
     assert any(

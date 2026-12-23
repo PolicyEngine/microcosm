@@ -73,8 +73,12 @@ def _admin_totals(monkeypatch):
     )
 
 
-def _patch_target_inputs(monkeypatch, registry):
-    """Stand in for the pinned Chronicle artifact: the fixture register."""
+def _patch_target_inputs(monkeypatch, registry, *, committed_facts_sha256="1" * 64):
+    """Stand in for the pinned Chronicle artifact: the fixture register.
+
+    The stand-in pin's facts digest is ``committed_facts_sha256``; any other
+    than the artifact's (``"1" * 64``) is a feed that differs from the pin,
+    which the stand-in check admits, as ``--allow-unpinned-feed`` does."""
     artifact = SimpleNamespace(
         facts=None,
         facts_sha256="1" * 64,
@@ -93,7 +97,8 @@ def _patch_target_inputs(monkeypatch, registry):
         full_targets,
         "require_committed_uk_chronicle_feed_pin",
         lambda facts_sha256, **kwargs: SimpleNamespace(
-            facts_sha256="1" * 64,
+            facts_sha256=committed_facts_sha256,
+            manifest_sha256="2" * 64,
             consumer_fact_schema_versions=("chronicle.consumer_fact.v4",),
             to_dict=lambda: {"facts_sha256": "1" * 64, "manifest_sha256": "2" * 64},
         ),
@@ -178,11 +183,21 @@ def _registry_for_run():
 REVIEW_DATE = committed_registers_review_date()
 
 
-def _run(tmp_path, monkeypatch, config=None, *, endpoint=None, registry=None):
+def _run(
+    tmp_path,
+    monkeypatch,
+    config=None,
+    *,
+    endpoint=None,
+    registry=None,
+    committed_facts_sha256="1" * 64,
+):
     pytest.importorskip("tables")
     frame = seam._frame()
     registry = seam._registry() if registry is None else registry
-    _patch_target_inputs(monkeypatch, registry)
+    _patch_target_inputs(
+        monkeypatch, registry, committed_facts_sha256=committed_facts_sha256
+    )
     sources = _bound_inputs(tmp_path, frame)
     national = uk_national_graph(
         config or _config(),
@@ -892,10 +907,11 @@ def test_a_blocked_national_replay_records_its_block_and_no_finalized_fields(
         assert "aggregate_admin_measurement" not in report
 
 
-def _finish(tmp_path, manifest, store):
+def _finish(tmp_path, manifest, store, *, allow_unpinned_feed=False):
     """Finish the national build's checks as its driver does after the
-    graph: the replay, then the calibration part, carrying the saved
-    household-base stage and the node's ``calibration.end``."""
+    graph: the replay, the ``national_feed`` part, carrying the targets
+    node's ``national_feed.pin``, then the calibration part, carrying the
+    saved household-base stage and the check node's ``calibration.end``."""
     household_base = _household_base_stage(tmp_path)
     return graph_national.finish_uk_national_checks(
         manifest,
@@ -906,19 +922,42 @@ def _finish(tmp_path, manifest, store):
         ),
         report_path=tmp_path / "build" / "terminal_gates.json",
         results_path=tmp_path / "build" / _CALIBRATION_PART_FILE,
+        feed_results_path=tmp_path / "build" / _FEED_PART_FILE,
+        allow_unpinned_feed=allow_unpinned_feed,
         release_id="uk-national-replay-test",
         diagnostics_sha256="a" * 64,
     )
 
 
 _CALIBRATION_PART_FILE = "microcosm_uk_2024_25.calibration.check_results.json"
+_FEED_PART_FILE = "microcosm_uk_2024_25.national_feed.check_results.json"
+
+
+def _feed_part(tmp_path) -> dict:
+    """The ``national_feed`` part file the national build wrote, validated."""
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    document = json.loads((tmp_path / "build" / _FEED_PART_FILE).read_text())
+    CheckResultsV1.model_validate(document)
+    (part,) = document["parts"]
+    assert (part["part"], part["finished"], part["stopped_at"]) == (
+        "national_feed",
+        True,
+        None,
+    )
+    assert part["run"]["mode"] == "enforce"
+    assert [(row["stage"], row["status"]) for row in part["stages"]] == [
+        ("national_feed.pin", "passed")
+    ]
+    return part
 
 
 def test_uk_national_build_writes_its_part(tmp_path, monkeypatch):
     """The national build writes its ``calibration`` part, finished, with
     the household-base stage its preparation saved and the stage its check
     node saved, both passed, and ``terminal_gates.json`` as today with both
-    stages."""
+    stages. It also writes its ``national_feed`` part, whose one stage the
+    targets node ran on the committed feed: passed, nothing waived."""
     from microcosm.diagnostics.check_results import CheckResultsV1
 
     national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
@@ -942,13 +981,64 @@ def test_uk_national_build_writes_its_part(tmp_path, monkeypatch):
     ]
     assert payload["phases"] == ["calibration.household_base", "calibration.end"]
     assert payload["posture"] == "calibration_seam"
+    feed = _feed_part(tmp_path)
+    assert feed["run"]["waivers"] == {}
+    (row,) = feed["stages"][0]["outcomes"]
+    assert (row["entry"], row["status"], row["waived"]) == (
+        "uk_national_ledger_feed_pin",
+        "passed",
+        False,
+    )
+
+
+def test_an_unpinned_feed_the_option_admits_is_waived_in_its_own_part(
+    tmp_path, monkeypatch
+):
+    """A national build given ``--allow-unpinned-feed`` on a feed that is not
+    the committed one goes on as before: its targets node records the
+    mismatch in stage ``national_feed.pin``, and the finished ``national_feed``
+    part holds the entry failed, waived by the option and not blocking, its
+    stage passed. The calibration part and ``terminal_gates.json`` are as on
+    the committed feed."""
+    from dataclasses import replace
+
+    national, manifest, store, frame, registry = _run(
+        tmp_path,
+        monkeypatch,
+        config=replace(_config(), allow_unpinned_feed=True),
+        committed_facts_sha256="9" * 64,
+    )
+    payload = _finish(tmp_path, manifest, store, allow_unpinned_feed=True)
+    feed = _feed_part(tmp_path)
+    assert feed["run"]["waivers"] == {
+        "uk_national_ledger_feed_pin": ["--allow-unpinned-feed"]
+    }
+    (row,) = feed["stages"][0]["outcomes"]
+    assert (row["entry"], row["status"], row["waived"], row["blocking"]) == (
+        "uk_national_ledger_feed_pin",
+        "failed",
+        True,
+        False,
+    )
+    assert row["failures"] == [f"facts: loaded {'1' * 64}, committed {'9' * 64}"]
+    (part,) = json.loads((tmp_path / "build" / _CALIBRATION_PART_FILE).read_text())[
+        "parts"
+    ]
+    assert part["run"]["waivers"] == {}
+    assert [(row["stage"], row["status"]) for row in part["stages"]] == [
+        ("calibration.household_base", "passed"),
+        ("calibration.end", "passed"),
+    ]
+    assert payload["phases"] == ["calibration.household_base", "calibration.end"]
+    assert "uk_national_ledger_feed_pin" not in payload["gates"]
 
 
 def test_uk_national_build_blocks_through_finish(tmp_path, monkeypatch):
     """A national build whose ``calibration.end`` blocks stops when it
     finishes its calibration part, with the part file stopped there, and
     ``terminal_gates.json`` written blocked as today, the passed
-    household-base stage before it."""
+    household-base stage before it. The ``national_feed`` part, finished
+    first, is written passed."""
     from microcosm.build.check_run import StageBlockedError
 
     national, manifest, store, frame, registry = _run(
@@ -973,3 +1063,4 @@ def test_uk_national_build_blocks_through_finish(tmp_path, monkeypatch):
     assert written["blocked_at_phase"] == "calibration.end"
     assert written["phases"] == ["calibration.household_base", "calibration.end"]
     assert "posture" not in written
+    _feed_part(tmp_path)
