@@ -64,7 +64,10 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.ledger_artifact import LexicalFloat, load_ledger_consumer_artifact
-from microcosm.build.ledger_targets import fact_matches_selector
+from microcosm.build.ledger_targets import (
+    fact_matches_selector,
+    selected_fact_filter,
+)
 from microcosm.build.reference_intervals import (
     UNIVERSE_STATES,
     boundary_diagnostics,
@@ -1122,6 +1125,20 @@ def _matching_facts(
     return found
 
 
+def _reference_selectors(document: Mapping, key: str) -> list[Mapping]:
+    """The fact selector of every row under ``key`` that has one.
+
+    It checks nothing: :func:`native_band_report` refuses a malformed row.
+    """
+
+    rows = document.get(key)
+    return [
+        row["ledger_selector"]
+        for row in (rows if isinstance(rows, list) else ())
+        if isinstance(row, Mapping) and isinstance(row.get("ledger_selector"), Mapping)
+    ]
+
+
 def _fact_key(fact: Mapping, label: str) -> str:
     key = fact.get("aggregate_fact_key")
     if not isinstance(key, str) or not key:
@@ -1483,7 +1500,15 @@ class NativeBandReportKernel(KernelBase):
         )
         sources = units[SOURCE_HOUSEHOLD_ID_COLUMN].tolist()
         artifact = load_ledger_consumer_artifact(
-            context.sources[source], feed_pin=feed_pin, lexical_floats=True
+            context.sources[source],
+            feed_pin=feed_pin,
+            lexical_floats=True,
+            keep_fact=selected_fact_filter(
+                [
+                    *_reference_selectors(references, "target_references"),
+                    *_reference_selectors(diagnostics, "diagnostic_references"),
+                ]
+            ),
         )
         report = native_band_report(
             intervals,

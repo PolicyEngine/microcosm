@@ -1514,6 +1514,7 @@ def _native_world(
     problem_entity="household",
     artifact_types=None,
     edit=None,
+    edit_facts=None,
 ):
     """The node, a frame, a pinned feed and the three artifacts run() reads.
 
@@ -1526,14 +1527,17 @@ def _native_world(
     ``native_entity`` put the preparation off; ``problem_bindings`` replaces
     the problem's preparation digest; ``problem_entity`` names the entity the
     problem calibrates; ``artifact_types`` retypes artifact inputs; ``edit``
-    changes the node.
+    changes the node, and ``edit_facts`` the feed's rows.
     """
 
     intervals = _intervals(NATIVE_CUTS, COARSE_CUTS, COARSE_FIRST)
     if native_entity is not None:
         intervals["tables"][0]["entity"] = native_entity
     targets, diagnostics, facts = _references(intervals, _toy_counts(intervals))
-    path, pin = write_pinned_artifact(tmp_path / "feed", _feed_facts(facts))
+    feed_facts = _feed_facts(facts)
+    if edit_facts is not None:
+        edit_facts(feed_facts)
+    path, pin = write_pinned_artifact(tmp_path / "feed", feed_facts)
     person = pd.DataFrame(
         {
             "person_id": np.asarray(NATIVE_PEOPLE["person_id"], dtype=np.int64),
@@ -1804,6 +1808,53 @@ def test_the_kernel_refuses_each_node_edit(tmp_path, edit) -> None:
     change, match = {**NODE_REFUSALS, **NATIVE_REFUSALS}[edit]
     context, *_ = _native_world(tmp_path, edit=change)
     with pytest.raises(ValueError, match=match):
+        NATIVE_BAND_REPORT.run(context)
+
+
+def _loads_seen(monkeypatch):
+    """The rows kept and read by each of the kernel's facts loads."""
+
+    seen = []
+
+    def load(*args, **options):
+        artifact = load_ledger_consumer_artifact(*args, **options)
+        seen.append((len(artifact.facts), artifact.fact_row_count))
+        return artifact
+
+    monkeypatch.setattr(income_evidence_kernels, "load_ledger_consumer_artifact", load)
+    return seen
+
+
+def test_the_kernel_keeps_only_its_references_facts(tmp_path, monkeypatch) -> None:
+    """Rows no reference selects are read and dropped; the bands don't move."""
+
+    def add_strays(facts):
+        facts[:0] = [toy_fact(f"stray_{i}", 1.0, entity="person") for i in range(3)]
+
+    seen = _loads_seen(monkeypatch)
+    plain = _native_world(tmp_path / "plain")[0]
+    stray = _native_world(tmp_path / "stray", edit_facts=add_strays)[0]
+    reports = [
+        json.loads(NATIVE_BAND_REPORT.run(context).artifacts["native_band_report"])
+        for context in (plain, stray)
+    ]
+    (kept, rows), with_strays = seen
+    assert kept == rows
+    assert with_strays == (rows, rows + 3)
+
+    def differing(left, right):
+        return {key for key in left if left[key] != right[key]}
+
+    # Only the feed's own identity moves, and the parameters that carry its pin.
+    assert differing(*reports) == {"feed", "inputs"}
+    assert differing(*(report["inputs"] for report in reports)) == {"params"}
+
+
+def test_the_kernel_still_refuses_a_native_fact_published_twice(tmp_path) -> None:
+    context = _native_world(
+        tmp_path, edit_facts=lambda facts: facts.append(copy.deepcopy(facts[0]))
+    )[0]
+    with pytest.raises(ValueError, match="matches 2 facts"):
         NATIVE_BAND_REPORT.run(context)
 
 

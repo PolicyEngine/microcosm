@@ -459,6 +459,59 @@ def _validation(value: object) -> dict:
     return result
 
 
+#: Selector fields that name one fact or one source vintage of it.
+_VINTAGE_FIELDS = frozenset(
+    {
+        "aggregate_fact_key",
+        "semantic_fact_key",
+        "legacy_fact_key",
+        "source_record_id",
+        "record_set_id",
+        "layout_record_set_id",
+        "record_set_spec_id",
+        "layout_record_set_spec_id",
+    }
+)
+
+
+def _across_vintages(selector: Mapping) -> dict:
+    """``selector`` without the fields that single out a fact or a vintage."""
+
+    return {key: value for key, value in selector.items() if key not in _VINTAGE_FIELDS}
+
+
+def operand_fact_selectors(selector: Mapping) -> tuple[dict, ...]:
+    """Every selector an operand reads facts through.
+
+    Its own, and the wider one its duplicate check counts with. A caller that
+    filters the facts it hands to an operand must keep a fact either matches:
+    without the second, a duplicate in another source vintage goes unseen.
+    """
+
+    broad = _across_vintages(selector)
+    return (dict(selector), broad) if "period_value" in broad else (dict(selector),)
+
+
+def factor_fact_selectors(declaration: Mapping) -> tuple[dict, ...]:
+    """Every selector a factor declaration's operands read facts through.
+
+    Reads the schedules and the growth of either operation. It checks nothing:
+    :func:`replay_reference_factor` refuses a malformed declaration.
+    """
+
+    slots = [
+        *(declaration.get("source_schedule") or ()),
+        *(declaration.get("target_schedule") or ()),
+        declaration.get("growth"),
+    ]
+    return tuple(
+        selector
+        for slot in slots
+        if isinstance(slot, Mapping) and isinstance(slot.get("selector"), Mapping)
+        for selector in operand_fact_selectors(slot["selector"])
+    )
+
+
 def _operand(
     slot: dict,
     facts: tuple,
@@ -468,21 +521,7 @@ def _operand(
 ) -> tuple[Fraction, dict] | None:
     selector = slot["selector"]
     # Exact keys do not make duplicate same-period source vintages unambiguous.
-    broad = {
-        key: value
-        for key, value in selector.items()
-        if key
-        not in {
-            "aggregate_fact_key",
-            "semantic_fact_key",
-            "legacy_fact_key",
-            "source_record_id",
-            "record_set_id",
-            "layout_record_set_id",
-            "record_set_spec_id",
-            "layout_record_set_spec_id",
-        }
-    }
+    broad = _across_vintages(selector)
     if (
         "period_value" in broad
         and sum(fact_matches_selector(fact, broad) for fact in facts) > 1

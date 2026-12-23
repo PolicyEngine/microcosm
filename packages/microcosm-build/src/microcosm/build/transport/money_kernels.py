@@ -41,6 +41,7 @@ from microcosm.build.ledger_artifact import (
     load_ledger_consumer_artifact,
     validate_chronicle_feed_pin,
 )
+from microcosm.build.ledger_targets import selected_fact_filter
 from microcosm.build.money_normalization import (
     money_factor_inputs,
     normalize_money_tables,
@@ -50,6 +51,8 @@ from microcosm.build.money_normalization import (
     validate_money_normalization,
 )
 from microcosm.build.reference_factors import (
+    factor_fact_selectors,
+    operand_fact_selectors,
     replay_reference_factor,
     validate_factor_context,
 )
@@ -118,16 +121,31 @@ def _recorded_period(context: KernelContext, declaration) -> int:
     return recorded
 
 
-def _authenticated_facts(context: KernelContext, entries) -> tuple[tuple, dict]:
-    """Load the one facts source and authenticate it as target compilation does."""
+def _authenticated_facts(context: KernelContext, entries, rate) -> tuple[tuple, dict]:
+    """Load the one facts source and authenticate it as target compilation does.
+
+    The whole file is read, hashed and checked. The facts returned are those
+    the factors in ``entries`` and the declared ``rate`` can read, with any
+    duplicate their checks would refuse.
+    """
     source = single_source(context, MONEY_NORMALIZE_REF)
     feed_pin = (
         canonical_document_param(context, MONEY_NORMALIZE_REF, "chronicle_feed_pin")
         if "chronicle_feed_pin" in context.params
         else None
     )
+    selectors = [
+        selector
+        for entry in entries
+        for selector in factor_fact_selectors(entry["declaration"])
+    ]
+    if rate["form"] == "feed_selector":
+        selectors.extend(operand_fact_selectors(rate["selector"]))
     artifact = load_ledger_consumer_artifact(
-        context.sources[source], feed_pin=feed_pin, lexical_floats=True
+        context.sources[source],
+        feed_pin=feed_pin,
+        lexical_floats=True,
+        keep_fact=selected_fact_filter(selectors),
     )
     identities = []
     for entry in entries:
@@ -258,7 +276,9 @@ class MoneyNormalizeKernel(KernelBase):
             for factor_id in factor_ids
         }
         facts, feed = _authenticated_facts(
-            context, [entries[factor_id] for factor_id in factor_ids]
+            context,
+            [entries[factor_id] for factor_id in factor_ids],
+            declaration["rate"],
         )
         rate, rate_evidence = resolve_money_rate(declaration, facts, feed["identity"])
         factors = {

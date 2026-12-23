@@ -1,0 +1,1 @@
+Transport steps that load a Chronicle feed now keep only the facts their own references and factors can read, through the loader's `keep_fact` filter. The whole file is still read, hashed and checked, and outputs don't change. The code identities of those steps do, so stored results from them are rebuilt once.

@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,6 +74,8 @@ from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.ledger_targets import (
     LedgerTargetReference,
     compile_ledger_target_references,
+    reference_fact_selectors,
+    selected_fact_filter,
 )
 from microcosm.build.reference_profiles import (
     ALLOWED_REFERENCE_PROFILE_RESOLVER_VERSIONS,
@@ -399,6 +401,33 @@ def decode_target_surface(payload: bytes) -> TargetSurface:
     )
 
 
+def _surface_fact_filter(
+    references: Sequence[LedgerTargetReference],
+    reference_resolution: Mapping[str, object] | None,
+) -> Callable[[object], bool] | None:
+    """The facts a surface's references and factors can read.
+
+    None, which keeps every fact, when a reference names a fact by its key or
+    source record: no selector covers those.
+    """
+
+    if any(ref.ledger_fact_key or ref.ledger_source_record_id for ref in references):
+        return None
+    factors = (reference_resolution or {}).get("selected_factors", {})
+    return selected_fact_filter(
+        [
+            *(s for ref in references for s in reference_fact_selectors(ref)),
+            *(
+                s
+                for entry in factors.values()
+                for s in reference_factors_module.factor_fact_selectors(
+                    entry["declaration"]
+                )
+            ),
+        ]
+    )
+
+
 def compile_target_surface(
     facts_path: Path,
     document: Mapping[str, object],
@@ -442,6 +471,7 @@ def compile_target_surface(
         lexical_floats=bool(
             reference_resolution and reference_resolution.get("selected_factors")
         ),
+        keep_fact=_surface_fact_filter(references, reference_resolution),
     )
     if reference_resolution is not None:
         for entry in reference_resolution.get("selected_factors", {}).values():
@@ -477,7 +507,7 @@ def compile_target_surface(
         facts={
             "facts_sha256": artifact.facts_sha256,
             "manifest_sha256": artifact.manifest_sha256,
-            "n_facts": len(artifact.facts),
+            "n_facts": artifact.fact_row_count,
         },
         reference_resolution=reference_resolution,
         reference_selection=reference_selection,
