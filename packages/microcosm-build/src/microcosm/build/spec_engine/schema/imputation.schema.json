@@ -3033,6 +3033,9 @@
                   "min_nonzero_records": {
                    "type": "integer"
                   },
+                  "ordered_gift_columns": {
+                   "const": ["charitable_cash_donations", "charitable_non_cash_donations"]
+                  },
                   "ordered_joint_vector_columns": {
                    "type": "array",
                    "items": {
@@ -3072,7 +3075,7 @@
                    "properties": {}
                   },
                   "schema_version": {
-                   "const": 4
+                   "const": 5
                   },
                   "selection_comparison": {
                    "type": "string"
@@ -3093,6 +3096,7 @@
                  "required": [
                   "max_top_share",
                   "min_nonzero_records",
+                  "ordered_gift_columns",
                   "ordered_joint_vector_columns",
                   "ordered_recipient_agi_proxy_columns",
                   "positive_mass_five_x_target",

@@ -100,6 +100,8 @@ def _expanded_recipient_frame(roles: tuple[str, ...] = ("HEAD",)) -> Frame:
             ],
             "long_term_capital_gains_on_collectibles": [1.0, 2.0, 3.0, 4.0],
             "non_sch_d_capital_gains": [5.0, 6.0, 7.0, 8.0],
+            "charitable_cash_donations": 2.0,
+            "charitable_non_cash_donations": 3.0,
         }
     )
     person = pd.concat(
@@ -229,6 +231,8 @@ def _donor() -> pd.DataFrame:
                 1_000_000.0,
             ],
             "non_sch_d_capital_gains": [0.0, 3_000_000.0, 0.0],
+            "charitable_cash_donations": [8.0, 100.0, 0.0],
+            "charitable_non_cash_donations": [9.0, 500.0, 0.0],
             "unrecaptured_section_1250_gain": [
                 0.0,
                 4_000_000.0,
@@ -877,7 +881,7 @@ def test_tail_transfer_splits_weights_and_copies_joint_vectors(
         tail_household_id = record["tail_household_id"]
         tail_people = person.loc[person["person_tax_unit_id"] == tail_tax_unit_id]
         assert len(tail_people) == 1
-        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+        for column in tail_module._GAIN_PERSON_COLUMNS:
             assert tail_people[column].sum() == record["joint_vector"][column]
         tail_tax_unit = tax_unit.loc[tax_unit["tax_unit_id"] == tail_tax_unit_id]
         assert len(tail_tax_unit) == 1
@@ -1534,6 +1538,233 @@ def test_tail_keeps_donors_and_signed_mass_on_loss_hosts() -> None:
     assert result.table("tax_unit").set_index("tax_unit_id").loc[
         loss["person_tax_unit_id"], "unrecaptured_section_1250_gain"
     ].tolist() == [4_000_000]
+
+
+def test_gifts_replace_every_members_amount_only_on_the_copy() -> None:
+    frame = _expanded_recipient_frame(("DEPENDENT", "SPOUSE", "HEAD"))
+    donor = _donor()
+    # A normalization of one half makes assigned and donor weights distinct.
+    donor["weight"] *= 2
+    result, receipt = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    people = result.table("person")
+    originals = frame.table("person")
+    gifts = ["charitable_cash_donations", "charitable_non_cash_donations"]
+    assert receipt["gift_columns"] == gifts
+    pd.testing.assert_frame_equal(
+        people.iloc[: len(originals)][gifts], originals[gifts], check_exact=True
+    )
+    for record, expected in zip(
+        receipt["records"], ([100.0, 500.0], [0.0, 0.0]), strict=True
+    ):
+        members = people.loc[
+            people["person_tax_unit_id"].eq(record["tail_tax_unit_id"])
+        ]
+        assert members[gifts].values.tolist() == [[0.0, 0.0], [0.0, 0.0], expected]
+        for column in gifts:
+            assert column not in json.dumps(record)
+            assert column not in receipt["frame_concentration_receipts"]
+            assert column not in json.dumps(receipt["tail_concentration_gate"])
+            assert column not in json.dumps(
+                receipt["frame_after_stage_concentration_gate"]
+            )
+    # Three people each held 2 cash and 3 noncash. The copies weigh 3 and 1.
+    for column, before, after in zip(gifts, (24, 36), (300, 1500), strict=True):
+        assert receipt["gifts"][column] == {
+            "selected_donor_top_share": 1.0,
+            "giving_donors": 1,
+            "weighted_recipient": before,
+            "weighted_donor": after,
+            "difference": after - before,
+            "giving_copies": 1,
+        }
+    tail_module.validate_puf_capital_gains_tail_manifest(receipt)
+
+
+def test_gifts_cannot_change_assignments_weights_bands_or_gains() -> None:
+    frame = _expanded_recipient_frame()
+    donor = _donor()
+    baseline, old = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        donor[column] = [1e18, 0.0, 1e15]
+    moved, new = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    for key in (
+        "boundary",
+        "weight_domain",
+        "recipient_support",
+        "records",
+        "assignment_sha256",
+        "donor_records_sha256",
+        "signed_leg_reconciliation",
+        "tail_distribution_receipts",
+        "tail_concentration_gate",
+        "frame_concentration_receipts",
+    ):
+        assert old[key] == new[key]
+    assert old["gift_assignment_sha256"] != new["gift_assignment_sha256"]
+    assert old["manifest_sha256"] != new["manifest_sha256"]
+    for column in tail_module._GAINS_VECTOR_COLUMNS:
+        entity = moved.column_entity(column)
+        assert (
+            moved.table(entity)[column].to_numpy().tobytes()
+            == baseline.table(entity)[column].to_numpy().tobytes()
+        )
+    assert (
+        moved.weights_for("household").values.tobytes()
+        == baseline.weights_for("household").values.tobytes()
+    )
+
+
+def test_selected_givers_include_skipped_strata() -> None:
+    donor = _donor()
+    donor.loc[1, "filing_status_code"] = 3
+    _, receipt = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), donor, seed=567
+    )
+    for values in receipt["gifts"].values():
+        assert values["giving_donors"] == 1
+        assert values["selected_donor_top_share"] == 1.0
+        assert values["weighted_donor"] == values["giving_copies"] == 0
+        assert values["difference"] == -values["weighted_recipient"] < 0
+    tail_module.validate_puf_capital_gains_tail_manifest(receipt)
+
+
+def _concentrated_donor(column: str) -> pd.DataFrame:
+    # Keep the gains used for selection identical and above the survey ceiling.
+    donor = _donor().iloc[[1] * 500].reset_index(drop=True)
+    donor["tax_unit_id"] = np.arange(len(donor))
+    donor[column] = 1.0
+    donor.loc[0, column] = 1e12
+    return donor
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+def test_gift_concentration_is_measured_without_a_veto(column: str) -> None:
+    donor = _concentrated_donor(column)
+    selected, early = tail_module.preflight_puf_capital_gains_tail(donor)
+    assert early["tail_concentration_gate"]["passed"]
+    assert column not in json.dumps(early["tail_concentration_gate"])
+    # The other donors cannot attach. Check the share on all selected donors.
+    donor.loc[1:, "filing_status_code"] = 3
+    _, receipt = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), donor, seed=567
+    )
+    assert len(selected) == receipt["gifts"][column]["giving_donors"] == 500
+    assert receipt["gifts"][column]["giving_copies"] == 1
+    assert receipt["gifts"][column]["selected_donor_top_share"] == pytest.approx(
+        (1e12 + 99) / (1e12 + 499)
+    )
+
+
+@pytest.mark.parametrize("stage", ["all", "pre_clone", "clone", "transfer"])
+def test_concentrated_gains_stop_before_fitting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stage: str
+) -> None:
+    from tools import build_us_puf_support_base as builder
+
+    donor = _concentrated_donor("non_sch_d_capital_gains")
+    args = SimpleNamespace(
+        out=tmp_path, puf_h5=None, ledger_facts=None, target_year=2024
+    )
+    frame = _expanded_recipient_frame()
+    monkeypatch.setattr(builder, "_puf_tax_unit_donor_from_h5", lambda *a, **kw: donor)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The build continued with a concentrated donor.")
+
+    for name in (
+        "_load_base_frame_from_args",
+        "load_asec_2023_weeks_unemployed_source",
+        "initialize_primary_puf_qrf_chain",
+        "impute_and_audit_us_puf_support",
+    ):
+        monkeypatch.setattr(builder, name, unexpected)
+    monkeypatch.setattr(builder, "clone_us_frame_for_puf_support", lambda frame: frame)
+    with pytest.raises(ValueError, match="non_sch_d_capital_gains: top 100"):
+        if stage == "all":
+            builder._run_all_steps(args, boundary_observer=None)
+        elif stage == "pre_clone":
+            builder._pre_clone_enrichment_stage(args, frame, {})
+        elif stage == "clone":
+            builder._clone_feature_extraction_stage(args, frame)
+        else:
+            transfer_puf_capital_gains_tail(frame, donor, seed=567)
+
+
+def test_pool_checks_the_finished_donor_before_survey_work(monkeypatch) -> None:
+    from tools import build_us_multispine_pool as pool
+
+    args = SimpleNamespace(puf_h5=None, puf_source_year_csv=None, ledger_facts=None)
+    monkeypatch.setattr(
+        pool, "load_ledger_consumer_artifact", lambda path: SimpleNamespace(facts=[])
+    )
+    monkeypatch.setattr(
+        pool,
+        "load_puf_tax_unit_donor",
+        lambda *args, **kwargs: _concentrated_donor("non_sch_d_capital_gains"),
+    )
+    with pytest.raises(ValueError, match="non_sch_d_capital_gains: top 100"):
+        pool._load_inputs(args, acs_source_manifest=None)
+    donor = _donor()
+    monkeypatch.setattr(pool, "load_puf_tax_unit_donor", lambda *a, **kw: donor)
+    _, summary = pool._load_puf_donor(args)
+    _, receipt = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), donor, seed=567
+    )
+    early = summary["tail_preflight"]
+    assert early["tail_concentration_gate"] == receipt["tail_concentration_gate"]
+    assert early["boundary"].items() <= receipt["boundary"].items()
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+@pytest.mark.parametrize("role", ["HEAD", "SPOUSE", "DEPENDENT"])
+def test_gift_corruption_fails_transfer_and_selection(
+    monkeypatch, column, role
+) -> None:
+    frame = _expanded_recipient_frame(("HEAD", "SPOUSE", "DEPENDENT"))
+    donor = _donor()
+    base, manifest = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    people = base.table("person").copy()
+    tail = people[support_clone_index_column("person")].eq(2)
+    people.loc[tail & people["tax_unit_role_input"].eq(role), column] += 1.0
+    wrong = base.replace_tables(person=people)
+    with pytest.raises(ValueError, match="gifts"):
+        assert_puf_capital_gains_tail_survives_selection(base, wrong)
+    with pytest.raises(ValueError, match="gifts"):
+        tail_module.assert_tail_gifts_preserved(wrong, manifest)
+    clone = tail_module._clone_and_transfer
+
+    def corrupt(frame, assignments):
+        _, receipt = clone(frame, assignments)
+        return wrong, receipt
+
+    monkeypatch.setattr(tail_module, "_clone_and_transfer", corrupt)
+    with pytest.raises((ValueError, AssertionError), match=f"gifts|{column}"):
+        transfer_puf_capital_gains_tail(frame, donor, seed=567)
+
+
+def test_old_base_and_resealed_gift_receipts_are_refused() -> None:
+    base, manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), _donor(), seed=567
+    )
+    version = tail_module.PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN
+    units = base.table("tax_unit")
+    for old in (units.drop(columns=version), units.assign(**{version: 2})):
+        stale = base.replace_tables(tax_unit=old)
+        with pytest.raises(ValueError, match="Rebuild the base"):
+            assert_puf_capital_gains_tail_survives_selection(stale, stale)
+    for change in (
+        lambda m: m.update(schema_version=2),
+        lambda m: m["gift_columns"].pop(),
+        lambda m: m["gifts"].pop("charitable_cash_donations"),
+        lambda m: m["gifts"]["charitable_non_cash_donations"].update(difference=0),
+        lambda m: m["records"][0]["joint_vector"].update(charitable_cash_donations=1),
+    ):
+        wrong = json.loads(json.dumps(manifest))
+        change(wrong)
+        del wrong["manifest_sha256"]
+        wrong["manifest_sha256"] = tail_module._canonical_sha256(wrong)
+        with pytest.raises(ValueError, match="identity|gift|vector"):
+            tail_module.validate_puf_capital_gains_tail_manifest(wrong)
 
 
 def test_the_spec_schemas_list_every_tail_control() -> None:

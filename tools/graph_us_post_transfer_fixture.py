@@ -191,6 +191,8 @@ def _post_transfer_prerequisites(frame: Frame) -> Frame:
     rows = len(person)
     if rows != 2:
         raise RuntimeError(f"Expected two sampled spine rows, found {rows}.")
+    for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        person[column] = 0.0
     person["age"] = person["A_AGE"].astype("float64")
     person["SEMP"] = np.asarray([10.0, 20.0], dtype=np.float64)
     person["long_term_capital_gains_before_response"] = np.asarray(
@@ -268,7 +270,7 @@ def _attach_tail_descendant(frame: Frame) -> Frame:
     }
     for column, value in zip(
         tail_module.PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
-        (1.0, 500.0, 2.0, 3.0),
+        (1.0, 500.0, 2.0, 3.0, 5.0, 6.0),
         strict=True,
     ):
         assignment[column] = value

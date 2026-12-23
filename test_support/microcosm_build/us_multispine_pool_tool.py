@@ -916,6 +916,10 @@ def _stub_production_impute_kernels(
 ) -> dict[str, object]:
     """Replace expensive kernels while retaining real routing and resume logic."""
 
+    monkeypatch.setattr(
+        pool_tool, "preflight_puf_capital_gains_tail", lambda donor: (donor, {})
+    )
+
     def initialize_primary_fixture(
         _frame: Frame,
         _donor: pd.DataFrame,
@@ -2114,6 +2118,9 @@ def _install_stacked_entrypoint_stubs(
     order: list[str] = []
     verified = _verified_inputs_fixture(pool_tool, tmp_path / "pins")
     source_manifest = pool_tool.load_acs_source_manifest()
+    monkeypatch.setattr(
+        pool_tool, "preflight_puf_capital_gains_tail", lambda donor: (donor, {})
+    )
     puf_donor = pd.DataFrame({"fixture": np.arange(7)})
     positive_stocks = sum(
         draw.target > 0

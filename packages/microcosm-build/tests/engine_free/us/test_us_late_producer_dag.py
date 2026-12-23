@@ -451,7 +451,11 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     assert len(source_writes) == 36
     assert len(source_writes & transfer) == 30
     assert len(transfer) == 72
-    assert len(recipient_owned) == 61
+    assert len(recipient_owned) == 59
+    assert {
+        ("person", "charitable_cash_donations"),
+        ("person", "charitable_non_cash_donations"),
+    } <= tail_owned
     assert (
         callback_passthroughs
         == {

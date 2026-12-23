@@ -21,6 +21,12 @@ and the fixed ASEC ceiling of $1,999,998. Only sums above that cutoff enter
 the tail. The weighted 99.9th percentile must exceed the ceiling. See the
 [selection and support rules](us-multispine-operator-ordering.md).
 
+The same return supplies its aged cash and noncash gifts in full to the
+head of the new copy. Spouses and dependents on that copy hold zero gifts.
+The original household keeps its own amounts on its remaining weight.
+The copy keeps the host's wages and business income. The engine uses the
+copy's own positive adjusted gross income to limit the deduction.
+
 ## The rule
 
 The unit of aging is a group of columns. A record's *leg* is the sign of the

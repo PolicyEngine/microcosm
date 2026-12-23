@@ -26,6 +26,10 @@ from .multispine_pool import (
     POOL_SSI_DEPENDENCY_CONTRACT,
     POOL_TIME_PERIOD,
 )
+from .puf_capital_gains_tail import (
+    PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS,
+    PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN,
+)
 from .qbi_inputs import (
     US_QBI_BOOLEAN_OUTPUT_COLUMNS,
     US_QBI_OUTPUT_COLUMNS,
@@ -127,6 +131,7 @@ _ROOT_CELLS = (
         ("short_term_capital_gains", "long_term_capital_gains_on_collectibles"),
         "float64",
     ),
+    *_cells("person", PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS, "float64"),
     *_cells("household", ("TYPEHUGQ",), "int64"),
     *_cells(
         "household",
@@ -154,6 +159,7 @@ _ROOT_CELLS = (
     *_cells(
         "tax_unit",
         (
+            PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN,
             "puf_capital_gains_tail_donor_source_id",
             "puf_capital_gains_tail_donor_filing_status_code",
             "puf_capital_gains_tail_donor_agi_band_index",

@@ -557,10 +557,12 @@ switch.
 The base keeps no stop of its own for a gate: every gate it runs stops it
 only through its check run, at its place. Its other refusals stop it as
 before, such as an input whose digest does not match or a stage's own
-contract, and one of them checks a measured result that `us/checks.json`
-does not declare: the capital-gains tail transfer stops the base when it
-does not clear its declared five-times positive-mass target
-(`_capital_gains_tail_transfer_stage`).
+contract. Before fitting, the base checks donor selection and concentration
+of the selected gains. The tail transfer repeats these checks and tests
+whether it worsened gains concentration above the limit. It also requires
+the frame to clear its five-times positive-mass target. The receipt reports
+concentration for the accompanying cash and noncash gifts. The gains limits
+apply only to gains.
 
 A full national build is a release candidate; a sample build
 (`--sample-receipt`) is not. It is a reduced build with its receipt's

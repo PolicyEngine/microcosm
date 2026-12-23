@@ -791,6 +791,7 @@
    "required": [
     "max_top_share",
     "min_nonzero_records",
+    "ordered_gift_columns",
     "ordered_joint_vector_columns",
     "ordered_recipient_agi_proxy_columns",
     "positive_mass_five_x_target",
@@ -810,6 +811,9 @@
    "properties": {
     "max_top_share": {"type": "number", "minimum": 0, "maximum": 1},
     "min_nonzero_records": {"type": "integer", "minimum": 1},
+    "ordered_gift_columns": {
+     "const": ["charitable_cash_donations", "charitable_non_cash_donations"]
+    },
     "ordered_joint_vector_columns": {
      "type": "array",
      "minItems": 1,
@@ -837,7 +841,7 @@
      "additionalProperties": false,
      "maxProperties": 0
     },
-    "schema_version": {"const": 4},
+    "schema_version": {"const": 5},
     "selection_comparison": {"$ref": "defs.schema.json#/$defs/identifier"},
     "selection_quantile": {"type": "number", "minimum": 0, "maximum": 1},
     "selection_rule": {"const": "min_of_quantile_and_recipient_topcode"},

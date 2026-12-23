@@ -1,4 +1,9 @@
-"""Deterministic, mass-conserving transfer of the PUF capital-gains tail."""
+"""Split household weight to carry a PUF donor's gains and charitable gifts.
+
+Gains alone define the tail and its concentration gates. The copy's head
+receives both gifts in full. The receipt measures gift concentration without
+applying the gains limits to gifts.
+"""
 
 from __future__ import annotations
 
@@ -60,7 +65,9 @@ __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_SYNTHETIC_COLUMN",
+    "PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS",
     "PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION",
+    "PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MAX_TOP_SHARE",
     "PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS",
     "PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K",
@@ -76,6 +83,8 @@ __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_WORSENING_SHARE_TOLERANCE",
     "assert_puf_capital_gains_tail_survives_selection",
+    "assert_tail_gifts_preserved",
+    "preflight_puf_capital_gains_tail",
     "puf_capital_gains_tail_concentration_gate",
     "puf_capital_gains_tail_concentration_controls_identity",
     "puf_capital_gains_tail_execution_inputs_identity",
@@ -92,7 +101,9 @@ __all__ = [
 
 PUF_CAPITAL_GAINS_TAIL_STAGE_NAME = "capital_gains_tail_transfer"
 PUF_CAPITAL_GAINS_TAIL_SUPPORT_CHANNEL = PUF_TAX_DETAIL_SUPPORT_CHANNEL
-PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION = 2
+PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION = 3
+# The national release can receive a bare frame without the sidecar.
+PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN = "puf_capital_gains_tail_manifest_version"
 PUF_CAPITAL_GAINS_TAIL_SUPPORT_CONTRACT_VERSION = 1
 PUF_CAPITAL_GAINS_TAIL_POSITIVE_MASS_FIVE_X_TARGET = 1_270_900_000_000.0
 PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K = 100
@@ -105,10 +116,18 @@ PUF_CAPITAL_GAINS_TAIL_QUANTILE = 0.995
 PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE = 0.999
 PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE = 1_999_998.0
 
-PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS = (
+_GAIN_PERSON_COLUMNS = (
     *PUF_SCHEDULE_D_JOINT_COLUMNS,
     "long_term_capital_gains_on_collectibles",
     "non_sch_d_capital_gains",
+)
+PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS = (
+    "charitable_cash_donations",
+    "charitable_non_cash_donations",
+)
+PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS = (
+    *_GAIN_PERSON_COLUMNS,
+    *PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS,
 )
 #: The person columns above in which a dependent keeps what the survey recorded
 #: for them. In the others a dependent holds zero (microcosm#2105).
@@ -118,18 +137,13 @@ PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS = tuple(
     if column in PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
 )
 PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS = ("unrecaptured_section_1250_gain",)
-_JOINT_VECTOR_COLUMNS = (
-    *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
+_GAINS_VECTOR_COLUMNS = (
+    *_GAIN_PERSON_COLUMNS,
     *PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS,
 )
-#: Donor/candidate schema overlap with declared ownership (microcosm#570
-#: review hardening): the recipient candidate row is the full tax-unit
-#: table row, so every donor tax-unit-grain OUTPUT column collides. The
-#: joint CG vector is donor-owned (re-overlaid after the merge); the
-#: remaining donor tax-unit outputs (mortgage/ALD family) are
-#: recipient-owned — the clone keeps its household's own values, only
-#: capital gains transfer. A new collision outside this partition fails
-#: loud instead of silently replacing donor payload.
+_DONOR_COLUMNS = (*_GAINS_VECTOR_COLUMNS, *PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+# Candidates carry the recipient's tax-unit outputs. Restore the donor's
+# gains and gifts after merging. Other tax-unit outputs stay with the host.
 _RECIPIENT_OWNED_CANDIDATE_OVERLAP = frozenset(
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
 ) - set(PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS)
@@ -238,7 +252,7 @@ def puf_capital_gains_tail_concentration_controls_identity() -> dict[str, object
     """Return the explicit selected-tail and produced-frame gate controls."""
 
     return {
-        "schema_version": 4,
+        "schema_version": 5,
         "selection_rule": "min_of_quantile_and_recipient_topcode",
         "selection_quantile": PUF_CAPITAL_GAINS_TAIL_QUANTILE,
         "selection_comparison": "strictly_greater_than",
@@ -253,7 +267,8 @@ def puf_capital_gains_tail_concentration_controls_identity() -> dict[str, object
         "ordered_recipient_agi_proxy_columns": list(_RECIPIENT_AGI_PROXY_COLUMNS),
         "recipient_net_capital_loss_limit": _CAPITAL_LOSS_LIMIT,
         "recipient_separate_net_capital_loss_limit": _SEPARATE_CAPITAL_LOSS_LIMIT,
-        "ordered_joint_vector_columns": list(_JOINT_VECTOR_COLUMNS),
+        "ordered_gift_columns": list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
+        "ordered_joint_vector_columns": list(_GAINS_VECTOR_COLUMNS),
         "recipient_owned_candidate_overlap": sorted(_RECIPIENT_OWNED_CANDIDATE_OVERLAP),
         "top_k": PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K,
         "max_top_share": PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MAX_TOP_SHARE,
@@ -327,7 +342,7 @@ def select_puf_capital_gains_tail_donors(
         "weight",
         "filing_status_code",
         PUF_DONOR_SOURCE_ADJUSTED_GROSS_INCOME_COLUMN,
-        *_JOINT_VECTOR_COLUMNS,
+        *_GAINS_VECTOR_COLUMNS,
     }
     missing = sorted(required - set(donor.columns))
     if missing:
@@ -458,7 +473,7 @@ def puf_capital_gains_tail_concentration_gate(
 ) -> GateResult:
     """Run the existing #462 weighted top-100 diagnostic on a tail stratum."""
 
-    missing = sorted(set(_JOINT_VECTOR_COLUMNS) - set(tail.columns))
+    missing = sorted(set(_GAINS_VECTOR_COLUMNS) - set(tail.columns))
     if missing:
         raise ValueError(f"PUF capital-gains tail missing vector columns: {missing}.")
     resolved_weights = (
@@ -468,7 +483,7 @@ def puf_capital_gains_tail_concentration_gate(
     )
     values = {
         column: tail[column].to_numpy(dtype=np.float64)
-        for column in _JOINT_VECTOR_COLUMNS
+        for column in _GAINS_VECTOR_COLUMNS
     }
     values[_COMBINED_COLUMN] = (
         values["short_term_capital_gains"]
@@ -482,6 +497,96 @@ def puf_capital_gains_tail_concentration_gate(
         min_nonzero_records=(PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS),
         reviewed_exclusions={},
     )
+
+
+def preflight_puf_capital_gains_tail(
+    donor: pd.DataFrame,
+    *,
+    spec: PufAggregateDisaggregationSpec | None = None,
+    agi_bands: Sequence[PufE19200AgiBand] | None = None,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Run the donor-only checks before fitting and again at transfer."""
+
+    selected, boundary = select_puf_capital_gains_tail_donors(
+        donor, spec=spec, agi_bands=agi_bands
+    )
+    # Normalization multiplies every weight by the same positive factor.
+    # Use donor weights both times so rounding cannot change a close verdict.
+    gate = puf_capital_gains_tail_concentration_gate(selected)
+    if not gate.passed:
+        raise ValueError(
+            "PUF capital-gains tail fails the existing weighted concentration "
+            "gate:\n  " + "\n  ".join(gate.failures)
+        )
+    for column in PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        if column not in selected:
+            raise ValueError(f"PUF tail donor missing gift column {column}.")
+        gifts = pd.to_numeric(selected[column], errors="raise").to_numpy(dtype=float)
+        if not np.isfinite(gifts).all() or (gifts < 0).any():
+            raise ValueError(f"PUF tail {column} must be finite and nonnegative.")
+        selected[column] = gifts
+    return selected, {
+        "boundary": boundary,
+        "tail_concentration_gate": {
+            "passed": bool(gate.passed),
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _tail_gift_heads(frame: Frame) -> pd.DataFrame:
+    """Read gifts by donor ID and check each copy has one head and no other giver."""
+
+    units = frame.table("tax_unit")
+    applied = units[PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN].astype(bool)
+    if PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN not in units or not (
+        units.loc[applied, PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN]
+        .eq(PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION)
+        .fillna(False)
+        .all()
+    ):
+        raise ValueError("Rebuild the base with the current PUF tail gift transfer.")
+    donors = units.loc[applied, PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN]
+    unit_ids = units.loc[applied, "tax_unit_id"]
+    people = frame.table("person")
+    columns = list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+    missing = sorted({*columns, TAX_UNIT_ROLE_COLUMN} - set(people.columns))
+    if missing:
+        raise ValueError(f"Missing PUF tail gift inputs: {missing}.")
+    members = people.loc[
+        people["person_tax_unit_id"].isin(unit_ids),
+        ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN, *columns],
+    ]
+    head = tax_unit_role_rank(members[TAX_UNIT_ROLE_COLUMN]) == 0
+    if (members.loc[~head, columns].to_numpy(dtype=float) != 0).any():
+        raise ValueError("Only the PUF tail head may hold gifts.")
+    heads = members.loc[head].set_index("person_tax_unit_id")[columns]
+    if heads.index.has_duplicates or donors.duplicated().any():
+        raise ValueError("PUF tail gifts require one head per donor.")
+    heads = heads.reindex(unit_ids)
+    amounts = heads.to_numpy(dtype=float)
+    if not np.isfinite(amounts).all() or (amounts < 0).any():
+        raise ValueError("PUF tail head gifts are missing or invalid.")
+    heads.index = donors.to_numpy(dtype=np.int64)
+    return heads.sort_index()
+
+
+def _gift_digest(heads: pd.DataFrame) -> str:
+    """Bind the whole donor-to-gift mapping without reporting individual gifts."""
+
+    return _canonical_sha256(list(heads.itertuples(index=True, name=None)))
+
+
+def assert_tail_gifts_preserved(
+    frame: Frame, manifest: Mapping[str, object]
+) -> pd.DataFrame:
+    """Return the live heads by donor after checking the sealed assignment."""
+
+    heads = _tail_gift_heads(frame)
+    if _gift_digest(heads) != manifest["gift_assignment_sha256"]:
+        raise ValueError("PUF tail gifts changed after transfer.")
+    return heads
 
 
 def assert_puf_capital_gains_tail_survives_selection(
@@ -564,6 +669,11 @@ def assert_puf_capital_gains_tail_survives_selection(
             "Frozen support changed PUF capital-gains tail design weights before "
             "calibration."
         )
+    gifts = _tail_gift_heads(base_frame)
+    if selected_frame is not base_frame and not gifts.equals(
+        _tail_gift_heads(selected_frame)
+    ):
+        raise ValueError("Frozen support changed PUF tail gifts.")
     donor_ids = base_tail["donor_source_id"].astype("int64").tolist()
     return {
         "passed": True,
@@ -571,6 +681,7 @@ def assert_puf_capital_gains_tail_survives_selection(
         "base_tail_record_count": int(len(base_tail)),
         "selected_tail_record_count": int(len(selected_tail)),
         "missing_tail_record_count": 0,
+        "gift_columns": list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
         "tail_design_weight": float(base_tail["effective_weight"].sum()),
         "donor_source_ids_sha256": _canonical_sha256(donor_ids),
     }
@@ -681,6 +792,41 @@ def _stage_attributable_concentration_failures(
     return failures, receipts
 
 
+def _gift_receipt(
+    frame: Frame, selected: pd.DataFrame, assignments: pd.DataFrame
+) -> dict[str, dict[str, object]]:
+    """Measure selected donors and the change on the weight actually split off."""
+
+    columns = list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+    person = frame.table("person")
+    missing = sorted(set(columns) - set(person.columns))
+    if missing:
+        raise ValueError(f"Missing recipient gift columns: {missing}.")
+    unit_ids = assignments["recipient_tax_unit_id"]
+    members = person.loc[person["person_tax_unit_id"].isin(unit_ids)]
+    original = members.groupby("person_tax_unit_id", sort=False)[columns].sum()
+    original = original.loc[unit_ids]
+    weights = assignments["assigned_weight"].to_numpy(dtype=float)
+    concentration = _raw_top_share_receipts(
+        {column: selected[column].to_numpy(dtype=float) for column in columns},
+        selected["weight"].to_numpy(dtype=float),
+    )
+    result = {}
+    for column in columns:
+        amounts = assignments[column].to_numpy(dtype=float)
+        before = float(np.dot(original[column].to_numpy(dtype=float), weights))
+        after = float(np.dot(amounts, weights))
+        result[column] = {
+            "selected_donor_top_share": concentration[column]["top_share"],
+            "giving_donors": concentration[column]["carriers"],
+            "weighted_recipient": before,
+            "weighted_donor": after,
+            "difference": after - before,
+            "giving_copies": int(np.count_nonzero(amounts)),
+        }
+    return result
+
+
 def transfer_puf_capital_gains_tail(
     frame: Frame,
     donor: pd.DataFrame,
@@ -689,7 +835,7 @@ def transfer_puf_capital_gains_tail(
     spec: PufAggregateDisaggregationSpec | None = None,
     agi_bands: Sequence[PufE19200AgiBand] | None = None,
 ) -> tuple[Frame, dict[str, object]]:
-    """Split PUF households and transfer exact joint donor-tail vectors."""
+    """Split household weights and transfer the donor's gains and gifts."""
 
     if frame.schema != US_SCHEMA:
         raise ValueError("PUF capital-gains tail transfer requires the US schema.")
@@ -711,7 +857,7 @@ def transfer_puf_capital_gains_tail(
     resolved_agi_bands = tuple(
         US_PUF_E19200_AGI_BANDS if agi_bands is None else agi_bands
     )
-    selected_tail, selection = select_puf_capital_gains_tail_donors(
+    selected_tail, preflight = preflight_puf_capital_gains_tail(
         donor,
         spec=resolved_spec,
         agi_bands=resolved_agi_bands,
@@ -726,16 +872,6 @@ def transfer_puf_capital_gains_tail(
     )
     if not (selected_assigned_weights > 0.0).all():
         raise ValueError("Every selected PUF tail donor must receive positive mass.")
-
-    concentration = puf_capital_gains_tail_concentration_gate(
-        selected_tail,
-        weights=selected_assigned_weights,
-    )
-    if not concentration.passed:
-        raise ValueError(
-            "PUF capital-gains tail fails the existing weighted concentration "
-            "gate:\n  " + "\n  ".join(concentration.failures)
-        )
 
     candidates = _recipient_candidates(
         frame,
@@ -774,11 +910,8 @@ def transfer_puf_capital_gains_tail(
         candidates=candidates,
         agi_bands=resolved_agi_bands,
     )
-    # Fidelity is asserted by construction (microcosm#570 review): every
-    # joint-vector column in every assignment must equal the SELECTED
-    # donor's value, keyed by donor_source_id — reconciliation downstream
-    # derives expectations from assignments, so a leak here would
-    # self-confirm if it were not caught at the source.
+    # Each assignment must match the selected donor (microcosm#570). Later reconciliation
+    # uses the assignments as its reference, so it cannot detect a bad merge.
     if sorted(assignments["donor_source_id"].tolist()) != sorted(
         tail["tax_unit_id"].tolist()
     ):
@@ -787,7 +920,7 @@ def transfer_puf_capital_gains_tail(
             "once (donor-key bijection violated)."
         )
     donor_by_id = tail.set_index("tax_unit_id")
-    for column in _JOINT_VECTOR_COLUMNS:
+    for column in _DONOR_COLUMNS:
         expected_vector = donor_by_id.loc[
             assignments["donor_source_id"], column
         ].to_numpy(dtype=np.float64)
@@ -795,9 +928,9 @@ def transfer_puf_capital_gains_tail(
         if not np.array_equal(expected_vector, assigned_vector):
             raise ValueError(
                 "PUF tail assignments leaked recipient values into "
-                f"{column}; the selected donor's joint vector must arrive "
-                "verbatim."
+                f"{column}. The donor amount must arrive verbatim."
             )
+    gifts = _gift_receipt(frame, selected_tail, assignments)
     before_distribution = _frame_combined_distribution(frame)
     pre_values, pre_weights = _frame_capital_gains_vectors(frame)
     pre_values[_COMBINED_COLUMN] = (
@@ -838,7 +971,7 @@ def transfer_puf_capital_gains_tail(
 
     vector_values = {
         column: observed_tail[column].to_numpy(dtype=np.float64)
-        for column in _JOINT_VECTOR_COLUMNS
+        for column in _GAINS_VECTOR_COLUMNS
     }
     frame_tail_distribution = _distribution_receipt(
         vector_values["short_term_capital_gains"]
@@ -884,6 +1017,9 @@ def transfer_puf_capital_gains_tail(
             "difference": float(transferred_mass - expected),
         }
 
+    gift_heads = observed_tail.set_index("donor_source_id")[
+        list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+    ]
     records = _manifest_records(assignments)
     donor_records = _donor_record_projection(records)
     assignment_records = _assignment_record_projection(records)
@@ -894,7 +1030,7 @@ def transfer_puf_capital_gains_tail(
         "seed": int(seed),
         "frame_concentration_receipts": frame_concentration_receipts,
         "boundary": {
-            **selection,
+            **preflight["boundary"],
             "rationale": (
                 "Select gains strictly above the lower of the weighted 99.5th "
                 "percentile of positive short-term plus long-term gains and "
@@ -916,7 +1052,10 @@ def transfer_puf_capital_gains_tail(
             ),
         },
         "recipient_support": recipient_support,
-        "joint_vector_columns": list(_JOINT_VECTOR_COLUMNS),
+        "joint_vector_columns": list(_GAINS_VECTOR_COLUMNS),
+        "gift_columns": list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
+        "gift_assignment_sha256": _gift_digest(gift_heads),
+        "gifts": gifts,
         "joint_vector_policy": {
             "amount_scale": 1.0,
             "legs_scaled_independently": False,
@@ -934,11 +1073,7 @@ def transfer_puf_capital_gains_tail(
             "frame_after_stage": after_distribution,
         },
         "signed_leg_reconciliation": signed_reconciliation,
-        "tail_concentration_gate": {
-            "passed": bool(concentration.passed),
-            "failures": list(concentration.failures),
-            "details": dict(concentration.details),
-        },
+        "tail_concentration_gate": preflight["tail_concentration_gate"],
         "frame_after_stage_concentration_gate": {
             "passed": bool(frame_concentration.passed),
             "failures": list(frame_concentration.failures),
@@ -1177,6 +1312,7 @@ def puf_capital_gains_tail_terminal_support_receipt(
         "artifact_kind": "populace_puf_capital_gains_tail_terminal_support",
         "tail_manifest_schema_version": PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
         "tail_manifest_sha256": manifest["manifest_sha256"],
+        "gift_columns": list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
         "recipient_support": json.loads(
             json.dumps(manifest["recipient_support"], allow_nan=False)
         ),
@@ -1198,11 +1334,13 @@ def validate_puf_capital_gains_tail_terminal_support_receipt(
         "artifact_kind",
         "tail_manifest_schema_version",
         "tail_manifest_sha256",
+        "gift_columns",
         "recipient_support",
     }:
         raise ValueError("PUF capital-gains tail terminal support schema mismatch.")
     if (
         payload["artifact_kind"] != "populace_puf_capital_gains_tail_terminal_support"
+        or payload["gift_columns"] != list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
         or payload["tail_manifest_schema_version"]
         != PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION
     ):
@@ -1228,6 +1366,54 @@ def validate_puf_capital_gains_tail_terminal_support_receipt(
             f"claimed {claimed!r}, computed {actual!r}."
         )
     return actual
+
+
+def _validate_gift_receipt(
+    payload: Mapping[str, object], selected_count: int, copy_count: int
+) -> None:
+    gifts = payload.get("gifts")
+    digest = payload.get("gift_assignment_sha256")
+    if (
+        payload.get("gift_columns") != list(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+        or not isinstance(gifts, Mapping)
+        or set(gifts) != set(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(char not in "0123456789abcdef" for char in digest)
+    ):
+        raise ValueError("PUF tail gift ownership or digest changed.")
+    for column, values in gifts.items():
+        if not isinstance(values, Mapping) or set(values) != {
+            "selected_donor_top_share",
+            "giving_donors",
+            "weighted_recipient",
+            "weighted_donor",
+            "difference",
+            "giving_copies",
+        }:
+            raise ValueError(f"Malformed PUF tail gift receipt for {column}.")
+        if any(
+            type(v) not in (int, float) or not np.isfinite(v) for v in values.values()
+        ):
+            raise ValueError(f"Invalid PUF tail gift measure for {column}.")
+        donors = values["giving_donors"]
+        copies = values["giving_copies"]
+        share = values["selected_donor_top_share"]
+        before = values["weighted_recipient"]
+        after = values["weighted_donor"]
+        if (
+            type(donors) is not int
+            or type(copies) is not int
+            or not 0 <= copies <= copy_count
+            or not 0 <= donors - copies <= selected_count - copy_count
+            or share < 0
+            or (share > 1 and not np.isclose(share, 1))
+            or (share > 0) != (donors > 0)
+            or (after > 0) != (copies > 0)
+            or min(before, after) < 0
+            or values["difference"] != after - before
+        ):
+            raise ValueError(f"Inconsistent PUF tail gift receipt for {column}.")
 
 
 def validate_puf_capital_gains_tail_manifest(
@@ -1258,6 +1444,18 @@ def validate_puf_capital_gains_tail_manifest(
         or record_count != len(records)
     ):
         raise ValueError("PUF capital-gains tail manifest record count changed.")
+    if payload.get("joint_vector_columns") != list(_GAINS_VECTOR_COLUMNS) or any(
+        not isinstance(record, Mapping)
+        or not isinstance(record.get("joint_vector"), Mapping)
+        or set(record["joint_vector"]) != set(_GAINS_VECTOR_COLUMNS)
+        or not isinstance(record.get("weighted_masses", {}), Mapping)
+        or any(
+            column in record or column in record.get("weighted_masses", {})
+            for column in PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS
+        )
+        for record in records
+    ):
+        raise ValueError("PUF tail manifest gains vector changed.")
     donor_records_sha256 = _canonical_sha256(_donor_record_projection(records))
     if payload.get("donor_records_sha256") != donor_records_sha256:
         raise ValueError(
@@ -1284,6 +1482,7 @@ def validate_puf_capital_gains_tail_manifest(
         raise ValueError(
             "PUF capital-gains tail manifest selected donor count is malformed."
         )
+    _validate_gift_receipt(payload, selected_donor_count, record_count)
     _validate_recipient_support_receipt(
         payload.get("recipient_support"),
         records=records,
@@ -1623,25 +1822,17 @@ def _assign_tail_donors(
         row["donor_source_id"] = int(donor_row["tax_unit_id"])
         del row["tax_unit_id"]
         overlap = set(row) & set(candidate.index)
-        undeclared = (
-            overlap - set(_JOINT_VECTOR_COLUMNS) - _RECIPIENT_OWNED_CANDIDATE_OVERLAP
-        )
+        undeclared = overlap - set(_DONOR_COLUMNS) - _RECIPIENT_OWNED_CANDIDATE_OVERLAP
         if undeclared:
             raise ValueError(
                 "PUF tail candidate merge met undeclared donor/candidate "
                 f"column overlap: {sorted(undeclared)}. Declare ownership "
-                "(donor joint vector vs recipient-owned) before merging — "
-                "an undeclared collision silently replaces donor payload "
-                "(microcosm#570)."
+                "before merging to protect the donor amounts (microcosm#570)."
             )
         row.update(candidate.to_dict())
-        # The candidate carries the recipient's EXISTING tax-unit values for
-        # joint-vector columns held at tax-unit grain, so the merge above
-        # would silently replace the donor's transferred vector with the
-        # recipient's old value (microcosm#570 review, Critical: 99.7% of
-        # donor unrecaptured-1250 mass was lost this way). The selected
-        # donor's joint vector always wins.
-        for column in _JOINT_VECTOR_COLUMNS:
+        # Restore donor amounts where the recipient has the same column,
+        # including unrecaptured section 1250 gain (microcosm#570).
+        for column in _DONOR_COLUMNS:
             row[column] = donor_row[column]
         row["assigned_weight"] = float(assigned_weights[donor_position])
         rows.append(row)
@@ -1756,6 +1947,7 @@ def _clone_and_transfer(
     tax_unit = tables["tax_unit"]
     provenance_defaults: Mapping[str, Any] = {
         PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN: False,
+        PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN: 0,
         PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN: -1,
         PUF_CAPITAL_GAINS_TAIL_DONOR_SYNTHETIC_COLUMN: False,
         PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN: 0,
@@ -1781,6 +1973,7 @@ def _clone_and_transfer(
     tail_people = tables["person"].loc[
         tail_person_mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN]
     ]
+    # Clear both gifts on every member, even when the donor gave nothing.
     # The donor's gains replace the head's and spouse's. A dependent's own gains
     # are no part of the donor's return, so their copy keeps what the survey
     # recorded for them, a missing amount as zero (microcosm#2105).
@@ -1797,6 +1990,9 @@ def _clone_and_transfer(
             cleared = tail_people.index
         tables["person"].loc[cleared, column] = 0.0
     tail_tax_unit_mask = np.arange(len(tax_unit)) >= original_tax_unit_rows
+    tax_unit.loc[tail_tax_unit_mask, PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN] = (
+        PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION
+    )
     for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
         tax_unit.loc[tail_tax_unit_mask, column] = 0.0
 
@@ -2073,8 +2269,7 @@ def _frame_capital_gains_vectors(
 
     person = frame.table("person")
     missing_person = sorted(
-        {"person_tax_unit_id", *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS}
-        - set(person.columns)
+        {"person_tax_unit_id", *_GAIN_PERSON_COLUMNS} - set(person.columns)
     )
     if missing_person:
         raise ValueError(
@@ -2091,14 +2286,14 @@ def _frame_capital_gains_vectors(
         )
     tax_unit_ids = tax_unit["tax_unit_id"].to_numpy(dtype=np.int64)
     person_vectors = person.groupby("person_tax_unit_id", sort=False)[
-        list(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS)
+        list(_GAIN_PERSON_COLUMNS)
     ].sum()
     person_vectors = person_vectors.reindex(tax_unit_ids)
     if person_vectors.isna().any().any():
         raise ValueError("Frame capital-gains receipt found an empty tax unit.")
     values = {
         column: person_vectors[column].to_numpy(dtype=np.float64)
-        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS
+        for column in _GAIN_PERSON_COLUMNS
     }
     values.update(
         {
@@ -2171,7 +2366,7 @@ def _observed_tail_transfer(frame: Frame) -> pd.DataFrame:
         {
             "person_tax_unit_id",
             TAX_UNIT_ROLE_COLUMN,
-            *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
+            *_GAIN_PERSON_COLUMNS,
         }
         - set(person.columns)
     )
@@ -2186,17 +2381,20 @@ def _observed_tail_transfer(frame: Frame) -> pd.DataFrame:
     members = person.loc[person["person_tax_unit_id"].isin(tail_tax_unit_ids)]
     filers = members.loc[tax_unit_filer_mask(members[TAX_UNIT_ROLE_COLUMN])]
     person_vectors = filers.groupby("person_tax_unit_id", sort=False)[
-        list(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS)
+        list(_GAIN_PERSON_COLUMNS)
     ].sum()
     person_vectors = person_vectors.reindex(tail_tax_unit_ids)
     if person_vectors.isna().any().any():
         raise ValueError(
             "A materialized PUF capital-gains tail tax unit has no head or spouse."
         )
-    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+    for column in _GAIN_PERSON_COLUMNS:
         observed[column] = person_vectors[column].to_numpy(dtype=np.float64)
     observed.sort_values("donor_source_id", kind="mergesort", inplace=True)
     observed.reset_index(drop=True, inplace=True)
+    gifts = _tail_gift_heads(frame).reindex(observed["donor_source_id"])
+    for column in PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        observed[column] = gifts[column].to_numpy(dtype=np.float64)
     return observed
 
 
@@ -2214,7 +2412,7 @@ def _reconcile_observed_tail_transfer(
             _TAIL_SYNTHETIC_COLUMN,
             "filing_status_code",
             _TAIL_AGI_BAND_INDEX_COLUMN,
-            *_JOINT_VECTOR_COLUMNS,
+            *_DONOR_COLUMNS,
         ]
     ].copy()
     expected.rename(
@@ -2238,7 +2436,7 @@ def _reconcile_observed_tail_transfer(
         "donor_filing_status_code",
         "donor_agi_band_index",
         "filing_status_input",
-        *_JOINT_VECTOR_COLUMNS,
+        *_DONOR_COLUMNS,
     ]
     expected = expected[comparison_columns].sort_values(
         "donor_source_id",
@@ -2272,7 +2470,7 @@ def _reconcile_observed_tail_transfer(
     for column in (
         "assigned_weight",
         "transfer_weight_provenance",
-        *_JOINT_VECTOR_COLUMNS,
+        *_DONOR_COLUMNS,
     ):
         expected_values = expected[column].to_numpy(dtype=np.float64)
         actual_values = actual[column].to_numpy(dtype=np.float64)
@@ -2365,7 +2563,7 @@ def _manifest_records(assignments: pd.DataFrame) -> list[dict[str, object]]:
         kind="mergesort",
     ).iterrows():
         assigned_weight = float(row["assigned_weight"])
-        joint_vector = {column: float(row[column]) for column in _JOINT_VECTOR_COLUMNS}
+        joint_vector = {column: float(row[column]) for column in _GAINS_VECTOR_COLUMNS}
         combined = (
             joint_vector["short_term_capital_gains"]
             + joint_vector["long_term_capital_gains_before_response"]

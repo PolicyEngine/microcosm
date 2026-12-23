@@ -153,10 +153,13 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_SYNTHETIC_COLUMN,
+    PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_SUPPORT_CHANNEL,
     PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN,
+    assert_tail_gifts_preserved,
+    preflight_puf_capital_gains_tail,
     puf_capital_gains_tail_execution_inputs_identity,
     puf_capital_gains_tail_spec_identity,
     puf_capital_gains_tail_support_contract_identity,
@@ -12687,6 +12690,14 @@ def _run_stacked_puf_pass_evaluate(
         kwargs["person_outputs"] = tuple(person_outputs)
     if tax_unit_outputs is not None:
         kwargs["tax_unit_outputs"] = tuple(tax_unit_outputs)
+
+    def check_donor() -> dict[str, object] | None:
+        if not apply_capital_gains_tail:
+            return None
+        return preflight_puf_capital_gains_tail(
+            donor_tax_units, spec=tail_spec, agi_bands=tail_agi_bands
+        )[1]
+
     primary_resource_receipts_sha256: str | None = None
     if primary_qrf_checkpoint_dir is None:
         if primary_qrf_input_binding is not None:
@@ -12694,6 +12705,7 @@ def _run_stacked_puf_pass_evaluate(
                 "Stacked monolithic primary QRF cannot carry a checkpoint-input "
                 "binding without a checkpoint directory."
             )
+        tail_preflight = check_donor()
         predictor_universe_receipts: list[dict[str, object]] = []
         imputed = impute_us_puf_tax_detail_support(
             cloned,
@@ -12799,6 +12811,7 @@ def _run_stacked_puf_pass_evaluate(
                     "the live late-producer donor/config resources; refusing "
                     "stale predictions."
                 )
+            tail_preflight = check_donor()
             resume_status = "resumed"
             # The sidecar's bytes are retained on resume, so the receipt must
             # carry the sidecar's own authenticated self-digest: the live
@@ -12812,6 +12825,7 @@ def _run_stacked_puf_pass_evaluate(
                     "Stacked primary QRF checkpoint directory is nonempty but "
                     f"has no manifest: {checkpoint_dir}."
                 )
+            tail_preflight = check_donor()
             initialize_primary_puf_qrf_chain(
                 cloned,
                 donor_tax_units,
@@ -12931,6 +12945,7 @@ def _run_stacked_puf_pass_evaluate(
         "primary_puf_qrf": primary_qrf_receipt,
         "puf_capital_gains_tail_transfer": tail_receipt,
         "tail_status": tail_status,
+        "tail_preflight": tail_preflight,
         "recipient_person_rows_by_origin": recipients_by_origin,
     }
     if primary_resource_receipts_sha256 is not None:
@@ -13144,6 +13159,7 @@ def assert_stacked_tail_cells_preserved(
     primary_people = person.loc[person_clone.eq(1)].set_index(person_source_column)
 
     observed_state: list[dict[str, object]] = []
+    gift_heads = assert_tail_gifts_preserved(frame, tail_manifest)
     tail_owned_cell_count = 0
 
     def assert_float_exact(
@@ -13369,7 +13385,11 @@ def assert_stacked_tail_cells_preserved(
                     raise ValueError(
                         f"Stacked tail-owned column person.{column} is absent."
                     )
-                if carrier:
+                if carrier and column in PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+                    # The digest above checks every head together. The manifest
+                    # contains no individual gift amounts.
+                    expected_cell = gift_heads.at[record["donor_source_id"], column]
+                elif carrier:
                     expected_cell = joint_vector[column]
                 elif not filer and (
                     column in PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS
@@ -13527,6 +13547,7 @@ def _terminal_tail_support_gate_receipt(
         )
 
     validate_puf_capital_gains_tail_manifest(tail_manifest)
+    assert_tail_gifts_preserved(frame, tail_manifest)
     terminal_receipt = puf_capital_gains_tail_terminal_support_receipt(tail_manifest)
     validate_puf_capital_gains_tail_terminal_support_receipt(terminal_receipt)
 

@@ -4380,7 +4380,11 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     }
     assert execution["capital_gains_tail"]["soi_e19200_agi_bands"]["asset_sha256"]
     assert execution["capital_gains_tail"]["concentration_gate"] == {
-        "schema_version": 4,
+        "schema_version": 5,
+        "ordered_gift_columns": [
+            "charitable_cash_donations",
+            "charitable_non_cash_donations",
+        ],
         "recipient_net_capital_loss_limit": 3_000,
         "recipient_separate_net_capital_loss_limit": 1_500,
         "selection_rule": "min_of_quantile_and_recipient_topcode",
@@ -4452,8 +4456,12 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
             tuple(reversed(tail_module._RECIPIENT_AGI_PROXY_COLUMNS)),
         ),
         (
-            "_JOINT_VECTOR_COLUMNS",
-            tuple(reversed(tail_module._JOINT_VECTOR_COLUMNS)),
+            "_GAINS_VECTOR_COLUMNS",
+            tuple(reversed(tail_module._GAINS_VECTOR_COLUMNS)),
+        ),
+        (
+            "PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS",
+            tuple(reversed(tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)),
         ),
         ("_RECIPIENT_OWNED_CANDIDATE_OVERLAP", frozenset()),
     ),
@@ -4530,6 +4538,14 @@ def test_stacked_primary_reuses_one_resolved_tail_input_snapshot(
         stacked_spine_module, "transfer_puf_capital_gains_tail", transfer
     )
 
+    def preflight(donor, **kwargs):
+        assert kwargs["spec"] is spec
+        assert kwargs["agi_bands"] is agi_bands
+        return donor, {}
+
+    monkeypatch.setattr(
+        stacked_spine_module, "preflight_puf_capital_gains_tail", preflight
+    )
     with pytest.raises(RuntimeError, match="tail snapshot observed"):
         stacked_spine_module.run_stacked_puf_pass(
             _late_primary_entry(_stacked_gap_fixture()),
@@ -4830,7 +4846,8 @@ def test_stacked_checkpoint_refuses_percentile_only_tail_controls(
         "tax_unit.@primary_puf_execution_config"
     ]
     controls = config["binding"]["capital_gains_tail"]["concentration_gate"]
-    assert controls["schema_version"] == 4
+    assert controls["schema_version"] == 5
+    controls.pop("ordered_gift_columns")
     assert controls.pop("selection_rule") == "min_of_quantile_and_recipient_topcode"
     assert controls.pop("recipient_net_capital_loss_limit") == 3_000
     assert controls.pop("recipient_separate_net_capital_loss_limit") == 1_500
@@ -7866,6 +7883,8 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
                 1_000_000_000.0,
             ],
             "non_sch_d_capital_gains": [0.0, 3_000_000_000.0, 0.0],
+            "charitable_cash_donations": [0.0, 400.0, 0.0],
+            "charitable_non_cash_donations": [0.0, 100.0, 200.0],
             "unrecaptured_section_1250_gain": [
                 0.0,
                 4_000_000_000.0,
@@ -7929,7 +7948,17 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
         tail,
     )
     assert preservation["passed"] is True
-    assert preservation["tail_owned_cell_count"] == 14
+    assert preservation["tail_owned_cell_count"] == 20
+    for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        changed = result.frame.table("person").copy()
+        changed.loc[
+            changed["person_id"].eq(tail["records"][0]["tail_person_id"]), column
+        ] += 1
+        wrong = result.frame.replace_tables(person=changed)
+        with pytest.raises(ValueError, match="tail gifts changed"):
+            stacked_spine_module.assert_stacked_tail_cells_preserved(wrong, tail)
+        with pytest.raises(ValueError, match="tail gifts changed"):
+            stacked_completeness_gate(wrong, tail_manifest=tail)
     assert (
         preservation["overlap_ownership_sha256"]
         == tail["late_overlap_ownership"]["sha256"]
@@ -8175,6 +8204,8 @@ def test_tail_preservation_pairs_clones_by_assembly_unique_source_id() -> None:
                 1_000_000_000.0,
             ],
             "non_sch_d_capital_gains": [0.0, 3_000_000_000.0, 0.0],
+            "charitable_cash_donations": [0.0, 400.0, 0.0],
+            "charitable_non_cash_donations": [0.0, 100.0, 200.0],
             "unrecaptured_section_1250_gain": [
                 0.0,
                 4_000_000_000.0,

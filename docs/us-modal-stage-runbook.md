@@ -1618,7 +1618,8 @@ from a QRF (the ACS rent imputation, `impute_us_pre_subsidy_rent`, which
 `with_us_housing_inputs` calls, in `housing_inputs.py` at `4b57d15a2`).
 It is not evidence about the stages after it. Stages 002 onward
 (clone feature extraction, the primary PUF QRF chain, QRF finalization,
-the capital-gains tail, district and block-ladder assignment and the final
+the capital-gains tail with its donors' cash and noncash gifts, district
+and block-ladder assignment and the final
 export) have no Mac reference, so nothing here shows that they match what
 the Mac would produce. The base is then a Linux x86_64 build of this
 lineage, verified against the Mac only through stage 001; say so when it

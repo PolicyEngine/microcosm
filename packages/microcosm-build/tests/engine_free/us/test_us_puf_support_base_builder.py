@@ -21,6 +21,7 @@ from microcosm.build.us_runtime import (
     US_PUF_SUPPORT_FIT_NAME,
     clone_us_frame_for_puf_support,
 )
+from microcosm.build.us_runtime import puf_capital_gains_tail as tail_module
 from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
@@ -91,7 +92,7 @@ def _valid_capital_gains_tail_manifest() -> dict[str, object]:
         "donor_agi_band_index": 0,
         "donor_agi_band": "fixture",
         "donor_is_synthetic": False,
-        "joint_vector": {},
+        "joint_vector": dict.fromkeys(tail_module._GAINS_VECTOR_COLUMNS, 0.0),
         "recipient_household_source_id": 1,
         "recipient_tax_unit_source_id": 1,
         "recipient_household_id": 1,
@@ -168,6 +169,20 @@ def _valid_capital_gains_tail_manifest() -> dict[str, object]:
         "schema_version": PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
         "stage": PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
         "boundary": {"tail_record_count": 1},
+        "joint_vector_columns": list(tail_module._GAINS_VECTOR_COLUMNS),
+        "gift_columns": list(tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
+        "gift_assignment_sha256": "a" * 64,
+        "gifts": {
+            column: {
+                "selected_donor_top_share": 0.0,
+                "giving_donors": 0,
+                "weighted_recipient": 0.0,
+                "weighted_donor": 0.0,
+                "difference": 0.0,
+                "giving_copies": 0,
+            }
+            for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS
+        },
         "recipient_support": recipient_support,
         "donor_records_sha256": _canonical_sha256(donor_projection),
         "assignment_sha256": _canonical_sha256(assignment_projection),
@@ -581,6 +596,9 @@ class TestBaseBuildWeightsAudit:
             "boundary": {"quantile": 0.995},
             "weight_domain": {"assigned_tail_weight": 4.0},
             "joint_vector_columns": ["short_term_capital_gains"],
+            "gift_columns": list(tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
+            "gift_assignment_sha256": "a" * 64,
+            "gifts": {"fixture": True},
             "joint_vector_policy": {"legs_scaled_independently": False},
             "clone": {"household_weight_difference": 0.0},
             "carrier_reconciliation": {"passed": True},
@@ -644,6 +662,8 @@ class TestBaseBuildWeightsAudit:
         assert metadata["checkpoint_manifest_path"] == str(checkpoint_manifest_path)
         assert metadata["manifest_sha256"] == "payload-sha"
         assert metadata["record_count"] == 2
+        for key in ("gift_columns", "gift_assignment_sha256", "gifts"):
+            assert metadata[key] == manifest[key]
         assert metadata["boundary"] == {"quantile": 0.995}
         assert metadata["tail_concentration_gate"] == {"passed": True}
 
@@ -1276,6 +1296,9 @@ def test_spm_stage_receives_explicit_asec_source_paths(
     execution: str,
 ) -> None:
     builder = _load_support_builder_module()
+    monkeypatch.setattr(
+        builder, "_checked_puf_donor", lambda args: (None, {"tail_preflight": {}})
+    )
     args = _raw_stage_args(builder, tmp_path)
     frame = _raw_asec_frame()
     _patch_raw_stage_sources(
@@ -1567,6 +1590,9 @@ def test_source_and_preclone_stages_round_trip_design_weight_kind(
     tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
+    monkeypatch.setattr(
+        builder, "_checked_puf_donor", lambda args: (None, {"tail_preflight": {}})
+    )
     weeks_path = tmp_path / "weeks.zip"
     args = builder._parse_args(
         [
@@ -3427,11 +3453,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         lambda frame: "expanded",
     )
     monkeypatch.setattr(
-        builder,
-        "_puf_tax_unit_donor_from_h5",
-        lambda path, *, source_puf_csv, ledger_facts, build_year, donor_build_summary: (
-            None
-        ),
+        builder, "_checked_puf_donor", lambda args: (None, {"tail_preflight": {}})
     )
     monkeypatch.setattr(
         builder,

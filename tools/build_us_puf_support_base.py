@@ -181,6 +181,7 @@ from microcosm.build.us_runtime import (
     load_asec_raw_stage_checkpoint,
     load_congressional_district_vintage_crosswalk,
     load_us_block_ladder,
+    preflight_puf_capital_gains_tail,
     processed_puf_tax_unit_partnership_s_corp_income,
     puf_tax_unit_donor_from_arrays,
     resolve_asec_spm_role_source_paths,
@@ -2748,6 +2749,23 @@ def _run_all(
         return _run_all_steps(args, boundary_observer=boundary_observer)
 
 
+def _checked_puf_donor(
+    args: argparse.Namespace,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Check the finished donor before fitting any survey or tax model."""
+
+    donor_build_summary: dict[str, object] = {}
+    donor = _puf_tax_unit_donor_from_h5(
+        args.puf_h5,
+        source_puf_csv=getattr(args, "puf_source_year_csv", None),
+        ledger_facts=args.ledger_facts,
+        build_year=args.target_year,
+        donor_build_summary=donor_build_summary,
+    )
+    donor_build_summary["tail_preflight"] = preflight_puf_capital_gains_tail(donor)[1]
+    return donor, donor_build_summary
+
+
 def _run_all_steps(
     args: argparse.Namespace,
     *,
@@ -2758,6 +2776,7 @@ def _run_all_steps(
     output_h5 = out_dir / _dataset_filename(args.target_year)
     summary_path = out_dir / _summary_filename(args.target_year)
 
+    donor, donor_build_summary = _checked_puf_donor(args)
     raw_base, base_source = _load_base_frame_from_args(args)
     _observe_frame_boundary(boundary_observer, "source_construction", raw_base)
     weeks_unemployed_source_path = (
@@ -2901,14 +2920,6 @@ def _run_all_steps(
     )
     _observe_frame_boundary(boundary_observer, "pre_clone_enrichment", base)
     expanded = clone_us_frame_for_puf_support(base)
-    donor_build_summary: dict[str, object] = {}
-    donor = _puf_tax_unit_donor_from_h5(
-        args.puf_h5,
-        source_puf_csv=getattr(args, "puf_source_year_csv", None),
-        ledger_facts=args.ledger_facts,
-        build_year=args.target_year,
-        donor_build_summary=donor_build_summary,
-    )
     e01000_reconciliation_basis = _puf_e01000_reconciliation_basis(
         args,
         donor,
@@ -4049,6 +4060,9 @@ def _pre_clone_enrichment_stage(
     raw_base: Frame,
     source_metadata: dict[str, object],
 ) -> tuple[Frame, dict[str, object]]:
+    # This process fits survey models. The clone process rebuilds the donor
+    # from the same pinned inputs, so it checks its own copy again.
+    donor_summary = _checked_puf_donor(args)[1]
     weeks_path = Path(str(source_metadata["weeks_unemployed_source_path"]))
     weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
     public_assistance_type_source = load_asec_public_assistance_type_sources(
@@ -4199,6 +4213,7 @@ def _pre_clone_enrichment_stage(
         time_period=args.target_year,
     )
     return base, {
+        "tail_preflight": donor_summary["tail_preflight"],
         "acs_h5": str(args.acs_h5.resolve()) if args.acs_h5 is not None else None,
         "acs_sha256": _sha256(args.acs_h5) if args.acs_h5 is not None else None,
         "acs_rent_donor_rows": (
@@ -4231,14 +4246,7 @@ def _clone_feature_extraction_stage(
     base: Frame,
 ) -> tuple[Frame, dict[str, object]]:
     expanded = clone_us_frame_for_puf_support(base)
-    donor_build_summary: dict[str, object] = {}
-    donor = _puf_tax_unit_donor_from_h5(
-        args.puf_h5,
-        source_puf_csv=args.puf_source_year_csv,
-        ledger_facts=args.ledger_facts,
-        build_year=args.target_year,
-        donor_build_summary=donor_build_summary,
-    )
+    donor, donor_build_summary = _checked_puf_donor(args)
     e01000_reconciliation_basis = _puf_e01000_reconciliation_basis(
         args,
         donor,
@@ -4366,6 +4374,9 @@ def _capital_gains_tail_transfer_stage(
         "boundary": manifest["boundary"],
         "weight_domain": manifest["weight_domain"],
         "joint_vector_columns": manifest["joint_vector_columns"],
+        "gift_columns": manifest["gift_columns"],
+        "gift_assignment_sha256": manifest["gift_assignment_sha256"],
+        "gifts": manifest["gifts"],
         "joint_vector_policy": manifest["joint_vector_policy"],
         "clone": manifest["clone"],
         "carrier_reconciliation": manifest["carrier_reconciliation"],
@@ -5351,7 +5362,7 @@ def _verify_puf_donor_aging_feed(args: argparse.Namespace) -> None:
 
     The donor ages to ``--target-year`` from the feed's SOI rows and the
     targets' CBO series (``us/puf_donor_aging.json``, microcosm#1248). The
-    donor is built at the clone stage, after hours of source construction, so
+    staged build first checks the donor before survey enrichment, so
     a ``--stage all`` build resolves the plan first: it reads the feed in
     about two seconds.
     """
