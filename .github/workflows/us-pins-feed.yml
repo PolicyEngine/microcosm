@@ -1,0 +1,50 @@
+name: US feed targets (test copy)
+
+# Test-only branches named us-pins-*: compile the targets from the pinned feed,
+# list what changed against main, and run the tests that read the feed.
+# The feed comes from the run that built it for #2307. Never merged.
+on:
+  push:
+    branches: ["us-pins-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  feed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      BASE: 6e1e913482b068ac894c2e3bcfffbee28f48ab13
+      FEED_RUN: "51285813252"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: mv base "$RUNNER_TEMP/base" && uv sync --all-packages --locked && uv sync --project "$RUNNER_TEMP/base" --all-packages --locked
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: us-chronicle_*
+          path: ${{ runner.temp }}/feeds
+          run-id: ${{ env.FEED_RUN }}
+          github-token: ${{ github.token }}
+      - run: bash .github/us-pins/feed.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-pins-feed
+          path: us-pins-out/
+          retention-days: 7
