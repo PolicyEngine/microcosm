@@ -62,7 +62,9 @@ def test_decoding_never_reads_the_imputed_weeks_unemployed() -> None:
     # The donor's weeks_unemployed is predicted from a US benefit on part of
     # the donor, so no binding may turn it into an observed fact.
     assert "weeks_unemployed" not in {b.engine_input for b in MAPPING.bindings}
-    assert "weeks_unemployed" in MAPPING.unmapped["fact:person.weeks_looking_for_work"]
+    reason = MAPPING.unmapped["fact:person.weeks_looking_for_work"]
+    assert "weeks_unemployed is the nearest input" in reason
+    assert "must not bind it" in reason
 
 
 def test_the_liquid_asset_reason_describes_each_donor_half() -> None:
