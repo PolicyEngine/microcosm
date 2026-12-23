@@ -2788,6 +2788,23 @@ def test_builder_exact_k_parser_refuses_a_missing_or_malformed_target_hash(
     )
 
 
+@pytest.mark.parametrize(
+    "option", ("--incumbent-diagnostics", "--incumbent-diagnostics-sha256")
+)
+def test_the_national_tool_takes_no_incumbent_diagnostics_option(
+    capsys, option: str
+) -> None:
+    """A build is compared with the current build at promotion, so the national
+    tool reads no incumbent diagnostics file: neither option is accepted."""
+    builder = _load_builder_module()
+    argv = ["--ledger-facts", "facts.jsonl", "--out", "release", option, "a" * 64]
+
+    with pytest.raises(SystemExit):
+        builder._parse_args(argv)
+
+    assert f"unrecognized arguments: {option}" in capsys.readouterr().err
+
+
 def test_scf_education_debt_stage_is_opt_in_and_follows_auto_loans() -> None:
     """microcosm#1073: the 2025 SCF stage runs only when asked, after auto loans.
 
@@ -11840,8 +11857,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "fixture PUF own-tail donor missing",
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]",
-                "Exact-k frozen-register fit failed: Exact-k frozen-register "
-                "comparison has no complete candidate target rows.",
                 "ctc failed",
             ]
         elif terminal_mode == "retirement":
@@ -11930,24 +11945,26 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             return
     else:
         # Corridor order: SSI delivery + basis note, health-input crash
-        # guard, other-health gate failure, incumbent guard, release-gate
-        # crash guard. Exact error suffixes vary (OS error text), so pin
-        # order-exact prefixes.
+        # guard, other-health gate failure, release-gate crash guard. Exact
+        # error suffixes vary, so pin order-exact prefixes.
         expected_prefixes = [
             "SSI take-up delivery failed: 18_64 delivered over envelope",
             "SSI take-up delivered-weight prior basis written to",
             "Health-input signal evaluation crashed in degraded mode",
             "Other health insurance signal failed on the export frame:",
-            "Incumbent diagnostics could not be loaded/validated in degraded mode",
             "Release gate evaluation crashed in degraded mode",
         ]
         actual = captured["diagnostics"]["gate_failures"]
         assert len(actual) == len(expected_prefixes), actual
         for line, prefix in zip(actual, expected_prefixes, strict=True):
             assert line.startswith(prefix), (line, prefix)
-        # The caught incumbent I/O failure must not be replayed at the
-        # writer's re-hash: the path is nulled for the writer.
-        assert captured["diagnostics"]["incumbent_diagnostics_path"] is None
+        # The build reads no incumbent diagnostics file, so the diagnostics
+        # writer is passed none.
+        assert not {
+            "incumbent_diagnostics",
+            "incumbent_diagnostics_path",
+            "incumbent_diagnostics_sha256",
+        } & set(captured["diagnostics"])
     assert (
         captured["diagnostics"]["base_population_gate"].details["mass_repair"]
         == repair_payload
@@ -16600,6 +16617,14 @@ def test_exact_k_receipt_carries_current_worker_authentication() -> None:
     receipt = builder._exact_k_ladder_manifest_payload(**inputs)
 
     assert receipt["pool"]["worker_execution_authentication"] == (worker_authentication)
+    # The register records the exact-k fingerprint and loss basis, and no
+    # incumbent diagnostics file or comparison with one.
+    assert set(receipt["frozen_target_register"]) == {
+        "ledger_artifact",
+        "target_names_sha256",
+        "target_values_sha256",
+        "target_loss_basis",
+    }
 
 
 @pytest.mark.parametrize("missing_hash", ("names_sha256", "values_sha256"))
@@ -16828,10 +16853,9 @@ def test_build_manifests_uses_loadable_paths_and_round_trips_exact_count_receipt
     assert release_manifest["release"] == US_NATIONAL_RELEASE_ID
     assert release_manifest["build"] == release_id
     assert build_manifest["exact_k_ladder"] == ladder
-    assert (
-        build_manifest["gates"]["exact_k_frozen_register_fit"]
-        == (ladder["frozen_target_register"]["incumbent_fit"])
-    )
+    # An exact-k build is compared with the current build at promotion, not
+    # with an incumbent diagnostics file while it builds.
+    assert "exact_k_frozen_register_fit" not in build_manifest["gates"]
     assert (
         build_manifest["gates"]["exact_k_puf_capital_gains_tail"]
         == (ladder["invariant_battery"]["puf_capital_gains_tail"])

@@ -404,8 +404,6 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         "target_names_sha256",
         "target_values_sha256",
         "target_loss_basis",
-        "incumbent_diagnostics_sha256",
-        "incumbent_fit",
     }
     assert (
         ladder_receipt["frozen_target_register"]["target_names_sha256"]
@@ -416,11 +414,6 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         == target_surface["values_sha256"]
     )
     assert ladder_receipt["frozen_target_register"]["target_loss_basis"] == loss_basis
-    assert (
-        ladder_receipt["frozen_target_register"]["incumbent_diagnostics_sha256"]
-        == "f" * 64
-    )
-    assert ladder_receipt["frozen_target_register"]["incumbent_fit"]["passed"]
     assert ladder_receipt["invariant_battery"] == {
         "puf_capital_gains_tail": {
             "passed": True,

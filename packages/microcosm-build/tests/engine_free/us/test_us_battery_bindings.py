@@ -136,14 +136,17 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by 2.1 · 5: the exact-k frozen-register fit entry and its stage
+        # leave the part, and the critical-target fit entry takes no
+        # parameter.
         "gates_manifest_sha256": (
-            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
+            "21af7549f81a386f5a48b407332c574416d030b06c20ab9feae4c98e68f10646"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "0f6adb440e06426278690096872927a7a3c0f1045f496e3329d359633d5f9510"
         ),
         "spec_fingerprint": (
-            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
+            "5041b3ddddc05bf1e3eedcb2c1e90b48d88a2f1a90df31d3c1e1908ab37f785d"
         ),
     },
     "local": {

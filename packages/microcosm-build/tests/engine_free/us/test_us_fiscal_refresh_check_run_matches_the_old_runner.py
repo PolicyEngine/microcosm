@@ -105,7 +105,6 @@ _NEVER_DEGRADED = {
     "national.exact_k_puf_capital_gains_tail",
     "national.ssi_take_up_final",
     "national.ssi_take_up_delivery",
-    "national.exact_k_frozen_register_fit",
     "national.spm_composition",
     "national.stored_inputs",
 }

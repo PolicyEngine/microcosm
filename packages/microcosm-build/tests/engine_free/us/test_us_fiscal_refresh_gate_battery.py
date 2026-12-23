@@ -87,7 +87,6 @@ _RELEASE_CHECKS = (
 _CONDITIONAL = {
     "us_national_capital_gains_tail_retention": "frozen_support_selection",
     "us_national_weeks_unemployed_post_selection": "frozen_support_selection",
-    "us_national_exact_k_frozen_register_fit": "exact_k_arm",
     "us_national_exact_k_puf_capital_gains_tail": "exact_k_arm",
     "us_national_cps_educational_attainment": "cps_educational_attainment",
     "us_national_scf_education_debt": "scf_education_debt",
