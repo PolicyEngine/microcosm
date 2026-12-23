@@ -45,6 +45,7 @@ from microcosm.build.us_runtime.disability_benefits import (
     with_us_disability_benefits,
 )
 from microcosm.build.us_runtime.education_inputs import with_us_education_inputs
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
     with_us_eligibility_inputs,
@@ -2863,6 +2864,32 @@ def _finalize_source_overlap_output(
             "verified_rows": int(len(after_values)),
             "byte_identity": after_receipt,
         }
+    if not retirement:
+        # The tax step placed these facts on copies. The callback fills them on
+        # every other row, which changes the column type, so compare values.
+        clone = pd.to_numeric(
+            before[support_clone_index_column("person")], errors="raise"
+        )
+        copies = before.loc[clone > 0]
+        kept = after.set_index(person_id).loc[copies[person_id]]
+        for fact in EDUCATION_FACTS:
+            if fact not in copies or copies.empty:
+                continue
+            if (
+                fact not in kept
+                or copies[fact].isna().any()
+                or kept[fact].isna().any()
+                or not np.array_equal(
+                    copies[fact].to_numpy(dtype=bool), kept[fact].to_numpy(dtype=bool)
+                )
+            ):
+                raise ValueError(
+                    f"US education overlap target person.{fact} changed on copies."
+                )
+            targets_receipt[f"person.{fact}"] = {
+                "action": "keep_placed_values_on_copies",
+                "verified_rows": int(len(copies)),
+            }
 
     ownership_receipt = us_late_overlap_ownership_receipt()
     return after, {

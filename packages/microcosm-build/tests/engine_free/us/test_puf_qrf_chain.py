@@ -174,7 +174,8 @@ def test_primary_qrf_production_target_order_is_locked() -> None:
     # policyengine-us 2.145.3 retires the tax-unit first/second home mortgage
     # interest legs (policyengine-us#9605), so the chain no longer imputes them;
     # microcosm#1068 adds taxable_public_pension_income after
-    # taxable_private_pension_income.
+    # taxable_private_pension_income; microcosm#253 draws the tuition behind
+    # each education credit in place of one tuition total.
     assert len(PRIMARY_QRF_TARGET_ORDER) == 66
     assert "investment_interest_expense" in PRIMARY_QRF_TARGET_ORDER
     digest = hashlib.sha256(
@@ -814,7 +815,7 @@ def test_primary_qrf_chain_legacy_doctrine_defaults_remain_loadable(
         n_estimators=2,
         seed=3,
     )
-    assert manifest["schema_version"] == 6
+    assert manifest["schema_version"] == PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION
     assert "require_complete_recipient_predictors" not in manifest
     assert "absent_cells" not in manifest
     assert "recipient_predictor_universe" not in manifest
@@ -901,7 +902,7 @@ def test_primary_qrf_finalization_rejects_changed_recipient_features(
         finalize_primary_puf_qrf_chain(frame, checkpoint_dir, tail_bound_diagnostics=[])
 
 
-@pytest.mark.parametrize("stale_version", (1, 2, 3, 4, 5))
+@pytest.mark.parametrize("stale_version", (1, 2, 3, 4, 5, 6))
 def test_primary_qrf_rejects_every_stale_schema_version(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -943,12 +944,18 @@ def test_primary_qrf_rejects_every_stale_schema_version(
     manifest_path.write_text(json.dumps(stale_manifest))
     with pytest.raises(
         ValueError,
-        match=rf"schema version: expected 6, got {stale_version}",
+        match=(
+            rf"schema version: expected {PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION}, "
+            rf"got {stale_version}"
+        ),
     ):
         load_primary_puf_qrf_predictions(checkpoint_dir)
     with pytest.raises(
         ValueError,
-        match=rf"schema version: expected 6, got {stale_version}",
+        match=(
+            rf"schema version: expected {PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION}, "
+            rf"got {stale_version}"
+        ),
     ):
         run_primary_puf_qrf_chain(checkpoint_dir)
     manifest_path.write_text(json.dumps(original_manifest))
@@ -971,7 +978,10 @@ def test_primary_qrf_rejects_every_stale_schema_version(
         )
     with pytest.raises(
         ValueError,
-        match=rf"invalid schema_version: expected 6, got {stale_version}",
+        match=(
+            rf"invalid schema_version: expected {PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION}, "
+            rf"got {stale_version}"
+        ),
     ):
         load_primary_puf_qrf_predictions(checkpoint_dir)
 

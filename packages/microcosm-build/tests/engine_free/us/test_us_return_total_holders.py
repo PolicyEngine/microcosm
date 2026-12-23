@@ -23,6 +23,7 @@ from hypothesis import strategies as st
 import microcosm.build.us_runtime.puf_support as puf_support
 from microcosm.build.us_runtime.acs_income_universe import ACS_INCOME_UNIVERSE_INPUTS
 from microcosm.build.us_runtime.cps_carried import CPS_CARRIED_PERSON_INPUTS
+from microcosm.build.us_runtime.education_tuition import EDUCATION_TOTALS
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
@@ -536,6 +537,7 @@ def test_an_acs_child_who_heads_a_unit_holds_no_income_output(
     drawn = {
         name: [1.0 if name in _FLAGS else 100.0] * 2
         for name in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+        if name not in EDUCATION_TOTALS
     }
     placed, unplaced = _placed(
         [[_person(_HEAD, 14)], [_person(_HEAD, 45)]],
@@ -546,7 +548,7 @@ def test_an_acs_child_who_heads_a_unit_holds_no_income_output(
     income = set(drawn) & set(ACS_INCOME_UNIVERSE_INPUTS)
     child, adult = (placed.loc[row, list(drawn)].astype("float64") for row in (0, 1))
     assert (adult > 0.0).all()
-    # Social Security, deductions and tuition are not income the rule covers.
+    # The rule doesn't cover Social Security or deductions.
     assert set(child.index[child.eq(0.0)]) == income
     assert {record["output"] for record in unplaced} == income
 

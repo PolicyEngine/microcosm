@@ -36,6 +36,7 @@ from microcosm.build.us_runtime.education_tuition import (
 )
 from microcosm.build.us_runtime.puf_support import (
     _credit_before_placement,
+    _sparsify_tax_unit_output_to_donor_positive_rate,
     finalize_us_puf_tax_detail_predictions,
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
@@ -692,6 +693,25 @@ def test_thinning_and_level_gap_keep_whole_credits():
     }
 
 
+def test_thinning_can_drop_every_credit_near_a_zero_share():
+    rows = [{"person_household_id": h, "age": 20} for h in range(1, 5)]
+    frame = clone_us_frame_for_puf_support(_us_frame(rows, household_weights=[2.0] * 4))
+    tables = {name: frame.table(name).copy() for name in frame.entities}
+    units = tables["tax_unit"]
+    for rate, kept in ((0.001, 0), (0.3, 1), (1.0, 4)):
+        units[AOTC_TOTAL] = [0.0] * 4 + [2_500.0] * 4
+        _sparsify_tax_unit_output_to_donor_positive_rate(
+            tables,
+            column=AOTC_TOTAL,
+            donor_positive_rate=rate,
+            household_weights=frame.weights_for("household").values,
+            tax_unit_clone_index="tax_unit_support_clone_index",
+            puf_role_only=True,
+            seed=73,
+        )
+        assert sorted(units[AOTC_TOTAL])[-4:] == [0] * (4 - kept) + [2_500] * kept
+
+
 def test_credit_receipt_withholds_both_sides_below_carrier_floor():
     enough = pd.DataFrame({AOTC_TOTAL: [2_500] * 10, "weight": 1})
     small = enough.copy()
@@ -732,4 +752,43 @@ def test_separate_filing_status_reaches_placement():
         800,
         4_000,
     ]
-    assert records[-1]["separate_llc_tuition"] == 800
+    assert records[-1]["separate_llc_withheld"]
+    assert records[-1]["separate_llc_tuition"] is None
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
+def test_only_the_retiring_pool_reads_a_missing_student_flag_as_no(missing):
+    rows = [
+        {"age": 20, "tax_unit_role_input": "HEAD", "is_full_time_college_student": True}
+        for _ in range(2)
+    ]
+    frame = clone_us_frame_for_puf_support(_us_frame(rows, household_weights=[2.0] * 2))
+    people = frame.table("person")
+    flags = people["is_full_time_college_student"].astype(object)
+    flags.iloc[2] = missing
+    people["is_full_time_college_student"] = flags
+    frame = frame.replace_tables(person=people)
+    predictions = pd.DataFrame(
+        {AOTC_TOTAL: [2_500.0, 0.0], LLC_TOTAL: [0.0, 0.0]},
+        index=frame.table("tax_unit").index[2:],
+    )
+
+    def finalize(policy):
+        return finalize_us_puf_tax_detail_predictions(
+            frame,
+            predictions.assign(weight=1.0),
+            predictions.copy(),
+            person_outputs=EDUCATION_TOTALS,
+            tax_unit_outputs=(),
+            seed=73,
+            tail_bound_diagnostics=[],
+            absent_cells=policy,
+        )
+
+    with pytest.raises(ValueError, match="known college student flag"):
+        finalize("preserve_nulls")
+    placed = finalize("legacy_zero_fill").table("person")
+    # The person with no flag can't hold the credit, so it moves to the other.
+    assert placed["qualified_tuition_expenses"].iloc[2:].tolist() == [0, 4_000]
+    assert placed["is_full_time_college_student"].iloc[3] is True
+    assert pd.isna(placed["is_full_time_college_student"].iloc[2])

@@ -349,7 +349,7 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
 
     assert len(registry) == 38
     assert len(groups) == 19
-    assert sum(len(group.targets) for group in groups) == 72
+    assert sum(len(group.targets) for group in groups) == 74
     assert {contract.kind for contract in registry.values()} == {
         "primary_puf",
         "acs_earnings_universe",
@@ -359,8 +359,8 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
     }
     assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 122
     primary_outputs = registry[US_LATE_PRIMARY_PUF_STAGE].outputs
-    assert len(primary_outputs) == 101
-    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 66
+    assert len(primary_outputs) == 108
+    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 73
     assert (
         sum(output.coverage_scope == "whole_pool" for output in primary_outputs) == 34
     )
@@ -884,7 +884,7 @@ def test_canonical_us_late_schedule_is_import_validated_and_byte_stable() -> Non
     assert receipt["producer_count"] == 38
     assert receipt["source_producer_count"] == 16
     assert receipt["transfer_group_count"] == 19
-    assert receipt["transfer_target_count"] == 72
+    assert receipt["transfer_target_count"] == 74
     assert receipt["order"][:2] == [
         US_LATE_ACS_EARNINGS_UNIVERSE_STAGE,
         US_LATE_PRIMARY_PUF_STAGE,
@@ -1509,7 +1509,7 @@ def test_source_numeric_input_audit_is_fully_executable() -> None:
         } == {"finite_numeric"}
 
 
-def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string() -> (
+def test_late_target_dependency_kinds_partition_53_numeric_19_boolean_2_string() -> (
     None
 ):
     string_targets = {"ssn_card_type", "immigration_status_str"}
@@ -1525,8 +1525,10 @@ def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string()
         "sstb_self_employment_income_would_be_qualified",
         "business_is_sstb",
         "attends_eligible_educational_institution_for_american_opportunity_credit",
+        "attends_eligible_educational_institution_for_lifetime_learning_credit",
         "has_american_opportunity_credit_1098_t_or_exception",
         "has_american_opportunity_credit_institution_ein",
+        "has_lifetime_learning_credit_1098_t_or_exception",
         "is_enrolled_at_least_half_time_for_american_opportunity_credit",
         "is_pursuing_credential_for_american_opportunity_credit",
         "takes_up_medicare_if_eligible",
@@ -1547,7 +1549,7 @@ def test_late_target_dependency_kinds_partition_53_numeric_17_boolean_2_string()
     numeric_targets = set(observed) - boolean_targets - string_targets
     assert (len(numeric_targets), len(boolean_targets), len(string_targets)) == (
         53,
-        17,
+        19,
         2,
     )
     assert all(observed[target] == {"finite_numeric"} for target in numeric_targets)

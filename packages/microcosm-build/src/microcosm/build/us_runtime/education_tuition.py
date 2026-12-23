@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from microcosm.build.donor_aging import RECEIPT_MIN_RECORDS
 from microcosm.build.stochastic_assignment import keyed_tie_order
 from microcosm.build.us_runtime.unit_placement import (
     TAX_UNIT_ROLE_COLUMN,
@@ -172,9 +173,12 @@ def _move_credit(
                 np.r_[0, (weight[donors] * excess[donors]).cumsum()],
             )
             # Fix the number of students before spreading spare dollars.
-            # Allow a 2% weight mismatch at each full credit boundary.
+            # Count them from what the donors held. Lighter receivers get
+            # larger shares, and those must not turn one student into two.
+            # Allow a 2% mismatch at each full credit boundary.
             shares = np.diff(cumulative) / w
-            needed = credit_student_counts(shares / 1.02)
+            held = shares * min(1.0, receiver_weight / count)
+            needed = credit_student_counts(held / 1.02)
             caps = np.minimum(capacity[recipients], _CREDIT_LIMIT * needed)
             amounts = np.minimum(shares, caps)
             remaining = dollars - w @ amounts
@@ -194,6 +198,7 @@ def _move_credit(
                 "income_band": b,
                 "joint": j,
                 "displaced_returns": len(donors),
+                "receiving_returns": len(selected),
                 "displaced_weight": count,
                 "displaced_credit": dollars,
                 "weighted_students_in": float(
@@ -209,6 +214,35 @@ def _move_credit(
             }
         )
     return placed, records
+
+
+def disclosed_placement(receipt: dict[str, object]) -> dict[str, object]:
+    """Blank every figure that rests on fewer returns than the receipt floor."""
+
+    def small(count: int) -> bool:
+        return 0 < count < RECEIPT_MIN_RECORDS
+
+    result = dict(receipt)
+    moves = []
+    for row in receipt["aotc_moves"]:
+        withheld = small(row["displaced_returns"]) or small(row["receiving_returns"])
+        moves.append(
+            {
+                name: None if withheld and name not in ("income_band", "joint") else x
+                for name, x in row.items()
+            }
+            | {"withheld": withheld}
+        )
+    result["aotc_moves"] = moves
+    if small(sum(row["displaced_returns"] for row in receipt["aotc_moves"])):
+        result["unplaced_aotc_credit"] = None
+    for kind in ("separate_llc", "unplaced_llc"):
+        withheld = small(receipt[f"{kind}_returns"])
+        result[f"{kind}_withheld"] = withheld
+        if withheld:
+            for name in ("returns", "weight", "tuition"):
+                result[f"{kind}_{name}"] = None
+    return result
 
 
 def place_education_tuition(

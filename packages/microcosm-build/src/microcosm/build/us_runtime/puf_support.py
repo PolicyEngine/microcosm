@@ -37,6 +37,7 @@ from microcosm.build.us_runtime.education_tuition import (
     LLC_TOTAL,
     TUITION,
     credit_student_counts,
+    disclosed_placement,
     place_education_tuition,
 )
 from microcosm.build.us_runtime.eligibility_inputs import (
@@ -2985,6 +2986,11 @@ def finalize_us_puf_tax_detail_predictions(
                 "is_full_time_college_student",
             ],
         ]
+        if not preserve_nulls:
+            # The retiring two-spine pool fills this flag for ACS people after
+            # the draw. Its allocation read a missing flag as not enrolled.
+            enrolled = copied["is_full_time_college_student"].eq(True)
+            copied = copied.assign(is_full_time_college_student=enrolled.fillna(False))
         units["weight"] = unit_weights
         if status_column not in tables["tax_unit"]:
             raise ValueError("Education placement requires filing status.")
@@ -3001,6 +3007,7 @@ def finalize_us_puf_tax_detail_predictions(
         units["total_income"] = predictions[income].sum(axis=1).to_numpy()
         before = _credit_before_placement(donor, units)
         placed, receipt = place_education_tuition(copied, units, seed=seed)
+        receipt = disclosed_placement(receipt)
         receipt["aotc_before_placement"] = before
         tail_bound_diagnostics.append(
             {"output": TUITION, "rule": "education_placement", **receipt}

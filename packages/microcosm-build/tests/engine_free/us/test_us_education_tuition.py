@@ -16,6 +16,7 @@ from microcosm.build.us_runtime.education_tuition import (
     LLC_TOTAL,
     TUITION,
     _receivers,
+    disclosed_placement,
     place_education_tuition,
 )
 from microcosm.build.us_runtime.education_tuition import (
@@ -275,6 +276,71 @@ def test_receivers_set_student_counts_before_spreading_credit():
     assert group["weighted_students_out"] == pytest.approx(29.7)
     assert group["unplaced_credit"] == pytest.approx(750)
     assert group["moved_credit"] + group["unplaced_credit"] == pytest.approx(75_000)
+
+
+def test_light_receivers_do_not_turn_one_student_into_two():
+    # Three returns of weight 30 can stand in for ten of weight 10. The last
+    # ten returns' credit has nowhere to go.
+    units = _units([2_500] * 10 + [0] * 4, weight=[10] * 10 + [30] * 4)
+    people = _people(
+        [*range(1, 11), *np.repeat(range(11, 15), 2)], [False] * 10 + [True] * 8
+    )
+    placed, receipt = place_education_tuition(people, units, seed=2)
+    assert sorted(placed[TUITION]) == [0] * 15 + [4_000] * 3
+    (group,) = receipt["aotc_moves"]
+    assert group["weighted_students_in"] == 100
+    assert group["weighted_students_out"] == 90
+    assert group["unplaced_credit"] == pytest.approx(25_000)
+
+
+@pytest.mark.parametrize("credit,students,lost", [(2_549, 1, 49), (2_551, 2, 0)])
+def test_two_percent_line_between_one_and_two_students(credit, students, lost):
+    people = _people([1, 2, 2], [False, True, True])
+    placed, receipt = place_education_tuition(people, _units([credit, 0]), seed=2)
+    assert (placed[TUITION] > 0).sum() == students
+    assert receipt["unplaced_aotc_credit"] == pytest.approx(lost)
+
+
+def test_receipt_withholds_figures_from_fewer_than_ten_returns():
+    def place(count, receivers, weight):
+        units = _units(
+            [2_500] * count + [0] * receivers + [0] * count,
+            tuition=[0] * (count + receivers) + [900] * count,
+            weight=[weight] * count + [1] * receivers + [1] * count,
+            separate=[False] * (count + receivers) + [True] * count,
+        )
+        students = [False] * count + [True] * receivers + [False] * count
+        return place_education_tuition(_people(units.index, students), units, seed=2)
+
+    _, full = place(10, 10, 1)
+    shown = disclosed_placement(full)
+    assert not shown["separate_llc_withheld"] and shown["separate_llc_returns"] == 10
+    assert shown["aotc_moves"] == [{**full["aotc_moves"][0], "withheld": False}]
+    assert shown["unplaced_aotc_credit"] == full["unplaced_aotc_credit"]
+    for count, receivers, weight in ((9, 10, 1), (10, 5, 0.5)):
+        _, full = place(count, receivers, weight)
+        shown = disclosed_placement(full)
+        (row,) = shown["aotc_moves"]
+        assert row.pop("withheld") and row.pop("income_band") == 1
+        assert row.pop("joint") is False and set(row.values()) == {None}
+        assert shown["separate_llc_withheld"] == (count < 10)
+        assert (shown["separate_llc_tuition"] is None) == (count < 10)
+        assert (shown["unplaced_aotc_credit"] is None) == (count < 10)
+        assert not shown["unplaced_llc_withheld"]
+        assert shown["unplaced_llc_returns"] == 0
+
+
+def test_swap_must_fit_the_weight_budget():
+    # The heavy return holds two students, but its weight is five times the
+    # budget.
+    chosen = _receivers(
+        np.arange(3),
+        np.array([1.0, 1.0, 10.0]),
+        2_500 * np.array([1, 1, 2]),
+        count=2,
+        dollars=7_500,
+    )
+    assert chosen.tolist() == [0, 1]
 
 
 def test_spare_dollars_cannot_add_a_student_to_another_share():

@@ -814,6 +814,9 @@ def _producer_dtype_acs_source_frame() -> Frame:
     person["CIT"] = [1, 5]
     person["POBP"] = [6, 373]
     person["YOEP"] = [np.nan, 2022]
+    # The ACS loader gives every tax unit a filing status, and tuition
+    # placement refuses a unit without one.
+    tables["tax_unit"]["filing_status_input"] = ["SINGLE", "SINGLE"]
     household = tables["household"]
     household["state_fips"] = [6, 36]
     household["tenure_type"] = ["RENTED", "OWNED_WITH_MORTGAGE"]
@@ -1012,7 +1015,7 @@ def _assert_pool_transfer_produced_encodings(
     # (microcosm#982).
     assert primary_predictors == puf_support_module.PUF_TAX_DETAIL_DEFAULT_PREDICTORS
     assert len(primary_predictors) == 8
-    assert len(primary_targets) == 65
+    assert len(primary_targets) == 66
 
     primary_qrf_observations = [
         observation
