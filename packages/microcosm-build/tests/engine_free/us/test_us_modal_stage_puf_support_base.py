@@ -2720,8 +2720,8 @@ def test_a_hand_off_guard_checks_its_paths_whatever_the_caller_declared(
 def test_the_runbook_names_every_registered_tool() -> None:
     text = RUNBOOK.read_text()
     intro = text[: text.index("Two files do the work")]
-    assert len(plan_lib.TOOLS) == 6
-    assert "Six tools are registered" in intro
+    assert len(plan_lib.TOOLS) == 12
+    assert "Twelve tools are registered" in intro
     for name, tool in plan_lib.TOOLS.items():
         assert f"`{name}`" in intro, name
         if tool.script is not None:
