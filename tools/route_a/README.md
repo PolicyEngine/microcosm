@@ -670,29 +670,48 @@ their reform passes in a pool of worker processes, which the pooled-stage
 planner (`microcosm.build.pool_planner`) sizes from the machine and the
 per-stage cost model; `MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a
 number of workers, or `serial`) overrides it, and the driver exports it. The
-planner plans a measured peak 25% above it; until a certification measures pooled scoring,
-it plans 6 GiB for the certifying process and, per worker, 6 GiB for the
-2,000-household batches this config sets (`--maximum-microsim-batch-size
-2000`) and 8 GiB for larger ones. With those figures, on a machine under
-16 GiB certification of such a build refuses to start without the variable,
-and the driver refuses a run that would certify before its first stage. The
-stage waits for 12 GiB of free memory, the certifying process and one
-worker. The plan's peak is 6 GiB for the certifying process plus 6 GiB per
-worker (96 GiB for 15 workers on the 128 GiB build Mac). Each worker's cap is
-(memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the certifying
-process's 6 GiB and the workers' caps together come to the memory budget, the
+planner plans a measured peak 25% above it. For the 2,000-household batches
+this config sets (`--maximum-microsim-batch-size 2000`) it plans 5.4 GiB for
+the certifying process and 4.0 GiB per worker, from the 4.30 GiB and 3.21 GiB
+that the certification of 16 December 2026 measured. No full-size
+certification has run larger batches, so for those it plans interim figures,
+6 GiB and 8 GiB.
+
+At 2,000-household batches and the default memory budget:
+
+- The planner chooses 4 workers on a 32 GiB machine and 17 on the 18-core,
+  128 GiB build Mac. The plan's peak is 5.4 GiB plus 4.0 GiB per worker: about
+  21 GiB and 74 GiB.
+- The stage waits for 9.4 GiB of free memory, the certifying process and one
+  worker.
+- Certify on a machine with at least 16 GiB. The planner refuses one under
+  about 12.5 GiB, and the driver then refuses a run that would certify before
+  its first stage. But certification's comparison with the national release
+  runs a second large process beside the same workers, which the planner does
+  not count: the two peaked at up to 10.6 GiB together in its first two
+  minutes on 16 December, more than a 12.5 GiB machine's budget of 9.4 GiB, so
+  the supervisor would stop the stage hours in. On 16 GiB, the two and one
+  worker can reach about the whole 12 GiB budget.
+- On Linux, check the plan that certification prints. The measured figures come
+  from a Mac, and a worker may need about 0.7 GiB more on Linux (an estimate).
+  If the plan caps each worker below about 4.4 GiB, set
+  `MICROCOSM_POST_EXPORT_WORKERS` to ⌊(budget − 5.4 GiB) ÷ 4.4 GiB⌋. That
+  happens on many machines below about 96 GiB with 16 cores (not on 32 GiB),
+  and at 128 GiB with 32 cores. The release's pools have the same limit, set
+  with `MICROCOSM_BUILD_ENGINE_WORKERS`; see "Worker counts on Linux" in
+  `docs/us-release-build-rule.md`.
+
+Each worker's cap is (memory budget − the certifying process's planned peak) ÷
+workers, at least one worker's planned peak, so the certifying process's
+planned peak and the workers' caps together come to the memory budget, the
 supervisor's limit for the stage, whatever the worker count the planner
 chooses. A count set in `MICROCOSM_POST_EXPORT_WORKERS` above what the budget
-fits plans past it, and a certifying process that grows past its planned
-6 GiB while the workers near their caps can pass the budget; the supervisor
-then stops the stage. The 6 GiB for the certifying process is a plan, not a
-full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
-GiB): the certifying process runs every
-baseline pass before the workers start, and nothing has yet measured what
-those passes leave resident at full size (after a failed shared baseline pass
-it also holds every stage's own baseline values). Each run's manifests record
-it: the `post_export_scoring` `execution` record holds the process's
-footprint when the workers started.
+fits plans past it, and a certifying process that grows past its planned peak
+while the workers near their caps can pass the budget; the supervisor
+then stops the stage. The certifying process's measured peak covers its
+baseline passes, which it runs before the workers start. Each run's manifests
+record what those passes leave resident: the `post_export_scoring`
+`execution` record holds the process's footprint when the workers started.
 
 The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for the free
 memory and disk a stage's config names, and retries a supervisor admission

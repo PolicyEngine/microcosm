@@ -128,9 +128,12 @@ A US national build and its certification are two steps (microcosm#1585 item
     every 0.1 seconds. Peaks: 2.87 GiB for a chunk of 8,192 targets and no
     reform; 3.68 GiB for 7,161 targets and the SALT deduction reform; 3.53
     GiB for one target and the child and dependent care reform. All are
-    under the 6 GiB cap at batches of up to 2,000 households. On macOS the
+    under the planned cap at batches of up to 2,000 households, which is never
+    below 4.0 GiB: 4.7 GiB on a 32 GiB machine and 5.3 GiB on the 128 GiB
+    build Mac. On macOS the
     pool reads the process's physical footprint; on Linux it reads resident
-    plus swapped memory, so a Linux worker's reading can differ. A candidate
+    plus swapped memory, which can be higher (see "Worker counts on Linux"
+    under "Post-export scoring"). A candidate
     build with more columns than this build has not been measured.
   - **Running time.** Scoring adds hours to certification. Each chunk runs a
     baseline simulation of every slice of both builds, and a chunk that
@@ -729,8 +732,7 @@ in its own process, as before.
   (`plan_target_compilation_workers`, Anthony's decisions of 5 December
   2026). Since task 2.6 · 5 (Anthony, 9 December 2026) the pooled-stage
   planner (`microcosm.build.pool_planner`) plans the pool when compilation
-  starts, as stage `pooled_target_compilation`; with no measurement of that
-  stage in the cost model its plan is the formula's below. The same
+  starts, as stage `pooled_target_compilation`, by the formula below. The same
   variable sizes the input runs' pools (next section), each also planned by
   the planner when it starts:
   - Unset, blank or `auto`: when compilation starts, room is the memory
@@ -745,9 +747,12 @@ in its own process, as before.
     fit in that 1 GiB), at least one, with W the largest worker peak the
     cost model holds for the stage at the run's batch size plus 25% (a
     sample build reads its own fraction's entry first, then the full-size
-    one), or, until a pooled build has reported one, post-export scoring's
-    figure: 6 GiB for batches of up to 2,000 households and 8 GiB for larger
-    ones.
+    one). For batches of up to 2,000 households that is 6.4 GiB, from the
+    5.11 GiB measured on 16 December 2026; for larger ones, which no build has
+    measured, it is post-export scoring's interim figure, 8 GiB. At 2,000 a
+    32 GiB machine runs 1 worker: compilation starts with about 11.9 GiB
+    taken by the build process and the columns and rows above, which leaves
+    12.1 GiB of the 24 GiB budget.
     A base unit's result is targets × the batch's households × 8 bytes,
     about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
     run or wait with a result at once at that batch size (4 at 5,000), and
@@ -837,16 +842,17 @@ them) run the batches in their own process, as before.
   pooled-stage planner plans each run's pool when the run starts, as a
   stage named after the run (`december_ssi_amounts`, `aca_source_inputs`,
   `medicaid_eligibility`, `snap_eligibility`,
-  `other_health_insurance_premiums`; a rerun after calibration as its run);
-  with no measurement of the run in the cost model its plan is the
-  formula's below:
+  `other_health_insurance_premiums`; a rerun after calibration as its run),
+  by the formula below:
   - Unset, blank or `auto`: when the run starts, room is the memory budget
     less the build process's memory footprint and 1 GiB for the run's
     results. Workers are min(cores − 1, ⌊room ÷ W⌋, the run's batches), at
     least one, with W the largest worker peak the cost model holds for the
-    run at its batch size plus 25%, or, until a pooled build has reported
-    one, post-export scoring's figure: 6 GiB for batches of up to 2,000
-    households and 8 GiB for larger ones. With one batch, no room for one
+    run at its batch size plus 25%. For batches of up to 2,000 households
+    that is 1.6 GiB (December SSI) to 2.9 GiB (the other-health-insurance
+    premiums), from the 16 December 2026 release; for larger ones, which no
+    build has measured, it is post-export scoring's interim figure, 8 GiB.
+    With one batch, no room for one
     worker, or a footprint that cannot be read, the run stays in the build
     process and the build prints why.
   - A positive whole number: up to that many workers, at most one per
@@ -966,16 +972,17 @@ stops certification.
   (`--maximum-microsim-batch-size`, read from its scoring plan): batches of
   up to 2,000 households, which Route A's builds use, or larger batches, a
   whole-file batch or a size not recorded. The planner plans a measured
-  figure 25% above it (Anthony, 7 December). A figure no run has measured
-  is the stage's interim figure, tracker decision 1.4 · 6's with the memory
-  figures Anthony set on 30 November and 1 December: P is 6 GiB, and W is
-  6 GiB for batches of up to 2,000 households and 8 GiB for larger ones.
-  No certification has reported pooled scoring yet, so every plan uses the
-  interim figures for now.
+  figure 25% above it (Anthony, 7 December). For batches of up to 2,000
+  households, P is 5.4 GiB and W is 4.0 GiB, from the 4.30 GiB and 3.21 GiB
+  that the certification of 16 December 2026 measured. No full-size
+  certification has run larger batches, so those keep the stage's interim
+  figures, tracker decision 1.4 · 6's with the memory figures Anthony set on
+  30 November and 1 December: P is 6 GiB and W is 8 GiB.
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(cores − 1, ⌊(budget − P) ÷ W⌋) workers, at least one. With the
-    interim figures, at 2,000 that is 3 workers on a 32 GiB machine and 15
-    on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
+    min(cores − 1, ⌊(budget − P) ÷ W⌋) workers, at least one. At 2,000
+    that is 4 workers on a 32 GiB machine and 17 on the 18-core, 128 GiB
+    build Mac; at the release tool's default 5,000, with the interim
+    figures, 2 and 11.
     Cores are the CPUs the process may run on, limited by a cgroup CPU
     quota and by `--max-cores` (`MICROCOSM_MAX_CORES`); the budget is
     `--memory-budget` (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by
@@ -983,9 +990,19 @@ stops certification.
     cgroup memory limit, or a Modal stage container's request
     (`microcosm.build.host_resources`, tracker task 1.8 · 1). When P and one
     worker do not fit within the budget, certification refuses before it
-    places the build or loads the H5. With the interim figures and the
-    default budget, that is a machine under 16 GiB (batches of up to 2,000
-    households) or about 18.7 GiB (larger batches).
+    places the build or loads the H5. With the default budget, that is a
+    machine under about 12.5 GiB (batches of up to 2,000 households) or
+    18.7 GiB (larger batches). The smallest machine for certification is
+    still 16 GiB. The planner counts one large process beside the workers,
+    and the comparison runs two: the certifying process, and the scoring
+    tool's own, which loads each build. In the comparison's first two
+    minutes on 16 December they peaked at 5.7 and 4.9 GiB, up to 10.6 GiB
+    together without the workers, and a 12.5 GiB machine's budget is 9.4
+    GiB: Route A would stop certification there, hours in. A 16 GiB machine
+    has no memory to spare either: once a build's household files are
+    written the two processes hold about 8.4 GiB, and with the largest
+    comparison worker measured (3.68 GiB) that is about its 12 GiB budget. On
+    32 GiB, with 4 such workers, it is about 23.1 of 24 GiB.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the planner gives, even when they do not fit
     within the budget; `serial`: every pass in the certifying process, as
@@ -1141,7 +1158,29 @@ stops certification.
     if it did, and the report of every pool the scorer ran
     (worker starts, failed attempts, peak worker memory). That record is run
     metadata, outside every output comparison (decision 1.1 · 1).
-  - Where the interim figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
+  - Worker counts on Linux: the measured figures come from a Mac. On Linux
+    a worker's memory is read differently (resident plus swapped memory),
+    and may be about 0.7 GiB higher (an estimate). A unit whose worker goes
+    over its cap twice stops certification or the build. So on Linux, when
+    the printed plan caps a worker below its measured figure plus 0.7 GiB,
+    set fewer workers: `MICROCOSM_POST_EXPORT_WORKERS` for certification,
+    `MICROCOSM_BUILD_ENGINE_WORKERS` for target compilation and the input
+    runs.
+    - Certification needs about 4.4 GiB per worker, because its largest
+      measured worker is the comparison's, 3.68 GiB. With batches of 2,000
+      households the planner gives less on many machines below about 96 GiB
+      with 16 cores, such as 10 workers at 4.26 GiB on 64 GiB, though not on
+      32 GiB (4 workers at 4.66 GiB), and at 128 GiB with 32 cores (22
+      workers at 4.12 GiB). Set ⌊(budget − 5.4 GiB) ÷ 4.4 GiB⌋ workers there:
+      9 and 20.
+    - Target compilation's cap is never below 6.4 GiB, above the 5.8 GiB it
+      needs. An input run can get too little on a machine with many cores for
+      its memory: SNAP eligibility's 8 workers at about 2.0 GiB on 32 GiB with
+      16 cores, where each needs about 2.3 GiB. 5 workers fit every input run
+      there. The measured figures are in
+      [`docs/stage-cost-model.md`](stage-cost-model.md).
+  - Where the interim figures come from (only those for batches of more than
+    2,000 households are still used): 1.4 · 6 set 5 GiB per worker and 3 GiB
     for the certifying process from reform passes over 2,000-household
     batches (about 3.5-4.7 GiB over two). In the export probe at the release
     tool's default of 5,000 households per batch (28 November, a 12%
@@ -1156,13 +1195,14 @@ stops certification.
     batches of up to 2,000 households, about 1.3 GiB above 1.4 · 6's
     largest reading at that size. The reform pass that reached 5.93 GiB at
     5,000 has not been measured alone at 2,000.
-  - The certifying process's interim 6 GiB applies while workers run, after
+  - The certifying process's interim 6 GiB, for larger batches, applies
+    while workers run, after
     its baseline engines are released; its peak during the baseline passes
     is the serial scorer's, with no worker running. Freed memory is not
     always returned to the system. The execution record reports the
     process's footprint when the workers start, so a run shows how it
-    compares with the 6 GiB. Once a certification reports pooled scoring and
-    the cost model is refreshed, P is that process's largest peak over the
+    compares with the planned figure. A measured P, as for batches of up to
+    2,000 households, is that process's largest peak over the
     post-export stages, its baseline passes included, plus 25%. That can be
     above its footprint while the workers run, so the planner may plan fewer
     workers than fit, never more; Anthony kept that figure on 8 December
