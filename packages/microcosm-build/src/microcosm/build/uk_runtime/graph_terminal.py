@@ -957,8 +957,10 @@ class UKFullGateKernel(KernelBase):
         # manifest, the target surfaces and their expected sets, and the
         # register loaders (terminal_gates). The parts of the check file each
         # run evaluates come from gate_battery (part_manifest), and each stage
-        # runs in a check run of the node's own (check_run, graph_check_runs,
-        # 2.1 · 2). What only one
+        # runs in a check run of the node's own and returns its saved file
+        # (check_run, graph_check_runs, check_results, with the trace record
+        # the run keeps and the file model's shared types, trace and
+        # diagnostics_schema; 2.1 · 2). What only one
         # phase computes through is that phase's own code, a node param that
         # run checks
         # (UK_FULL_GATE_PHASE_CODE, in gate_phase_codes, which this hash
@@ -971,9 +973,17 @@ class UKFullGateKernel(KernelBase):
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.target as calibrate_target
         import microcosm.graph.canonical as canonical_encoder
-        from microcosm.diagnostics import check_constants
+        from microcosm.diagnostics import check_constants, check_results
+        from microcosm.diagnostics import schema as diagnostics_schema
 
-        from .. import check_registry, check_run, gate_battery, gates, stage_evidence
+        from .. import (
+            check_registry,
+            check_run,
+            gate_battery,
+            gates,
+            stage_evidence,
+            trace,
+        )
         from . import (
             battery_bindings,
             council_tax_constants,
@@ -1000,6 +1010,9 @@ class UKFullGateKernel(KernelBase):
                         gate_battery,
                         check_run,
                         graph_check_runs,
+                        check_results,
+                        trace,
+                        diagnostics_schema,
                         check_constants,
                         gates,
                         check_registry,

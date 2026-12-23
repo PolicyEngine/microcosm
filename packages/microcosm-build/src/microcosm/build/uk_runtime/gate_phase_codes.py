@@ -264,7 +264,8 @@ def uk_terminal_only_code_hash() -> str:
       ``lcfs_consumption``) and label choices (``local_authority_input``,
       ``calibrate.hierarchy_labels``); ``microcosm.calibrate``'s
       diagnostics, target loss attribution and solve; and
-      ``microcosm.diagnostics``' catalogs and schema;
+      ``microcosm.diagnostics``' catalogs (its schema module is in the
+      kernel's hash, since both phases' check runs save through it, 2.1 · 2);
     - the solved problem and result it decodes (``microcosm.calibrate``'s
       artifacts, matrix and monetary binding), the frame it rebuilds
       (``graph_population``), the area-support summary (``local_rowwise``),
@@ -307,7 +308,6 @@ def uk_terminal_only_code_hash() -> str:
     import microcosm.calibrate.monetary_binding as monetary_binding
     import microcosm.calibrate.solve as calibrate_solve
     import microcosm.diagnostics.catalogs as diagnostics_catalogs
-    import microcosm.diagnostics.schema as diagnostics_schema
     import microcosm.frame.materialize as frame_materialize
     from microcosm.frame import table_copies as frame_table_copies
     from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
@@ -365,7 +365,6 @@ def uk_terminal_only_code_hash() -> str:
         receipt_counts,
         high_value_home_gates,
         diagnostics_catalogs,
-        diagnostics_schema,
         hierarchy_labels,
         diagnostics,
         calibrate_diagnostics,
