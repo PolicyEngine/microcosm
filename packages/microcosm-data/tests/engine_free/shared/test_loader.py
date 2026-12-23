@@ -1317,3 +1317,16 @@ def test_live_releases_json_resolves_to_a_coherent_certified_release(
     assert certified.artifact_revision is None
     assert re.fullmatch(r"[0-9a-f]{64}", certified.artifact_sha256)
     assert certified.model.name == spec.engine_package
+
+
+def test_the_download_function_is_the_loaders(monkeypatch) -> None:
+    """``huggingface_download_function`` gives other packages the function
+    the loader downloads with, so they import nothing from huggingface_hub
+    (3.1 · 1)."""
+
+    def stand_in(**_: object) -> str:
+        return "a path"
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", stand_in)
+
+    assert loader.huggingface_download_function() is stand_in
