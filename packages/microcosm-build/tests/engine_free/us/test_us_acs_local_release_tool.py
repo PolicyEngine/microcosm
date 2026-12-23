@@ -12474,8 +12474,10 @@ def test_the_gate_summary_keeps_its_keys_and_values(
     package's, on checks that all pass, equal the ones the tool wrote for the
     same inputs when its old runner decided them, key order included.
     ``generated_at`` differs on every run. The recorded ``gates`` stay as the
-    old runner wrote them. The limitations are text the tool states, so a
-    change to that text updates them in the record."""
+    old runner wrote them, but for one hash: a change to the register of
+    stored columns that aren't variables updates ``register_sha256``. The
+    limitations are text the tool states, so a change to that text updates
+    them in the record."""
 
     module = _load_tool_module()
     if step == "finalize":
