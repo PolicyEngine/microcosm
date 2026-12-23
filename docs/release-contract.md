@@ -84,7 +84,10 @@ anything else.
 - **UK.** It refuses the US-only options, takes every input from the build
   folder and from `<work dir>/inputs/`, and runs the UK certification
   (`microcosm.build.uk_runtime.release_cut_certifier`). Certification runs
-  the UK national checks over the calibrated dataset and composes the
+  its own checks of the spine, the reform validation, the clone index and
+  the score receipt (part `national_release` of `uk/checks.json`), then the
+  UK national checks over the calibrated dataset (part `national`), writing
+  each part's `*.check_results.json`, and composes the
   record from three check reports: the spine build's (`spine_gates.json`),
   the calibration step's (`terminal_gates.json`) and its own
   (`release_cut_gates.json`). It then runs the UK assembly
@@ -1113,8 +1116,12 @@ as the record's `default`, since the interface has no function that sets it;
 **What the goldens leave out.** No fixture holds a certification record or a
 check report, because both bind SHA-256 values of the UK check spec that most
 pull requests change (`_UK_GATE_BATTERY_POLICY_SHA256`,
-`_UK_GATE_BATTERY_GATES_MANIFEST_SHA256`, `_UK_GATE_BATTERY_SPEC_FINGERPRINT`
-and `_UK_CERTIFICATION_PART_DIGESTS`). `test_no_fixture_holds_a_certification`
+`_UK_GATE_BATTERY_GATES_MANIFEST_SHA256` and `_UK_GATE_BATTERY_SPEC_FINGERPRINT`
+for an exact-record-count release's one `terminal_gates.json`, which declares
+every stage but `calibration.household_base` and `national_release.final`;
+`_UK_CHECK_FILE_POLICY_SHA256`, `_UK_CHECK_FILE_GATES_MANIFEST_SHA256` and
+`_UK_CHECK_FILE_SPEC_FINGERPRINT` for the whole check file a certification
+record names; and `_UK_CERTIFICATION_PART_DIGESTS`). `test_no_fixture_holds_a_certification`
 checks that no fixture file is named `release_certification.json`, that no
 document's `kind` is `uk_release_certification`, and that no document
 carries an `attestation` or a `signature` key at any depth. The assembler's

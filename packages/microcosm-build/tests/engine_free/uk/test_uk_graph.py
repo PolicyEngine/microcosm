@@ -1389,17 +1389,6 @@ _REFUSAL_ONLY_HELPERS: dict[tuple[str, str], str] = {
         "returns its argument unchanged and refuses anything but person, "
         "benunit or household; the support channel's column names call it"
     ),
-    (
-        "microcosm.build.uk_runtime.graph_national",
-        "require_national_bound_spine",
-    ): (
-        "reads the bound spine's build sidecar, which the bound checkpoint "
-        "authenticated against its frame, for its stage and operation names, "
-        "its geography block's keys and its geographic clone count only, and "
-        "refuses the spine unless it is geography-first at one clone, through "
-        "spine_posture.require_national_spine; the national problem calls it "
-        "before it reads its frame or resolves anything (microcosm#931)"
-    ),
     ("microcosm.build.uk_runtime.full_measure", "_require_engine_clone_count"): (
         "reads only the frame's geographic clone count, through "
         "geographic_clone_count, and refuses the frame unless it holds the K "
@@ -1469,6 +1458,17 @@ _STAGE_UNBOUND_NAMES: dict[tuple[str, str], str] = {
 #: The same for the UK graph kernels: names a kernel reads from a module its
 #: key does not hash, each with why.
 _KERNEL_UNBOUND_NAMES: dict[tuple[str, str], str] = {
+    ("microcosm.build.uk_runtime.frs_spine", "FRS_TABLE_ROLE"): (
+        "names the raw FRS tables' artifact role in the packaged spine "
+        "stages, which the certifier's package check "
+        "(uk_household_base_package, through "
+        "spine_build.uk_spine_package_pin_failures) reads to pick the "
+        "artifacts whose pins it compares with the household base's. That "
+        "check is an entry of stage national_release.final, which only the "
+        "certifier runs, outside any graph: no node's gate scope names it, so "
+        "the national gates, which reach it through the whole registry, "
+        "never evaluate it (2.1 · 1)"
+    ),
     **{
         ("microcosm.build.uk_runtime.geography_sources", name): (
             "the LAD23 names lookup's pinned URL and digest: "
@@ -2930,12 +2930,19 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
             if binds_phase(sub)
         ]
         assert bound == ["phase = str(context.params['phase'])"], (ref, bound)
+        # The calls that evaluate a stage, and the argument that names it:
+        # the battery's ``evaluate_phase(gates, stage)`` and the check
+        # runner's ``run_stage_in_node(gates, part, stage)`` (2.1 · 1).
+        stage_arguments = {
+            "evaluate_phase": (1, "phase"),
+            "run_stage_in_node": (2, "stage"),
+        }
         evaluated = [
             sub
             for item in run.body[index + 1 :]
             for sub in ast.walk(item)
             if isinstance(sub, ast.Call)
-            and getattr(sub.func, "id", None) == "evaluate_phase"
+            and getattr(sub.func, "id", None) in stage_arguments
         ]
         # Each stage it evaluates is named by that phase: every place the run
         # binds the name it passes reads ``phase`` (``spine_stage``, and each
@@ -2960,9 +2967,10 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
         stages = [
             getattr(stage, "id", None)
             for sub in evaluated
+            for position, keyword in (stage_arguments[sub.func.id],)
             for stage in (
-                *sub.args[1:2],
-                *(word.value for word in sub.keywords if word.arg == "phase"),
+                *sub.args[position : position + 1],
+                *(word.value for word in sub.keywords if word.arg == keyword),
             )
         ]
         assert evaluated and len(stages) == len(evaluated), ref
@@ -3502,6 +3510,7 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
     (microcosm#931)."""
     import ast
 
+    from microcosm.build import check_run
     from microcosm.build.uk_runtime import (
         graph_evidence,
         graph_kernels,
@@ -3619,14 +3628,20 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
     # alone. The gate batteries' runs evaluate through it, and each phase is
     # followed past it into the checks it declares; the national gates' run
     # evaluates through it too, and is followed past it into the UK
-    # bindings' whole reach (_whole_registry_walk).
+    # bindings' whole reach (_whole_registry_walk). The spine and national
+    # gates' runs also open the shared check runner's run, which evaluates
+    # through it (check_run.open_check_run); the national gates' whole reach
+    # holds release_certification, whose _manifest_digests names it (2.1 · 1).
     registry = _GATE_REGISTRY
     assert namers[registry] == {
         "uk.full.bound_spine@1": frozenset(
             {(release_certification.__name__, "_manifest_digests")}
         ),
         "uk.spine-gates@1": frozenset(
-            {(graph_evidence.__name__, "UKSpineGateKernel.run")}
+            {
+                (graph_evidence.__name__, "UKSpineGateKernel.run"),
+                (check_run.__name__, "open_check_run"),
+            }
         ),
         "uk.full-gates.preflight@1": frozenset(
             {(graph_terminal.__name__, "UKFullGateKernel.run")}
@@ -3635,7 +3650,11 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
             {(graph_terminal.__name__, "UKFullGateKernel.run")}
         ),
         "uk.full.national-gates@1": frozenset(
-            {(graph_national.__name__, "UKNationalGateKernel.run")}
+            {
+                (graph_national.__name__, "UKNationalGateKernel.run"),
+                (check_run.__name__, "open_check_run"),
+                (release_certification.__name__, "_manifest_digests"),
+            }
         ),
     }
     assert set(namers[registry]) - {"uk.full.bound_spine@1"} == set(
@@ -3645,7 +3664,12 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
         assert registry in _kernel_rule_walks()[ref][ref].walk.met, ref
     assert _kernel_walk(type(kernels["uk.full.national-gates@1"])).met[
         registry
-    ] == frozenset({(graph_national.__name__, "UKNationalGateKernel.run")})
+    ] == frozenset(
+        {
+            (graph_national.__name__, "UKNationalGateKernel.run"),
+            (check_run.__name__, "open_check_run"),
+        }
+    )
     digests = _module_definitions(
         release_certification.__name__, _HELPER_SCOPE
     ).definitions["_manifest_digests"]

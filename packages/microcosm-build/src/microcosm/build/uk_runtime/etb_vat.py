@@ -35,7 +35,11 @@ from microcosm.build.uk_runtime.support_clip import (
     support_clip_to_donor_with_receipt,
 )
 from microcosm.build.uk_runtime.uc_relationships import household_family_role_counts
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 ETB_FILENAME = "householdv2_1977-2024.tab"
@@ -119,6 +123,7 @@ class UKETBVATStageTransform:
             () if self.last_fit_weight_records is None else self.last_fit_weight_records
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         config = etb_vat_configuration(self.stage)
@@ -157,13 +162,13 @@ class UKETBVATStageTransform:
             ),
         )
         imputed = clip_result.clipped
-        household = frame.table("household").copy()
+        household = copy_for_pandas_writes(frame.table("household"))
         household["full_rate_vat_expenditure_rate"] = imputed[
             "full_rate_vat_expenditure_rate"
         ].to_numpy()
         result = uk_national_frame(
-            person=frame.table("person").copy(),
-            benunit=frame.table("benunit").copy(),
+            person=frame.table("person"),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
