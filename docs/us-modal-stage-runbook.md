@@ -1062,9 +1062,9 @@ the base to `block_v1` (microcosm#1047). A build with Route A's
 `LOCATION_RULE=block_v1` builds its base with `route_a.sh` itself and does not
 hand a Modal base to Route A.
 
-**The facts file and the crosswalk.** The base draws each household's
-congressional district from the SOI district return counts of
-`base_ledger_facts`. Since microcosm#2014 it reads tax year 2023's district
+**The facts file and the crosswalk.** The base ages the PUF donor from
+`base_ledger_facts`, and draws each household's congressional district from its
+SOI district return counts. Since microcosm#2014 it reads tax year 2023's district
 rows, which are on the 118th Congress's plan. So:
 
 - The registration passes the packaged 118th-to-119th crosswalk. The 117th

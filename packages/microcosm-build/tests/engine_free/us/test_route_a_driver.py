@@ -484,7 +484,7 @@ def test_matching_feed_and_crosswalk_pins_are_notes_not_blockers(
         ("legacy", "MODE=run CERTIFY_ONLY=0", True),
         # --resolve checks the commit before it knows whether a build is accepted.
         ("legacy", "MODE=resolve; unset CERTIFY_ONLY", True),
-        # block_v1 passes the base no facts file.
+        # block_v1 draws no district from the facts file, so it may take another.
         ("block_v1", "MODE=run CERTIFY_ONLY=0", False),
         # A sample run draws from a base that is already built.
         ("legacy", "MODE=sample CERTIFY_ONLY=0", False),

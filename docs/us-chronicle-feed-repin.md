@@ -41,7 +41,9 @@ To move the pins:
    `DEFAULT_FEED_NAME` in `tools/build_us_target_parity_manifest.py` its name.
    The parity tool refuses the county file. Update the values that
    `test_us_chronicle_feed.py` and `test_us_chronicle_county_facts.py` pin.
-   Add the new feed's report to the chain in `test_us_esi_premiums.py`.
+   Add the new feed's report to the chain in `test_us_esi_premiums.py`. Give
+   `base_ledger_facts` in `docs/us-modal-stage-route-a-rerun-base-plan.json`
+   the new file's name and hash.
 5. Push. The check passes when the rebuilt files are the pinned ones, the
    parity files are current and the compile tests agree. When only the parity
    files are old, the artifact `us-target-parity` holds the new ones.

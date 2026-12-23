@@ -1200,11 +1200,12 @@ PUF_SUPPORT_BASE_INPUTS_2023_2025 = (
     *puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2023_2025),
     LKWEEKS_ARCHIVE_SEED.input,
 )
-# The base draws each household's district from the SOI district return counts
-# of the facts file. Since microcosm#2014 (11 December 2026) it reads tax year
-# 2023's district rows, which are on the 118th Congress's plan, so it needs the
-# crosswalk of that plan and a facts file that has those rows: the one the
-# plan's commit pins. The two registrations above stay on the 117th plan.
+# The base ages the PUF donor from the facts file, and draws each household's
+# district from the file's SOI district return counts. Since microcosm#2014
+# (11 December 2026) that draw reads tax year 2023's district rows, which are
+# on the 118th Congress's plan, so it needs the crosswalk of that plan and a
+# facts file that has those rows: the one the plan's commit pins. The two
+# registrations above stay on the 117th plan.
 CD_VINTAGE_CROSSWALK_118TH = TreeFile(
     path=(
         "packages/microcosm-build/src/microcosm/build/us_runtime/data/"

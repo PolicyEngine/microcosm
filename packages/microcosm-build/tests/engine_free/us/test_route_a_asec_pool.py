@@ -426,7 +426,6 @@ def test_staging_moves_the_verified_path_not_a_file_of_the_same_name(
     ) == ["--asec-h5", f"2025={staged}", "--asec-h5", f"2025={misplaced}"]
 
 
-#: The SOI district draw that block_v1 replaces: two flags with a value, one without.
 #: The legacy rule's district draw, which block_v1 drops. Both rules keep the
 #: feed: the base ages the PUF donor from it (microcosm#1248).
 _DISTRICT_DRAW_FLAGS = {
@@ -458,8 +457,9 @@ def _load_builder():
 
 
 def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
-    # The default stays the published run's command: the differential test
-    # above holds it to the legacy Modal registration flag for flag.
+    # The default stays the published run's command, except for the crosswalk:
+    # the differential test above holds it to the legacy Modal registration
+    # flag for flag.
     legacy = _driver_base_argv(tmp_path)
     assert "--location-rule" not in legacy
     block_v1 = _driver_base_argv(tmp_path, {"LOCATION_RULE": "block_v1"})
