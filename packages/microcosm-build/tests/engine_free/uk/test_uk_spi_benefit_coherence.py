@@ -16,6 +16,7 @@ from microcosm.build.uk_runtime.spi_benefit_coherence import (
     SPI_RESTORED_REPORT_COLUMNS,
     SPI_WITHIN_LIMIT_REPORT_COLUMNS,
     SPI_ZEROED_REPORT_COLUMNS,
+    UKSPIBenefitCoherenceStageTransform,
     UKSPIPermittedWorkLimit,
     _within_limit_receipt,
     apply_spi_benefit_coherence,
@@ -26,6 +27,17 @@ from microcosm.build.uk_runtime.spi_support import (
     support_source_id_column,
 )
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+)
 
 CATEGORY_RATES = frs_disability.UKDWPDisabilityCategoryRates(
     aa_lower=72.65,
@@ -711,3 +723,103 @@ def test_the_spi_take_up_residual_counts_within_each_geographic_clone(
     # One label per SPI unit: its own household's clone.
     assert sorted(strata.tolist()) == [0, 0, 1]
     assert len(alone) == len(frame.table("benunit"))
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+#: Reports each SPI copy holds before the stage, which the stage replaces:
+#: income-related JSA and ESA it zeroes, a war widow's pension and a widowed
+#: parent's allowance its twin does not report, and contributory ESA its twin
+#: has no award of. Keyed by person id.
+_SPI_REPORTS_BEFORE_THE_STAGE = {
+    105: {"jsa_income_reported": 350.0, "esa_income_reported": 420.0},
+    106: {"war_widows_pension_reported": 600.0, "esa_contrib_reported": 900.0},
+    107: {"widowed_parents_allowance_reported": 700.0},
+}
+_ENHANCED_DISABILITY_FLAG = "is_enhanced_disabled_for_benefits"
+
+
+def _coherence_frame():
+    """The fixture's tables, each SPI copy holding values the stage replaces.
+
+    In ``_frame`` the SPI copies already hold, in some columns the stage
+    writes, the values it writes there. Here they hold the reports in
+    :data:`_SPI_REPORTS_BEFORE_THE_STAGE`, and the enhanced disability flag
+    opposite to the one the stage derives from their disability benefits, so
+    the stage changes every column it writes, and the columns it leaves
+    unchanged are those it does not write.
+    """
+
+    frame = _frame()
+    person = frame.table("person").copy()
+    for person_id, reports in _SPI_REPORTS_BEFORE_THE_STAGE.items():
+        for column, value in reports.items():
+            person.loc[person["person_id"] == person_id, column] = value
+    spi = person[support_channel_column("person")].eq("spi").to_numpy()
+    derived = frs_disability.derive_frs_disability(
+        person.loc[spi], category_rates=CATEGORY_RATES, flag_rates=FLAG_RATES
+    )
+    person.loc[spi, _ENHANCED_DISABILITY_FLAG] = ~derived[
+        _ENHANCED_DISABILITY_FLAG
+    ].to_numpy(dtype=bool)
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person,
+                benunit=frame.table("benunit"),
+                household=frame.table("household"),
+                household_weights=frame.weights_for("household").values,
+                weight_kind=WeightKind.IMPORTANCE,
+                time_period="2024",
+            )
+        )
+    )
+
+
+def _apply_stage(frame):
+    return UKSPIBenefitCoherenceStageTransform(
+        stage=_committed_stage(),
+        contract=_Contract(),
+        population_policy=POLICY,
+        category_rates=CATEGORY_RATES,
+        flag_rates=FLAG_RATES,
+        permitted_work_limit=LIMIT,
+    )(frame)
+
+
+#: The stage, which runs ``apply_spi_benefit_coherence`` and, from it,
+#: ``_redraw_spi_uc_take_up``. It rewrites person and benefit unit columns
+#: and adds none.
+_SHARING_STEPS = {
+    "spi_benefit_coherence.UKSPIBenefitCoherenceStageTransform.__call__": (
+        SharingStep(
+            run=_apply_stage,
+            source=_coherence_frame,
+            digest="b45ae18d6152d3343d102fa2125bb18ff2873a89e11d629e36751fa8a980aac4",
+            written_entities=("person", "benunit"),
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])
