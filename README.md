@@ -236,9 +236,10 @@ like any other. Re-stage a finished run directory with
 `tools/stage_uk_rowwise_candidate.py`.
 See [docs/uk-staging-operations.md](docs/uk-staging-operations.md).
 
-A build folder of any release, as the US national, US local-area and UK
-builders write it (`<out>/releases/<release>/`), is staged as one bundle
-with `microcosm-stage-release-build`:
+A verified build folder of any release, as the US national, US local-area
+and UK builders write it (`<out>/releases/<release>/`) and
+`microcosm-verify-release-build` verifies it, is staged as one bundle with
+`microcosm-stage-release-build`:
 
 ```bash
 uv run microcosm-stage-release-build <out>/releases/<release> \
@@ -246,14 +247,20 @@ uv run microcosm-stage-release-build <out>/releases/<release> \
 ```
 
 It hands every file the folder's release manifest lists, with its role, to a
-short-lived emitter of its own, under `staged/<run ID>/` (the run ID is the
-build's name unless `--run-id` names another) in the release's
-`staged_bundle_repo`, or the repository `--repo-id` names. No check runs, and
-the build folder is never written: `staged_manifest.json`, `sha256sums.txt`
-and the delivery record `staged_dataset.json` go to `<out>/staged/<run ID>/`
-(or `--sidecar-dir`). The emitter uploads with the machine's Hugging Face
+short-lived emitter of its own, under `staged/<run ID>/` in the release's
+`staged_bundle_repo`, or the repository `--repo-id` names. A folder whose
+release manifest lists no `verification_report.json` is refused. The run ID
+is `<build>-v<verified_at>` (the report's verification time as
+`YYYYMMDDTHHMMSSZ`) unless `--run-id` names another, and the bundle carries
+the report and its `check_results.json`. No check runs, and the build folder
+is never written: `staged_manifest.json`, `sha256sums.txt` and the delivery
+record `staged_dataset.json` go to `<out>/staged/<run ID>/` (or
+`--sidecar-dir`). The emitter uploads with the machine's Hugging Face
 credential, which must be able to write the destination; the command checks
-that first. Fetch a staged bundle of any release, checking every digest, with
+that first. Every staged bundle records when it expires, 30 days after it
+was staged, and a daily job deletes expired bundles: see
+[docs/staged-bundles.md](docs/staged-bundles.md). Fetch a staged bundle of
+any release, checking every digest, with
 `tools/fetch_staged_bundle.py --release <release> --run-id <run ID>`
 (`--repo-id` names the repository directly).
 

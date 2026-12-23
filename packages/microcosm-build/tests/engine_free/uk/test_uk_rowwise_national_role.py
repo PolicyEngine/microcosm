@@ -76,9 +76,11 @@ from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
 from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_full_build_cli import (
+    UK_STAGING_REPOSITORY,
     committed_registers_review_date,
     geography_first_sidecar_fields,
     stand_in_signed_national_exclusion,
+    uk_staging_paths,
     use_national_exclusion_register,
     write_national_exclusion_register,
 )
@@ -823,7 +825,7 @@ def test_uk_national_role_publishes_telemetry_and_the_bundle_to_the_hub(
     assert run_id.startswith("uk-frs-calibration-attempt-")
     # The build's emitter committed the run files; the build uploaded nothing.
     assert hub.uploads == []
-    telemetry_paths = hub.paths("policyengine/populace-uk-staging")
+    telemetry_paths = uk_staging_paths(hub, "runs")
     assert telemetry_paths == sorted(
         f"runs/{run_id}/{name}"
         for name in (
@@ -852,7 +854,7 @@ def test_uk_national_role_publishes_telemetry_and_the_bundle_to_the_hub(
 
     assert len(hub.commits) == 1
     commit = hub.commits[0]
-    assert commit["repo_id"] == "policyengine/populace-uk-private"
+    assert commit["repo_id"] == UK_STAGING_REPOSITORY
     expected = {Path(entry["path"]).name for entry in manifest["outputs"].values()} | {
         builder.MANIFEST_FILENAME,
         "staged_manifest.json",
@@ -862,10 +864,10 @@ def test_uk_national_role_publishes_telemetry_and_the_bundle_to_the_hub(
     assert "microcosm_uk_2024_25.h5" in expected and "build_record.json" in expected
     staged = manifest["staged_dataset"]
     assert staged["status"] == "uploaded"
-    assert staged["repository"] == "policyengine/populace-uk-private"
+    assert staged["repository"] == UK_STAGING_REPOSITORY
     assert staged["prefix"] == f"staged/{run_id}"
     remote_h5 = hub.files[
-        ("policyengine/populace-uk-private", f"staged/{run_id}/microcosm_uk_2024_25.h5")
+        (UK_STAGING_REPOSITORY, f"staged/{run_id}/microcosm_uk_2024_25.h5")
     ]
     assert remote_h5 == (out / "artifacts" / "microcosm_uk_2024_25.h5").read_bytes()
     record = json.loads((out / "build_record.json").read_text())
@@ -895,9 +897,7 @@ def test_uk_national_role_leaves_a_build_record_the_emitter_did_not_copy(
     record_bytes = (out / "build_record.json").read_bytes()
     assert (
         record_bytes
-        == hub.files[
-            ("policyengine/populace-uk-private", f"staged/{run_id}/build_record.json")
-        ]
+        == hub.files[(UK_STAGING_REPOSITORY, f"staged/{run_id}/build_record.json")]
     )
     assert manifest["outputs"]["build_record"]["sha256"] == (
         hashlib.sha256(record_bytes).hexdigest()
@@ -950,7 +950,7 @@ def test_restaging_a_national_build_records_the_bundle_its_emitter_delivered(
     run_id = manifest["build_id"]
     staged = manifest["staged_dataset"]
     assert (staged["status"], staged["error_code"]) == ("failed", "UPLOAD_PENDING")
-    assert hub.paths("policyengine/populace-uk-private") == []
+    assert uk_staging_paths(hub, "staged") == []
     (handed_over,) = queue.jobs
     # The build record changed after the hand-over.
     (job,) = queue.jobs.values()
@@ -989,9 +989,7 @@ def test_restaging_a_national_build_records_the_bundle_its_emitter_delivered(
     # One commit: the bundle the build handed over, with its build record.
     assert len(hub.commits) == 1
     assert (
-        hub.files[
-            ("policyengine/populace-uk-private", f"staged/{run_id}/build_record.json")
-        ]
+        hub.files[(UK_STAGING_REPOSITORY, f"staged/{run_id}/build_record.json")]
         == job["copied"]["build_record.json"]
     )
     assert list(queue.jobs) == [handed_over]
@@ -1244,7 +1242,7 @@ def test_a_national_directory_moved_after_its_hand_over(monkeypatch, tmp_path, c
     staged = manifest["staged_dataset"]
     run_id = manifest["build_id"]
     remote_record = hub.files[
-        ("policyengine/populace-uk-private", f"staged/{run_id}/build_record.json")
+        (UK_STAGING_REPOSITORY, f"staged/{run_id}/build_record.json")
     ]
     assert len(hub.commits) == 1
     if case == "queued, then moved":
@@ -1299,7 +1297,7 @@ def test_a_national_builds_own_hand_over_settled_as_remote_differs_is_recorded(
                 "error_code": "REMOTE_DIFFERS",
                 "revision": None,
                 "attempts": 1,
-                "repository": "policyengine/populace-uk-private",
+                "repository": UK_STAGING_REPOSITORY,
                 "prefix": "",
                 "copied_files": [
                     builder.MANIFEST_FILENAME,

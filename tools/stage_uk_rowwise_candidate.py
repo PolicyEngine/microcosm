@@ -459,8 +459,8 @@ def _destination(repo_id: str | None, manifest: Mapping[str, Any]) -> str:
     if spec.country != "uk":
         raise SystemExit(
             f"error: release_id {release!r} is a {spec.country.upper()} release, "
-            "and a UK bundle is staged only in a UK release's repository; pass "
-            "--repo-id"
+            "and a UK bundle is staged only where a UK release's registry entry "
+            "names; pass --repo-id"
         )
     return spec.staged_bundle_repo
 

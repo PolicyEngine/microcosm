@@ -4,15 +4,19 @@ Staging run files (``runs/<run_id>/...``) go to the build's local emitter,
 which commits them to the dataset repository with the build's own Hugging
 Face credential (:class:`RunFileHandOver`); so do staged dataset bundles
 (:mod:`microcosm.build.staging_dataset`). :class:`HuggingFaceDatasetStorage`
-only reads the repository, for the tools that fetch a staged bundle.
+only reads the repository: for the tools that fetch a staged bundle, for the
+staging command's check of what a run ID already holds, and for the cleanup
+command that lists staged bundles and their expiry.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -35,8 +39,13 @@ __all__ = [
     "HuggingFaceDatasetStorage",
     "RunFileEmitter",
     "RunFileHandOver",
+    "STAGED_BUNDLE_INVENTORY",
+    "STAGED_BUNDLE_PREFIX",
+    "StagedBundleListing",
     "StagingRepositoryConfig",
+    "UTC_TIME_FORMAT",
     "confirm_and_report_final_commit",
+    "parse_utc_time",
     "report_final_commit",
     "warn_final_commit_unconfirmed",
     "warn_hand_over_failure",
@@ -62,6 +71,45 @@ FINAL_COMMIT_CHECK = "staging_final_commit"
 _PERMANENT_COMMIT_ERRORS = frozenset({"CREDENTIAL_MISSING"})
 #: The pause between two receipt queries.
 _RECEIPT_POLL_SECONDS = 0.5
+#: The folder under which staged bundles sit, one ``<run ID>/`` each.
+STAGED_BUNDLE_PREFIX = "staged"
+#: The inventory every staged bundle holds, which records its expiry.
+STAGED_BUNDLE_INVENTORY = "staged_manifest.json"
+#: The one form of a UTC time in a staged manifest, to the second, such as
+#: ``2027-01-23T10:11:12Z``; the collector reads ``expires_at`` in this form.
+UTC_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def parse_utc_time(value: object) -> datetime | None:
+    """``value`` as an aware UTC time, or None unless it is ``YYYY-MM-DDTHH:MM:SSZ``."""
+
+    if not isinstance(value, str) or len(value) != len("2027-01-23T10:11:12Z"):
+        return None
+    try:
+        parsed = datetime.strptime(value, UTC_TIME_FORMAT)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class StagedBundleListing:
+    """One folder under ``staged/`` and what its staged manifest says.
+
+    ``expires_at`` is the manifest's ``expires_at`` when it is a UTC time of
+    the form ``YYYY-MM-DDTHH:MM:SSZ``, and None otherwise: when the manifest
+    has none (bundles staged before bundles carried an expiry), holds
+    another value, or could not be read (``manifest_read`` is then False).
+    """
+
+    run_id: str
+    expires_at: str | None
+    manifest_read: bool
+
+    @property
+    def expiry(self) -> datetime | None:
+        """``expires_at`` as an aware UTC time, or None."""
+        return parse_utc_time(self.expires_at)
 
 
 @dataclass(frozen=True)
@@ -130,6 +178,55 @@ class HuggingFaceDatasetStorage:
             revision=revision,
         )
         return Path(local)
+
+    def list_staged_bundles(
+        self, prefix: str = STAGED_BUNDLE_PREFIX
+    ) -> list[StagedBundleListing]:
+        """Every folder under ``<prefix>/``, by run ID, with its expiry.
+
+        A repository with no ``<prefix>/`` folder holds no bundles. Each
+        folder's ``staged_manifest.json`` is downloaded and read; a folder
+        whose manifest is missing or cannot be read is listed with
+        ``manifest_read`` False and no expiry. Any other failure to list the
+        repository raises.
+        """
+
+        from huggingface_hub.hf_api import RepoFolder
+
+        from microcosm.data.release import missing_on_hub
+
+        api = self._api()
+        try:
+            entries = list(
+                api.list_repo_tree(
+                    self.repo_id, path_in_repo=prefix, repo_type="dataset"
+                )
+            )
+        except Exception as error:
+            if missing_on_hub(error):
+                return []
+            raise
+        run_ids = sorted(
+            entry.path.rsplit("/", 1)[-1]
+            for entry in entries
+            if isinstance(entry, RepoFolder)
+        )
+        return [self._staged_bundle(prefix, run_id) for run_id in run_ids]
+
+    def _staged_bundle(self, prefix: str, run_id: str) -> StagedBundleListing:
+        try:
+            local = self.download_file(f"{prefix}/{run_id}/{STAGED_BUNDLE_INVENTORY}")
+            manifest = json.loads(local.read_text(encoding="utf-8"))
+        except Exception:
+            return StagedBundleListing(run_id, expires_at=None, manifest_read=False)
+        if not isinstance(manifest, Mapping):
+            return StagedBundleListing(run_id, expires_at=None, manifest_read=False)
+        expires_at = manifest.get("expires_at")
+        return StagedBundleListing(
+            run_id,
+            expires_at=expires_at if parse_utc_time(expires_at) is not None else None,
+            manifest_read=True,
+        )
 
 
 class RunFileEmitter(Protocol):

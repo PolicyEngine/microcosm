@@ -243,8 +243,18 @@ policyengine/populace-uk-staging   runs/<run_id>/...          telemetry (above)
 ```
 
 The bundle's repository is the one the release's dataset registry entry names
-(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`); each UK
-release names its own release repository, where UK bundles have always gone.
+(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`): for every UK
+release, the UK staging repository, which also holds the run files. Bundles that UK builds staged before December 2026
+are in the UK release repository, where UK bundles went until then; they stay
+there until they are deleted by name, and a build resumed from a commit
+before the change still stages there.
+
+Every bundle's `staged_manifest.json` records when it expires (`expires_at`,
+30 days after it was staged, as `YYYY-MM-DDTHH:MM:SSZ`), and a daily job
+deletes the bundles whose expiry has passed from the US and UK staging
+repositories; a bundle without `expires_at` is kept. A build run with
+`--no-staging` or `--no-staged-dataset` stages no bundle, so there is nothing
+to delete. See [Staged bundles](staged-bundles.md).
 
 The bundle is every file `rowwise_candidate_manifest.json` registers under
 `outputs` (the H5, `calibration_diagnostics.json`, the gate report, the CSVs

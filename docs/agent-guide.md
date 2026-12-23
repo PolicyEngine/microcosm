@@ -76,7 +76,10 @@ PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `select-countries` orchestration job and the `ci` job. The same workflow's
 `engine-uk-after-merge` job runs on pushes to `main` only, after merge.
 A second workflow, `.github/workflows/us-chronicle-feed.yml`, rebuilds the US
-facts feed when a pull request changes its pin, scope or build tool.
+facts feed when a pull request changes its pin, scope or build tool. A third,
+`.github/workflows/staged-bundle-cleanup.yml`, runs every day from `main` and
+deletes expired staged bundles from the US and UK staging repositories
+([staged bundles](staged-bundles.md)).
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
 unless every other job passed, or skipped because `select-countries` succeeded
