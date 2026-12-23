@@ -92,6 +92,9 @@ from microcosm.build.us_runtime.snap_take_up import (
 from microcosm.build.us_runtime.spm_independence_role import (
     derive_us_spm_independence_role_from_manifest,
 )
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    derive_us_ssdi_medicare_months_from_manifest,
+)
 from microcosm.build.us_runtime.weeks_unemployed import (
     derive_us_weeks_unemployed_from_manifest,
     impute_us_weeks_unemployed_to_puf_support_from_manifest,
@@ -120,6 +123,7 @@ __all__ = [
     "derive_us_prior_year_income_from_manifest",
     "derive_us_relationship_inputs_from_manifest",
     "derive_us_retirement_distributions_from_manifest",
+    "derive_us_ssdi_medicare_months_from_manifest",
     "derive_us_workers_compensation_from_manifest",
     "derive_us_weeks_unemployed_from_manifest",
     "derive_us_wic_claim_from_manifest",
@@ -331,6 +335,7 @@ def us_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
         "derive_prior_year_income": derive_us_prior_year_income_from_manifest,
         "derive_relationship_inputs": derive_us_relationship_inputs_from_manifest,
         "derive_spm_independence_role": (derive_us_spm_independence_role_from_manifest),
+        "derive_ssdi_medicare_months": derive_us_ssdi_medicare_months_from_manifest,
         "derive_retirement_distributions": (
             derive_us_retirement_distributions_from_manifest
         ),

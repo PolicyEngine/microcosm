@@ -13,13 +13,15 @@ regular-IRA, SEP, and Keogh distributions as fully taxable, while Roth-IRA
 distributions are tax exempt.  After support cloning, archived
 ``datasets/cps/extended_cps.py`` lines 140-148, 639-745, and 1014-1073 replace,
 among the populated leaves restored here, the 401(k), 403(b), Keogh, and SEP
-values on the PUF half with CPS-trained QRF predictions. The archive also names
-three tax-exempt employer-account companions; their taxable fractions are 1.0,
-so they remain zero and are outside the populated coverage surface. The
-measured ASEC half remains exact, the PUF taxable-IRA source remains untouched,
-and the copied Roth-IRA value remains a direct ASEC mapping. The stage does not
-allocate a total across account types or manufacture values for the ASEC code-7
-residual category.
+values on the PUF half with CPS-trained QRF predictions. Microcosm replaces them
+for a tax unit's head and spouse only: a copied dependent keeps the amounts the
+survey recorded (microcosm#2105). The archive also names three tax-exempt
+employer-account companions; their taxable fractions are 1.0, so they remain
+zero and are outside the populated coverage surface. The measured ASEC half
+remains exact, the PUF taxable-IRA source remains untouched, and the copied
+Roth-IRA value remains a direct ASEC mapping. The stage does not allocate a
+total across account types or manufacture values for the ASEC code-7 residual
+category.
 """
 
 from __future__ import annotations
@@ -48,6 +50,10 @@ from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_gate_source_channel_series,
     support_role_series,
+)
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    tax_unit_filer_mask,
 )
 from microcosm.frame import (
     Frame,
@@ -356,16 +362,19 @@ def impute_us_retirement_distributions_to_puf_support_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """Replace PUF-support copies with the retired CPS-trained QRF outputs.
+    """Replace the copied filers' amounts with the retired CPS-trained QRF outputs.
 
     The first (unexpanded ASEC) pass is a no-op.  Once the support spine has an
     ASEC half and a PUF-tax-detail half, the common archived eight-predictor QRF
     trains on measured ASEC distributions and replaces the four populated
-    non-IRA outputs restored here on the PUF half. PUF taxable IRA remains
-    sourced from the tax-detail stage, and Roth IRA remains the direct copied
-    ASEC mapping. A rare QRF output may legitimately remain zero on the PUF half
-    when the fixed 5,000-row training sample contains no positive donor; the
-    measured ASEC half remains authoritative and is never overwritten.
+    non-IRA outputs restored here for the heads and spouses of the PUF half. A
+    copied dependent keeps the four amounts the survey recorded, which the copy
+    already holds (microcosm#2105). The QRF still predicts for everybody on the
+    PUF half, so leaving dependents out moves no filer's draw. PUF taxable IRA
+    remains sourced from the tax-detail stage, and Roth IRA remains the direct
+    copied ASEC mapping. A rare QRF output may legitimately remain zero on the
+    copied filers when the fixed 5,000-row training sample contains no positive
+    donor; the measured ASEC half remains authoritative and is never overwritten.
     """
 
     if operation.kind != "impute_retirement_distributions_to_puf_support":
@@ -420,6 +429,7 @@ def impute_us_retirement_distributions_to_puf_support_from_manifest(
         _PERSON_WEIGHT_COLUMN,
         *(_PUF_PREDICTOR_PREFIX + predictor for predictor in predictors),
         *_PUF_QRF_OUTPUT_COLUMNS,
+        TAX_UNIT_ROLE_COLUMN,
     ]
     missing = [column for column in required if column not in frame.columns]
     if missing:
@@ -436,6 +446,7 @@ def impute_us_retirement_distributions_to_puf_support_from_manifest(
             "US retirement-distribution PUF imputation requires nonempty ASEC "
             "and PUF-tax-detail support channels."
         )
+    puf_filers = tax_unit_filer_mask(frame.loc[puf_mask, TAX_UNIT_ROLE_COLUMN])
 
     predictor_columns = [_PUF_PREDICTOR_PREFIX + value for value in predictors]
     training = frame.loc[
@@ -486,8 +497,11 @@ def impute_us_retirement_distributions_to_puf_support_from_manifest(
     predictions = fitted.predict(test).clip(lower=0.0)
 
     result = copy_for_pandas_writes(frame)
+    written = np.zeros(len(result), dtype=bool)
+    written[np.flatnonzero(puf_mask)] = puf_filers
     for column in _PUF_QRF_OUTPUT_COLUMNS:
-        result.loc[puf_mask, column] = predictions[column].to_numpy(dtype=np.float64)
+        predicted = predictions[column].to_numpy(dtype=np.float64)
+        result.loc[written, column] = predicted[puf_filers]
     return result
 
 
@@ -561,7 +575,8 @@ def _person_retirement_distribution_predictors(frame: Frame) -> pd.DataFrame:
     if "tax_unit_role_input" not in person:
         raise SourceRuntimeError(
             "US retirement-distribution PUF imputation requires "
-            "tax_unit_role_input to count dependents."
+            "tax_unit_role_input to count dependents and to find each unit's head "
+            "and spouse (microcosm#2105)."
         )
     dependent = (
         person["tax_unit_role_input"]

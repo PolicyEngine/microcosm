@@ -246,6 +246,11 @@ from microcosm.build.us_runtime.acs_local_auto_loans import (
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
 )
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    ACS_LOCAL_DEPENDENT_INCOME_COLUMNS,
+    ACS_LOCAL_DEPENDENT_INCOME_KEY,
+    acs_local_dependent_income_record_failures,
+)
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
     ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS,
@@ -2144,10 +2149,11 @@ def _default_reviewed_null_system():
 
 
 def _reviewed_null_context(
-    summary_path: Path, *, engine=None, system=None
+    summary_path: Path, *, engine=None, system=None, summary: dict | None = None
 ) -> _ReviewedNullContext:
     """Read the staging register and the engine's inputs, or refuse.
 
+    ``summary`` is the staging summary, if the caller has already read it.
     Raises ``ValueError`` for a summary without a register and
     :class:`DeclaredSourceInputNullError` for a register naming a declared
     dataset source input.
@@ -2157,7 +2163,8 @@ def _reviewed_null_context(
         us_declared_dataset_source_inputs,
     )
 
-    summary = json.loads(Path(summary_path).read_text())
+    if summary is None:
+        summary = json.loads(Path(summary_path).read_text())
     register = {
         (entry["entity"], entry["column"]): entry
         for entry in summary.get("reviewed_engine_input_nulls", [])
@@ -2198,12 +2205,14 @@ class ReviewedNullRules(NamedTuple):
 
 
 def read_reviewed_null_rules(
-    summary_path: Path, *, engine=None, system=None
+    summary_path: Path, *, engine=None, system=None, summary: dict | None = None
 ) -> ReviewedNullRules:
     """Read the register and the engine's inputs, and refuse nothing yet."""
 
     try:
-        context = _reviewed_null_context(summary_path, engine=engine, system=system)
+        context = _reviewed_null_context(
+            summary_path, engine=engine, system=system, summary=summary
+        )
     except Exception as refusal:
         return ReviewedNullRules(context=None, refusal=refusal)
     return ReviewedNullRules(context=context, refusal=None)
@@ -7041,6 +7050,7 @@ def do_materialize(
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
@@ -7073,6 +7083,7 @@ def do_materialize(
     materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
+    _require_summary_of_staging(staging_summary, staging_sha)
     ladder_sha = _sha256(args.ladder)
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
@@ -8223,10 +8234,12 @@ def do_calibrate(args) -> None:
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -9022,6 +9035,7 @@ def _streamed_calibrated_tables(
     staging: _StagingRead,
     frame,
     *,
+    staging_summary: dict,
     loaded_columns: dict[str, list[str]],
     loaded_person_ids: np.ndarray,
     weights: np.ndarray,
@@ -9100,7 +9114,9 @@ def _streamed_calibrated_tables(
     # fill_reviewed_nulls on the whole tables, over the rows the H5 keeps. A
     # copied column is filled as it is written, so counting, which also tries
     # its fill, reads it in the parts it is copied in.
-    rules = read_reviewed_null_rules(_staging_summary_path(args))
+    rules = read_reviewed_null_rules(
+        _staging_summary_path(args), summary=staging_summary
+    )
     counts = []
     for entity, plan in plans.items():
         table = projected.table(entity)
@@ -9267,10 +9283,12 @@ def _write_calibrated_artifact(
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -9347,6 +9365,7 @@ def _write_calibrated_artifact(
                 args,
                 staging,
                 frame,
+                staging_summary=staging_summary,
                 loaded_columns=loaded_columns,
                 loaded_person_ids=loaded_person_ids,
                 weights=weights,
@@ -9356,7 +9375,7 @@ def _write_calibrated_artifact(
         gc.collect()
         live.check_shared_columns()
         location_attributes = calibrated_location_root_attributes(
-            _load_json(_staging_summary_path(args)),
+            staging_summary,
             targets_ladder_sha256=identity.get("ladder_sha256"),
         )
         tables = {
@@ -10802,7 +10821,12 @@ def finalize_reviewed_limitations(
                 "remedy experiments). The QRF transfer replicates the donor "
                 "distribution onto the ACS spine."
             ),
-            "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+            "treatment": (
+                "Tracked via microcosm#393; propagates on re-transfer. ACS "
+                "dependents aged 15 and over don't carry it: their amount is "
+                "capped at their own other-income answer "
+                "(acs_dependent_income_set_to_answers)."
+            ),
             "calibration_blocker": False,
         },
         {
@@ -11094,7 +11118,10 @@ def finalize_reviewed_limitations(
                 "already transfers "
                 + ", ".join(ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS)
                 + ", so this pass transfers only the other account types and "
-                "refuses any overlap with the shared plan."
+                "refuses any overlap with the shared plan. For retirement and "
+                "disability amounts, dependents aged 15 and over keep their "
+                "own answers' totals instead "
+                "(acs_dependent_income_set_to_answers)."
             ),
             "treatment": (
                 "Gated by acs_local_income_transfer_signal at staging and "
@@ -11122,9 +11149,13 @@ def finalize_reviewed_limitations(
                 "items stand in for the ASEC PEDIS* items, and a blank below "
                 "an item's minimum question age reads as no difficulty; age, "
                 "sex, wages and marriage are native; interest, dividend and "
-                "rental income, liquid assets and Social Security disability "
-                "come from the shared transfer, and disability benefits from "
-                "the local income pass. ACS persons under 65 who report SSI "
+                "rental income and Social Security disability come from the "
+                "shared transfer, liquid assets from the redraw that reads SNAP "
+                "receipt, and disability benefits from the local income pass. "
+                "Dependents aged 15 and over keep their own answers' totals for "
+                "interest, dividends, rent and disability benefits "
+                "(acs_dependent_income_set_to_answers). ACS persons under 65 "
+                "who report SSI "
                 "(SSIP) are anchored, and the draws are keyed on "
                 "acs_2024_1yr:SERIALNO:SPORDER and the build seed. SSI take-up "
                 "on ACS rows is then assigned against these criteria "
@@ -11213,6 +11244,29 @@ def finalize_reviewed_limitations(
                 "Medicaid states and every shortfall and excess are "
                 "reported, not failed. The consumer export applies the "
                 "recorded assignment and must reproduce its digest."
+            ),
+            "calibration_blocker": False,
+        },
+        {
+            "id": "acs_dependent_income_set_to_answers",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": list(ACS_LOCAL_DEPENDENT_INCOME_COLUMNS),
+            "reason": (
+                "ACS dependents aged 15 and over report their own investment "
+                "and retirement totals. R1 uses positive tax draws to split "
+                "INTP and RETP. With no positive draw it assigns the answer "
+                "to taxable interest or a taxable private pension by convention. "
+                "An investment loss goes to rent. Adjusted OIP caps alimony "
+                "and miscellaneous income because it also includes benefits "
+                "and child support. SEMP already includes business and farm "
+                "earnings. The ACS does not ask about capital gains, so "
+                "dependents' capital gains are zero, including losses."
+            ),
+            "treatment": (
+                "R1 clears additional business draws, tax items outside the "
+                "survey and business flags. The acs_local_dependent_income_signal "
+                "gate checks the answers and zeros before staging export."
             ),
             "calibration_blocker": False,
         },
@@ -12620,6 +12674,46 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
     return receipt
 
 
+def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> None:
+    """Refuse a staging summary written with another staging H5.
+
+    Every staging check here reads the summary, so its evidence has to be about
+    the file in use. The staging builder records that file's digest in it. Pass
+    the summary the stage goes on to use: a second read could find another one.
+    """
+
+    output = staging_summary.get("output")
+    recorded = output.get("sha256") if isinstance(output, dict) else None
+    if recorded != staging_sha256:
+        raise SystemExit(
+            "The staging summary describes another file: it records a staging H5 "
+            f"with sha256 {recorded}, and the one in use has {staging_sha256}. "
+            "Use the summary the staging builder wrote with this file, or re-run "
+            "staging (tools/build_us_acs_multispine_base.py)."
+        )
+
+
+def _require_local_dependent_income(staging_summary: dict) -> dict:
+    """The staging dependent income receipt, or refuse the staging run.
+
+    Staging sets the drawn income of ACS dependents aged 15 and over to their
+    own answers and gates the result before writing the H5. A summary without
+    the current rule's receipt and a passing gate comes from an earlier run,
+    whose dependents still hold their draws, while this release's limitations
+    say they don't.
+    """
+
+    failures = acs_local_dependent_income_record_failures(staging_summary)
+    if failures:
+        raise SystemExit(
+            "The staging summary records no passing ACS dependent income step: "
+            "dependents aged 15 and over would keep income drawn from the donor "
+            f"in place of their own answers. {' '.join(failures)} Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
+        )
+    return staging_summary[ACS_LOCAL_DEPENDENT_INCOME_KEY]
+
+
 def _require_local_pensions(
     staging_summary: dict, person_columns: Sequence[str] | None = None
 ) -> None:
@@ -13045,6 +13139,8 @@ def do_finalize(args) -> None:
             "--stage calibrate first."
         )
     identity = _verify_run_identity(args)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
+    _require_local_dependent_income(staging_summary)
     _require_current_calibration(identity, diagnostics, stage="finalize")
     if "target_roles_sha256" in identity:
         _verify_checkpoint_digests(args.checkpoint_dir, identity)
@@ -13975,6 +14071,7 @@ def do_package(
     spine_qa = _load_json(args.checkpoint_dir / "spine_qa.json")
     consumer_export = _load_json(args.checkpoint_dir / "consumer_export.json")
     identity = _verify_run_identity(args)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     if not gate_report:
         raise SystemExit("No gate report; run --stage finalize first.")
     if not final_summary.get("simulation_ready"):
@@ -13983,6 +14080,7 @@ def do_package(
         )
     # Before any release directory exists: a refused smoke leaves nothing.
     staging_orchestration = _require_uncapped_staging(staging_summary)
+    _require_local_dependent_income(staging_summary)
     soi_mode = _require_recorded_soi_mode(materialize_rss)
     _require_full_rung(identity)
     _require_current_calibration(identity, diagnostics, stage="package")

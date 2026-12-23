@@ -38,7 +38,7 @@ def test_us_package_has_thirteen_typed_domains_and_loads_through_one_seam(
         resolved_us_spec.spec_sha256
     )
     assert resolved_country_spec.sources is not None
-    assert len(resolved_country_spec.sources.stages) == 39
+    assert len(resolved_country_spec.sources.stages) == 40
     assert resolved_country_spec.support_spine is not None
     assert len(resolved_country_spec.support_spine.support_spine.sources) == 2
 
@@ -82,7 +82,7 @@ def test_constant_derived_domain_counts_are_complete(
     catalogs = _domain(resolved_us_spec, ResourceKind.CATALOGS)
 
     assert len(sources["sources"]) == 8
-    assert len(sources["stages"]) == 39
+    assert len(sources["stages"]) == 40
 
     families = imputation["families"]
     family_counts = Counter(family["stage"] for family in families)
@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926'
+        == '15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905'
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == 'e81a44d2d8a34d2a57d42e458f27311da407718510d1c2e4cecfe154fb1370d3'
+        == 'abe4c2c7608190dc6a7cf8a58cad2e7b055795c83b327223150a386880a21cb6'
     )
 
     assert len(take_up["programs"]) == 24
@@ -283,7 +283,7 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "identity_generation": 1,
         "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 83
     assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
     assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
     assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0

@@ -64,6 +64,7 @@ from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
     shadow_wiring,
 )
+from test_support.paths import paths_for
 
 #: The parts of us/checks.json, each wired in its tool.
 WIRED_PARTS = ("base", "pool", "national", "local")
@@ -88,14 +89,20 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the housing gate's two owner property tax bands
+        # (microcosm#2242).
+        # Moved by the tax-file copies' check (#2134) and the dependents' check
+        # (#2105).
+        # Moved by the copies keeping two retirement deductions of the tax file,
+        # which leave the survey-against-copies comparison.
         "gates_manifest_sha256": (
-            "82a93d3db3502f89bc728432119b8ded9b72479d0388ae133c68a69dc5191393"
+            "d96cf5b95c2937140b91444cc9cba17fcc3cf3bc3ce5a955c8457b884005cc59"
         ),
         "policy_sha256": (
-            "01ce79f94d949bc7ed888b85125a55f52f5d18bb4e3e8beb34d460a0f0e106f6"
+            "a6931fa1f267ebfd31cc00d7ea32987130cb2c28a96ab845ea6dc11ce78f3b1a"
         ),
         "spec_fingerprint": (
-            "7da031fb23189caac85251f32ff3a917ef2b19997b6d0bae054a4dd9046007cd"
+            "37f814524a1f2d69f88f18c801a65e8c7309c4c94189c10e9b840114081bfe15"
         ),
     },
     "pool": {
@@ -136,14 +143,20 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the housing gate's two owner property tax bands
+        # (microcosm#2242).
+        # Moved by the tax-file copies' check (#2134) and the dependents' check
+        # (#2105).
+        # Moved by the copies keeping two retirement deductions of the tax file,
+        # which leave the survey-against-copies comparison.
         "gates_manifest_sha256": (
-            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
+            "11800052307ba2ae60790f07d43f1de7da4e1feb9212f6a4b0ad69bcca1f7193"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "aea16f307af3081705007d37954caecabf88ae2c32b0d175e422cf95cb7a4b63"
         ),
         "spec_fingerprint": (
-            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
+            "413594ce56e9ae4c59cfd8e9d8f33b962c35b9eec1e2d3091934f88e49199acc"
         ),
     },
     "local": {
@@ -262,6 +275,37 @@ def test_the_parts_partition_the_spec() -> None:
     assert len(owned) == len(set(owned))
 
 
+def test_the_contract_doc_counts_each_parts_entries() -> None:
+    root = paths_for("microcosm-build").repository
+    doc = (root / "docs" / "gate-battery-contract.md").read_text(encoding="utf-8")
+    counts = {part: len(us_part_manifest(part).gates) for part in WIRED_PARTS}
+    assert (
+        f"declares {sum(counts.values())} entries in four parts, one for each US "
+        f"build tool: `base` (Route A's base, {counts['base']}), `pool` (the "
+        f"multispine pool's stacked path, {counts['pool']}), `national` (the "
+        f"national release, {counts['national']}) and `local` (ACS local, "
+        f"{counts['local']})."
+    ) in " ".join(doc.split())
+
+
+def test_both_holder_checks_use_one_binding_and_only_the_declared_limits() -> None:
+    name = "us_dependent_drawn_income"
+    for part in ("base", "national"):
+        (entry,) = [entry for entry in _entries(part) if entry.gate == name]
+        assert entry.id == f"us_{part}_dependent_drawn_income"
+        assert entry.phase == f"{part}.dependent_drawn_income"
+        assert entry.criticality == "release_blocking"
+        binding = _registry(part)[name]
+        assert binding.spec is US_CHECK_SPECS[name]
+        assert not binding.pinned_values()
+        gate = resolve_reference(binding.spec.gate, tool=binding.tool)
+        parameters = inspect.signature(gate).parameters
+        assert binding.spec.parameters == {"max_ratio", "min_tax_file_rows"}
+        for key in binding.spec.parameters:
+            assert parameters[key].kind is inspect.Parameter.KEYWORD_ONLY
+            assert parameters[key].default is inspect.Parameter.empty
+
+
 def test_an_undeclared_part_is_refused() -> None:
     with pytest.raises(ValueError, match="declares no part 'elsewhere'"):
         us_part_manifest("elsewhere")
@@ -294,6 +338,19 @@ def test_every_pinned_threshold_equals_todays_constant(part) -> None:
         today = registry[entry.gate].pinned_values()
         declared = {key: entry.parameters[key] for key in today}
         assert _same(declared, today), (entry.id, declared, today)
+
+
+@pytest.mark.parametrize("part", ("base", "national"))
+def test_the_housing_binding_pins_every_band_its_gate_reads(part) -> None:
+    # The test above compares only the bands the binding names, so a new band
+    # that nobody pinned would block a build without any entry declaring it.
+    module = importlib.import_module("microcosm.build.us_runtime.housing_inputs")
+    bands = {
+        name.lstrip("_").lower() for name in vars(module) if name.endswith("_BAND")
+    }
+    assert "owner_tax_mean_band" in bands
+    binding = _registry(part)["us_housing_inputs_signal"]
+    assert set(binding.pinned_values()) == bands
 
 
 @pytest.mark.parametrize("part", WIRED_PARTS)

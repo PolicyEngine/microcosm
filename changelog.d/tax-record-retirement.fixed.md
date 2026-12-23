@@ -1,0 +1,1 @@
+US tax-file copies now keep the traditional IRA and self-employed pension deductions split by earnings. To protect an IRA deduction, the build clears workplace draws for both filers and the Roth IRA draw for the holder. The pool applies the same rules to the draws it transfers to ACS records, copies included.

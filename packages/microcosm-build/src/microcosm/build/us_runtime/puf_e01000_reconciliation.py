@@ -24,6 +24,7 @@ __all__ = [
     "PUF_E01000_RECONCILIATION_SCHEMA_VERSION",
     "build_puf_e01000_reconciliation_basis",
     "finalize_puf_e01000_reconciliation",
+    "puf_capital_gains_by_sign",
     "puf_capital_gains_joint_metrics",
     "puf_processed_capital_gains_stage",
     "puf_raw_e01000_stage",
@@ -50,6 +51,36 @@ _METRIC_KEYS = (
     "weighted_signed_mass",
     "weighted_positive_mass",
 )
+
+
+def puf_capital_gains_by_sign(
+    returns: pd.DataFrame, weights: np.ndarray, *, disclosed_terms: set[str]
+) -> dict[str, dict[str, dict[str, float | bool | None]]]:
+    """Count copies by sign only where the pin disclosed both signs."""
+
+    short_column, long_column = PUF_SCHEDULE_D_JOINT_COLUMNS
+    short, long = (
+        returns[column].to_numpy(dtype=np.float64)
+        for column in PUF_SCHEDULE_D_JOINT_COLUMNS
+    )
+    result = {}
+    for name, values, disclosed in (
+        ("short_term", short, short_column in disclosed_terms),
+        ("long_term", long, long_column in disclosed_terms),
+        ("net", short + long, disclosed_terms.issuperset(PUF_SCHEDULE_D_JOINT_COLUMNS)),
+    ):
+        result[name] = {
+            sign: {
+                "weighted_returns": float(weights[mask].sum()) if disclosed else None,
+                "withheld": not disclosed,
+            }
+            for sign, mask in (
+                ("negative", values < 0),
+                ("zero", values == 0),
+                ("positive", values > 0),
+            )
+        }
+    return result
 
 
 def puf_capital_gains_joint_metrics(

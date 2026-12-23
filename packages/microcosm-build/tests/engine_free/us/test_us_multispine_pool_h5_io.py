@@ -55,7 +55,10 @@ from microcosm.build.us_runtime.h5_io import (
 from microcosm.build.us_runtime.immigration import (
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
 )
-from microcosm.build.us_runtime.late_producer_dag import ProducerContract
+from microcosm.build.us_runtime.late_producer_dag import (
+    ProducerContract,
+    ProducerInput,
+)
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     spine_assembly_manifest,
@@ -1100,7 +1103,13 @@ def _canonical_late_calibration_owner_receipt(
         dtype=np.float64,
     )
     entity_ids = table[frame.schema.entity_id_column(spec.entity)].to_numpy(copy=False)
-    constrained = spec.special_constraint != "none"
+    # A transfer clears these incomes under 15 (microcosm#2105), so their
+    # calibration is bounded by age. Every fixture person is an adult.
+    asked_from_15 = (
+        spec.entity == "person"
+        and spec.target in acs_transfer_runtime.ACS_INCOME_UNIVERSE_INPUTS
+    )
+    constrained = spec.special_constraint != "none" or asked_from_15
     application = post_transfer_calibration_runtime.apply_post_transfer_calibration(
         frame,
         entity=spec.entity,
@@ -1131,6 +1140,13 @@ def _canonical_late_calibration_owner_receipt(
         )
     elif spec.special_constraint == "weeks_requires_positive_unemployment_compensation":
         constraint["positive_unemployment_mutable_rows"] = scope["allowed_carrier_rows"]
+    elif asked_from_15:
+        constraint.update(
+            {
+                "income_universe_minimum_age": 15,
+                "income_universe_mutable_rows": scope["allowed_carrier_rows"],
+            }
+        )
     owner: dict[str, object] = {
         "stage": "late_transfer",
         "reference_selection": "asec_origin_clone_0",
@@ -1215,6 +1231,59 @@ def _canonical_pregnancy_structural_receipt() -> dict[str, object]:
         "final_domain_violation_rows": 0,
         "final_clone_disagreement_source_persons": 0,
         "status": "verified",
+    }
+
+
+def _fixture_declared_input(
+    requirement: ProducerInput, available: Mapping[str, object]
+) -> dict[str, object]:
+    """Evidence that one declared input is filled, with synthetic content."""
+
+    alternatives = []
+    for alternative in requirement.alternatives:
+        physical_evidence = []
+        for column in alternative:
+            is_virtual = (
+                column.column.startswith("@")
+                and column.column != "@resolved_weight"
+                and column.entity != "frame"
+            )
+            key = f"{column.entity}.{column.column}"
+            resource_receipt = available.get(key) if is_virtual else None
+            present = not is_virtual or resource_receipt is not None
+            physical_evidence.append(
+                {
+                    "entity": column.entity,
+                    "column": column.column,
+                    "value_kind": column.value_kind,
+                    "required_scope": requirement.required_scope,
+                    "scope_rows": 1,
+                    "missing_rows": 0 if present else 1,
+                    "invalid_rows": 0,
+                    "status": "present" if present else "absent",
+                    "content_sha256": (
+                        stacked_spine_module._canonical_sha256(resource_receipt)
+                        if resource_receipt is not None
+                        else "2" * 64
+                    ),
+                    **(
+                        {"weight_kind": "household_weight"}
+                        if column.column == "@resolved_weight"
+                        else {}
+                    ),
+                }
+            )
+        alternatives.append(physical_evidence)
+    evidence = {"alternatives": alternatives}
+    evidence["sha256"] = stacked_spine_module._canonical_sha256(evidence)
+    return {
+        "entity": requirement.entity,
+        "column": requirement.column,
+        "required_scope": requirement.required_scope,
+        "producing_stage": requirement.producing_stage,
+        "unfilled_rows": 0,
+        "invalid_rows": 0,
+        "evidence": evidence,
     }
 
 
@@ -1399,6 +1468,12 @@ def _canonical_stacked_late_dag_receipt(
             for producer in schedule.order
             if producer != stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE
         ],
+        "acs_retirement_removals": {
+            "people": 0,
+            "weighted_dollars": 0.0,
+            "roth_ira_returns": 0,
+            "roth_ira_weighted_dollars": 0.0,
+        },
         "groups": group_receipts,
         "targets": aggregate_targets,
         "completion": {
@@ -1476,56 +1551,10 @@ def _canonical_stacked_late_dag_receipt(
             )
         else:
             available = {}
-        declared_inputs = []
-        for requirement in contract.inputs:
-            alternatives = []
-            for alternative in requirement.alternatives:
-                physical_evidence = []
-                for column in alternative:
-                    is_virtual = (
-                        column.column.startswith("@")
-                        and column.column != "@resolved_weight"
-                        and column.entity != "frame"
-                    )
-                    key = f"{column.entity}.{column.column}"
-                    resource_receipt = available.get(key) if is_virtual else None
-                    present = not is_virtual or resource_receipt is not None
-                    physical_evidence.append(
-                        {
-                            "entity": column.entity,
-                            "column": column.column,
-                            "value_kind": column.value_kind,
-                            "required_scope": requirement.required_scope,
-                            "scope_rows": 1,
-                            "missing_rows": 0 if present else 1,
-                            "invalid_rows": 0,
-                            "status": "present" if present else "absent",
-                            "content_sha256": (
-                                stacked_spine_module._canonical_sha256(resource_receipt)
-                                if resource_receipt is not None
-                                else "2" * 64
-                            ),
-                            **(
-                                {"weight_kind": "household_weight"}
-                                if column.column == "@resolved_weight"
-                                else {}
-                            ),
-                        }
-                    )
-                alternatives.append(physical_evidence)
-            evidence = {"alternatives": alternatives}
-            evidence["sha256"] = stacked_spine_module._canonical_sha256(evidence)
-            declared_inputs.append(
-                {
-                    "entity": requirement.entity,
-                    "column": requirement.column,
-                    "required_scope": requirement.required_scope,
-                    "producing_stage": requirement.producing_stage,
-                    "unfilled_rows": 0,
-                    "invalid_rows": 0,
-                    "evidence": evidence,
-                }
-            )
+        declared_inputs = [
+            _fixture_declared_input(requirement, available)
+            for requirement in contract.inputs
+        ]
         output_surface = [
             {
                 "entity": output.entity,
@@ -1631,6 +1660,18 @@ def _strip_immigration_transfer_evidence(transfer: dict[str, object]) -> None:
             historical(target_key, receipt)
     for target_key, receipt in transfer["targets"].items():
         historical(target_key, receipt)
+
+
+def _strip_income_calibration_age_evidence(transfer: dict[str, object]) -> None:
+    """Restore the calibration receipts of a pool older than the under-15 rule."""
+
+    surfaces = [group["targets"] for group in transfer["groups"].values()]
+    for targets in (*surfaces, transfer["targets"]):
+        for receipt in targets.values():
+            constraint = receipt.get("post_transfer_calibration", {}).get("constraint")
+            if constraint is not None:
+                constraint.pop("income_universe_minimum_age", None)
+                constraint.pop("income_universe_mutable_rows", None)
 
 
 _IMMIGRATION_SOURCE_PRODUCER = "source:with_us_immigration_inputs"
@@ -1852,13 +1893,16 @@ def _late_row(manifest_path: Path, producer: str) -> dict[str, object]:
     return next(row for row in dag["execution"] if row["producer"] == producer)
 
 
-def _declared_input_columns(row: Mapping[str, object]) -> set[str]:
+def _evidence_columns(declared_input: Mapping[str, object]) -> set[str]:
     return {
         column["column"]
-        for declared in row["declared_inputs"]
-        for alternative in declared["evidence"]["alternatives"]
+        for alternative in declared_input["evidence"]["alternatives"]
         for column in alternative
     }
+
+
+def _declared_input_columns(row: Mapping[str, object]) -> set[str]:
+    return set().union(*map(_evidence_columns, row["declared_inputs"]))
 
 
 def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
@@ -1880,6 +1924,10 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
         ("person", "tax_exempt_public_pension_income"),
         ("person", clock),
     }
+    # Schema 9/16 read the model input rental_income, itself a primary-PUF
+    # output, where today's donor predictor reads the survey's RNT_VAL.
+    survey_columns = set(acs_transfer_runtime.ACS_TRANSFER_SURVEY_COMPONENT_INPUTS)
+    legacy = late_producer_registry_module.legacy_us_late_producer_contracts()
     transfer_model_config_col = stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT
     rewritten_transfer_rows = 0
     for row in dag["execution"]:
@@ -1921,6 +1969,7 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
             for declared_input in row["declared_inputs"]
             if (declared_input["entity"], declared_input["column"])
             not in legacy_excluded_transfer_cols
+            and not survey_columns & _evidence_columns(declared_input)
         ]
         for declared_input in row["declared_inputs"]:
             evidence = declared_input["evidence"]
@@ -1942,6 +1991,29 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
             if changed:
                 evidence["alternatives"] = new_alternatives
                 evidence["sha256"] = _json_sha256({"alternatives": new_alternatives})
+        carried = {
+            tuple(
+                declared_input[key]
+                for key in ("entity", "column", "required_scope", "producing_stage")
+            ): declared_input
+            for declared_input in row["declared_inputs"]
+        }
+        row["declared_inputs"] = []
+        for item in legacy.registry[row["producer"]].inputs:
+            declared_input = carried.pop(
+                (item.entity, item.column, item.required_scope, item.producing_stage),
+                None,
+            )
+            if declared_input is None:
+                assert item.column in {
+                    "rental_income",
+                    "@effective:optional_investment_income",
+                }
+                declared_input = _fixture_declared_input(
+                    item, row["available_input_receipts"]
+                )
+            row["declared_inputs"].append(declared_input)
+        assert not carried
         rewritten_transfer_rows += 1
     assert rewritten_transfer_rows > 0
 
@@ -1962,6 +2034,22 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
                 for declared_input in row["declared_inputs"]
                 if (declared_input["entity"], declared_input["column"])
                 != ("spm_unit", "@effective:spm_unit_tenure_type")
+            ]
+        if row.get("producer") == "source:with_us_retirement_contribution_inputs":
+            # Schema 16 read neither of the tax record's retirement deductions.
+            # Today's contract names each twice: as an input, and as an output
+            # of the primary fit.
+            deductions = {
+                f"{prefix}{column}"
+                for column in (
+                    late_producer_registry_module.US_LATE_RETIREMENT_PUF_TARGETS
+                )
+                for prefix in ("", "@effective:")
+            }
+            row["declared_inputs"] = [
+                declared_input
+                for declared_input in row["declared_inputs"]
+                if declared_input["column"] not in deductions
             ]
         source_config_receipt = row["available_input_receipts"].get(source_config_key)
         if not isinstance(source_config_receipt, dict):
@@ -2086,6 +2174,50 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"].pop("recipient_share_bound")
     # It predates the donor-level pin too (microcosm#1248) and records none.
     config["qrf"].pop("donor_level_pin")
+    # The attested pool used the percentile alone to select tail donors.
+    # Its controls are written out here, so a key added to today's controls
+    # can't slip into the old pool as well.
+    tail = config["capital_gains_tail"]
+    tail["concentration_gate"] = {
+        "schema_version": 2,
+        "selection_quantile": 0.995,
+        "selection_comparison": "strictly_greater_than",
+        "reference_quantile": 0.999,
+        "recipient_capital_gains_topcode": 1_999_998.0,
+        "positive_mass_five_x_target": 1_270_900_000_000.0,
+        "worsening_share_tolerance": 1e-9,
+        "ordered_recipient_agi_proxy_columns": [
+            "employment_income_before_lsr",
+            "self_employment_income_before_lsr",
+            "taxable_interest_income",
+            "qualified_dividend_income",
+            "non_qualified_dividend_income",
+            "short_term_capital_gains",
+            "long_term_capital_gains_before_response",
+        ],
+        "ordered_joint_vector_columns": [
+            "short_term_capital_gains",
+            "long_term_capital_gains_before_response",
+            "long_term_capital_gains_on_collectibles",
+            "non_sch_d_capital_gains",
+            "unrecaptured_section_1250_gain",
+        ],
+        "recipient_owned_candidate_overlap": [
+            "domestic_production_ald",
+            "first_home_mortgage_balance",
+            "first_home_mortgage_origination_year",
+            "health_savings_account_ald",
+            "second_home_mortgage_balance",
+            "second_home_mortgage_origination_year",
+        ],
+        "top_k": 100,
+        "max_top_share": 0.75,
+        "min_nonzero_records": 500,
+        "reviewed_exclusions": {},
+    }
+    tail["support_contract"]["required_minimum"] = (
+        "selected_q99_5_tail_donor_count_in_filing_status"
+    )
     # A schema-9/16 pool predates the public-pension split (microcosm#1068).
     config["qrf"]["person_outputs"] = [
         column
@@ -2177,6 +2309,7 @@ def _rewrite_as_legacy_relocated_worker_pool(
         )
         dag["producer_schedule"] = schedule
         _strip_immigration_transfer_evidence(dag["post_puf_transfer"])
+        _strip_income_calibration_age_evidence(dag["post_puf_transfer"])
         for row in dag["execution"]:
             group_receipt = dag["post_puf_transfer"]["groups"].get(row["producer"])
             if group_receipt is not None:
@@ -2478,7 +2611,10 @@ def test_ready_legacy_pool_loader_accepts_pre_653_schema_four_envelope(
     "materializer_version",
     (
         pytest.param(2, id="older-version"),
-        pytest.param(7, id="unknown-version"),
+        pytest.param(
+            h5_io.US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION + 1,
+            id="unknown-version",
+        ),
         pytest.param("3", id="string-version"),
         pytest.param(True, id="boolean-version"),
         pytest.param(3.0, id="float-version"),
@@ -3191,10 +3327,13 @@ def test_scoring_loader_accepts_legacy_worker_alias_relocation_only(
     )
     assert len(live[_IMMIGRATION_SOURCE_PRODUCER].inputs) == 56
     # Seven immigration requirements, the entry clock and the primary
-    # public pension dependency augment the historical transfer contract.
-    assert len(live[_IMMIGRATION_TRANSFER_PRODUCER].inputs) == 93 + 7 + 1 + 1
+    # public pension dependency augment the historical transfer contract. It
+    # drops the primary rental_income: the transfer now reads RNT_VAL.
+    assert len(live[_IMMIGRATION_TRANSFER_PRODUCER].inputs) == 93 + 7 + 1 + 1 - 1
     assert {"WSAL_VAL", "SEMP_VAL"} <= _declared_input_columns(source_row)
     assert "A_LFSR" not in _declared_input_columns(source_row)
+    assert "rental_income" in _declared_input_columns(transfer_row)
+    assert "RNT_VAL" not in _declared_input_columns(transfer_row)
     for row, resource in (
         (source_row, stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT),
         (transfer_row, stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT),
@@ -4830,3 +4969,30 @@ def test_nullable_h5_writer_refuses_a_frame_whose_shared_column_changed(
 
     assert raised.value.changed_columns == (("person", "PERIDNUM"),)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_release_records_the_debt_and_vehicle_draw_rules(tmp_path: Path) -> None:
+    fiscal = _tool_module("tools/build_us_fiscal_refresh_release.py", "fiscal_rules")
+    path = tmp_path / "release.h5"
+    tables = {
+        "person": pd.DataFrame({"person_id": [1]}),
+        "household": pd.DataFrame({"household_id": [1]}),
+    }
+    with pd.HDFStore(path, mode="w") as store:
+        for name, table in tables.items():
+            store.put(name, table)
+    rules = {
+        h5_io.SCF_EDUCATION_DEBT_RULE_ATTR: "debt rule",
+        h5_io.SIPP_VEHICLE_RULE_ATTR: "vehicle rule",
+    }
+
+    fiscal._write_release_reference_person_rules(path, {})
+    with pd.HDFStore(path, mode="r") as store:
+        h5_io.restore_reference_person_rules(store, tables)
+    assert not any(table.attrs for table in tables.values())
+
+    fiscal._write_release_reference_person_rules(path, rules)
+    with pd.HDFStore(path, mode="r") as store:
+        h5_io.restore_reference_person_rules(store, tables)
+    assert tables["person"].attrs == {h5_io.SCF_EDUCATION_DEBT_RULE_ATTR: "debt rule"}
+    assert tables["household"].attrs == {h5_io.SIPP_VEHICLE_RULE_ATTR: "vehicle rule"}

@@ -101,7 +101,7 @@ def test_tail_artifact_manifest_schema_has_one_typed_bundle_home(
     assert (
         tail_support["manifest_schema_version"]
         == (PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION)
-        == 2
+        == 3
     )
 
 
@@ -191,7 +191,7 @@ def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 83
     assert [binding.site for binding in bindings] == [
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     ]
@@ -216,6 +216,8 @@ def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
         SeedSiteOwnerKind.PIPELINE_OPERATION,
     }
     assert by_site["primary_qrf_fit_draw"].owners[0].id == "primary_puf_qrf"
+    for site in ("survey_rental_line_26", "puf_rental_carriers"):
+        assert by_site[site].owners[0].id == "puf_tax_detail"
     assert by_site["puf_clone_attachment"].owners[0].id == (
         "prepare_multispine_source_inputs_for_clone"
     )
@@ -273,7 +275,12 @@ def test_historical_legacy_v1_spine_with_joint_calibration_site_still_resolves(
         binding
         for binding in historical["seed_site_bindings"]
         if binding["site"]
-        not in {"child_disability_donor_draw", "child_disability_tie_draw"}
+        not in {
+            "child_disability_donor_draw",
+            "child_disability_tie_draw",
+            "survey_rental_line_26",
+            "puf_rental_carriers",
+        }
     ]
     historical["seed_site_bindings"] = [
         binding

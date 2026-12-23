@@ -642,6 +642,7 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_SYNTHETIC_COLUMN,
+    PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
     PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_POSITIVE_MASS_FIVE_X_TARGET,
@@ -651,7 +652,9 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_SUPPORT_CONTRACT_VERSION,
     PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN,
+    PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN,
     assert_puf_capital_gains_tail_survives_selection,
+    preflight_puf_capital_gains_tail,
     puf_capital_gains_tail_concentration_gate,
     puf_capital_gains_tail_support_contract_identity,
     puf_capital_gains_tail_terminal_support_receipt,
@@ -1070,6 +1073,13 @@ from microcosm.build.us_runtime.spm_independence_role import (
     us_spm_independence_role_summary,
     with_us_spm_independence_role,
 )
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
+    US_SSDI_MEDICARE_MONTHS_STAGE_NAME,
+    derive_us_ssdi_medicare_months_from_manifest,
+    us_ssdi_medicare_months_stage_spec,
+    with_us_ssdi_medicare_months,
+)
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_REVISION,
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
@@ -1429,6 +1439,11 @@ __all__ = [
     "us_relationship_inputs_summary",
     "with_us_relationship_inputs",
     "with_us_spm_independence_role",
+    "US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS",
+    "US_SSDI_MEDICARE_MONTHS_STAGE_NAME",
+    "derive_us_ssdi_medicare_months_from_manifest",
+    "us_ssdi_medicare_months_stage_spec",
+    "with_us_ssdi_medicare_months",
     "ALIMONY_ASEC_ARCHIVED_DERIVATION_URL",
     "ALIMONY_PUF_ARCHIVED_DERIVATION_URL",
     "STRIKE_BENEFITS_ASEC_ARCHIVED_DERIVATION_URL",
@@ -2104,6 +2119,7 @@ __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_SYNTHETIC_COLUMN",
+    "PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS",
     "PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION",
     "PUF_E01000_RECONCILIATION_SCHEMA_VERSION",
     "PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS",
@@ -2114,6 +2130,7 @@ __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_SUPPORT_CHANNEL",
     "PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS",
     "PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN",
+    "PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN",
     "PUF_DONOR_SOURCE_ADJUSTED_GROSS_INCOME_COLUMN",
     "PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS",
     "PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS",
@@ -2173,6 +2190,7 @@ __all__ = [
     "parse_baf_cd_layer",
     "parse_national_cd_bef_districts",
     "assert_puf_capital_gains_tail_survives_selection",
+    "preflight_puf_capital_gains_tail",
     "load_asec_h5_tables",
     "out_of_sample_reform_specs",
     "puf_capital_gains_tail_concentration_gate",
@@ -2558,6 +2576,14 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "copied onto the PUF support clone; no take-up rate is applied."
         ),
     ),
+    US_SSDI_MEDICARE_MONTHS_STAGE_NAME: DonorSpec(
+        survey="Census CPS ASEC",
+        source="https://www.census.gov/programs-surveys/cps.html",
+        notes=(
+            "Use reported Medicare and Social Security with each row's final "
+            "disability benefit to infer the 24-month Medicare threshold."
+        ),
+    ),
     US_RETIREMENT_DISTRIBUTION_STAGE_NAME: DonorSpec(
         survey="Census CPS ASEC",
         source="https://www.census.gov/programs-surveys/cps.html",
@@ -2709,8 +2735,10 @@ US_DONORS: Mapping[str, DonorSpec] = {
         notes=(
             "Measured ASEC RETCB_VAL is allocated across five desired "
             "retirement-contribution leaves using archived IRS/BEA/Vanguard/"
-            "PSCA shares, then CPS-trained QRF predictions replace the PUF "
-            "support half. PolicyEngine-US owns all statutory caps."
+            "PSCA shares. On tax-file copies the CPS-trained QRF fills "
+            "traditional and Roth 401(k) contributions and Roth IRA contributions. "
+            "Copies keep the traditional IRA and self-employed pension deductions. "
+            "PolicyEngine-US applies the contribution limits."
         ),
     ),
     "capital_gain_distributions": DonorSpec(
@@ -2781,6 +2809,7 @@ US_STAGE_NAMES: tuple[str, ...] = (
     US_ENERGY_SUBSIDY_STAGE_NAME,
     US_PUF_SUPPORT_STAGE_NAME,
     "puf_tax_detail",
+    US_SSDI_MEDICARE_MONTHS_STAGE_NAME,
     US_CHILD_SUPPORT_STAGE_NAME,
     US_DISABILITY_BENEFITS_STAGE_NAME,
     US_WORKERS_COMPENSATION_STAGE_NAME,

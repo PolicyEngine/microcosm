@@ -53,22 +53,20 @@ us_input_mass_totals = input_mass_totals
 
 #: Columns the input-mass gate compares only as a sum, on both sides.
 #:
-#: Each key is the column whose total carries the sum; its value lists the
-#: columns summed, the key first. The calibration targets bind these columns
-#: only as their sum, so a reference's split between them is an artifact of its
-#: own weight solve, and a column graded alone measures that artifact
-#: (PolicyEngine/microcosm#2088). Capital gains: SOI Table 1.4's national net
-#: capital gain row and the Historic Table 2 state rows bind the taxable net
-#: gain (``capital_gains_gross``), CBO's projection binds ``capital_gains``
-#: (long-term plus short-term gains), and no compiled target binds the split.
-#: On the 5% sample of the build at 74701b1a3 (15 December 2026), the
-#: long-term column alone drifts +51.1% at base weights against the 1 July
-#: 2026 reference and the sum +31.6%. The short-term column alone carries the
-#: mirror image of that split: on the 27 November 2026 certified build against
-#: the current build it changes sign (-132%) while the sum moves -1.9%. So
-#: only the sum is graded, and the other columns of a sum leave both sides
+#: The first column carries the signed sum on both sides. The Table 1.4 gain
+#: rows and rebased state rows bind positive net gains for filers. CBO binds
+#: positive net gains for all tax units. None binds the split between terms.
+#: A reference's split is an artifact of its weight solve. Grading either
+#: column alone measures that artifact (PolicyEngine/microcosm#2088).
+#: On the 5% sample at 74701b1a3 (15 December 2026), long-term gains alone
+#: drifted +51.1% at base weights against the 1 July reference. The sum
+#: drifted +31.6%. Comparing the 27 November certified build to the build
+#: under review, short-term gains changed sign (-132%). The sum moved -1.9%.
+#: So only the sum is graded, and the other columns of a sum leave both sides
 #: (María's ruling of 16 December 2026). Remove an entry when a target binds
 #: its split (for capital gains, SOI Table 1.4A's short-term legs).
+#: The check includes full losses, so restoring them can lower this sum even
+#: at fixed positive gains.
 US_INPUT_MASS_SUMMED_COLUMNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "long_term_capital_gains_before_response": (

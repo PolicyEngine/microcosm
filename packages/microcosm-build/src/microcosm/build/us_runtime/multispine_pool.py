@@ -92,6 +92,7 @@ from microcosm.build.us_runtime.relationship_inputs import (
     with_us_relationship_inputs,
 )
 from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_WORKPLACE_REMOVALS_ATTR,
     with_us_retirement_contribution_inputs,
 )
 from microcosm.build.us_runtime.retirement_distributions import (
@@ -120,9 +121,10 @@ from microcosm.build.us_runtime.take_up_contract import (
     TakeUpProgram,
     load_take_up_contract,
 )
+from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_EDUCATION_NOOP_TARGETS,
-    US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS,
+    US_LATE_RETIREMENT_PUF_TARGETS,
     us_late_overlap_ownership_receipt,
 )
 from microcosm.build.us_runtime.weeks_unemployed import with_us_weeks_unemployed
@@ -627,7 +629,7 @@ POOL_OPERATOR_CONTRACTS: Mapping[str, SourceOperatorContract] = {
     "with_us_retirement_contribution_inputs": SourceOperatorContract(
         "retirement_contributions",
         (_POST_CLONE_PHASE,),
-        "role-aware QRF replacement uses remapped structural IDs",
+        "copies keep tax deductions and use remapped units for workplace plans",
     ),
     "with_us_retirement_distribution_inputs": SourceOperatorContract(
         "retirement_distributions",
@@ -2441,7 +2443,7 @@ def _run_source_operator_chain(
         overlap_targets = (
             set(US_LATE_EDUCATION_NOOP_TARGETS)
             if operator_name == "with_us_education_inputs"
-            else set(US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS)
+            else set(US_LATE_RETIREMENT_PUF_TARGETS)
             if operator_name == "with_us_retirement_contribution_inputs"
             else set()
         )
@@ -2462,10 +2464,12 @@ def _run_source_operator_chain(
                 outcome.table(outcome.schema.person_entity),
                 operator_name=operator_name,
             )
-            if overlap_ownership is not None:
-                outcome = outcome.replace_tables(
-                    **{outcome.schema.person_entity: finalized_person}
+            if operator_name == "with_us_retirement_contribution_inputs":
+                removals = finalized_person.attrs.get(
+                    US_RETIREMENT_WORKPLACE_REMOVALS_ATTR
                 )
+                if removals is not None:
+                    kernel_receipt = {**kernel_receipt, "workplace_removals": removals}
         _assert_source_operator_structure(
             available,
             outcome,
@@ -2801,96 +2805,60 @@ def _finalize_source_overlap_output(
             "person_id values."
         )
 
-    result = after.copy(deep=True)
-    targets_receipt: dict[str, object] = {}
-    if operator_name == education_operator:
-        for target in US_LATE_EDUCATION_NOOP_TARGETS:
-            if target not in before or target not in result:
-                raise ValueError(
-                    f"US education overlap target person.{target} is absent."
-                )
-            before_values = before.set_index(person_id)[target]
-            after_values = result.set_index(person_id).loc[before_values.index, target]
-            before_receipt = _numeric_series_byte_receipt(
-                before_values,
-                boundary=f"US education overlap input person.{target}",
-            )
-            after_receipt = _numeric_series_byte_receipt(
-                after_values,
-                boundary=f"US education overlap output person.{target}",
-            )
-            if before_receipt != after_receipt:
-                raise ValueError(
-                    f"US education overlap target person.{target} violated byte "
-                    "identity; its callback is consume-only."
-                )
-            targets_receipt[f"person.{target}"] = {
-                "action": "consume_only_byte_exact_noop",
-                "verified_rows": int(len(after_values)),
-                "byte_identity": after_receipt,
-            }
-    else:
+    retirement = operator_name == retirement_operator
+    family = "retirement" if retirement else "education"
+    targets = (
+        US_LATE_RETIREMENT_PUF_TARGETS if retirement else US_LATE_EDUCATION_NOOP_TARGETS
+    )
+    for target in targets:
+        if target not in before or target not in after:
+            raise ValueError(f"US {family} overlap target person.{target} is absent.")
+    protected = before[[person_id, *targets]]
+    observed = after[[person_id, *targets]].set_index(person_id)
+    if retirement:
         clone_column = support_clone_index_column("person")
         source_id = support_source_id_column("person")
-        clone_index = pd.to_numeric(result[clone_column], errors="raise")
-        clone_values = clone_index.to_numpy(dtype=np.float64)
-        if not np.equal(clone_values, np.floor(clone_values)).all():
+        clone = pd.to_numeric(before[clone_column], errors="raise")
+        if not ((clone >= 0) & (clone == np.floor(clone))).all():
             raise ValueError(
                 "US retirement overlap ownership requires integral clone roles."
             )
-        clone_one = clone_index.eq(1)
-        clone_two = clone_index.eq(2)
-        parents = result.loc[clone_one]
-        tails = result.loc[clone_two]
-        if parents[source_id].duplicated().any() or tails[source_id].duplicated().any():
+        protected = protected.loc[clone > 0]
+        if before.loc[clone > 0, [source_id, clone_column]].duplicated().any():
             raise ValueError(
                 "US retirement overlap ownership requires unique source IDs "
-                "within clone roles 1 and 2."
+                "within each clone role."
             )
-        missing_parents = sorted(set(tails[source_id]) - set(parents[source_id]))
-        if missing_parents:
-            raise ValueError(
-                "US retirement overlap ownership found clone-2 rows without "
-                f"clone-1 parents: {missing_parents}."
-            )
-        parent_by_source = parents.set_index(source_id)
-        tail_source_ids = tails[source_id]
-        clone_one_before = result.loc[clone_one].copy(deep=True)
-        for target in US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS:
-            if target not in result:
-                raise ValueError(
-                    f"US retirement overlap target person.{target} is absent."
-                )
-            expected = parent_by_source.loc[tail_source_ids, target]
-            expected.index = tails.index
-            result.loc[clone_two, target] = expected.to_numpy(copy=True)
-            actual = result.loc[clone_two, target]
-            expected_receipt = _numeric_series_byte_receipt(
-                expected,
-                boundary=f"US retirement overlap parent person.{target}",
-            )
-            actual_receipt = _numeric_series_byte_receipt(
-                actual,
-                boundary=f"US retirement overlap tail person.{target}",
-            )
-            if expected_receipt != actual_receipt:
-                raise ValueError(
-                    f"US retirement overlap target person.{target} failed its "
-                    "byte-exact clone-1 mirror."
-                )
-            targets_receipt[f"person.{target}"] = {
-                "action": "byte_exact_clone_1_mirror",
-                "mirrored_clone_2_rows": int(clone_two.sum()),
-                "byte_identity": actual_receipt,
-            }
-        if not result.loc[clone_one].equals(clone_one_before):
-            raise ValueError(
-                "US retirement overlap finalization changed source-owned clone-1 "
-                "rows while mirroring clone 2."
-            )
+        parents = before.loc[clone == 1, [source_id, *targets]].set_index(source_id)
+        tails = before.loc[clone > 1, [source_id, *targets]]
+        if not tails[source_id].isin(parents.index).all():
+            raise ValueError("US retirement copies require clone-1 parents.")
+
+    targets_receipt: dict[str, object] = {}
+    for target in targets:
+        boundary = f"US {family} overlap target person.{target}"
+        before_values = protected[target]
+        after_values = observed.loc[protected[person_id], target]
+        before_receipt = _numeric_series_byte_receipt(before_values, boundary=boundary)
+        after_receipt = _numeric_series_byte_receipt(after_values, boundary=boundary)
+        if before_receipt != after_receipt:
+            raise ValueError(f"{boundary} violated byte identity on protected rows.")
+        if retirement:
+            # The tax step already copied these bytes. Repairing a mismatch
+            # here would hide a broken inheritance or a second write.
+            expected = parents.loc[tails[source_id], target]
+            if _numeric_series_byte_receipt(
+                expected, boundary=boundary
+            ) != _numeric_series_byte_receipt(tails[target], boundary=boundary):
+                raise ValueError(f"{boundary} failed byte-exact clone-1 inheritance.")
+        targets_receipt[f"person.{target}"] = {
+            "action": "consume_only_byte_exact_noop",
+            "verified_rows": int(len(after_values)),
+            "byte_identity": after_receipt,
+        }
 
     ownership_receipt = us_late_overlap_ownership_receipt()
-    return result, {
+    return after, {
         "passed": True,
         "operator": operator_name,
         "ownership_sha256": ownership_receipt["sha256"],
@@ -3072,10 +3040,10 @@ def derive_multispine_pool_inputs(frame: Frame) -> PoolStageOutput:
     """Complete deterministic post-transfer inputs without reading a spine.
 
     Schedule D capital-gain distributions are derived once per tax unit from
-    the transferred parent inputs, then carried by the first person only when
-    the unit has no pre-existing values. Existing non-null values are never
-    rewritten. The shared QBI reconciliation then restores its documented
-    all-or-nothing identities on the imputed PUF-detail surface.
+    the transferred parent inputs. A unit with no pre-existing values splits
+    them by each person's own positive long-term gain. Existing non-null values
+    are never rewritten. The shared QBI reconciliation then restores its
+    documented all-or-nothing identities on the imputed PUF-detail surface.
     """
 
     remaining_stage_manifest_receipt = pool_remaining_stage_input_manifest_receipt()
@@ -3155,10 +3123,8 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
         )
 
     tax_unit_ids = frame.table("tax_unit")[tax_unit_id_column]
-    grouped = numeric_sources.groupby(
-        person[membership_column],
-        sort=False,
-    ).sum()
+    unit_of_person = person[membership_column]
+    grouped = numeric_sources.groupby(unit_of_person, sort=False).sum()
     grouped = grouped.reindex(tax_unit_ids.to_numpy())
     if grouped.isna().any().any():
         raise ValueError(
@@ -3167,7 +3133,19 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     derived, derivation_receipt = derive_acs_schedule_d_capital_gain_distributions(
         grouped
     )
-    derived_by_tax_unit = dict(zip(tax_unit_ids.to_numpy(), derived, strict=True))
+    derived_by_tax_unit = pd.Series(derived, index=tax_unit_ids.to_numpy())
+    # The distributions are part of the unit's long-term gain, so each person
+    # gets them in proportion to their own positive gain and never more than it.
+    # A unit has some only when its gains add up to more than zero, so somebody
+    # in it has a gain to split by.
+    placed = pd.Series(
+        split_by_weights(
+            unit_of_person,
+            unit_of_person.map(derived_by_tax_unit),
+            numeric_sources["long_term_capital_gains_before_response"].clip(lower=0.0),
+        ),
+        index=person.index,
+    )
 
     output_column = "schedule_d_capital_gain_distributions"
     if output_column in person:
@@ -3182,26 +3160,13 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
         output = pd.Series(np.nan, index=person.index, dtype=np.float64)
         observed = pd.Series(False, index=person.index)
 
-    derived_units = 0
-    partially_observed_units = 0
-    filled_rows = 0
-    for tax_unit_id, row_indices in person.groupby(
-        membership_column,
-        sort=False,
-    ).groups.items():
-        indices = list(row_indices)
-        missing = [index for index in indices if not bool(observed.loc[index])]
-        if not missing:
-            continue
-        if len(missing) == len(indices):
-            output.loc[missing[0]] = derived_by_tax_unit[tax_unit_id]
-            if len(missing) > 1:
-                output.loc[missing[1:]] = 0.0
-            derived_units += 1
-        else:
-            output.loc[missing] = 0.0
-            partially_observed_units += 1
-        filled_rows += len(missing)
+    # A unit with any existing value keeps it and fills the rest with zero; only
+    # a unit with none gets the derived memo.
+    unit_has_value = observed.groupby(unit_of_person, sort=False).transform("any")
+    derived_rows = ~observed & ~unit_has_value
+    zero_rows = ~observed & unit_has_value
+    output.loc[derived_rows] = placed.loc[derived_rows]
+    output.loc[zero_rows] = 0.0
 
     completed = frame.with_columns(
         "person",
@@ -3218,9 +3183,11 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
             "source_grain": "tax_unit",
             "source_columns": list(source_columns),
             "preserved_nonnull_rows": int(observed.sum()),
-            "filled_rows": filled_rows,
-            "derived_tax_units": derived_units,
-            "partially_observed_tax_units_filled_with_zero": (partially_observed_units),
+            "filled_rows": int((~observed).sum()),
+            "derived_tax_units": int(unit_of_person[derived_rows].nunique()),
+            "partially_observed_tax_units_filled_with_zero": int(
+                unit_of_person[zero_rows].nunique()
+            ),
             "derivation": derivation_receipt,
         },
     )

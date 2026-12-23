@@ -228,8 +228,10 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "retirement_distributions.py",
     "salt_refund_income.py",
     "sipp_head_start.py",
+    "ssdi_medicare_months.py",
     "ssi_disability_criteria.py",
     "ssi_take_up.py",
+    "unit_placement.py",
     "voluntary_filing.py",
     "weeks_unemployed.py",
     "wic_claim.py",
@@ -243,6 +245,8 @@ _GATE_SOURCE_CHANNEL_CALLERS = {
     "relationship_inputs.py": frozenset({"_verified_acs_group_quarters_households"}),
     "retirement_contributions.py": frozenset({"_asec_source_mask"}),
     "retirement_distributions.py": frozenset({"_asec_source_mask"}),
+    # Capture ASEC reports on each national row, including its PUF copies.
+    "ssdi_medicare_months.py": frozenset({"_asec_medicare_reports"}),
     "ssi_take_up.py": frozenset({"us_ssi_take_up_reporter_source_ids"}),
     "weeks_unemployed.py": frozenset({"_weeks_unemployed_gate_scopes"}),
     "workers_compensation.py": frozenset({"us_workers_compensation_summary"}),
@@ -333,6 +337,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # the donor's attribution on the ACS-only frame after the shared
         # transfer and before pooling; tag-free. Outside the registry.
         "acs_local_se_health_premiums.py",
+        # The local dependent rule runs before pooling. Its gate takes a
+        # caller-supplied mask and reads no source tags.
+        "acs_local_dependent_income.py",
         # Local-lane weeks unemployed and retirement deferrals of ACS rows
         # (#1720): a one-pass transfer plan on the donor's ASEC role after the
         # shared transfer, on the ACS-only frame before pooling; tag-free (it
@@ -661,6 +668,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",
+        # Compares the survey records with their tax-file copies by clone role;
+        # it changes no values and treats no population.
+        "support_half_levels.py",
+        # Audits who holds income on each half and on ACS records.
+        "dependent_drawn_income.py",
         # d2283's one-population selection over support_mix's order: unit
         # keys, eligibility flags, the nested plan, starting weights and a
         # manifest. Reads no frame and treats no population itself.
@@ -4306,8 +4318,12 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # 90: gate_scopes.py went when each tool selected its part of
         # us/checks.json, and the US runtime's own enforcement module went when
         # the tools' checks ran one stage at a time (microcosm#2172).
-        assert len(runtime_graph) == 90, (
-            f"{tool.name} must reach the pinned 90-module runtime graph; "
+        # 91 adds unit_placement.py, which reads tax-unit roles for
+        # puf_support.py (#2105). 94 adds scf_education_debt.py and
+        # sipp_vehicles.py, whose rule names h5_io.py copies onto a written H5,
+        # and scf_auto_loans.py, whose reference-person rule the first one uses.
+        assert len(runtime_graph) == 94, (
+            f"{tool.name} must reach the pinned 94-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

@@ -271,6 +271,7 @@ def test_late_dag_validator_rejects_forged_execution_row(
         ("extra_target_receipt", "target surface is non-canonical"),
         ("stripped_owner_count", "reference_rows evidence is misbound"),
         ("stripped_live_output", "live-output binding is absent"),
+        ("stripped_retirement_count", "does not count the retirement draws"),
     ),
 )
 def test_late_transfer_validator_rejects_stripped_calibration_evidence(
@@ -289,7 +290,9 @@ def test_late_transfer_validator_rejects_stripped_calibration_evidence(
         for group in forged["groups"].values()
         if group["post_transfer_calibration"]["target_count"] > 0
     )
-    if mutation == "stripped_group_summary":
+    if mutation == "stripped_retirement_count":
+        forged.pop("acs_retirement_removals")
+    elif mutation == "stripped_group_summary":
         group_receipt.pop("post_transfer_calibration")
     else:
         target_key = group_receipt["post_transfer_calibration"]["targets"][0]
@@ -590,7 +593,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 6
+    assert current["materializer_version"] == 8
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -612,8 +615,10 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
 
 # 3 predates the CPS Social Security fix (v4); 4 predates housing-tenure
 # conditioning (v5); 5 predates the humanitarian immigration statuses (v6,
-# microcosm#767).
-@pytest.mark.parametrize("pre_fix_version", (3, 4, 5))
+# microcosm#767); 6 predates giving a tax unit's drawn totals to its head and
+# spouse, and property tax for CPS owner households (v7, microcosm#2105 and
+# microcosm#2242). Version 7 clipped long-term losses.
+@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6, 7))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
@@ -1063,7 +1068,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
     checkpoint_store = keywords["checkpoint"].__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 6
+    assert checkpoint_store.base_identity["materializer_version"] == 8
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
@@ -1074,11 +1079,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 6
+    assert manifest["stage_checkpoints"]["materializer_version"] == 8
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {6}
+    } == {8}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -1139,7 +1144,15 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # Legacy materializer version 6 (microcosm#767) moves it again, so
         # checkpoints written before the humanitarian immigration statuses
         # rebuild on resume; pool_h5 and agreement remain unchanged.
-        "manifest": "600c2d3f195a7d08cbb53c36c57f9260ce76f2f4ee4a725114ec487b3f851983",
+        # Legacy materializer version 7 (microcosm#2105, microcosm#2242) moves
+        # it again, so checkpoints written before a tax unit's drawn totals went
+        # to its head and spouse, or before property tax for CPS owner
+        # households, rebuild on resume; pool_h5 and agreement remain unchanged.
+        # Legacy materializer version 8 moves it again, so checkpoints written
+        # before the copies kept long-term capital losses rebuild on resume. The
+        # late registry it binds also gains the tax record's two retirement
+        # deductions as inputs. pool_h5 and agreement remain unchanged.
+        "manifest": "89c587b8977860316bd499c9a2c819bf604e5281a0c6c15b6a2eb2597bdd3dc6",
     }
 
 
@@ -1616,6 +1629,7 @@ def test_pool_imputation_wires_post_clone_source_chain_after_primary_and_tail(
         "pool_transfer_target_families",
         "AcsTransferTargetBankStore",
         "transfer_acs_inputs",
+        "finalize_pool_retirement_transfers",
     )
     calls = sorted(
         (
@@ -2064,6 +2078,7 @@ def test_production_transferred_checkpoint_bytes_ignore_bank_interruption_proven
     )
 
     canonical_acs_receipt_keys = {
+        "acs_retirement_removals",
         "target_families",
         "n_estimators",
         "max_targets_per_fit",
@@ -3625,7 +3640,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7, 8))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,

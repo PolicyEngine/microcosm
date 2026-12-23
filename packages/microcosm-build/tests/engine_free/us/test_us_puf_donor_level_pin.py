@@ -42,7 +42,6 @@ _RECEIPT_FIELDS = {
 _SIGNED = "partnership_income"
 _TAX_UNIT_OUTPUT = "health_savings_account_ald"
 _PERSON_OUTPUTS = (*PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS, _SIGNED)
-_HOUSEHOLDS = 14
 
 
 def _level(values: np.ndarray, weights: np.ndarray, sign: float) -> float | None:
@@ -252,23 +251,29 @@ def test_the_identity_is_json_and_names_the_rule() -> None:
     assert identity["rule"] == PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE
     assert identity["scope"] == "every_amount_output_of_the_invocation"
     assert identity["receipt_min_carriers"] == _MIN_CARRIERS
+    # microcosm#2105: version 2 reads the head and spouse, and everybody for
+    # tuition. A pool pinned the earlier way records version 1 and no people.
+    assert identity["schema_version"] == 2
+    assert identity["arm_people"] == "head_and_spouse"
+    assert identity["all_member_outputs"] == ["qualified_tuition_expenses"]
 
 
 # The pin in finalization -----------------------------------------------------
 
 
-def _two_person_frame() -> Frame:
-    households = np.arange(1, _HOUSEHOLDS + 1, dtype=np.int64)
+def _two_person_frame(count: int = 14) -> Frame:
+    households = np.arange(1, count + 1, dtype=np.int64)
     person_household = np.repeat(households, 2)
-    first = np.tile([True, False], _HOUSEHOLDS)
+    first = np.tile([True, False], count)
     person = pd.DataFrame(
         {
-            "person_id": np.arange(1, 2 * _HOUSEHOLDS + 1, dtype=np.int64),
+            "person_id": np.arange(1, 2 * count + 1, dtype=np.int64),
             "person_household_id": person_household,
             "person_tax_unit_id": person_household,
             "person_spm_unit_id": person_household,
             "person_family_id": person_household,
             "person_marital_unit_id": person_household,
+            "tax_unit_role_input": np.where(first, "HEAD", "SPOUSE"),
             # Copied ASEC shares inside each unit: retirement on the first
             # person, disability on the second, line 32 split 3 to 1.
             "social_security_retirement": np.where(first, 600.0, 0.0),
@@ -281,11 +286,11 @@ def _two_person_frame() -> Frame:
         "household": pd.DataFrame(
             {
                 "household_id": households,
-                "state_fips": np.full(_HOUSEHOLDS, 6, dtype=np.int64),
+                "state_fips": np.full(count, 6, dtype=np.int64),
             }
         ),
         "tax_unit": pd.DataFrame(
-            {"tax_unit_id": households, "filing_status_input": ["SINGLE"] * _HOUSEHOLDS}
+            {"tax_unit_id": households, "filing_status_input": ["SINGLE"] * count}
         ),
         "spm_unit": pd.DataFrame({"spm_unit_id": households}),
         "family": pd.DataFrame({"family_id": households}),
@@ -295,11 +300,7 @@ def _two_person_frame() -> Frame:
         Frame(
             tables,
             US_SCHEMA,
-            {
-                "household": Weights(
-                    np.linspace(1.0, 4.0, _HOUSEHOLDS), WeightKind.DESIGN
-                )
-            },
+            {"household": Weights(np.linspace(1.0, 4.0, count), WeightKind.DESIGN)},
         )
     )
 
@@ -487,3 +488,291 @@ def test_the_pin_runs_without_a_diagnostics_sink() -> None:
         pd.testing.assert_frame_equal(
             without_sink.table(entity), with_sink.table(entity)
         )
+
+
+def test_stage_allows_losses_on_both_capital_terms() -> None:
+    from microcosm.build.us_runtime import US_SOURCE_MANIFEST
+
+    stage = US_SOURCE_MANIFEST.stage_map()["puf_tax_detail"]
+    for term in puf_support_module.PUF_SCHEDULE_D_JOINT_COLUMNS:
+        assert term in stage.outputs
+        assert term not in stage.nonnegative_outputs
+    assert {
+        "long_term_capital_gains_on_collectibles",
+        "unrecaptured_section_1250_gain",
+    } <= set(stage.nonnegative_outputs)
+
+
+def test_offsetting_terms_count_as_one_zero_net_return() -> None:
+    short, long = puf_support_module.PUF_SCHEDULE_D_JOINT_COLUMNS
+    receipt = puf_support_module.puf_capital_gains_by_sign(
+        pd.DataFrame({short: [50, 0], long: [-50, -10]}),
+        np.array([2.5, 3.0]),
+        disclosed_terms={short, long},
+    )
+    assert receipt["net"]["zero"] == {"weighted_returns": 2.5, "withheld": False}
+    assert receipt["short_term"]["zero"]["weighted_returns"] == 3
+    assert receipt["long_term"]["negative"]["weighted_returns"] == 5.5
+
+
+@pytest.mark.parametrize(
+    ("donor_losses", "copy_losses", "synthetic", "withheld"),
+    [
+        (9, 10, False, True),
+        (10, 10, True, True),
+        (10, 10, None, True),
+        (10, 9, False, True),
+        (10, 10, False, False),
+        (0, 10, False, True),
+        (10, 0, False, True),
+        (15, 10, False, True),
+        (10, 15, False, True),
+    ],
+)
+@pytest.mark.parametrize("small_term", ["short_term", "long_term"])
+def test_sign_receipt_uses_the_pin_floor(
+    donor_losses, copy_losses, synthetic, withheld, small_term
+) -> None:
+    terms = puf_support_module.PUF_SCHEDULE_D_JOINT_COLUMNS
+    small, other = terms if small_term == "short_term" else terms[::-1]
+    frame = _two_person_frame(24)
+    index = _predictions(frame).index
+    position = np.arange(len(index))
+    draws = pd.DataFrame(
+        {
+            small: np.where(position < copy_losses, -500.0, 500.0),
+            other: np.where(position % 2, -500.0, 500.0),
+        },
+        index=index,
+    )
+    donor = draws.assign(weight=2.0, tax_unit_id=position + 1)
+    donor[small] = np.where(position < donor_losses, -1_000.0, 1_000.0)
+    if synthetic is None:
+        # An older donor bank carries no record of which IDs were synthetic.
+        donor = donor.drop(columns="tax_unit_id")
+    elif synthetic:
+        donor.loc[index[0], "tax_unit_id"] = 1_000_000
+    # The checkpoint replaces source IDs with row numbers.
+    model = puf_support_module._tax_detail_model_donor(donor, (), tuple(draws))
+    bank = puf_support_module._tax_unit_model_frame(model)
+    recorded = bank.table("tax_unit").drop(columns="tax_unit_id")
+    recorded["weight"] = bank.weights_for("tax_unit").values
+    diagnostics = []
+    finalize_us_puf_tax_detail_predictions(
+        frame,
+        recorded,
+        draws,
+        person_outputs=tuple(draws),
+        tax_unit_outputs=(),
+        tail_bound_diagnostics=diagnostics,
+        recipient_share_bound_outputs=(),
+    )
+    receipt = next(d for d in diagnostics if d["rule"] == "capital_gains_by_sign")
+    assert set(receipt) == {"rule", "output", "before", "after"}
+    for stage in ("before", "after"):
+        assert set(receipt[stage]) == {"short_term", "long_term", "net"}
+        for term, counts in receipt[stage].items():
+            assert set(counts) == {"positive", "negative", "zero"}
+            hide = synthetic is None or (withheld and term in {small_term, "net"})
+            for cell in counts.values():
+                assert set(cell) == {"weighted_returns", "withheld"}
+                assert cell["withheld"] is hide
+                assert (cell["weighted_returns"] is None) is hide
+    if synthetic:
+        pin = next(d for d in diagnostics if d["output"] == small)
+        assert pin["legs"]["negative"]["withheld"] is True
+    if not withheld:
+        weights = frame.resolve_weights("tax_unit").values[-len(index) :]
+        cancelled = (position < copy_losses) == (position % 2 == 0)
+        assert receipt["before"]["net"]["zero"]["weighted_returns"] == pytest.approx(
+            weights[cancelled].sum()
+        )
+        assert receipt["after"]["net"]["zero"]["weighted_returns"] == 0
+
+
+def test_signed_capital_gains_survive_bounds_placement_and_pin() -> None:
+    short, long = puf_support_module.PUF_SCHEDULE_D_JOINT_COLUMNS
+    collectibles = "long_term_capital_gains_on_collectibles"
+    direct = "non_sch_d_capital_gains"
+    section_1250 = "unrecaptured_section_1250_gain"
+    frame = _two_person_frame(20)
+    # Both spouses report positive amounts in a three to one ratio.
+    frame = frame.with_columns("person", **{long: frame.person[_SIGNED].to_numpy()})
+    index = _predictions(frame).index
+    loss = np.arange(len(index)) % 2 == 0
+    draws = pd.DataFrame(
+        {
+            short: np.where(loss, 1_000.0, -500.0),
+            long: np.where(loss, -4_000.0, 2_000.0),
+            collectibles: 30.0,
+            direct: 40.0,
+            "qualified_dividend_income": -20.0,
+            "non_qualified_dividend_income": -10.0,
+            section_1250: 50.0,
+        },
+        index=index,
+    )
+    # The pin sets losses to 8,000 per carrier and triples the gains.
+    # One extreme loss hits the recipient floor before the pin.
+    donor = draws.copy()
+    donor[long] = np.where(loss, -8_000.0, 6_000.0)
+    donor["weight"] = 1.0
+    donor["tax_unit_id"] = np.arange(1, len(index) + 1)
+    donor[["qualified_dividend_income", "non_qualified_dividend_income"]] = 0.0
+    draws.loc[index[0], long] = -12_000.0
+    original = draws.copy()
+    diagnostics = []
+    output = finalize_us_puf_tax_detail_predictions(
+        frame,
+        donor,
+        draws,
+        person_outputs=tuple(draws.columns[:-1]),
+        tax_unit_outputs=(section_1250,),
+        tail_bound_diagnostics=diagnostics,
+        # Leave the dividend clip observable even if the donor has no losses.
+        donor_level_pin_outputs=(short, long),
+    )
+    people = output.person
+    copies = people[support_channel_column("person")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    pd.testing.assert_series_equal(
+        people.loc[~copies, long], frame.person.loc[~copies, long]
+    )
+    placed = people.loc[copies]
+    weights = frame.resolve_weights("tax_unit").values[-len(index) :]
+    loss_weight = weights[loss].sum()
+    gain_weight = weights[~loss].sum()
+    raw_loss = -4_000 * loss_weight - 8_000 * weights[0]
+    bounded_loss = -4_000 * loss_weight - 4_000 * weights[0]
+    factor = -8_000 * loss_weight / bounded_loss
+    totals = np.where(loss, -4_000.0 * factor, 6_000.0)
+    totals[0] *= 2
+    np.testing.assert_allclose(
+        placed[long].to_numpy().reshape(-1, 2), totals[:, None] * [0.75, 0.25]
+    )
+    units = placed.groupby("person_tax_unit_id", sort=False).sum(numeric_only=True)
+    np.testing.assert_allclose(units[long], totals)
+    np.testing.assert_allclose(units[short], np.where(loss, 1_000, -500))
+    assert placed["qualified_dividend_income"].eq(0).all()
+    assert placed["non_qualified_dividend_income"].eq(0).all()
+    # Gross components can coexist with a net loss.
+    assert units.loc[loss, collectibles].eq(30).all()
+    assert units.loc[loss, direct].eq(40).all()
+    assert output.table("tax_unit").loc[index[loss], section_1250].eq(50).all()
+
+    receipt = next(d for d in diagnostics if d["rule"] == "capital_gains_by_sign")
+    for stage, values, losses, gains in (
+        ("before", original, raw_loss, 2_000 * gain_weight),
+        ("after", units, -8_000 * loss_weight, 6_000 * gain_weight),
+    ):
+        for term, amounts, negative, positive, negatives, positives in (
+            ("long_term", values[long], losses, gains, loss_weight, gain_weight),
+            (
+                "short_term",
+                values[short],
+                -500 * gain_weight,
+                1_000 * loss_weight,
+                gain_weight,
+                loss_weight,
+            ),
+            (
+                "net",
+                values[long] + values[short],
+                losses + 1_000 * loss_weight,
+                gains - 500 * gain_weight,
+                loss_weight,
+                gain_weight,
+            ),
+        ):
+            # Check the amounts on the records. The receipt gives counts only.
+            assert weights @ amounts.clip(upper=0) == pytest.approx(negative)
+            assert weights @ amounts.clip(lower=0) == pytest.approx(positive)
+            assert receipt[stage][term] == {
+                "negative": {
+                    "weighted_returns": pytest.approx(negatives),
+                    "withheld": False,
+                },
+                "positive": {
+                    "weighted_returns": pytest.approx(positives),
+                    "withheld": False,
+                },
+                "zero": {"weighted_returns": 0, "withheld": False},
+            }
+
+
+_MAIN = "self_employment_income_before_lsr"
+_SERVICE = "sstb_self_employment_income_before_lsr"
+_WAGES = "employment_income_before_lsr"
+_IRA = "traditional_ira_contributions_desired"
+_PENSION = "self_employed_pension_contributions_desired"
+
+
+def _place_draw(frame: Frame, draws: pd.DataFrame) -> pd.DataFrame:
+    placed = finalize_us_puf_tax_detail_predictions(
+        frame,
+        draws.assign(weight=1.0),
+        draws,
+        person_outputs=tuple(draws),
+        tax_unit_outputs=(),
+        recipient_share_bound_outputs=(),
+        donor_level_pin_outputs=(),
+    )
+    return _arm_rows(placed, "person")
+
+
+@pytest.mark.parametrize(
+    ("draw", "service", "pension", "ira"),
+    [
+        # Only a service business, and it is the spouse's.
+        ({_MAIN: 0, _SERVICE: 100_000}, [0, 100_000], [0, 20_000], [100, 200]),
+        # The head's service loss is larger than the head's other profit.
+        ({_MAIN: 300, _SERVICE: -500}, [-500, 0], [0, 20_000], [100, 200]),
+        # No service income: the main column decides, as before.
+        ({_MAIN: 300, _SERVICE: 0}, [0, 0], [40_000 / 3, 20_000 / 3], None),
+    ],
+)
+def test_deductions_follow_each_filers_net_business_profit(
+    draw: dict[str, float],
+    service: list[float],
+    pension: list[float],
+    ira: list[float] | None,
+) -> None:
+    only_service = not draw[_MAIN]
+    wages = [50_000.0, 0.0] if only_service else [50.0, 0.0]
+    frame = _two_person_frame(1)
+    frame = frame.with_columns("tax_unit", filing_status_input="JOINT").with_columns(
+        "person",
+        age=40,
+        **{
+            _MAIN: [200.0, 100.0] * 2,
+            # A copied service loss puts the drawn one on the head.
+            _SERVICE: ([0.0, 0.0] if only_service else [-5.0, 0.0]) * 2,
+            _WAGES: wages * 2,
+            # The flag goes to whoever runs the business.
+            _SIGNED: ([0.0, 90.0] if only_service else [90.0, 0.0]) * 2,
+        },
+    )
+    draws = pd.DataFrame(
+        [
+            {
+                _WAGES: sum(wages),
+                _MAIN: draw[_MAIN],
+                _IRA: 300,
+                _PENSION: 20_000,
+                _SIGNED: 90,
+                "business_is_sstb": 1,
+                _SERVICE: draw[_SERVICE],
+            }
+        ],
+        index=_predictions(frame).index,
+        dtype=float,
+    )
+    placed = _place_draw(frame, draws)
+    others = draws.drop(columns=[_IRA, _PENSION])
+    pd.testing.assert_frame_equal(
+        placed[list(others)], _place_draw(frame, others)[list(others)], check_exact=True
+    )
+    np.testing.assert_array_equal(placed[_SERVICE], service)
+    np.testing.assert_allclose(placed[_PENSION], pension, rtol=1e-12)
+    if ira is None:
+        ira = [300 * 250 / 350, 300 * 100 / 350]
+    np.testing.assert_allclose(placed[_IRA], ira, rtol=1e-12)

@@ -484,13 +484,13 @@ spine's and the two that run outside it: its preflight node `national.preflight`
 in declared order, writing one stage report per stage.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 154 entries in four parts, one for each US
-build tool: `base` (Route A's base, 37), `pool` (the multispine pool's
-stacked path, 7), `national` (the national release, 81) and `local` (ACS
+`us/checks.json` now declares 158 entries in four parts, one for each US
+build tool: `base` (Route A's base, 39), `pool` (the multispine pool's
+stacked path, 7), `national` (the national release, 83) and `local` (ACS
 local, 29). Each entry id still starts with `us_<part>`. The `base`,
 `national` and `local` parts have one stage per place where their tool hands
 its checks evidence, listed in the order the build reaches them
-(microcosm#2172): 36 `base` stages, 78 `national` ones, and 29 `local` ones,
+(microcosm#2172): 38 `base` stages, 80 `national` ones, and 29 `local` ones,
 which are 28 places and `local.finalize`.
 A one-entry stage is named for its entry without the `us_<part>_` prefix,
 such as `base.relationship_inputs`. `base.location` holds the block-location
@@ -566,10 +566,12 @@ switch.
 The base keeps no stop of its own for a gate: every gate it runs stops it
 only through its check run, at its place. Its other refusals stop it as
 before, such as an input whose digest does not match or a stage's own
-contract, and one of them checks a measured result that `us/checks.json`
-does not declare: the capital-gains tail transfer stops the base when it
-does not clear its declared five-times positive-mass target
-(`_capital_gains_tail_transfer_stage`).
+contract. Before fitting, the base checks donor selection and concentration
+of the selected gains. The tail transfer repeats these checks and tests
+whether it worsened gains concentration above the limit. It also requires
+the frame to clear its five-times positive-mass target. The receipt reports
+concentration for the accompanying cash and noncash gifts. The gains limits
+apply only to gains.
 
 A full national build is a release candidate; a sample build
 (`--sample-receipt`) is not. It is a reduced build with its receipt's
@@ -586,8 +588,9 @@ reports together when their entry blocks. The place that checks the written
 H5 runs `national.end`, which decides them all and writes the results, so a
 build that stops there keeps its H5 and record and exits 3 with the run's
 message, or 1 where the written file failed its own check.
-`national.retirement_distributions`, before the solve, waits as well, and so
-do `national.degenerate_input` and `national.ecps_parity` when an earlier
+`national.retirement_distributions`, `national.support_half_levels` and
+`national.dependent_drawn_income`, before the solve, wait as well, and so do
+`national.degenerate_input` and `national.ecps_parity` when an earlier
 failure is on record. With earlier failures on record, a waiting check that
 raised is one more failure line, as before (microcosm#547). The
 frozen-support, exact-k, CPS educational-attainment and SCF education-debt

@@ -492,6 +492,7 @@ def finalize_primary_puf_qrf_chain(
     checkpoint_dir: str | Path,
     *,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
+    survey_rental_map: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
 ) -> tuple[Frame, str]:
     """Finalize all raw checkpoints onto ``frame`` and return fit weight kind."""
@@ -517,6 +518,7 @@ def finalize_primary_puf_qrf_chain(
         person_outputs=_manifest_strings(manifest, "person_outputs"),
         tax_unit_outputs=_manifest_strings(manifest, "tax_unit_outputs"),
         tail_bound_diagnostics=tail_bound_diagnostics,
+        survey_rental_map=survey_rental_map,
         tail_bound_quantiles=tail_bound_quantiles,
         **_finalization_doctrine_kwargs(manifest),
     )

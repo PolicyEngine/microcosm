@@ -15,6 +15,18 @@ tail and the donor-level pin at finalization. Targets and donors then carry
 one level for each concept, and calibration fits the composition of the
 population, not the levels of the donor.
 
+The capital gains tail uses the aged sum of short-term and long-term gains.
+Its cutoff is the lower of the weighted 99.5th percentile of positive sums
+and the fixed ASEC ceiling of $1,999,998. Only sums above that cutoff enter
+the tail. The weighted 99.9th percentile must exceed the ceiling. See the
+[selection and support rules](us-multispine-operator-ordering.md).
+
+The same return supplies its aged cash and noncash gifts in full to the
+head of the new copy. Spouses and dependents on that copy hold zero gifts.
+The original household keeps its own amounts on its remaining weight.
+The copy keeps the host's wages and business income. The engine uses the
+copy's own positive adjusted gross income to limit the deduction.
+
 ## The rule
 
 The unit of aging is a group of columns. A record's *leg* is the sign of the
@@ -54,7 +66,7 @@ anchor: a refund is income only of its carriers in every year, so the
 published level per carrier describes the donor's carriers. No target sets
 how many records carry a refund, so the donor keeps its TY2015 share of
 carriers. Fewer returns itemize after 2017, so fewer report a taxable
-refund: the anchor corrects the level per carrier, not that count. Three
+refund: the anchor corrects the level per carrier, not that count. Five
 deductions stay on the index. Table 1.4's
 student loan interest deduction is of TY2023, in the federal payment pause
 (interest started again on 1 September 2023), so an anchor would carry the
@@ -63,6 +75,22 @@ to its anchor when the feed has a tax year outside the pause. The educator
 expense and health savings account deductions have no feed line: the IRS
 combines some of their Table 1.4 cells to prevent disclosure, so Chronicle
 does not read them (PolicyEngine/chronicle#497).
+
+For capital gains the sum of short-term and long-term amounts selects
+one factor for both terms, even when their signs differ. A net gain takes
+the Table 1.4 gain per return with a gain. When the two terms cancel
+exactly, both take the gain factor and the net stays zero. A net loss
+follows the AGI per return index from its carried level. The donor holds
+full losses. Table 1.4 limits deductible losses, so its loss amount cannot
+anchor the donor. Collectibles and unrecaptured section 1250 gains follow
+the same factor as long-term gains. Direct distributions have their own rule.
+
+Two retirement deductions each have their own AGI per return group. The
+pinned 2023 IRS SOI Table 1.4 gives the self-employed pension total without
+a count of returns. It has no IRA deduction line. Neither amount has an
+anchor per claimant. The source checks use `E03300` for the pension and
+`E03150` for the traditional IRA. Tax-file copies keep both aged draws.
+The survey split still supplies all five accounts on the original records.
 
 A signed leg ages a record's profit and its loss by one factor. Schedule C and
 rent and royalty take it from Historic Table 2's net of income less loss.
@@ -78,8 +106,7 @@ A column outside every group *follows* group members: it takes the record
 factor of its base (a derived column keeps its ratio to its base), the sum of
 its components each aged by its own base, or the ratio of a base sum's
 positive part after and before aging. Flags and years are *structural* and are
-not aged. A column that a later stage writes on the PUF arm is *replaced*,
-with the stage named.
+not aged. No deduction is classified as *replaced*.
 
 ## Where it is declared and where it runs
 
@@ -111,13 +138,53 @@ not have, or a donor that is aged twice.
 ## The donor-level pin
 
 After placement and sparsification, finalization pins the PUF arm's level
-per carrier to the aged donor's, by sign leg, for every amount output. Social
-Security (four columns), taxable pensions (two) and self-employment income
-with its SSTB share are joint units. The pin runs before the CPS Social
-Security restore (#1178). A leg that the donor lacks goes to zero on the arm.
+per carrier to the aged donor's, by sign leg, for every amount output. A
+donor record is a return, so the arm's amount for a tax unit is what its head
+and spouse hold, or what everybody holds for tuition. The pin neither counts
+nor moves a dependent's own amounts (microcosm#2105). Social Security (four
+columns), taxable pensions (two) and self-employment income with its SSTB
+share are joint units. The pin runs before the CPS Social Security restore
+(#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 7) binds the pin's identity, so a pool
-built without the pin does not pass the late-resource check.
+primary PUF execution config (schema 9) requires signed long-term gains.
+The late-resource check rejects older stacked configurations. Published
+two-spine pools with materializer versions 3 through 8 remain readable.
+The pin matches positive and negative levels separately for each term.
+
+When matching a tail donor to a host, the build estimates the host's
+income from the head and spouse. It nets both capital terms across them
+and limits the loss in that estimate to $3,000 ($1,500 for a separate
+return). The host keeps the full amounts.
+
+### Rent and royalties in the national base
+
+Before the pin, the build compares the weighted share of PUF copies with
+rental gains to the donor share and repeats the comparison for losses.
+Where the share is higher, it keeps returns in a seeded order until their
+household weights reach the donor share of the arm's total weight. The
+pin then sets the amount per carrier of each sign.
+
+Before the capital gains tail adds copies, each survey tax unit and its
+copy share the survey unit's income decile. Adjacent deciles form a group
+once both halves have at least 50 rental carriers. Any remaining deciles
+join the last group. The head and spouse alone supply the income rank
+and the rental totals. A zero sum of reported rent clears both filers'
+amounts. Dependents keep their own survey rent on both halves.
+
+Within each group, the build orders survey carriers by reported rent
+and PUF carriers by pinned rent, breaking ties with a seeded draw keyed
+to the source tax unit. Each survey carrier takes the average over its
+share of the PUF distribution by weight. If the gains and losses in one
+slice cancel exactly, using zero would erase a survey carrier. The build
+uses the loss at the lower edge of that slice, except in a last slice
+preceded by losses, where it uses the gain at the upper edge.
+
+The build pins the survey amount per carrier to the PUF half's separately
+for gains and losses, then divides the result in proportion to the absolute
+reported amounts. If a sign has no mapped carriers, the pin records that
+it cannot set a level for that sign.
+The `survey_rental_map` record gives the seed and salts, grouped deciles,
+weighted carriers by sign, donor rates and pin receipts without dollar levels.
 
 ## Receipts
 
@@ -128,13 +195,20 @@ built without the pin does not pass the late-resource check.
   count, weighted carriers and level per carrier before and after aging, and
   the review mark. It also gives each follow rule's base and the gate's match
   shares.
-- The finalize diagnostics sink gives the pin's receipt for each unit and
-  leg: its status, its factor, the arm's level over the donor's before the
-  pin and the arm's carrier rate. It gives no donor level or donor carrier
-  rate, so the `donor_aging` entry is the one place that gives the donor's
-  levels, under the rule below.
+- The pin records each sign's status in the finalization diagnostics.
+  For a pinned sign with at least 10 regular donors and 10 copies of that
+  sign, it also gives the factor, the ratio of the copies' level to the
+  donor's before the pin and the copies' carrier rate. Only `donor_aging`
+  gives the donor's levels.
+- The same sink records `capital_gains_by_sign` for the copies before
+  and after finalization. It gives only weighted return counts for
+  negative, zero and positive short-term, long-term and net amounts.
+  The final counts use the head and spouse only. If either sign of a
+  term misses the pin's floor, the entry marks all three counts for
+  that term and the net as withheld at both stages. It also withholds
+  counts when the donor bank lacks the information to check the floor.
 
-Both are aggregates. Record counts below 10 are banded (`<3`, `3-9`). A leg
+In `donor_aging`, record counts below 10 are banded (`<3`, `3-9`). A leg
 with fewer than 10 records has its levels withheld, and so has its factor
 unless the factor is an index, which does not depend on the donor. Where one
 sign of a signed leg has fewer than 10 records, the receipt withholds both
@@ -154,7 +228,9 @@ Choose one:
    amount and returns, or an index leg with the level the donor's file
    carries and a gate check against the TY2015 source.
 3. Add a follow rule that names its base.
-4. Declare it unaged, with its kind (`structural` or `replaced`) and a reason.
+4. Declare it unaged and give a reason. Use `structural` for flags and years.
+   Use `replaced` only if a later stage overwrites the column. Name that
+   stage in `stage`.
 
 Then run `tests/engine_free/us/test_us_puf_donor_aging.py` and
 `tests/engine_free/shared/test_donor_aging.py`. The build refuses an anchor

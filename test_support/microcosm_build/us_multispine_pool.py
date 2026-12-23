@@ -759,6 +759,8 @@ def _producer_dtype_source_frame() -> Frame:
     person["DIS_VAL2"] = 0.0
     person["DIS_SC2"] = 0
     person["WC_VAL"] = [1_200.0, 0.0, 0.0, 0.0]
+    # The ACS transfer reads reported rent for its investment income predictor.
+    person["RNT_VAL"] = [0.0, 0.0, 300.0, 0.0]
     person["LKWEEKS"] = [0, 2, 4, 6]
     person["SPM_CHILDCAREXPNS"] = [1_000.0, 1_000.0, 0.0, 0.0]
     person["SPM_ENGVAL"] = [600.0, 600.0, 0.0, 0.0]

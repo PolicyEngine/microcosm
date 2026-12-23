@@ -199,7 +199,7 @@
        "policy": {
         "const": "declared_min_support_with_receipt"
        },
-       "manifest_schema_version": {"const": 2},
+       "manifest_schema_version": {"const": 3},
        "legacy_contract": {
         "$ref": "#/$defs/tail_support_contract"
        }

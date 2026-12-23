@@ -147,6 +147,9 @@ def synthetic_base_frame(
                         "tax_unit_id": household_id * 10 + second,
                         "tax_unit_source_id": source["source_id"] * 10 + second,
                         "tax_unit_support_clone_index": copy_index,
+                        "puf_capital_gains_tail_manifest_version": (
+                            3 if copy_index == CAPITAL_GAINS_COPY else 0
+                        ),
                         "puf_capital_gains_tail_transfer_applied": (
                             copy_index == CAPITAL_GAINS_COPY
                         ),
@@ -171,6 +174,13 @@ def synthetic_base_frame(
                 person_rows.append(
                     {
                         "person_id": person_id,
+                        "tax_unit_role_input": (
+                            "HEAD"
+                            if index == 0 or (second and index == 1)
+                            else "DEPENDENT"
+                        ),
+                        "charitable_cash_donations": 0.0,
+                        "charitable_non_cash_donations": 0.0,
                         "person_household_id": household_id,
                         "person_tax_unit_id": household_id * 10 + second,
                         "person_spm_unit_id": household_id * 100,

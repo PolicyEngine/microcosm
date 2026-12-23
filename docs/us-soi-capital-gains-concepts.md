@@ -11,7 +11,7 @@ one the model measures, and how `fiscal_targets.py` combines them
 | Source | Columns | What it counts |
 |---|---|---|
 | Table 1.4 (`23in14ar.xls`) | col 37 / 38, "Sales of capital assets reported on Form 1040, Schedule D: Taxable net gain" | Schedule D returns that net to a gain, and that gain |
-| Table 1.4 | col 39 / 40, "Taxable net loss" | Schedule D returns that net to a loss, and the loss after the $3,000 limit |
+| Table 1.4 | col 39 / 40, "Taxable net loss" | Returns with a deductible net loss, and the loss after the $3,000 limit ($1,500 if married filing separately) |
 | Table 1.4 | col 35 / 36, "Capital gain distributions reported on Form 1040" | Returns that report only distributions, without Schedule D |
 | Historic Table 2 (`22in55cmcsv.csv`, `23in55cmcsv.csv`), congressional-district file (`22incd.csv`, `23incd.csv`) | N01000 / A01000 | "Number of returns with net capital gain (less loss)" and its amount, at Form 1040 line 7 (both documentation guides) |
 
@@ -41,17 +41,35 @@ US row, and its districts sum to 29,233,660, 99.2% of HT2's N01000.
 
 ## What the model measures
 
-`capital_gains_gross` maps to PE-US `capital_gains`, which is short-term plus
-long-term gains, i.e. Schedule D before the loss limit. Distributions reported
-without Schedule D are the separate `non_sch_d_capital_gains`, with its own
-Table 1.4 col 35 target. The SOI materializer counts a tax unit when the
-unit's summed `capital_gains` is positive and sums its positive part, so the
-count is col 37 and the sum is col 38. The Build P release met col 37 at
-12,391,446 against 12,392,020.
+The tax-file copies retain signed short-term and long-term amounts.
+The survey supplies no losses. The IRS gain rows cover filers only.
+For `capital_gains_gross`, the build sums the engine's `capital_gains`
+within each filing unit. It counts units with a gain for col 37 and
+adds their gains for col 38.
 
-No released record has negative capital gains, so the model has no Schedule D
-loss returns. An N01000 count therefore has no model counterpart at any
-level.
+The CBO measure, `net_capital_gain`, adds positive net gains across
+all tax units, including non-filers. Both gain measures include
+dependents' own gains in the unit total. If a head loses $800 and a
+dependent gains $1,000, the unit contributes $200 to the CBO measure
+and, if it files, to the IRS gain amount.
+
+Cols 39 and 40 use the engine's `limited_capital_loss` on filing units.
+The deduction excludes dependents' amounts. The engine nets the
+head's and spouse's gains, losses and distributions
+before applying the filing status limit. Distributions on Schedule D are
+already in long-term gains. Those reported without Schedule D enter
+separately as `non_sch_d_capital_gains` (cols 35 and 36). The national
+`net_capital_loss_returns` and `net_capital_loss_amount` targets activate
+when their Table 1.4 rows arrive. Both stay at their published levels
+in later build years. The deduction limit is fixed in dollars and the
+return count stays fixed. N01000 spans all three routes and remains
+broader than the gain count.
+
+In 2023 CBO reported $981.4 billion. IRS gains plus distributions
+without Schedule D totaled $975.5 billion, or $946.1 billion after
+deductible losses. The build uses the existing gains concept and leaves
+direct distributions separate. No existing column combines the two on
+this basis. Subtracting full losses would depress measured gains further.
 
 ## How the targets combine
 

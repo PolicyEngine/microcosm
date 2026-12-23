@@ -210,6 +210,7 @@ from microcosm.build.us_runtime.operator_boundary import (
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
+    preflight_puf_capital_gains_tail,
     puf_capital_gains_tail_support_contract_identity,
     transfer_puf_capital_gains_tail,
     validate_puf_capital_gains_tail_manifest,
@@ -252,6 +253,7 @@ from microcosm.build.us_runtime.stacked_spine import (
     assemble_stacked_spine,
     assert_stacked_tail_cells_preserved,
     by_origin_battery,
+    finalize_pool_retirement_transfers,
     gap_fill_stacked_spine,
     prepare_stacked_tail_derivation,
     run_stacked_late_producer_dag,
@@ -1668,6 +1670,7 @@ def _load_inputs(
     *,
     acs_source_manifest: AcsSourceManifest,
 ) -> _LoadedInputs:
+    puf_donor, donor_build = _load_puf_donor(args)
     asec, asec_raw_stage_checkpoint = load_asec_raw_stage_checkpoint(
         args.asec_raw_stage_h5
     )
@@ -1678,7 +1681,6 @@ def _load_inputs(
         mapped_acs.frame, vintage=acs_source_manifest.vintage
     )
     acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
-    puf_donor, donor_build = _load_puf_donor(args)
     return _LoadedInputs(
         asec=asec,
         acs=mapped_acs.frame,
@@ -1703,6 +1705,7 @@ def _load_puf_donor(
         facts=load_ledger_consumer_artifact(args.ledger_facts).facts,
         build_year=POOL_TIME_PERIOD,
     )
+    donor_build["tail_preflight"] = preflight_puf_capital_gains_tail(donor)[1]
     return donor, donor_build
 
 
@@ -4499,6 +4502,9 @@ def _impute_pool(
         target_bank=target_bank,
     )
 
+    finalized, removals = finalize_pool_retirement_transfers(
+        source_completion.frame, transferred.frame
+    )
     fit_records = (
         FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, primary_weight_kind),
         *transferred.fit_records,
@@ -4519,7 +4525,7 @@ def _impute_pool(
         )
     target_bank_receipt["identity_routing"] = acs_transfer_identity_routing
     return PoolStageOutput(
-        transferred.frame,
+        finalized,
         {
             "source_operator_chain": {
                 "post_primary_completion": dict(source_completion.receipt),
@@ -4536,6 +4542,7 @@ def _impute_pool(
             },
             "puf_capital_gains_tail_transfer": tail_receipt,
             "acs_qrf_transfer": {
+                "acs_retirement_removals": removals,
                 "target_families": transfer_families,
                 "n_estimators": _ACS_TRANSFER_N_ESTIMATORS,
                 "max_targets_per_fit": DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
@@ -4616,6 +4623,10 @@ def build_multispine_pool(
             raise ValueError(
                 "Production pool imputation requires the canonical ACS rent donor."
             )
+
+        # Direct callers can supply a donor without running the CLI loader.
+        if impute_will_run:
+            preflight_puf_capital_gains_tail(puf_donor)
 
         def impute_operator(frame: Frame) -> PoolStageOutput:
             if (
@@ -5081,6 +5092,8 @@ def build_stacked_pool(
                 "A cold or assembled-resume stacked build requires the canonical "
                 "ACS rent donor."
             )
+        # Gap filling fits models before the primary PUF callback runs.
+        preflight_puf_capital_gains_tail(puf_donor)
         prepared = prepare_multispine_source_inputs_for_clone(
             current,
             acs_rent_donor=acs_rent_donor,

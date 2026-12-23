@@ -511,6 +511,10 @@
           "variable": "capital_gains_gross"
         },
         {
+          "measure_id": "net_capital_loss_amount",
+          "variable": "limited_capital_loss"
+        },
+        {
           "measure_id": "ordinary_dividends_amount",
           "variable": "ordinary_dividends"
         },
@@ -776,6 +780,10 @@
           "variable": "capital_gains_gross"
         },
         {
+          "measure_id": "net_capital_loss_returns",
+          "variable": "limited_capital_loss"
+        },
+        {
           "measure_id": "ordinary_dividends_returns",
           "variable": "ordinary_dividends"
         },
@@ -981,6 +989,14 @@
         {
           "soi_variable": "capital_gains_losses",
           "variable": "capital_losses"
+        },
+        {
+          "soi_variable": "limited_capital_loss",
+          "variable": "limited_capital_loss",
+          "note": [
+            "Table 1.4 reports the tax unit's deductible net loss as a positive amount.",
+            "The engine nets gains and distributions and applies the filing status limit."
+          ]
         },
         {
           "soi_variable": "charitable_deduction",
@@ -1343,8 +1359,15 @@
           "variable": "capital_gains",
           "family": "cbo",
           "metadata": {
-            "target_role": "cbo_net_capital_gain"
-          }
+            "target_role": "cbo_net_capital_gain",
+            "measure_mode": "positive_tax_unit_sum"
+          },
+          "note": [
+            "CBO counts positive net gains for every tax unit, including non-filers.",
+            "The IRS gain rows cover filers only. Both measures include dependents' own gains in the unit total.",
+            "The loss deduction leaves dependents' amounts out.",
+            "Subtracting full losses would understate the gains CBO projects."
+          ]
         },
         {
           "source": "cbo",

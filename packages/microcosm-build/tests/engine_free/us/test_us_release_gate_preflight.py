@@ -162,6 +162,12 @@ def _frame(households: list[dict[str, object]]) -> Frame:
         )
         tax_unit = {"tax_unit_id": hid}
         if any("tail_donor_id" in candidate for candidate in households):
+            tax_unit["puf_capital_gains_tail_manifest_version"] = 3
+            prows[-1].update(
+                tax_unit_role_input="HEAD",
+                charitable_cash_donations=0.0,
+                charitable_non_cash_donations=0.0,
+            )
             tax_unit["puf_capital_gains_tail_transfer_applied"] = "tail_donor_id" in hh
             tax_unit["puf_capital_gains_tail_donor_source_id"] = int(
                 hh.get("tail_donor_id", -1)

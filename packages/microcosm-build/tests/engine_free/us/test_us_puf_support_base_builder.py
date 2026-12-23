@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import importlib.util
 import json
@@ -20,6 +21,7 @@ from microcosm.build.us_runtime import (
     US_PUF_SUPPORT_FIT_NAME,
     clone_us_frame_for_puf_support,
 )
+from microcosm.build.us_runtime import puf_capital_gains_tail as tail_module
 from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
@@ -90,7 +92,7 @@ def _valid_capital_gains_tail_manifest() -> dict[str, object]:
         "donor_agi_band_index": 0,
         "donor_agi_band": "fixture",
         "donor_is_synthetic": False,
-        "joint_vector": {},
+        "joint_vector": dict.fromkeys(tail_module._GAINS_VECTOR_COLUMNS, 0.0),
         "recipient_household_source_id": 1,
         "recipient_tax_unit_source_id": 1,
         "recipient_household_id": 1,
@@ -167,6 +169,20 @@ def _valid_capital_gains_tail_manifest() -> dict[str, object]:
         "schema_version": PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
         "stage": PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
         "boundary": {"tail_record_count": 1},
+        "joint_vector_columns": list(tail_module._GAINS_VECTOR_COLUMNS),
+        "gift_columns": list(tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
+        "gift_assignment_sha256": "a" * 64,
+        "gifts": {
+            column: {
+                "selected_donor_top_share": 0.0,
+                "giving_donors": 0,
+                "weighted_recipient": 0.0,
+                "weighted_donor": 0.0,
+                "difference": 0.0,
+                "giving_copies": 0,
+            }
+            for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS
+        },
         "recipient_support": recipient_support,
         "donor_records_sha256": _canonical_sha256(donor_projection),
         "assignment_sha256": _canonical_sha256(assignment_projection),
@@ -417,10 +433,17 @@ def _support_donor() -> pd.DataFrame:
 
 
 def _minimal_us_puf_support_frame() -> Frame:
-    return _with_person_column(
+    # Tax detail goes to a unit's head and spouse, so each person needs a role
+    # (microcosm#2105).
+    with_ages = _with_person_column(
         _minimal_us_frame(),
         "age",
         np.asarray([42, 40, 51], dtype="int64"),
+    )
+    return _with_person_column(
+        with_ages,
+        "tax_unit_role_input",
+        np.asarray(["HEAD", "SPOUSE", "HEAD"], dtype=object),
     )
 
 
@@ -522,8 +545,11 @@ class TestBaseBuildWeightsAudit:
             "clipped_mass_after": 700.0,
         }
 
-        def fake_finalize(frame, _checkpoint_dir, *, tail_bound_diagnostics=None):
+        def fake_finalize(
+            frame, _checkpoint_dir, *, tail_bound_diagnostics, survey_rental_map
+        ):
             assert tail_bound_diagnostics is not None
+            assert survey_rental_map == {}
             tail_bound_diagnostics.append(record)
             return frame, "design"
 
@@ -535,9 +561,18 @@ class TestBaseBuildWeightsAudit:
         with _stage_check_run(builder, tmp_path):
             _frame, metadata = builder._qrf_finalization_stage(
                 SimpleNamespace(checkpoint_dir=tmp_path),
-                _minimal_us_frame(),
+                clone_us_frame_for_puf_support(
+                    _minimal_us_puf_support_frame().with_columns(
+                        "person",
+                        RNT_VAL=[1, 2, 3],
+                        rental_income=[1.0, 2.0, 3.0],
+                        taxable_interest_income=[0.0] * 3,
+                        short_term_capital_gains=[0.0] * 3,
+                    )
+                ),
             )
 
+        assert metadata["survey_rental_map"]["rule"] == "survey_rental_line_26"
         assert metadata["puf_tax_detail_tail_bounds"] == [record]
         assert json.loads(json.dumps(metadata))["puf_tax_detail_tail_bounds"] == [
             record
@@ -561,6 +596,9 @@ class TestBaseBuildWeightsAudit:
             "boundary": {"quantile": 0.995},
             "weight_domain": {"assigned_tail_weight": 4.0},
             "joint_vector_columns": ["short_term_capital_gains"],
+            "gift_columns": list(tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
+            "gift_assignment_sha256": "a" * 64,
+            "gifts": {"fixture": True},
             "joint_vector_policy": {"legs_scaled_independently": False},
             "clone": {"household_weight_difference": 0.0},
             "carrier_reconciliation": {"passed": True},
@@ -624,6 +662,8 @@ class TestBaseBuildWeightsAudit:
         assert metadata["checkpoint_manifest_path"] == str(checkpoint_manifest_path)
         assert metadata["manifest_sha256"] == "payload-sha"
         assert metadata["record_count"] == 2
+        for key in ("gift_columns", "gift_assignment_sha256", "gifts"):
+            assert metadata[key] == manifest[key]
         assert metadata["boundary"] == {"quantile": 0.995}
         assert metadata["tail_concentration_gate"] == {"passed": True}
 
@@ -1256,6 +1296,9 @@ def test_spm_stage_receives_explicit_asec_source_paths(
     execution: str,
 ) -> None:
     builder = _load_support_builder_module()
+    monkeypatch.setattr(
+        builder, "_checked_puf_donor", lambda args: (None, {"tail_preflight": {}})
+    )
     args = _raw_stage_args(builder, tmp_path)
     frame = _raw_asec_frame()
     _patch_raw_stage_sources(
@@ -1387,6 +1430,10 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     )
 
     monkeypatch.setattr(builder, "derive_us_cps_carried_inputs", add_age)
+    # These synthetic arguments carry no facts to age a tax-record donor with.
+    monkeypatch.setattr(
+        builder, "_checked_puf_donor", lambda _args: (None, {"tail_preflight": {}})
+    )
     identity_transforms = (
         "with_us_prior_year_income_inputs",
         "with_us_relationship_inputs",
@@ -1547,6 +1594,9 @@ def test_source_and_preclone_stages_round_trip_design_weight_kind(
     tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
+    monkeypatch.setattr(
+        builder, "_checked_puf_donor", lambda args: (None, {"tail_preflight": {}})
+    )
     weeks_path = tmp_path / "weeks.zip"
     args = builder._parse_args(
         [
@@ -2702,6 +2752,7 @@ def test_staged_export_serializes_e01000_reconciliation(
         "qrf_finalization": {
             "weights_audit": {"passed": True},
             "puf_tax_detail_tail_bounds": [],
+            "survey_rental_map": {},
         },
         builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME: tail,
         "congressional_district_assignment": {"congressional_district_assignment": {}},
@@ -3406,11 +3457,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         lambda frame: "expanded",
     )
     monkeypatch.setattr(
-        builder,
-        "_puf_tax_unit_donor_from_h5",
-        lambda path, *, source_puf_csv, ledger_facts, build_year, donor_build_summary: (
-            None
-        ),
+        builder, "_checked_puf_donor", lambda args: (None, {"tail_preflight": {}})
     )
     monkeypatch.setattr(
         builder,
@@ -3426,6 +3473,11 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         builder,
         "impute_and_audit_us_puf_support",
         lambda expanded, donor, **kwargs: ("puf-imputed", {"passed": True}),
+    )
+    monkeypatch.setattr(
+        builder,
+        "with_us_survey_rental_on_line_26",
+        lambda frame, *, diagnostics: "rental-mapped",
     )
 
     def fake_capital_gains_tail(args, frame, *, donor=None):
@@ -3727,7 +3779,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     with pytest.raises(SystemExit, match=failure_message):
         builder.main()
 
-    assert capital_gains_tail_calls == [("puf-imputed", None)]
+    assert capital_gains_tail_calls == [("rental-mapped", None)]
     assert capital_gain_distributions_calls == ["capital-gains-tail"]
     assert qbi_reconciliation_calls == ["capital-gain-distributions"]
     if failing_gate == "wic_claim":
@@ -3852,6 +3904,44 @@ def test_main_summary_records_retirement_distribution_gate() -> None:
     assert '"passed": retirement_distributions_gate.passed' in source
     assert '"failures": list(retirement_distributions_gate.failures)' in source
     assert '"details": dict(retirement_distributions_gate.details)' in source
+
+
+def test_both_build_paths_compare_the_support_halves() -> None:
+    """Both paths check the same frame after retirement distributions and
+    carry both results in their summaries."""
+    builder = _load_support_builder_module()
+    source = Path(builder.__file__).read_text(encoding="utf-8")
+    functions = {
+        node.name: node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    for name, frame in (
+        ("_run_all_steps", "imputed"),
+        ("_post_qrf_frame_stage", "frame"),
+    ):
+        calls = sorted(
+            (
+                call
+                for call in ast.walk(functions[name])
+                if isinstance(call, ast.Call)
+                and ast.unparse(call.func) == "_base_check"
+            ),
+            key=lambda call: call.lineno,
+        )
+        sites = [tuple(ast.unparse(value) for value in call.args) for call in calls]
+        retirement = sites.index(("'base.retirement_distributions'", frame))
+        for offset, check in enumerate(
+            ("support_half_levels", "dependent_drawn_income"), 1
+        ):
+            site = (f"'base.{check}'", frame)
+            assert sites[retirement + offset] == site, name
+            assert sites.count(site) == 1
+
+    for check in ("support_half_levels", "dependent_drawn_income"):
+        assert f'"{check}": _checked_gate_payload({check}_gate)' in source
+        assert f'signals["{check}"] = _checked_gate_payload(' in source
+        assert f'        "{check}",' in source  # the staged summary requires it
 
 
 def test_main_summary_records_esi_premium_gates() -> None:

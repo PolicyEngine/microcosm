@@ -458,7 +458,7 @@ programs:
       kernel: kernel:housing_imputed_transfer
       source_operation_ref:
         stage: acs_rent
-        operation_index: 3
+        operation_index: 4
         operation_id: impute_housing_assistance_to_puf_support
     final_owner_stage: acs_rent
 - id: wic

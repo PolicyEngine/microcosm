@@ -67,6 +67,8 @@ def _tables() -> dict[str, pd.DataFrame]:
             ],
             "taxable_interest_income": [100.0, 0, 0, 40, 0, 5, 0, 0, 20, 0, 0],
             "rental_income": [-50.0, 0, 0, 0, 200, 0, 0, 0, 0, 0, 0],
+            # The raw CPS report: ACS rows don't have it.
+            "RNT_VAL": [-50.0, 0, 0, 0, 200, 0] + [NAN] * 5,
             "acs_interest_dividend_rental_income": [NAN] * 6 + [300.0, NAN, 0, 0, 0],
             "INTP": [NAN] * 6 + [300.0, NAN, 0, 0, 0],
             "WAGP": [NAN] * 6 + [800.0, NAN, 1_000, 1_000, 500],
@@ -207,9 +209,10 @@ def test_survey_answers_sit_beside_each_spines_donor_component_sums() -> None:
         "tax_exempt_interest_income",
         "qualified_dividend_income",
         "non_qualified_dividend_income",
-        "rental_income",
+        "RNT_VAL",
         "estate_income",
     ]
+    assert sums["acs_row_inputs"] == {"RNT_VAL": "rental_income"}
     assert sums["absent_components"][column] == [
         "tax_exempt_interest_income",
         "qualified_dividend_income",
@@ -222,6 +225,41 @@ def test_survey_answers_sit_beside_each_spines_donor_component_sums() -> None:
     assert donor["nonzero_rows"] == 4
     # No retirement or Social Security leaf is on the frame: nothing to sum.
     assert "acs_retirement_income" not in sums["by_spine"][ASEC]
+
+
+def test_component_sums_read_the_drawn_rent_on_acs_rows() -> None:
+    """Donor rows sum the survey report. ACS rows sum the transferred leaves,
+    where a blank report column would drop their rent."""
+
+    column = "acs_interest_dividend_rental_income"
+    tables = _tables()
+    person = tables["person"]
+    # Line 26 on the donor's filers differs from what they reported.
+    person["rental_income"] = [-70.0, 0, 0, 0, 900, 0, 0, 0, 0, 30, -10]
+    acs = person["person_spine"] == ACS
+    weights = _WEIGHTS[person["person_household_id"] - 1]
+    transferred = person["taxable_interest_income"] + person["rental_income"]
+    expected = float((transferred * weights)[acs].sum())
+    assert expected == 2_200.0
+
+    sums = _receipts(tables)["survey_answers"]["donor_component_sums"]
+    assert sums["by_spine"][ACS][column]["weighted_total"] == pytest.approx(expected)
+    assert sums["by_spine"][ACS][column]["nonzero_rows"] == 3
+    assert sums["by_spine"][ACS][column]["missing_rows"] == 0
+    assert sums["by_spine"][ASEC][column]["weighted_total"] == pytest.approx(7_450.0)
+
+    # Each side stands without the other's column, and the receipt names it.
+    for absent, donor_total, acs_total in (
+        ("RNT_VAL", 1_950.0, expected),
+        ("rental_income", 7_450.0, 1_000.0),
+    ):
+        short = {**tables, "person": person.drop(columns=absent)}
+        sums = _receipts(short)["survey_answers"]["donor_component_sums"]
+        assert absent in sums["absent_components"][column]
+        for spine, total in ((ASEC, donor_total), (ACS, acs_total)):
+            assert sums["by_spine"][spine][column]["weighted_total"] == pytest.approx(
+                total
+            )
 
 
 def test_tax_unit_structure_by_role_status_filing_and_relationship() -> None:

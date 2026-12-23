@@ -227,6 +227,17 @@ HDF_WRITE_EXCLUSIONS = (
         ),
     ),
     HdfWriteExclusion(
+        exclusion_id="us_release_reference_person_rule_root_attrs",
+        writer=HdfWriteSite(
+            "tools/build_us_fiscal_refresh_release.py",
+            "_write_release_reference_person_rules",
+        ),
+        reason=(
+            "Adds the root attributes that name the rules behind the student debt "
+            "and vehicle draws only."
+        ),
+    ),
+    HdfWriteExclusion(
         exclusion_id="acs_transfer_raw_draw_bank",
         writer=HdfWriteSite(
             "packages/microcosm-build/src/microcosm/build/us_runtime/"

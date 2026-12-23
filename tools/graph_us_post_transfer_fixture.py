@@ -191,12 +191,18 @@ def _post_transfer_prerequisites(frame: Frame) -> Frame:
     rows = len(person)
     if rows != 2:
         raise RuntimeError(f"Expected two sampled spine rows, found {rows}.")
+    for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        person[column] = 0.0
     person["age"] = person["A_AGE"].astype("float64")
     person["SEMP"] = np.asarray([10.0, 20.0], dtype=np.float64)
     person["long_term_capital_gains_before_response"] = np.asarray(
         [100.0, 200.0], dtype=np.float64
     )
     person["non_sch_d_capital_gains"] = np.asarray([5.0, 10.0], dtype=np.float64)
+    # Two gains that no source recorded: the transfer reads them, and only the tail
+    # record gets a value.
+    person["short_term_capital_gains"] = np.nan
+    person["long_term_capital_gains_on_collectibles"] = np.nan
     person["schedule_d_capital_gain_distributions"] = np.asarray(
         [7.0, np.nan], dtype=np.float64
     )
@@ -268,16 +274,24 @@ def _attach_tail_descendant(frame: Frame) -> Frame:
     }
     for column, value in zip(
         tail_module.PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
-        (1.0, 500.0, 2.0, 3.0),
+        (1.0, 500.0, 2.0, 3.0, 5.0, 6.0),
         strict=True,
     ):
         assignment[column] = value
     for column in tail_module.PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
         assignment[column] = 4.0
+    # The transfer writes to the unit's head. The graph doesn't declare the role,
+    # so only this step sees it.
+    role = tail_module.TAX_UNIT_ROLE_COLUMN
+    tables = {entity: cloned.table(entity) for entity in cloned.entities}
+    tables["person"] = tables["person"].assign(**{role: "HEAD"})
     tailed, _receipt = tail_module._clone_and_transfer(
-        cloned,
+        _replace_frame(cloned, tables),
         pd.DataFrame([assignment]),
     )
+    tables = {entity: tailed.table(entity) for entity in tailed.entities}
+    tables["person"] = tables["person"].drop(columns=role)
+    tailed = _replace_frame(tailed, tables)
     tail_household = tailed.table("household")
     source_id = int(
         tail_household.loc[

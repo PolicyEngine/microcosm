@@ -8,7 +8,9 @@ draw, so its invariants are stated and checked for arbitrary inputs:
 - a higher value never gets a larger share, and tied values share one;
 - reordering the rows or rescaling the weights changes nothing;
 - rows with a missing value are excluded and do not move anyone else's rank;
-- the vectorized implementation equals the definition computed pairwise.
+- the vectorized implementation equals the definition computed pairwise;
+- a survey unit's dependents, whatever they earn, move only its size and its
+  dependent count (microcosm#2105).
 
 Hypothesis is a workspace dev dependency; the clean-wheel lane installs only
 pytest, where this module skips.
@@ -17,6 +19,7 @@ pytest, where this module skips.
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
@@ -24,7 +27,11 @@ st = pytest.importorskip("hypothesis.strategies")
 given = hypothesis.given
 settings = hypothesis.settings
 
-from microcosm.build.us_runtime import puf_support  # noqa: E402
+from microcosm.build.us_runtime import (  # noqa: E402
+    clone_us_frame_for_puf_support,
+    puf_support,
+)
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights  # noqa: E402
 
 _rank = puf_support._weighted_top_rank_share
 
@@ -130,3 +137,77 @@ def test_earnings_flag_is_any_nonzero_and_keeps_missing(rows) -> None:
     assert np.isnan(flag[missing]).all()
     expected = ((wages != 0) | (self_employment != 0)).astype(float)
     np.testing.assert_array_equal(flag[~missing], expected[~missing])
+
+
+def _features(units: list[list[tuple[str, float, float]]]) -> pd.DataFrame:
+    """Predictors of survey units of ``(role, wage, interest)`` people."""
+
+    ids = np.arange(1, len(units) + 1, dtype="int64")
+    people = [person for unit in units for person in unit]
+    unit_of_person = np.repeat(ids, [len(unit) for unit in units])
+    person_ids = np.arange(1, len(people) + 1, dtype="int64")
+    links = ("household", "tax_unit", "spm_unit", "family")
+    zeros = np.zeros(len(people))
+    tables = {
+        "person": pd.DataFrame(
+            {
+                "person_id": person_ids,
+                **{f"person_{entity}_id": unit_of_person for entity in links},
+                "person_marital_unit_id": person_ids,
+                "age": np.full(len(people), 45, dtype="int64"),
+                "is_female": np.zeros(len(people), dtype=bool),
+                "tax_unit_role_input": [role for role, _, _ in people],
+                "employment_income_before_lsr": [wage for _, wage, _ in people],
+                "self_employment_income_before_lsr": zeros,
+                "taxable_interest_income": [interest for _, _, interest in people],
+                "qualified_dividend_income": zeros,
+                "non_qualified_dividend_income": zeros,
+                "short_term_capital_gains": zeros,
+                "long_term_capital_gains_before_response": zeros,
+            }
+        ),
+        "household": pd.DataFrame({"household_id": ids, "state_fips": 8}),
+        "tax_unit": pd.DataFrame({"tax_unit_id": ids, "filing_status_input": "SINGLE"}),
+        "spm_unit": pd.DataFrame({"spm_unit_id": ids}),
+        "family": pd.DataFrame({"family_id": ids}),
+        "marital_unit": pd.DataFrame({"marital_unit_id": person_ids}),
+    }
+    frame = clone_us_frame_for_puf_support(
+        Frame(
+            tables,
+            US_SCHEMA,
+            {"household": Weights(np.ones(len(units)), WeightKind.DESIGN)},
+        )
+    )
+    return puf_support._tax_unit_feature_frame(
+        frame, puf_support.PUF_TAX_DETAIL_DEFAULT_PREDICTORS
+    )
+
+
+# Whole dollars, with zero common.
+_dollars = st.one_of(st.just(0.0), st.integers(-50_000, 500_000).map(float))
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.data())
+def test_dependents_move_only_unit_size_and_dependent_count(data) -> None:
+    filers, dependents = [], []
+    for _ in range(data.draw(st.integers(1, 5))):
+        roles = data.draw(st.sampled_from([("HEAD",), ("HEAD", "SPOUSE")]))
+        count = data.draw(st.integers(0, 3))
+        filers.append([(r, data.draw(_dollars), data.draw(_dollars)) for r in roles])
+        dependents.append(
+            [("DEPENDENT", data.draw(_dollars), data.draw(_dollars))] * count
+        )
+    alone = _features(filers)
+    together = _features(
+        [unit + extra for unit, extra in zip(filers, dependents, strict=True)]
+    )
+    counts = ["puf_predictor_tax_unit_person_count", "puf_predictor_dependent_count"]
+    pd.testing.assert_frame_equal(
+        together.drop(columns=counts), alone.drop(columns=counts), check_exact=True
+    )
+    # Both halves of the frame hold every unit once, in the same order.
+    added = np.tile([float(len(extra)) for extra in dependents], 2)
+    for column in counts:
+        np.testing.assert_array_equal(together[column] - alone[column], added)

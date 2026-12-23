@@ -253,7 +253,7 @@
             "acs_2024_1yr"
           ],
           "reason": "The donor pool's miscellaneous_income loss side remains distorted (microcosm#393, open at build time; roughly 4.6x SOI's loss-return prevalence measured in the Build J dense remedy experiments). The QRF transfer replicates the donor distribution onto the ACS spine.",
-          "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+          "treatment": "Tracked via microcosm#393; propagates on re-transfer. ACS dependents aged 15 and over don't carry it: their amount is capped at their own other-income answer (acs_dependent_income_set_to_answers).",
           "calibration_blocker": false
         },
         {
@@ -349,7 +349,7 @@
             "keogh_distributions",
             "tax_exempt_ira_distributions"
           ],
-          "reason": "ACS rows get child support received and paid, workers' compensation, non-SSA disability benefits and 401(k)/403(b)/SEP/Keogh/Roth-IRA distributions from a separate local-lane QRF pass (microcosm#1022), outside the shared declared transfer plan and its execution contract. The ACS asks none of them separately (OIP and RETP are combined amounts), so the pass fits on the donor's ASEC observation role, the measured CPS values, never the PUF clone role's CPS-trained predictions. It uses the existing transfer predictors plus two local-only predictor extensions of its own transfer call, which leave the shared execution contract and the shared transfer's draws unchanged: ACS OIP (times ADJINC) for the child support family only, against a donor analog of UC, workers' compensation, VA, child support, alimony, strike and other ASEC other income (ASEC FIN_VAL, contributions from outside the household, is not carried); and, for the work/disability and retirement-distribution families, an ACS-aligned RETP analog that adds the five account distributions and disability benefits to the shared pension and regular-IRA analog (survivor income and other-account distributions are not carried). OIP is withheld from workers' compensation pending review. The shared plan already transfers taxable_private_pension_income, tax_exempt_private_pension_income, taxable_public_pension_income, taxable_federal_pension_income, tax_exempt_public_pension_income, taxable_ira_distributions, so this pass transfers only the other account types and refuses any overlap with the shared plan.",
+          "reason": "ACS rows get child support received and paid, workers' compensation, non-SSA disability benefits and 401(k)/403(b)/SEP/Keogh/Roth-IRA distributions from a separate local-lane QRF pass (microcosm#1022), outside the shared declared transfer plan and its execution contract. The ACS asks none of them separately (OIP and RETP are combined amounts), so the pass fits on the donor's ASEC observation role, the measured CPS values, never the PUF clone role's CPS-trained predictions. It uses the existing transfer predictors plus two local-only predictor extensions of its own transfer call, which leave the shared execution contract and the shared transfer's draws unchanged: ACS OIP (times ADJINC) for the child support family only, against a donor analog of UC, workers' compensation, VA, child support, alimony, strike and other ASEC other income (ASEC FIN_VAL, contributions from outside the household, is not carried); and, for the work/disability and retirement-distribution families, an ACS-aligned RETP analog that adds the five account distributions and disability benefits to the shared pension and regular-IRA analog (survivor income and other-account distributions are not carried). OIP is withheld from workers' compensation pending review. The shared plan already transfers taxable_private_pension_income, tax_exempt_private_pension_income, taxable_public_pension_income, taxable_federal_pension_income, tax_exempt_public_pension_income, taxable_ira_distributions, so this pass transfers only the other account types and refuses any overlap with the shared plan. For retirement and disability amounts, dependents aged 15 and over keep their own answers' totals instead (acs_dependent_income_set_to_answers).",
           "treatment": "Gated by acs_local_income_transfer_signal at staging and finalize (complete, non-negative amounts on both spines, ACS signal where the donor has recipients, a complete ASEC-channel receipt with the reviewed method, each predictor extension on exactly its own families, and ACS OIP and donor coverage); ACS/donor recipient-share and recipient-mean ratios outside the review band are reported, not failed.",
           "calibration_blocker": false
         },
@@ -362,7 +362,7 @@
           "columns": [
             "meets_ssi_disability_criteria"
           ],
-          "reason": "ACS rows get meets_ssi_disability_criteria from the donor release's archived SIPP QRF (the same pinned full SIPP 2023 file, screens, predictors, weighted sample and fixed forest), run on a CPS-named view of each ACS person (microcosm#1022). The six ACS difficulty items stand in for the ASEC PEDIS* items, and a blank below an item's minimum question age reads as no difficulty; age, sex, wages and marriage are native; interest, dividend and rental income, liquid assets and Social Security disability come from the shared transfer, and disability benefits from the local income pass. ACS persons under 65 who report SSI (SSIP) are anchored, and the draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the build seed. SSI take-up on ACS rows is then assigned against these criteria (acs_local_ssi_medicaid_take_up).",
+          "reason": "ACS rows get meets_ssi_disability_criteria from the donor release's archived SIPP QRF (the same pinned full SIPP 2023 file, screens, predictors, weighted sample and fixed forest), run on a CPS-named view of each ACS person (microcosm#1022). The six ACS difficulty items stand in for the ASEC PEDIS* items, and a blank below an item's minimum question age reads as no difficulty; age, sex, wages and marriage are native; interest, dividend and rental income and Social Security disability come from the shared transfer, liquid assets from the redraw that reads SNAP receipt, and disability benefits from the local income pass. Dependents aged 15 and over keep their own answers' totals for interest, dividends, rent and disability benefits (acs_dependent_income_set_to_answers). ACS persons under 65 who report SSI (SSIP) are anchored, and the draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the build seed. SSI take-up on ACS rows is then assigned against these criteria (acs_local_ssi_medicaid_take_up).",
           "treatment": "Gated by acs_local_ssi_disability_signal at staging and finalize (a complete boolean on both spines, non-constant with a positive weighted share among ACS persons aged 18-64, and a receipt pinned to the SIPP file with no unfilled ACS row); the ACS/donor 18-64 share ratio outside the review band and under-65 SSI reporters without the criteria are reported, not failed. Packaging is blocked while any ACS person meets the criteria and the run records no SSI take-up handling for ACS rows (the SSI take-up release block); the recorded acs_local_ssi_medicaid_take_up assignment is that handling.",
           "calibration_blocker": false
         },
@@ -378,6 +378,67 @@
           ],
           "reason": "ACS rows get takes_up_ssi_if_eligible and takes_up_medicaid_if_eligible from the donor stages' own methods at materialize (microcosm#1022), after a household-batched engine pre-pass over the ACS households (December 2024 uncapped_ssi > 0 as the SSI candidates, then is_medicaid_eligible with the SSI flags assigned). Each target is the residual of the donor stage's count (the SSA federal-payment recipients by age band; the CMS December 2024 state enrollment) after the donor rows' pooled recipients: the donor H5 was assigned against the full count and pool assembly scaled its weights by 1 - acs_share, so the stage measures the donor's contribution with the same two engine passes over the donor households (stored flag x candidacy or eligibility x pre-calibration person weight) and targets count minus contribution, floored at zero (microcosm#1060 review). SSI: ssi_reported (SSIP, asked from age 15) reporters always take up, as a floor even above the residual, and everyone else draws at the ssi_take_up band prior; where the ACS candidate capacity is below the residual every candidate takes up and the shortfall is recorded. The under-18 band draws but is fenced from grading, as on the donor. Medicaid: the medicaid_take_up manifest stage fills and greedily calibrates each state to its residual among eligible non-anchored persons. ACS HINS4 == 1 is the anchor, but HINS4 also covers CHIP and state-funded means-tested plans, so it is not forced wholesale: where a state's anchored eligible weight exceeds its residual, each HINS4 record there stays anchored with probability residual / anchored eligible weight on a keyed draw, and the state's excess is recorded. The treatment is state-level because the CMS counts carry no child/adult split; policyengine-us 2.145.3 keeps CHIP take-up separate and CHIP eligibility exclusive of Medicaid eligibility. From policyengine-us 2.180.7 (microcosm#1985) the adult group's child-coverage test (42 CFR 435.119(c)) counts a child's medicaid_enrolled, so is_medicaid_eligible reads the children's Medicaid take-up. The pre-pass reads a missing ACS cell at True, so the stage can assign take-up to a caretaker who is eligible there only through a child it then assigns none; where that child has no other listed coverage, the final pass finds the caretaker ineligible and the state delivers less than the residual the receipt records (unmeasured, microcosm#2035). Draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the build seed. The targets bind the pre-calibration frame; the release solve does not carry the SSA band counts.",
           "treatment": "Gated by acs_local_ssi_medicaid_take_up_signal at materialize and finalize: both flags complete and non-constant on both spines, every ACS SSIP reporter taking up and every HINS4 anchor outside the thinned states taking up, every band and state target equal to its count minus the donor contribution, the 18-64 and 65+ SSI bands within 5% of their residuals wherever the prior was count-truthful (every candidate assigned where saturated), and the donor medicaid_take_up gate passing on the ACS state diagnostics at the residuals. The under-18 band, SSI bands the donor meets or whose anchors exceed the residual, saturated Medicaid states and every shortfall and excess are reported, not failed. The consumer export applies the recorded assignment and must reproduce its digest.",
+          "calibration_blocker": false
+        },
+        {
+          "id": "acs_dependent_income_set_to_answers",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "taxable_interest_income",
+            "tax_exempt_interest_income",
+            "qualified_dividend_income",
+            "non_qualified_dividend_income",
+            "rental_income",
+            "farm_rent_income",
+            "estate_income",
+            "taxable_private_pension_income",
+            "tax_exempt_private_pension_income",
+            "taxable_public_pension_income",
+            "tax_exempt_public_pension_income",
+            "taxable_ira_distributions",
+            "taxable_401k_distributions",
+            "taxable_403b_distributions",
+            "taxable_sep_distributions",
+            "keogh_distributions",
+            "tax_exempt_ira_distributions",
+            "disability_benefits",
+            "alimony_income",
+            "miscellaneous_income",
+            "taxable_federal_pension_income",
+            "partnership_income",
+            "farm_income",
+            "farm_operations_income",
+            "partnership_self_employment_net_earnings",
+            "sstb_self_employment_income_before_lsr",
+            "short_term_capital_gains",
+            "long_term_capital_gains_before_response",
+            "long_term_capital_gains_on_collectibles",
+            "non_sch_d_capital_gains",
+            "schedule_d_capital_gain_distributions",
+            "investment_income_elected_form_4952",
+            "salt_refund_income",
+            "s_corp_income",
+            "passive_partnership_s_corp_income",
+            "qualified_bdc_income",
+            "qualified_reit_and_ptp_income",
+            "w2_wages_from_qualified_business",
+            "sstb_w2_wages_from_qualified_business",
+            "unadjusted_basis_qualified_property",
+            "sstb_unadjusted_basis_qualified_property",
+            "estate_income_would_be_qualified",
+            "farm_operations_income_would_be_qualified",
+            "farm_rent_income_would_be_qualified",
+            "partnership_s_corp_income_would_be_qualified",
+            "rental_income_would_be_qualified",
+            "self_employment_income_would_be_qualified",
+            "sstb_self_employment_income_would_be_qualified",
+            "business_is_sstb"
+          ],
+          "reason": "ACS dependents aged 15 and over report their own investment and retirement totals. R1 uses positive tax draws to split INTP and RETP. With no positive draw it assigns the answer to taxable interest or a taxable private pension by convention. An investment loss goes to rent. Adjusted OIP caps alimony and miscellaneous income because it also includes benefits and child support. SEMP already includes business and farm earnings. The ACS does not ask about capital gains, so dependents' capital gains are zero, including losses.",
+          "treatment": "R1 clears additional business draws, tax items outside the survey and business flags. The acs_local_dependent_income_signal gate checks the answers and zeros before staging export.",
           "calibration_blocker": false
         },
         {
@@ -823,7 +884,7 @@
           "passed": true,
           "failures": [],
           "engine": "policyengine-us 2.2.1",
-          "register_sha256": "0b8efdfd3dd6da45d6c0b0a072e9839a3e81b1eeacbd04d7f4c04a9544c11cd7",
+          "register_sha256": "b4154e83d9896a6b514e18eec54acf62aa64b4985ce3d55d0249fbca10ca9d33",
           "registered_non_variables": [],
           "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
           "checked_at_stage": "package"

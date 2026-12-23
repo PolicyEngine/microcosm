@@ -330,6 +330,7 @@ from microcosm.build.us_runtime import (
     with_us_snap_state_take_up,
     with_us_snap_take_up_inputs,
     with_us_spm_independence_role,
+    with_us_ssdi_medicare_months,
     with_us_ssi_disability_criteria,
     with_us_ssi_take_up,
     with_us_take_up_inputs,
@@ -389,6 +390,9 @@ from microcosm.build.us_runtime.demographics import (
     population_by_age_from_sim,
     write_demographics,
 )
+from microcosm.build.us_runtime.dependent_drawn_income import (
+    us_dependent_drawn_income_gate,
+)
 from microcosm.build.us_runtime.educational_attainment import (
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
     US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
@@ -430,10 +434,12 @@ from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
     load_simulation_ready_us_multispine_pool,
+    reference_person_rule_attributes,
     refuse_denied_frame,
     refuse_denied_pool_h5,
     refuse_denied_pool_h5_digest,
     require_authenticated_us_multispine_pool_h5,
+    restore_reference_person_rules,
     us_multispine_pool_release_receipt,
 )
 from microcosm.build.us_runtime.household_batch_files import (
@@ -637,6 +643,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_OUTPUT_COLUMNS,
     SSITakeUpPriorBasis,
 )
+from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.target_compilation_pool import (
     REFORM_UNIT_BATCHES,
     TargetCompilationUnit,
@@ -1038,7 +1045,9 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # immigration labels and native ASEC/ACS origin/arrival evidence
 # (microcosm#767); earlier checkpoints cannot attest those per-draw
 # calibration columns or mask semantics.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
+# 17: CBO gains take the positive part after netting each tax unit's gains.
+# Table 1.4 loss rows use the engine's limited capital loss deduction.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 17
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 # The most selection solves an --l0-target-records search may spend: the
@@ -4612,6 +4621,8 @@ def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
         "family": dataset.family,
         "marital_unit": dataset.marital_unit,
     }
+    with pd.HDFStore(path, mode="r") as store:
+        restore_reference_person_rules(store, tables)
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
     frame = Frame.adopt(
@@ -4877,6 +4888,19 @@ def _write_release_location_attributes(
             f"Release H5 {dataset_path} household-location attributes "
             f"{written!r} differ from the base's {dict(attributes)!r}."
         )
+
+
+def _write_release_reference_person_rules(
+    dataset_path: Path, rules: Mapping[str, str]
+) -> None:
+    """Record on the release H5 which rule made its debt and vehicle draws."""
+
+    if not rules:
+        return
+    with pd.HDFStore(dataset_path, mode="a") as store:
+        root = store.get_node("/")._v_attrs
+        for key, rule in rules.items():
+            root[key] = rule
 
 
 def _load_incumbent_diagnostics_payload(path: Path | None) -> dict[str, object]:
@@ -10632,6 +10656,31 @@ def _base_variables_from_metadata(metadata: Mapping[str, str]) -> tuple[str, ...
     return (metadata["base_variable"],)
 
 
+_MEASURE_MODES = frozenset(
+    {"sum", "indicator_sum", "less_than_indicator_sum", "positive_tax_unit_sum"}
+)
+
+
+def _validate_measure_mode(metadata: Mapping[str, str]) -> None:
+    """Reject unsupported options before filtering, batching or caching a row."""
+
+    mode = metadata.get("measure_mode", "sum")
+    if mode not in _MEASURE_MODES:
+        raise ValueError(f"Unknown measure mode {mode!r}.")
+    if mode == "positive_tax_unit_sum":
+        for key in (
+            "age_lower_bound",
+            "age_upper_bound",
+            "indicator_filter_variable",
+            "indicator_less_than",
+            "indicator_map_to",
+            "indicator_months",
+            "positive_indicator",
+        ):
+            if metadata.get(key) is not None:
+                raise ValueError(f"positive_tax_unit_sum does not support {key}.")
+
+
 def _less_than_from_metadata(metadata: Mapping[str, str]) -> float | None:
     mode = metadata.get("measure_mode", "sum")
     threshold = metadata.get("indicator_less_than")
@@ -10676,11 +10725,32 @@ def _combined_household_values(
     variables: tuple[str, ...],
     tax_unit_positions: np.ndarray,
     positive_indicator: bool = False,
+    positive_tax_unit_sum: bool = False,
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
     period: int | str = PERIOD,
 ) -> np.ndarray:
+    if positive_tax_unit_sum:
+        if (
+            positive_indicator
+            or map_to is not None
+            or filter_variable is not None
+            or less_than is not None
+            or period != PERIOD
+        ):
+            raise ValueError(
+                "positive_tax_unit_sum requires the annual period and cannot "
+                "take a filter, indicator, threshold or map_to."
+            )
+        # Net all members of each tax unit before adding gains across units.
+        (variable,) = variables
+        values = _soi_tax_unit_values(
+            frame=frame, simulation=simulation, system=system, variable=variable
+        )
+        return _collapse_tax_unit(
+            np.maximum(values, 0.0), tax_unit_positions, frame.n("household")
+        )
     if len(variables) == 1:
         return _household_values(
             frame=frame,
@@ -11348,6 +11418,7 @@ def _base_simulation_household_columns(
                         variables=base_variables,
                         tax_unit_positions=tax_unit_positions,
                         positive_indicator=mode == "indicator_sum",
+                        positive_tax_unit_sum=mode == "positive_tax_unit_sum",
                         map_to=map_to,
                         filter_variable=filter_variable,
                         less_than=less_than,
@@ -11411,6 +11482,14 @@ def _base_simulation_household_columns(
 
     variable_cache: dict[str, np.ndarray] = {}
     for source_name, pe_name in SOI_VARIABLE_MAP.items():
+        # The loss rows can arrive independently of engine updates. Keep
+        # this deduction out of the simulation until a row requests it.
+        if source_name == "limited_capital_loss" and not any(
+            spec.metadata.get("source_variable", spec.metadata["variable"])
+            == source_name
+            for spec in soi_specs
+        ):
+            continue
         if source_name == "ctc":
             if pe_name not in system.variables:
                 continue
@@ -12500,6 +12579,8 @@ def _materialize_target_frame_and_rows(
             "target_materialization_cache_context is required when "
             "target_materialization_cache_dir is set."
         )
+    for spec in target_specs:
+        _validate_measure_mode(spec.metadata)
     _assert_supported_ledger_filter_metadata(target_specs)
     _assert_no_formula_owned_columns(base_frame)
     n_households = base_frame.n("household")
@@ -13555,6 +13636,32 @@ def _qrf_imputed_source_outputs() -> frozenset[str]:
     )
 
 
+def _qrf_numeric_values(series: pd.Series) -> np.ndarray:
+    return pd.to_numeric(series, errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+
+
+def _require_readable_amounts(series: pd.Series) -> None:
+    """Refuse a column holding a value that is there but isn't a number.
+
+    :func:`_qrf_numeric_values` reads such a value as zero, as it does a
+    missing one, so a share taken from the column would rest on a wrong total.
+    """
+    unread = series.notna() & pd.to_numeric(series, errors="coerce").isna()
+    if unread.any():
+        raise ValueError(f"{int(unread.sum()):,} value(s) can't be read as numbers.")
+
+
+def _qrf_entity_weights(
+    frame: Frame, entity: str, cache: dict[str, np.ndarray]
+) -> np.ndarray:
+    """Resolve weights once per entity on this frame."""
+    if entity not in cache:
+        cache[entity] = np.asarray(
+            frame.resolve_weights(entity).values, dtype=np.float64
+        )
+    return cache[entity]
+
+
 def _qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
@@ -13607,8 +13714,7 @@ def _qrf_tail_concentration_gate(
         if pd.api.types.is_bool_dtype(series):
             non_numeric.append(column)
             continue
-        column_values = pd.to_numeric(series, errors="coerce").fillna(0.0)
-        array = column_values.to_numpy(dtype=np.float64)
+        array = _qrf_numeric_values(series)
         nonzero_share = float((array != 0.0).mean()) if array.size else 0.0
         nonzero_shares[column] = nonzero_share
         nonzero_records[column] = int((np.isfinite(array) & (array != 0.0)).sum())
@@ -13616,12 +13722,8 @@ def _qrf_tail_concentration_gate(
             dense.append(column)
             dense_entities[column] = entity
             continue
-        if entity not in entity_weights:
-            entity_weights[entity] = np.asarray(
-                export_frame.resolve_weights(entity).values, dtype=np.float64
-            )
         values[column] = array
-        weights[column] = entity_weights[entity]
+        weights[column] = _qrf_entity_weights(export_frame, entity, entity_weights)
     gate = tail_concentration_gate(
         values,
         weights,
@@ -13632,7 +13734,7 @@ def _qrf_tail_concentration_gate(
     )
     single_record, unmeasured = _qrf_single_record_measurements(
         export_frame,
-        qrf_outputs,
+        nonzero_shares.keys(),
         sparse_values=values,
         sparse_weights=weights,
         dense_entities=dense_entities,
@@ -13647,59 +13749,53 @@ def _qrf_tail_concentration_gate(
         "sparse_nonzero_share_max": US_QRF_SPARSE_NONZERO_SHARE_MAX,
         "nonzero_shares": nonzero_shares,
         "nonzero_records": nonzero_records,
-        "single_record_concentration": {
-            "top_k": US_QRF_TAIL_CONCENTRATION_TOP_K,
-            "columns": single_record,
-            "unmeasured": unmeasured,
-        },
+        "single_record_concentration": _qrf_single_record_block(
+            single_record, unmeasured
+        ),
     }
     return gate, surface
 
 
 def _qrf_single_record_measurements(
     export_frame: Frame,
-    qrf_outputs: Sequence[str],
+    qrf_outputs: Iterable[str],
     *,
     sparse_values: Mapping[str, np.ndarray],
     sparse_weights: Mapping[str, np.ndarray],
-    dense_entities: Mapping[str, str],
-    entity_weights: Mapping[str, np.ndarray],
+    entity_weights: dict[str, np.ndarray],
+    dense_entities: Mapping[str, str] | None = None,
+    require_readable: bool = False,
 ) -> tuple[dict[str, dict[str, float | int | None]], dict[str, str]]:
-    """Each numeric QRF output's single-record measurements, after the gate.
+    """Measure each numeric output, reusing this frame's sparse gate inputs.
 
-    A sparse output reuses the values and weights the gate checked. For a
-    dense output the gate loop stored only the entity, so this reads the
-    column from the frame again, with the loop's two conversion statements.
-    A dense column's converted values stay in local names: this stores them
-    in no mapping and returns none of them. A dense output resolves its
-    entity's weights here, since the gate never weighs one, and reuses
-    weights that a sparse output of the same entity already resolved. Any
-    ``Exception``, from reading a dense column, from resolving weights or
-    from measuring, lists the output under ``unmeasured`` with the reason
-    :func:`_unmeasured_reason` builds, so no ``Exception`` from an output
-    fails the run. Both mappings keep the order of ``qrf_outputs``.
+    The base gate remembers dense outputs' entities. At final weights the
+    export supplies the entity for any column the top-k report did not load,
+    even if that report stopped early. Read those columns one at a time so
+    dense arrays stay out of the cache and errors affect only one column.
+
+    The base block reads each column as the gate does, a value that isn't a
+    number as zero. ``require_readable`` lists such a column as unmeasured.
     """
-    resolved = dict(entity_weights)
     columns: dict[str, dict[str, float | int | None]] = {}
     unmeasured: dict[str, str] = {}
     for column in qrf_outputs:
-        if column not in sparse_values and column not in dense_entities:
-            continue
         try:
+            if require_readable:
+                entity = export_frame.column_entity(column)
+                _require_readable_amounts(export_frame.table(entity)[column])
             if column in sparse_values:
                 column_values = sparse_values[column]
                 column_weights = sparse_weights[column]
             else:
-                entity = dense_entities[column]
-                series = export_frame.table(entity)[column]
-                numeric = pd.to_numeric(series, errors="coerce").fillna(0.0)
-                column_values = numeric.to_numpy(dtype=np.float64)
-                if entity not in resolved:
-                    resolved[entity] = np.asarray(
-                        export_frame.resolve_weights(entity).values,
-                        dtype=np.float64,
-                    )
-                column_weights = resolved[entity]
+                entity = (
+                    dense_entities[column]
+                    if dense_entities is not None
+                    else export_frame.column_entity(column)
+                )
+                column_values = _qrf_numeric_values(export_frame.table(entity)[column])
+                column_weights = _qrf_entity_weights(
+                    export_frame, entity, entity_weights
+                )
             columns[column] = single_record_concentration(
                 column_values,
                 column_weights,
@@ -13708,6 +13804,16 @@ def _qrf_single_record_measurements(
         except Exception as error:
             unmeasured[column] = _unmeasured_reason(error)
     return columns, unmeasured
+
+
+def _qrf_single_record_block(
+    columns: dict[str, dict[str, float | int | None]], unmeasured: dict[str, str]
+) -> dict[str, object]:
+    return {
+        "top_k": US_QRF_TAIL_CONCENTRATION_TOP_K,
+        "columns": columns,
+        "unmeasured": unmeasured,
+    }
 
 
 def _unmeasured_reason(error: Exception) -> str:
@@ -13820,38 +13926,61 @@ def _qrf_tail_gate_lines(
 
 #: Schema of ``qrf_tail_concentration.json``. Version 2 (17 Nov 2026) decides
 #: at base weights and adds ``weight_basis`` and ``final_weight_report``.
-US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 2
+#: Version 3 adds single-record measurements and flags at final weights. The
+#: report's own ``unmeasured`` entry now covers the top-k shares only; in
+#: version 2 it stood in for the whole report.
+US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 3
+US_QRF_SINGLE_RECORD_SHARE_FLAG = 0.05
+
+
+def _above_single_record_share(share: float | None) -> bool:
+    """Whether one record's share passes the flag by more than rounding.
+
+    Twenty equal records of weight 0.7 come out at 0.05000000000000001 each.
+    numpy adds a column up in pairs, so for up to 100 million records the
+    products, the total and the division together move a share by under 32
+    rounding steps (7e-15 of its value).
+    """
+    rounding = 32 * float(np.finfo(np.float64).eps)
+    return share is not None and share > US_QRF_SINGLE_RECORD_SHARE_FLAG * (
+        1 + rounding
+    )
 
 
 def _qrf_tail_final_weight_report(
-    export_frame: Frame, checked_columns: Sequence[str]
+    export_frame: Frame,
+    checked_columns: Sequence[str],
+    single_record_columns: Sequence[str],
 ) -> dict[str, object]:
-    """The checked columns' tail shares at the export's weights, reported only.
+    """Report top-k and single-record shares at the export's final weights.
 
     Calibration moves weight onto few carriers by design, so the share at
-    final weights is a diagnostic: it decides no verdict and joins no register
-    (ruled 17 Nov 2026; root fix #481). It measures the columns the base-weight
-    gate checked, with the gate's own parameters. Any ``Exception`` becomes an
-    ``unmeasured`` entry, so the report can never fail a run.
+    final weights decides no verdict and joins no register (ruled 17 Nov
+    2026, root fix #481). The top-k report covers the gate's sparse columns.
+    The single-record report covers every numeric output the base surface
+    lists, including any it could not measure at base weights. Its 0.05
+    threshold flags columns for inspection and has no effect on the verdict.
+    Each calculation turns any ``Exception`` it raises into an ``unmeasured``
+    reason, so neither suppresses the other or fails the run. The report's own
+    ``unmeasured`` entry covers the top-k shares only; the
+    ``single_record_concentration`` block lists a reason for each column,
+    including one that holds a value it can't read as a number. The top-k
+    shares count such a value as zero, as the gate does.
     """
-
+    report: dict[str, object] = {
+        "weight_basis": "calibrated",
+        "decides_verdict": False,
+        "single_record_share_flag": US_QRF_SINGLE_RECORD_SHARE_FLAG,
+    }
+    values: dict[str, np.ndarray] = {}
+    weights: dict[str, np.ndarray] = {}
+    entity_weights: dict[str, np.ndarray] = {}
     try:
-        values: dict[str, np.ndarray] = {}
-        weights: dict[str, np.ndarray] = {}
-        entity_weights: dict[str, np.ndarray] = {}
         for column in checked_columns:
             entity = export_frame.column_entity(column)
-            series = export_frame.table(entity)[column]
-            values[column] = (
-                pd.to_numeric(series, errors="coerce")
-                .fillna(0.0)
-                .to_numpy(dtype=np.float64)
-            )
-            if entity not in entity_weights:
-                entity_weights[entity] = np.asarray(
-                    export_frame.resolve_weights(entity).values, dtype=np.float64
-                )
-            weights[column] = entity_weights[entity]
+            array = _qrf_numeric_values(export_frame.table(entity)[column])
+            weights[column] = _qrf_entity_weights(export_frame, entity, entity_weights)
+            values[column] = array
         gate = tail_concentration_gate(
             values,
             weights,
@@ -13859,20 +13988,42 @@ def _qrf_tail_final_weight_report(
             max_top_share=US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE,
             min_nonzero_records=US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS,
         )
+        top_share = dict(gate.details.get("top_share", {}))
+        threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
+        report.update(
+            max_top_share=threshold,
+            top_share=top_share,
+            carrier_counts=dict(gate.details.get("carrier_counts", {})),
+            above_threshold=sorted(
+                column for column, share in top_share.items() if share > threshold
+            ),
+        )
     except Exception as error:
-        return {"weight_basis": "calibrated", "unmeasured": _unmeasured_reason(error)}
-    top_share = dict(gate.details.get("top_share", {}))
-    threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
-    return {
-        "weight_basis": "calibrated",
-        "decides_verdict": False,
-        "max_top_share": threshold,
-        "top_share": top_share,
-        "carrier_counts": dict(gate.details.get("carrier_counts", {})),
-        "above_threshold": sorted(
-            column for column, share in top_share.items() if share > threshold
-        ),
-    }
+        report["unmeasured"] = _unmeasured_reason(error)
+
+    try:
+        columns, unmeasured = _qrf_single_record_measurements(
+            export_frame,
+            single_record_columns,
+            sparse_values=values,
+            sparse_weights=weights,
+            entity_weights=entity_weights,
+            require_readable=True,
+        )
+        flagged = sorted(
+            column
+            for column, measurement in columns.items()
+            if _above_single_record_share(measurement["top_1_share"])
+        )
+    except Exception as error:
+        columns = {}
+        unmeasured = dict.fromkeys(single_record_columns, _unmeasured_reason(error))
+        flagged = []
+    report["single_record_concentration"] = _qrf_single_record_block(
+        columns, unmeasured
+    )
+    report["above_single_record_share"] = flagged
+    return report
 
 
 def _record_qrf_tail_concentration_gate(
@@ -13973,6 +14124,11 @@ def _record_qrf_tail_concentration_gate(
     )
     terminal_gate_failures.extend(gate_failures)
     terminal_gate_failures.extend(register_failures)
+    final_weight_report = _qrf_tail_final_weight_report(
+        export_frame,
+        checked_columns=surface.get("checked_sparse_columns", ()),
+        single_record_columns=tuple(surface.get("nonzero_shares", ())),
+    )
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
     qrf_tail_path.write_text(
         json.dumps(
@@ -13981,9 +14137,7 @@ def _record_qrf_tail_concentration_gate(
                 "enforced": not allow_concentration
                 and not _national_lets_through("us_national_qrf_tail_concentration"),
                 "weight_basis": "base",
-                "final_weight_report": _qrf_tail_final_weight_report(
-                    export_frame, surface.get("checked_sparse_columns", ())
-                ),
+                "final_weight_report": final_weight_report,
                 "surface": surface,
                 "tail_concentration": {
                     "passed": gate.passed,
@@ -21056,6 +21210,7 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_child_support_signal_gate,
     us_childcare_signal_gate,
     us_cps_educational_attainment_signal_gate,
+    us_dependent_drawn_income_gate,
     us_disability_benefits_signal_gate,
     us_domestic_production_ald_signal_gate,
     us_education_inputs_signal_gate,
@@ -21099,6 +21254,7 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_ssi_disability_criteria_signal_gate,
     us_ssi_take_up_delivery_gate,
     us_ssi_take_up_gate,
+    us_support_half_levels_gate,
     us_take_up_signal_gate,
     us_validation_input_coverage_gate,
     us_voluntary_filing_signal_gate,
@@ -22959,6 +23115,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="medicare_take_up_input_gate",
         telemetry_message="Medicare take-up input signal gate failed.",
     )
+    base_frame, ssdi_medicare_diagnostics = with_us_ssdi_medicare_months(base_frame)
+    if telemetry is not None:
+        telemetry.stage(
+            "ssdi_medicare_months",
+            message="Inferred Medicare disability months from ASEC coverage and final benefits.",
+            details=ssdi_medicare_diagnostics,
+        )
     prior_year_income_gate = _national_check(
         "national.prior_year_income",
         base_frame,
@@ -23466,6 +23629,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         time_period=PERIOD,
         sipp_donor=build_sipp_2023_vehicle_donor(sipp_december_person_rows),
     )
+    # Capture the two rules before later stages and subsetting rebuild tables.
+    reference_person_rules = reference_person_rule_attributes(base_frame)
     _national_check(
         "national.sipp_vehicles",
         base_frame,
@@ -23672,6 +23837,54 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="other_health_insurance_input_gate",
         telemetry_message="Other-health-insurance premium signal gate failed.",
     )
+    # The last survey-trained predictions are the two premium inputs above.
+    # Like retirement distributions, keep failures in the terminal batch.
+    support_half_levels = _national_waiting_check(
+        "national.support_half_levels",
+        EvidenceContext(frame=base_frame),
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if support_half_levels.blocks:
+        early_terminal_gate_failures.extend(
+            "Support half levels failed: " + failure
+            for failure in support_half_levels.verdict.failures
+        )
+        try:
+            if telemetry is not None:
+                telemetry.stage(
+                    "support_half_levels_gate",
+                    status="failed",
+                    message="Support half levels gate failed.",
+                    failures=list(support_half_levels.verdict.failures),
+                )
+        except Exception as error:
+            early_terminal_gate_failures.append(
+                "Support half levels gate failure telemetry crashed; "
+                f"recorded instead of masking the failure: {error}"
+            )
+    dependent_drawn_income = _national_waiting_check(
+        "national.dependent_drawn_income",
+        EvidenceContext(frame=base_frame),
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if dependent_drawn_income.blocks:
+        early_terminal_gate_failures.extend(
+            "Dependent drawn income failed: " + failure
+            for failure in dependent_drawn_income.verdict.failures
+        )
+        try:
+            if telemetry is not None:
+                telemetry.stage(
+                    "dependent_drawn_income_gate",
+                    status="failed",
+                    message="Dependent drawn income gate failed.",
+                    failures=list(dependent_drawn_income.verdict.failures),
+                )
+        except Exception as error:
+            early_terminal_gate_failures.append(
+                "Dependent drawn income failure telemetry crashed. "
+                f"The failure was recorded: {error}"
+            )
     # microcosm#454: the meps_esi_premiums base stage owns the ESI employer
     # premium input; refuse a base that lacks or flattens it before the solve.
     esi_premiums_base_gate = _national_check(
@@ -25342,6 +25555,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # base's household-location rule onto it (root attributes only; no
     # column moves, so the stored-input verdict above still holds).
     _write_release_location_attributes(dataset_path, base_location_attributes)
+    _write_release_reference_person_rules(dataset_path, reference_person_rules)
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
     # this process holds, so they run first. Every later stage scores the

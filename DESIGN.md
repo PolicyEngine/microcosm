@@ -172,7 +172,9 @@ Every bound UK local calibration family compiles from the sha-pinned Chronicle
 consumer feed; geography ladders assign rows and provide diagnostics only.
 
 After gap-fill, one PUF QRF pass and the clone-2 capital-gains-tail operator
-run over both survey origins. Publication is terminally gated by complete
+run over both survey origins. On clone 2 the same donor supplies the gains
+and both charitable gifts. Only gains determine selection and the stage's
+concentration checks. Publication is terminally gated by complete
 declared-input coverage and a live-digested, explicit per-column by-origin
 battery; metric choice never follows pandas dtype. Comparisons below the
 declared support validity domain receipt `insufficient_support` without

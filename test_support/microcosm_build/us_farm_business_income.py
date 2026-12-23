@@ -65,6 +65,7 @@ def _asec_frame() -> Frame:
             "FRSE_VAL": farm_operations,
             "OI_VAL": np.zeros(count),
             "OI_OFF": np.zeros(count),
+            "tax_unit_role_input": ["HEAD"] * count,
         }
     )
     tables = {

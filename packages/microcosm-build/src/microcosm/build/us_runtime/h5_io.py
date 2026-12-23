@@ -54,6 +54,8 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
 )
 from microcosm.build.us_runtime.county_vintage import COUNTY_FIPS_2023_COLUMN
+from microcosm.build.us_runtime.scf_education_debt import SCF_EDUCATION_DEBT_RULE_ATTR
+from microcosm.build.us_runtime.sipp_vehicles import SIPP_VEHICLE_RULE_ATTR
 from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
@@ -119,7 +121,9 @@ __all__ = [
     "load_simulation_ready_us_multispine_pool",
     "load_simulation_ready_us_multispine_pool_manifest",
     "read_nullable_us_h5_metadata",
+    "reference_person_rule_attributes",
     "require_authenticated_us_multispine_pool_h5",
+    "restore_reference_person_rules",
     "StreamedEntityTable",
     "us_multispine_pool_release_receipt",
     "write_nullable_us_h5",
@@ -264,12 +268,21 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 6: The immigration stage draws the humanitarian statuses under pooled
 # control scaling and reconciles them (microcosm#767). Earlier checkpoints
 # must rebuild on resume, so none carries the earlier statuses forward.
-US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 6
+# 7: A tax unit's drawn PUF totals go to its head and spouse, and a dependent
+# keeps the survey's amounts (microcosm#2105). No ACS person under 15 has drawn
+# income either, after the ACS transfer or on a copied record. The housing stage
+# draws property tax for CPS owner households (microcosm#2242).
+# Copies keep the tax record's IRA and self-employed pension deductions
+# split by earnings. Earlier checkpoints must rebuild on resume, because
+# no other field of this identity changes with these rules.
+# 8: Earlier finalization clipped long-term capital losses on the copies.
+US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 8
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps
-# require an explicit publication-compatibility review. Version 6 (#767)
-# changes stage values, not the publication's reading contract.
-_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6})
+# require an explicit publication-compatibility review. Versions 6 (#767) and 7
+# (#2105, #2242) change stage values, not the publication's reading contract.
+# Version 8 also changes only the amounts stored.
+_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6, 7, 8})
 _LEGACY_REQUIRED_STAGE_RECEIPTS = frozenset({"impute", "derive", "seed", "simulate"})
 _STACKED_ONLY_MANIFEST_FIELDS = frozenset(
     {
@@ -1108,6 +1121,36 @@ def us_multispine_pool_release_receipt(
     return receipt
 
 
+# Pandas drops DataFrame.attrs on H5 export. Persist just the two rule
+# identities needed to decide whether a rebuild can reuse these draws.
+_REFERENCE_PERSON_RULES = (
+    ("person", SCF_EDUCATION_DEBT_RULE_ATTR),
+    ("household", SIPP_VEHICLE_RULE_ATTR),
+)
+
+
+def reference_person_rule_attributes(frame: Frame) -> dict[str, str]:
+    """Return the recorded draw rules as H5 root attributes."""
+
+    return {
+        key: rule
+        for entity, key in _REFERENCE_PERSON_RULES
+        if isinstance(rule := frame.table(entity).attrs.get(key), str) and rule
+    }
+
+
+def restore_reference_person_rules(
+    store: pd.HDFStore, tables: Mapping[str, pd.DataFrame]
+) -> None:
+    """Restore the recorded rules on freshly read tables, including old versions."""
+
+    attributes = store.get_node("/")._v_attrs
+    for entity, key in _REFERENCE_PERSON_RULES:
+        rule = _hdf_root_attribute_text(attributes, key)
+        if rule is not None:
+            tables[entity].attrs[key] = rule
+
+
 def load_legacy_calibrated_us_h5(
     path: str | Path, *, expected_sha256: str | None = None
 ) -> Frame:
@@ -1133,6 +1176,7 @@ def load_legacy_calibrated_us_h5(
         tables = {
             entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
         }
+        restore_reference_person_rules(store, tables)
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
@@ -3767,6 +3811,11 @@ def write_nullable_us_h5(
     ):
         raise ValueError("materializer_version must be a positive integer when set.")
     normalized_root_attributes = _validated_root_attributes(root_attributes)
+    rules = reference_person_rule_attributes(frame)
+    if rules:
+        normalized_root_attributes = _validated_root_attributes(
+            {**dict(normalized_root_attributes), **rules}
+        )
 
     for entity in US_SCHEMA.entities:
         canonicalize_table_string_dtypes(

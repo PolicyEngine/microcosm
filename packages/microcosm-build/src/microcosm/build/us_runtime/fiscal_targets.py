@@ -97,6 +97,7 @@ from microcosm.build.us_runtime.source_vintage import (
     source_vintage_corrections,
 )
 from microcosm.build.us_runtime.target_aging import (
+    FIXED_LOSS_LIMIT_ALIGNMENT,
     age_us_dollar_targets,
     enforce_period_contract,
 )
@@ -4976,6 +4977,13 @@ def _soi_reference_from_fact(
         variable, is_count = override
     if variable is None:
         return None
+    if variable == "limited_capital_loss" and (
+        geography_level != "country"
+        or _soi_record_set_family_token(_str_at(fact, "layout", "record_set_id"))
+        != "table_1_4"
+    ):
+        # Only the national table identifies the deductible loss separately.
+        return None
     if variable in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
         _require_soi_net_income_less_loss_family(fact, measure_id=measure_id)
     # A running count through one week of a filing season is a part of a
@@ -5054,6 +5062,9 @@ def _soi_reference_from_fact(
         "soi_return_universe": soi_return_universe,
         **_soi_layout_filter_metadata(fact),
     }
+    if measure_id == "net_capital_loss_amount":
+        # The limit per return is fixed and the return count stays at source.
+        metadata["period_alignment"] = FIXED_LOSS_LIMIT_ALIGNMENT
     source_concept = _SOI_NET_INCOME_LESS_LOSS_SOURCE_CONCEPTS.get(variable)
     if source_concept is not None:
         metadata["soi_source_concept"] = source_concept
