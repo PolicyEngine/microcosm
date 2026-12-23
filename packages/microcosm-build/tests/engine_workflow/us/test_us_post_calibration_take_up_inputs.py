@@ -328,8 +328,8 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
         schema.membership_column(group) for group in schema.group_entities
     }
     assert len(calc_reads | holder_reads) > 100
-    # policyengine-us 2.180.7's internal ltss_inputs Simulation.clone /
-    # _drop_computed hooks look up this holder purely to remap/prune LTSS probe
+    # policyengine-us's internal ltss_inputs Simulation.clone / _drop_computed
+    # hooks (from 2.180.7) look up this holder purely to remap/prune LTSS probe
     # cache dicts whenever any branch (e.g. itemization) clones; it is never
     # calculated or read by the pass formulas.
     ltss_clone_bookkeeping = {

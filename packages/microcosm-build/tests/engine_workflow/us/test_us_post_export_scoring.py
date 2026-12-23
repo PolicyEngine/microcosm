@@ -16,7 +16,7 @@ def test_watched_formula_lists_match_the_installed_engine(builder) -> None:
     """Pin the watched lists to the installed engine's known source patterns.
 
     The scan matches weight reads, selected population-aggregate operations
-    and baseline-branch references in ``variables`` and contrib ``reforms``.
+    and current-law references in ``variables`` and contrib ``reforms``.
     It follows matching helper names too. Changes detected by these patterns
     require the lists to be revisited; this is not a general additivity proof.
     """
@@ -31,6 +31,7 @@ def test_watched_formula_lists_match_the_installed_engine(builder) -> None:
     assert sorted(readers) == sorted(
         {
             *builder.POST_EXPORT_BASELINE_BRANCH_READERS,
+            *builder.POST_EXPORT_REPORTED_CHILD_CARE_READERS,
             *builder.POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS,
         }
     ), readers

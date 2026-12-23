@@ -210,7 +210,7 @@ def test_adapter_preserves_generation_zero_identity_components(
     imputation = legacy_payload["imputation"]
     assert isinstance(imputation, dict)
     assert legacy_payload["stacked_authority_receipt"]["sha256"] == (
-        '0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23'
+        '0fecbb552f4b22e64b50eb0f3e675c533a18700740f9376905113076086b0567'
     )
     assert imputation["late_producer_schedule_receipt"]["schedule_sha256"] == (
         '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926'
@@ -219,5 +219,5 @@ def test_adapter_preserves_generation_zero_identity_components(
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
     )
     assert legacy_payload["take_up_contract_identity"]["resource_sha256"] == (
-        "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94"
+        '51092b8108d07fa3b1845b30eb78abc0f7073e7191005ec3c834f778d99c44b8'
     )

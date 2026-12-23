@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33761
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 19534
-EXPECTED_CONFIGURATION_FIELD_COUNT = 53295
+EXPECTED_AUTHORED_FIELD_COUNT = 33784
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 25069
+EXPECTED_CONFIGURATION_FIELD_COUNT = 58853
 
 
 class FieldUsageError(AssertionError):
@@ -340,7 +340,7 @@ def _path_inventory(rows: Sequence[tuple[str, object]]) -> tuple[int, str]:
 # Filled with reviewed values below.  Keeping them separate makes an accidental
 # wildcard broadening a source diff rather than an automatically accepted field.
 _PINS: dict[str, tuple[int, str]] = {
-    "battery": (847, 'faa04f1923e407adac05e9a058f7cfb4b20d695e24a0de24f72057476ebf1d6d'),
+    "battery": (852, '9114c9d9cb4f6ec56f02cc41c20f656d30d4cb8d52cf69f835543a1acb7ef931'),
     "bundle_country": (
         1,
         "d40841674279a8854f8eadd926c5da31938781c11fd5c7a1c156954abcae8324",
@@ -361,12 +361,9 @@ _PINS: dict[str, tuple[int, str]] = {
         320,
         "506aa3def1c3e1defecaf82552a3c257fcdacebfcbf51c3eed21856127c490d6",
     ),
-    "catalog_columns": (1656, '520b8254b68e91b106baf5a998ad6151cb462cc4dac8b179693be0cf9b3022f2'),
+    "catalog_columns": (1665, 'c611acdb9bcaa0a2ab86f0b698e5da5abe2e41a7f6bc8d90e6997d3b98e2f45a'),
     "country_manifest": (134, '996596e482c65e472df1dd6d1283b9025ffef267bc7b4720ed49e01f34a3e972'),
-    "generated_authorities": (
-        17784,
-        "0bea839dfcdbdb66e8f4652fa8d7488bd5a9beeafd170c392f72825e99dbfffc",
-    ),
+    "generated_authorities": (23319, 'c34b96f5fe3c28fb253ef4d19caabec28811291a7ffcd9ce835fda9bc7e95076'),
     "geography_assignment": (
         28,
         "1eb3eaedce22de09799d9a23cc9034f0c048d7b5cc59d76b96b83c5bb49e1508",
@@ -488,10 +485,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d0de9c71fb388104cbd2fad9889b1eb18dd0b844c7344fd8a75ffda9d3cb9814",
     ),
-    "take_up": (
-        412,
-        "376b2446340392e9b2fcbe31abc1772deb47057df14a3aa7bbcf02addab0e068",
-    ),
+    "take_up": (421, '4796443aa35a52db4c8a39253e9495aa2ea2da0f386b90958017d3758e393389'),
     "target_sets": (251, 'ca26ba8db097054f4c2b0212abc467c77ed52249f83393ab0792d85635f7058c'),
     "vintage_records": (
         120,

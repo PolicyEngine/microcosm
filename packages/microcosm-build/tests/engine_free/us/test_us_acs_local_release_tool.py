@@ -1487,7 +1487,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         assert fragment in ssi["reason"]
     defaults = by_id["acs_take_up_engine_defaults"]["reason"]
     # microcosm#1720: ACA take-up left the engine defaults.
-    assert "(Early Head Start, CHIP and the rest)" in defaults
+    assert "(CHIP and the rest)" in defaults
+    # A dataset that does not store Early Head Start's flag pays none of it.
+    assert "without it pays no Early Head Start" in defaults
     assert "(acs_local_aca_take_up, microcosm#1720)" in defaults
     assert "ACA, Early Head Start" not in defaults
     assert by_id["acs_take_up_engine_defaults"]["treatment"] == (
@@ -1649,6 +1651,8 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "head_start",
         "lifeline",
         "medicaid",
+        "msp",
+        "part_d_lis",
         "school_meals",
         "snap",
         "state_benefits",

@@ -9,9 +9,9 @@ def test_simulation_projection_defaults_match_pinned_engine_surface() -> None:
     receipt = pool_engine_input_projection_receipt(PolicyEngineUSEngine())
 
     assert receipt == {
-        "engine_version": "2.180.7",
-        "input_count": 1421,
-        "default_count": 1420,
+        "engine_version": "2.239.23",
+        "input_count": 1830,
+        "default_count": 1829,
         "defaults_sha256": (POOL_ENGINE_INPUT_PROJECTION_CONTRACT.defaults_sha256),
     }
 
@@ -213,11 +213,11 @@ def test_derive_stage_keeps_whole_pool_qbi_reconciliation() -> None:
     derived = result.frame.table("person")
 
     assert result.receipt["operator_order"] == list(POOL_DERIVE_OPERATOR_ORDER)
-    assert result.receipt["remaining_stage_input_manifest"]["entry_count"] == 2198
+    assert result.receipt["remaining_stage_input_manifest"]["entry_count"] == 2889
     assert result.receipt["remaining_stage_input_manifest"]["stage_counts"] == {
         "derive": 34,
-        "seed": 38,
-        "simulate": 2126,
+        "seed": 39,
+        "simulate": 2816,
     }
     assert (
         result.receipt["qbi_input_reconciliation"]["recipient_source_universe"][

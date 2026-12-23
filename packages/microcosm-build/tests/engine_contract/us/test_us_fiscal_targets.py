@@ -81,6 +81,62 @@ def test_m_chip_state_set_matches_engine_separate_chip_child_limits() -> None:
     assert not reviewed_carve_outs & _M_CHIP_STATE_FIPS
 
 
+def test_oregon_children_moved_from_separate_chip_to_medicaid_in_2024() -> None:
+    """Oregon (FIPS 41) joined the #321 set with policyengine-us 2.239.23.
+
+    From 2024-01-01 the engine ends Oregon's separate CHIP for children and
+    covers them through Medicaid up to the same 305% of poverty. A child at
+    about 170% of poverty is then in ``medicaid_enrolled``, not in the
+    ``chip_enrolled`` that a CMS CHIP row would bind. In Texas, which runs a
+    separate CHIP, the same child is in ``chip_enrolled``.
+    """
+    from policyengine_us import CountryTaxBenefitSystem, Simulation
+
+    limits = CountryTaxBenefitSystem().parameters.gov.hhs.chip.child.income_limit
+    assert limits("2023-12-31")["OR"] == pytest.approx(3.05)
+    assert limits("2024-01-01")["OR"] == -math.inf
+    assert "41" in _M_CHIP_STATE_FIPS
+
+    states = ("OR", "TX")
+    simulation = Simulation(
+        situation={
+            "people": {
+                name: person
+                for state in states
+                for name, person in {
+                    f"parent_{state}": {
+                        "age": {"2024": 35},
+                        "employment_income": {"2024": 35_000},
+                    },
+                    f"child_{state}": {"age": {"2024": 8}},
+                }.items()
+            },
+            **{
+                group: {
+                    f"{group}_{state}": {
+                        "members": [f"parent_{state}", f"child_{state}"]
+                    }
+                    for state in states
+                }
+                for group in ("tax_units", "spm_units", "families")
+            },
+            "households": {
+                f"household_{state}": {
+                    "members": [f"parent_{state}", f"child_{state}"],
+                    "state_code": {"2024": state},
+                }
+                for state in states
+            },
+        }
+    )
+    children = [1, 3]
+    assert list(simulation.calculate("medicaid_enrolled", 2024)[children]) == [
+        True,
+        False,
+    ]
+    assert list(simulation.calculate("chip_enrolled", 2024)[children]) == [False, True]
+
+
 def test_medicare_part_b_premium_target_variable_is_enrollment_gated() -> None:
     """The locked engine's premiums-from-enrollees variable (microcosm#1206).
 

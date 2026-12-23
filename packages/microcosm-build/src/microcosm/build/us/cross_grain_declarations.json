@@ -526,7 +526,7 @@
       "relation": "subset",
       "part": "cms_medicaid.chip_enrollment@state",
       "whole": "cms_medicaid.chip_enrollment@country",
-      "reason": "Only 31 states bind a CHIP row: a reviewed rule drops the 20 M-CHIP states. Scaling the present states to the national row would give them the mass of the missing ones."
+      "reason": "Only 30 states bind a CHIP row: a reviewed rule drops the 21 M-CHIP states. Scaling the present states to the national row would give them the mass of the missing ones."
     },
     {
       "targets": [

@@ -4,8 +4,8 @@
   "policy": "Take-up contract inventory for PolicyEngine-US take-up flags. Each program records the engine facts a test asserts against the installed policyengine-us (entity, default, engine_class) and the curated populace treatment (seed / rate_unsourced / model_simulated / out_of_scope / near_universal) with its administrative rate provenance. The engine facts are derived, not remembered: PolicyEngineUSEngine.take_up_contract() recomputes them from engine metadata and test_us_take_up_contract.py fails when a checked-in engine fact drifts from the pinned engine (same doctrine as the #301 formula-owned guard). populace issue #312.",
   "asserted_engine": {
     "package": "policyengine-us",
-    "constraint": ">=2.180.7,<3",
-    "inventory_built_against": "2.180.7",
+    "constraint": ">=2.239.23,<3",
+    "inventory_built_against": "2.239.23",
     "note": "engine_class, entity, value_type, and default below are asserted against the installed engine by test. inventory_built_against records the version the curated treatments were reviewed against; the pin constraint is the contract the build honors."
   },
   "doctrine": {
@@ -69,7 +69,7 @@
       "value_type": "bool",
       "default": true,
       "populace_treatment": "count_calibrated",
-      "consumed_via": "medicaid_enrolled (adds), gated by is_medicaid_eligible",
+      "consumed_via": "medicaid_enrolled (formula: take-up, no retained Rhode Island postpartum CHIP and no advance premium tax credit paid on an estimate that found the person eligible), gated by is_medicaid_eligible",
       "calibration": {
         "anchor": "has_medicaid_health_coverage_at_interview",
         "targets": ["cms_medicaid_enrollment_by_state"],
@@ -88,9 +88,9 @@
       "value_type": "bool",
       "default": true,
       "populace_treatment": "rate_unsourced",
-      "consumed_via": "chip_enrolled (adds), gated by is_chip_eligible",
+      "consumed_via": "chip_enrolled (formula: take-up and no advance premium tax credit paid on an estimate that found the person eligible), gated by is_chip_eligible",
       "rate": {"status": "no_standalone_current_rate"},
-      "followup": "Blocked on populace#321: CMS total_chip_enrollment counts M-CHIP + separate CHIP while the model materializes separate CHIP only (20 states zero-support), so count-calibration against the current fact family would calibrate to a concept the model cannot reach. Once the ledger splits M-CHIP from separate-CHIP enrollment, CHIP follows the #331 medicaid_take_up count_calibrated pattern (anchor: has_other_means_tested_health_coverage_at_interview or the CHIP-specific reported column the split settles on).",
+      "followup": "Blocked on populace#321: CMS total_chip_enrollment counts M-CHIP + separate CHIP while the model materializes separate CHIP only (21 states zero-support), so count-calibration against the current fact family would calibrate to a concept the model cannot reach. Once the ledger splits M-CHIP from separate-CHIP enrollment, CHIP follows the #331 medicaid_take_up count_calibrated pattern (anchor: has_other_means_tested_health_coverage_at_interview or the CHIP-specific reported column the split settles on).",
       "notes": "us-data never carried a standalone CHIP rate. The nearest published figures (Medicaid+CHIP combined child participation, MACPAC/InsureKidsNow) are 2017-vintage, combined, and children-only - not a defensible standalone CHIP take-up rate today. Left unseeded pending the #321 concept split; deliberately NOT count_calibrated in the same pass as Medicaid."
     },
     {
@@ -100,7 +100,7 @@
       "value_type": "bool",
       "default": true,
       "populace_treatment": "rate_unsourced",
-      "consumed_via": "basic_health_program_enrolled (adds), gated by is_basic_health_program_eligible",
+      "consumed_via": "basic_health_program_enrolled (formula: take-up and no advance premium tax credit paid on an estimate that found the person eligible), gated by is_basic_health_program_eligible",
       "rate": {"status": "no_source"},
       "followup": "Source a Basic Health Program participation rate (Ledger fact) for the two operating BHP states (MN, NY, OR).",
       "notes": "No administrative participation rate located; us-data never seeded it. Left unseeded."
@@ -124,10 +124,22 @@
       "value_type": "bool",
       "default": true,
       "populace_treatment": "rate_unsourced",
-      "consumed_via": "medicare_part_d_enrolled (adds), gated by medicare_enrolled; it feeds medicare_cost and income_adjusted_part_d_premium_surcharge",
+      "consumed_via": "medicare_part_d_enrolled (adds), gated by medicare_enrolled; it feeds medicare_cost and income_adjusted_part_d_premium_surcharge, and gates part_d_lis_enrolled",
       "rate": {"status": "no_source"},
       "followup": "No locked source measures Part D enrollment (the ASEC has no Part D item). CMS publishes Part D enrollment counts, so a count-calibrated stage anchored on Medicare enrollment is the route to seeding it.",
       "notes": "New after policyengine-us 2.2.1. Left at the engine default (every Medicare enrollee takes up Part D), which keeps the Part D income-related premium charged to every enrollee above the thresholds, as policyengine-us 2.2.1 did."
+    },
+    {
+      "variable": "takes_up_part_d_lis_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "part_d_lis_enrolled, gated by part_d_lis_eligible and medicare_part_d_enrolled; it feeds part_d_lis",
+      "rate": {"status": "no_source"},
+      "followup": "No Microcosm stage reads a source of Extra Help applications or receipt. The Medicare Trustees' report publishes the subsidy's enrollment (Table IV.B9), so a count-calibrated stage on the people who must apply is the route to seeding it.",
+      "notes": "New after policyengine-us 2.180.7, which did not model the subsidy. Left at the engine default, so everyone eligible is assumed to apply for the subsidy. People enrolled automatically skip the flag: full-benefit Medicaid enrollees, SSI recipients, people with a reported Medicare Savings Program payment and people deemed eligible in the second half of the prior year get the subsidy whatever it says."
     },
     {
       "variable": "takes_up_ssi_if_eligible",
@@ -200,7 +212,7 @@
       "consumed_via": "early_head_start",
       "rate": {"status": "source_unavailable", "retired_value": 0.09, "detail": "The retired NIEER research-chart scalar was not an observed individual-level source and is rejected."},
       "followup": "Require a locked individual-level source that observes Early Head Start enrollment across infants, toddlers, and pregnant participants before restoring this person flag.",
-      "notes": "SOURCE UNAVAILABILITY WITH EVIDENCE is recorded structurally in ecps_parity_known_gaps.json. The pinned SIPP nursery/preschool item has no reported positives under age 3, its child-care items begin at age 2 and do not distinguish Early Head Start, and it has no pregnancy branch. All locked ASEC and PUF inputs omit an individual enrollment signal. ACF cumulative enrollment includes turnover and funded enrollment is capacity, so allocating either aggregate would synthesize person identities."
+      "notes": "SOURCE UNAVAILABILITY WITH EVIDENCE is recorded structurally in ecps_parity_known_gaps.json. The pinned SIPP nursery/preschool item has no reported positives under age 3, its child-care items begin at age 2 and do not distinguish Early Head Start, and it has no pregnancy branch. All locked ASEC and PUF inputs omit an individual enrollment signal. ACF cumulative enrollment includes turnover and funded enrollment is capacity, so allocating either aggregate would synthesize person identities. From policyengine-us 2.239.23 it matters whether a dataset stores the flag. Without it, early_head_start is zero (gov.simulation.assume_full_early_head_start_take_up_if_missing is off). With the default True that the stacked pool's seed stage writes, every eligible person is paid. Neither is an estimate of enrollment."
     },
     {
       "variable": "takes_up_housing_assistance_if_eligible",
@@ -324,7 +336,7 @@
       "populace_treatment": "model_simulated",
       "consumed_via": "assigned_nm_puente_health_premium_assistance",
       "rate": {"status": "model_simulated_delegates_to_effective_takes_up_aca"},
-      "notes": "PolicyEngine-US 2.180.7 computes takes_up_nm_puente_health_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
+      "notes": "PolicyEngine-US 2.239.23 computes takes_up_nm_puente_health_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
     },
     {
       "variable": "takes_up_ri_rimap_if_eligible",
@@ -335,7 +347,7 @@
       "populace_treatment": "model_simulated",
       "consumed_via": "assigned_ri_rimap",
       "rate": {"status": "model_simulated_delegates_to_effective_takes_up_aca"},
-      "notes": "PolicyEngine-US 2.180.7 computes takes_up_ri_rimap_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
+      "notes": "PolicyEngine-US 2.239.23 computes takes_up_ri_rimap_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
     },
     {
       "variable": "takes_up_ak_permanent_fund_dividend_if_eligible",

@@ -1280,6 +1280,16 @@ columns:
     nullable: false
     domain: take_up_rate_unsourced
     public_stability: internal
+- key: person.takes_up_part_d_lis_if_eligible
+  contract:
+    entity: person
+    dtype: bool
+    unit: boolean
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: take_up_rate_unsourced
+    public_stability: internal
 - key: person.takes_up_ssi_if_eligible
   contract:
     entity: person

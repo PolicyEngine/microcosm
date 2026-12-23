@@ -118,8 +118,9 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
         "7332f11c4ef3d6acc4884e6d4ed78929244cbf53beabd07a6d6e21b00e8d6685"
     ),
+    # Oregon joined with policyengine-us 2.239.23 (c952168e... before).
     ("fiscal_targets", "_M_CHIP_STATE_FIPS"): (
-        "c952168ebc0e0c1d346306e248ff51a570e163a8bc5b26cdbecdaf8ec99346e8"
+        "6435950455d11f162327acc1ccf12597c0fb356344a8eaa50256aa365e59045a"
     ),
     ("source_vintage", "US_RESTAMPED_SOURCE_PACKAGES"): (
         "42adf0d3280d340b19fe97e4e275dfe458029cfa2c8f287e44f0099b444fed47"
@@ -215,26 +216,29 @@ PINNED_REGISTERS = {
 #: rows, and its 102 state rows and 858 district rows move by the pair's
 #: factor; the age 0 population row joins. One target more under each flag
 #: set.
+#: Measured again for policyengine-us 2.239.23 (22 December 2026; 34,737
+#: and 34,867 before): Oregon is an M-CHIP state from 2024, so its CHIP
+#: enrollment row stops binding. No other target moves.
 PINNED_COMPILES = {
     "unaged": (
-        34_737,
-        "6e8028c39fbc",
-        "d82c5a79b33ce40d2cd1ac1671a073f23eee4d6ffd875ccae7cdd21064a6ddd3",
+        34_736,
+        "7dc925da872a",
+        "e7dfc45466b73a35854e7bb9566a69732eeb866d334a9b186b87db767bf6eec8",
     ),
     "aged": (
-        34_737,
-        "53b06a6265a0",
-        "6e32c5b0942089e6b7fd73229254464ad5f55012b188b61805bb1481f8002a38",
+        34_736,
+        "7f9bc6683b9a",
+        "6867acd43795864a68dad6172e6f85240d8ad418d2b28becbefee73ef9b07aba",
     ),
     "unaged_student_loans": (
-        34_867,
-        "d90cbd748b4a",
-        "db3c8da1c83b8556bb8c89966bc42876f00c5337f4c196e1cf502d36b305c614",
+        34_866,
+        "ad0fb48b96b3",
+        "397f399d9263fe9c8561e4fd4ef9782b6dba9cf1e1bff51e171e066a5bdc664d",
     ),
     "aged_student_loans": (
-        34_867,
-        "8d620b4dcf81",
-        "deed8dacd8e88f0c2d2e04cc851c45ef7e78da0bcf24b994e19837e349e0b19b",
+        34_866,
+        "bd67a2f12f7f",
+        "e0b9ab72e0554b9ee19937c4ac21ac73e3daac76634e9d45ba42edadf6272f5a",
     ),
 }
 COMPILE_FLAGS = {
@@ -254,9 +258,10 @@ COMPILE_FLAGS = {
 #: the deferred district facts of four measures, not fourteen. Measured
 #: again for the merge of microcosm#1994 (``4632475…`` before): the
 #: deferral reason of the premium tax credit says what the local ``aca``
-#: family binds.
+#: family binds. Measured again for policyengine-us 2.239.23
+#: (``2e3c63c2…`` before): the receipt names Oregon's two CHIP ids.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "2e3c63c2e0d8dee394a88a8d7250510c6319f43a6f80a2d151346acf3fb3e5c8"
+    "ae999d689d68d749b988fbef650274d74a46b7ea58dbc38fa7812600b2832b55"
 )
 
 #: The register sections of the file, and the names the code gives them.
