@@ -231,7 +231,13 @@ def test_local_area_reader_takes_the_local_part_of_a_results_file(
     results_file = candidate / US_CHECK_RESULTS_FILENAME
     document = json.loads(results_file.read_text())
     (local_part,) = document["parts"]
-    other_part = {**local_part, "part": "national_release", "stages": []}
+    # Another part of the build, as a skipped run records it (no stages).
+    other_part = {
+        **local_part,
+        "part": "national_release",
+        "run": {**local_part["run"], "mode": "skip"},
+        "stages": [],
+    }
     document["parts"] = (
         [other_part, local_part] if beside_the_local_part else [other_part]
     )

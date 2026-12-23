@@ -3299,7 +3299,7 @@
         "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
       },
       "evidence_absent_blocks": true,
-      "notes": "US national release promotion, exact-k arm only: the exact-k candidate's total capped loss on the frozen register is strictly lower than the current build's, on the same target rows. Until this check moved to promotion, the national build ran it against the file that --incumbent-diagnostics named; that option is gone."
+      "notes": "US national release promotion, exact-k arm only: the exact-k candidate's total capped loss is strictly lower than the current build's, on the same target rows of the release's declared target set, both read from the stored files of the two builds by the release's reader. The reader weighs both builds by the national rule with no family multipliers and caps each row's loss at the national tool's cap, so this is not the measure the build's own frozen-register comparison used (the build's own weights, with multipliers, over the whole register). Until this check moved to promotion, the national build ran that comparison against the file that --incumbent-diagnostics named; that option is gone."
     },
     {
       "id": "us_local_current_build_comparison",

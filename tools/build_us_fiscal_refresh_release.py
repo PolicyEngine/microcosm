@@ -13672,6 +13672,22 @@ def _qrf_tail_final_weight_report(
     }
 
 
+def _decide_qrf_tail_register_without_a_mismatch() -> None:
+    """Call the QRF tail register's stage with no mismatch to compare, after
+    the tail check crashed under earlier failures.
+
+    The run records the register's entry as missing evidence, which waits for
+    the end of the build like the tail check's crash; the build adds no line
+    for it, so its failures are the ones it recorded before the register's
+    match became an entry. A stage left uncalled would instead add a line at
+    the end of the build that no standing evidence owner covers.
+    """
+
+    _national_waiting_check(
+        "national.qrf_tail_register", EvidenceContext(artifacts={}), degraded=True
+    )
+
+
 def _record_qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
@@ -13704,7 +13720,10 @@ def _record_qrf_tail_concentration_gate(
 
     The register's match is the entry ``us_national_qrf_tail_register_current``
     (stage ``national.qrf_tail_register``), decided here on the mismatch and
-    waiting, like the tail check, for the end of the build.
+    waiting, like the tail check, for the end of the build. When the tail
+    check crashed under earlier failures there is no mismatch to compare, so
+    the stage is decided without that evidence and adds no line of its own:
+    the crash's one line stays the only one, under its standing prefix.
 
     Returns the register-mismatch failure lines (empty when the register
     matches); an evidence-tier certification refuses them by their prefix.
@@ -13732,6 +13751,7 @@ def _record_qrf_tail_concentration_gate(
                 "QRF tail concentration failed: evaluation error under earlier "
                 f"gate failures: {checked.error_text}"
             )
+            _decide_qrf_tail_register_without_a_mismatch()
             return []
         gate, surface = tail_value.value
         mismatch = _qrf_tail_register_mismatch(register, gate)
@@ -13759,6 +13779,7 @@ def _record_qrf_tail_concentration_gate(
             "QRF tail concentration failed: evaluation error under earlier "
             f"gate failures: {type(exc).__name__}: {exc}"
         )
+        _decide_qrf_tail_register_without_a_mismatch()
         return []
     # The check run decides the gate's own lines: none when it waives the
     # entry or a sample build lets its failure through.

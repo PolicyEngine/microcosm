@@ -658,8 +658,13 @@ def test_a_tail_register_that_never_loads_leaves_its_entry_without_an_outcome(
     assert f"[{tail}] no outcome" in " ".join(
         check_run.absent_evidence_lines(NATIONAL_END_STAGE)
     )
-    # Nor does the register's own entry, which reads the register's match.
-    assert check_run.outcome("us_national_qrf_tail_register_current") is None
+    # The register's own entry, which reads the register's match, is decided
+    # without it, so the end of the build adds no line of its own for it.
+    register_entry = "us_national_qrf_tail_register_current"
+    assert check_run.outcome(register_entry).status.value == "evidence_absent"
+    assert f"[{register_entry}]" not in " ".join(
+        check_run.absent_evidence_lines(NATIONAL_END_STAGE)
+    )
 
 
 # ---------------------------------------------------------------------------

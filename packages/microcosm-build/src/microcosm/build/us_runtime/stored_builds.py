@@ -18,8 +18,9 @@ Both read no dataset file and import no engine. How they read a build:
 
 - **Files.** A folder's ``calibration_diagnostics.json``,
   ``build_manifest.json`` and ``release_manifest.json``, and
-  ``run_identity.json`` and the local part's check results
-  (``local.check_results.json``) when they are there. The diagnostics'
+  ``run_identity.json`` and the check results (``check_results.json``,
+  the name the local-area tool writes) when they are there; the reader
+  takes the file's ``local`` part. The diagnostics'
   SHA-256 must be the one the release manifest records, the manifest must
   name the release read, and the two folders must hold two builds.
 - **Rows.** Each stored row becomes a target spec again (name, family,
@@ -85,6 +86,7 @@ from typing import Any
 
 import numpy as np
 
+from microcosm.build.check_run import CHECK_RESULTS_FILENAME
 from microcosm.build.stored_target_comparison import (
     LEFT_OUT_IDENTITY_DIFFERS,
     LEFT_OUT_TARGET_VALUE_DIFFERS,
@@ -111,7 +113,7 @@ from microcosm.build.us_runtime.target_sets import (
 
 __all__ = [
     "DEFAULT_LOSS_CAP",
-    "LOCAL_CHECK_RESULTS_FILENAME",
+    "CHECK_RESULTS_FILENAME",
     "NATIONAL_RELEASE",
     "RELEASE",
     "US_NATIONAL_LOSS_CAP",
@@ -156,9 +158,6 @@ DIAGNOSTICS_FILENAME = "calibration_diagnostics.json"
 BUILD_MANIFEST_FILENAME = "build_manifest.json"
 RELEASE_MANIFEST_FILENAME = "release_manifest.json"
 RUN_IDENTITY_FILENAME = "run_identity.json"
-#: The local part's check results in a local-area build's folder, named as
-#: other parts' ``<part>.check_results.json`` files are.
-LOCAL_CHECK_RESULTS_FILENAME = "local.check_results.json"
 LOCAL_PART = "local"
 #: The entry whose outcome's details carry the effective sample sizes by
 #: area, at the design and the calibrated weights, and its stage.
@@ -241,9 +240,10 @@ class TargetSpec:
 class LoadedBuild:
     """One build's files, read and checked against its release manifest.
 
-    ``local_check_results`` is the build's local part file
-    (:data:`LOCAL_CHECK_RESULTS_FILENAME`), checked as a ``CheckResultsV1``
-    document, or empty when the folder holds none.
+    ``local_check_results`` is the build's check results file
+    (:data:`CHECK_RESULTS_FILENAME`), checked as a ``CheckResultsV1``
+    document and holding only its ``local`` part (no part when the file has
+    none), or empty when the folder holds no such file.
     """
 
     build: str
@@ -359,8 +359,10 @@ def target_spec(row: Mapping[str, Any]) -> TargetSpec:
 
 
 def _read_local_check_results(path: Path, build: str) -> Mapping[str, Any]:
-    """A local part file, checked as a ``CheckResultsV1`` document of one US
-    part, ``local``.
+    """A build's check results file, checked as a ``CheckResultsV1`` document
+    of US parts, with only its ``local`` part kept: the file the local-area
+    tool writes holds that part alone, and a file that holds every part of a
+    build holds it beside the others.
 
     Raises:
         ComparisonInputError: If the file is not such a document.
@@ -375,13 +377,15 @@ def _read_local_check_results(path: Path, build: str) -> Mapping[str, Any]:
         raise ComparisonInputError(
             f"{path} of {build} is not a check results document: {error}"
         ) from None
-    parts = [part.part for part in results.parts]
-    if results.country != "us" or parts != [LOCAL_PART]:
+    if results.country != "us":
         raise ComparisonInputError(
-            f"{path} of {build} holds the parts {parts} of country "
-            f"{results.country!r}, not the US {LOCAL_PART!r} part alone."
+            f"{path} of {build} holds check results of country "
+            f"{results.country!r}, not the US."
         )
-    return document
+    return {
+        **document,
+        "parts": [part for part in document["parts"] if part.get("part") == LOCAL_PART],
+    }
 
 
 def load_build(
@@ -389,15 +393,15 @@ def load_build(
 ) -> LoadedBuild:
     """Read one build folder and check it is the build its manifests name.
 
-    The folder's local part file is read only with
+    The folder's check results file is read only with
     ``read_local_check_results`` (the US local-area release's part); without
     it ``local_check_results`` is empty.
 
     Raises:
         ComparisonInputError: If a required file is missing, the release or
             build ids disagree, the diagnostics digest is not the one the
-            release manifest records, or the local part file is not one
-            part's check results.
+            release manifest records, or the check results file is not a
+            US check results document.
     """
 
     folder = Path(folder)
@@ -451,9 +455,9 @@ def load_build(
     if not isinstance(rows, list) or not rows:
         raise ComparisonInputError(f"The diagnostics of {build} store no target rows.")
     local_check_results: Mapping[str, Any] = {}
-    if read_local_check_results and (folder / LOCAL_CHECK_RESULTS_FILENAME).is_file():
+    if read_local_check_results and (folder / CHECK_RESULTS_FILENAME).is_file():
         local_check_results = _read_local_check_results(
-            folder / LOCAL_CHECK_RESULTS_FILENAME, str(build)
+            folder / CHECK_RESULTS_FILENAME, str(build)
         )
     return LoadedBuild(
         build=str(build),
@@ -999,26 +1003,30 @@ def read_area_effective_sample_size(
 
     The sizes are the calibrated side of the ``effective_sample_size`` detail
     of entry ``us_local_district_ess_collapse``'s outcome (stage
-    ``local.district_ess_collapse``) in the build's local part file: state
+    ``local.district_ess_collapse``) in the ``local`` part of the build's
+    check results file: state
     FIPS and four-digit district codes to the Kish effective sample size of
     the calibrated household-row weights in each. Returns ``(sizes, None)``,
-    or ``(None, reason)`` when the folder holds no local part file, the file
-    holds no such outcome, or the outcome's details record no sizes.
+    or ``(None, reason)`` when the folder holds no check results file, the
+    file holds no ``local`` part or no such outcome, or the outcome's details
+    record no sizes.
     """
 
     if not build.local_check_results:
-        return None, f"its folder holds no {LOCAL_CHECK_RESULTS_FILENAME}"
+        return None, f"its folder holds no {CHECK_RESULTS_FILENAME}"
+    if not build.local_check_results.get("parts"):
+        return None, f"its {CHECK_RESULTS_FILENAME} holds no {LOCAL_PART!r} part"
     outcome = _district_ess_outcome(build)
     if outcome is None:
         return None, (
-            f"its {LOCAL_CHECK_RESULTS_FILENAME} holds no outcome of entry "
+            f"its {CHECK_RESULTS_FILENAME} holds no outcome of entry "
             f"{DISTRICT_ESS_ENTRY} in stage {DISTRICT_ESS_STAGE}"
         )
     detail = (outcome.get("details") or {}).get(EFFECTIVE_SAMPLE_SIZE_DETAIL)
     if not isinstance(detail, Mapping):
         return None, (
             f"the {outcome.get('status')} outcome of entry {DISTRICT_ESS_ENTRY} "
-            f"in its {LOCAL_CHECK_RESULTS_FILENAME} has no "
+            f"in its {CHECK_RESULTS_FILENAME} has no "
             f"{EFFECTIVE_SAMPLE_SIZE_DETAIL} in its details"
         )
     calibrated = detail.get("calibrated") or {}
@@ -1032,7 +1040,7 @@ def read_area_effective_sample_size(
     if not by_level:
         return None, (
             f"the {EFFECTIVE_SAMPLE_SIZE_DETAIL} of entry {DISTRICT_ESS_ENTRY} in "
-            f"its {LOCAL_CHECK_RESULTS_FILENAME} records no calibrated effective "
+            f"its {CHECK_RESULTS_FILENAME} records no calibrated effective "
             "sample size by state or by district"
         )
     return (
@@ -1040,7 +1048,7 @@ def read_area_effective_sample_size(
             basis=ESS_BASIS,
             by_level=by_level,
             source=(
-                f"{LOCAL_CHECK_RESULTS_FILENAME} entry {DISTRICT_ESS_ENTRY} "
+                f"{CHECK_RESULTS_FILENAME} entry {DISTRICT_ESS_ENTRY} "
                 f"details.{EFFECTIVE_SAMPLE_SIZE_DETAIL}.calibrated"
             ),
         ),

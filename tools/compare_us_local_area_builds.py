@@ -13,8 +13,8 @@ Usage::
 A build folder is one build's folder of the release on the Hub
 (``releases/microcosm-us-2024-local/<build>/``). The tool reads its
 ``calibration_diagnostics.json``, ``build_manifest.json`` and
-``release_manifest.json``, and ``run_identity.json`` and the local part's
-check results (``local.check_results.json``) when they are there. It reads no
+``release_manifest.json``, and ``run_identity.json`` and the ``local`` part
+of the check results (``check_results.json``) when they are there. It reads no
 dataset file and imports no engine: the comparison is of the per-target
 results each build stored, in seconds, by the country-neutral
 :mod:`microcosm.build.stored_target_comparison`.
