@@ -2947,6 +2947,7 @@ def _wff_rows(inventory):
         measure,
         label,
         filter_column=None,
+        counted="families whose take-up-adjusted TY2027 payment is positive",
     ):
         row = _reference(
             facts[0],
@@ -2962,7 +2963,7 @@ def _wff_rows(inventory):
         )
         row["metadata"]["measurement_basis"] = (
             "IRD TY2024 claims with non-zero final entitlement, compared with "
-            "families whose take-up-adjusted TY2027 payment is positive. "
+            f"{counted}. "
             "Counts retain their source levels."
         )
         row["metadata"]["criticality"] = "diagnostic"
@@ -3003,6 +3004,8 @@ def _wff_rows(inventory):
         contract="ird_wff_supported_children",
         measure="wff_supported_child",
         label=children["layout"]["measure_label"],
+        counted="supported children in families whose take-up-adjusted TY2027 "
+        "payment is positive",
     )
 
     for code, members in WFF_CHILD_COUNTS:

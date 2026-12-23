@@ -280,11 +280,15 @@ NZIER):
     for a single person, `$905.03` for a sole parent, `$1,065.63` for a couple and
     `$1,116.29` for a couple with children. For a sole parent, regulation 18(3)(b)
     works it out as if Income Test 3 applied, not the Income Test 1 that sole
-    parents normally have. Regulation 18(2) says "25 cents for every $1", and
-    MSD publishes whole-dollar limits (`$906` for a sole parent). Counting only
-    complete dollars above those limits would change a payment by at most `$1` a
-    week. Which reading is right is open. Any change belongs in rulespec-nz, not
-    in this build.
+    parents normally have. MSD's guide does it differently: it uses whole-dollar
+    limits (`$693`, `$906`, `$1,066` and `$1,117`) and
+    [rounds income over the limit down](https://map.workandincome.govt.nz/map/income-support/extra-help/accommodation-supplement/income-non-beneficiaries-01.html)
+    to a whole dollar before taking 25 cents of each. Regulation 18(2) says only
+    "25 cents for every $1". So the build can pay a family `$1` a week less than
+    MSD would, and can miss a family whose payment would be `$1`. Any change
+    belongs in rulespec-nz
+    ([#168](https://github.com/TheAxiomFoundation/rulespec-nz/issues/168)), not in
+    this build.
 - **Honest v0 → v1 holdout transition:**
   - `holdout_references.json` is now empty (`target_references: []`) — NZ v1
     has no permanent program holdout once Accommodation Supplement is actively
