@@ -37,19 +37,6 @@ EDUCATION_FACTS = (
 )
 _INCOME_CUTS = (25_000, 50_000, 100_000, 200_000, 500_000)
 _CREDIT_LIMIT = 2_500.0
-_MOVE_COUNTS = (
-    "displaced_returns",
-    "receiving_returns",
-    "displaced_weight",
-    "receiver_weight",
-)
-_MOVE_TOTALS = (
-    *_MOVE_COUNTS,
-    "weighted_students_in",
-    "weighted_students_out",
-)
-# The student ratio needs this many returns, so that one is about 1% of it.
-_RATIO_MIN_RETURNS = 100
 
 
 def credit_student_counts(credit: np.ndarray) -> np.ndarray:
@@ -270,10 +257,6 @@ def _move_credit(
     return placed, holding, records
 
 
-def _too_few(*counts: int) -> bool:
-    return any(0 < count < RECEIPT_MIN_RECORDS for count in counts)
-
-
 def disclosed_share_bound(record: dict[str, object]) -> dict[str, object]:
     """Return the share bound's record without its dollar amounts."""
     hidden = [
@@ -285,53 +268,16 @@ def disclosed_share_bound(record: dict[str, object]) -> dict[str, object]:
     return {**record, **dict.fromkeys(hidden)}
 
 
-def _disclosed_move(row: dict[str, object]) -> dict[str, object]:
-    """Return a row's counts and weights, and its student ratio on many returns.
-
-    It has no share of the credit. The finished file shows the receivers'
-    credit, so even a coarse share can bound the donors' total to one value.
-    """
-    shown = {name: row[name] for name in _MOVE_COUNTS}
-    shown["student_ratio"] = None
-    if row["displaced_returns"] >= _RATIO_MIN_RETURNS:
-        students = row["weighted_students_out"] / row["weighted_students_in"]
-        shown["student_ratio"] = round(students, 2)
-    return shown
-
-
 def disclosed_placement(receipt: dict[str, object]) -> dict[str, object]:
     """Return the part of the receipt that a build may publish.
 
-    It names what to show, and shows no dollar amount. The finished file is
-    public, so an amount beside it can give away one return by subtraction.
-    One small group hides every group, because the others and the total would
-    give it away too.
+    It says nothing about the credit that moved. The finished file is public
+    and shows what each receiver holds, so even the count and weight of the
+    donors can give one donor's credit away.
     """
-
-    def withhold(row: dict[str, object]) -> bool:
-        return _too_few(row["displaced_returns"], row["receiving_returns"])
-
-    moves = receipt["aotc_moves"]
-    total = {name: sum(row[name] for row in moves) for name in _MOVE_TOTALS}
-    hide_groups = any(map(withhold, moves))
-    hide_total = withhold(total)
-    result = {
-        "aotc_moves_withheld": hide_groups,
-        "aotc_moves": None
-        if hide_groups
-        else [
-            {
-                "income_band": row["income_band"],
-                "joint": row["joint"],
-                **_disclosed_move(row),
-            }
-            for row in moves
-        ],
-        "aotc_moves_total_withheld": hide_total,
-        "aotc_moves_total": None if hide_total else _disclosed_move(total),
-    }
+    result = {}
     for kind in ("separate_llc", "unplaced_llc"):
-        withheld = _too_few(receipt[f"{kind}_returns"])
+        withheld = 0 < receipt[f"{kind}_returns"] < RECEIPT_MIN_RECORDS
         result[f"{kind}_withheld"] = withheld
         for name in ("returns", "weight"):
             result[f"{kind}_{name}"] = None if withheld else receipt[f"{kind}_{name}"]

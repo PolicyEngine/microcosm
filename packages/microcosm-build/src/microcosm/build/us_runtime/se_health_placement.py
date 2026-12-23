@@ -8,13 +8,13 @@ clipping. Share spare dollars in proportion to the premiums already placed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fractions import Fraction
 from heapq import heappop, heappush
 from itertools import accumulate
 
 import numpy as np
 import pandas as pd
 
-from microcosm.build.donor_aging import RECEIPT_MIN_RECORDS
 from microcosm.build.source_runtime import SourceRuntimeError
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.population_structure_holdout import (
@@ -94,6 +94,8 @@ def _match_level(
     # The weight after each draw, added up from the end. Taking each match off
     # one running total would leave rounding error as large as a small weight.
     after = [*accumulate((width for _, width in reversed(line)), initial=0.0)][-2::-1]
+    # The last place settled exactly, and the exact weight left from there.
+    settled = None, 0
     cursor = 0
     i = 0
     while i < len(line) and (ready or cursor < len(by_limit)):
@@ -116,8 +118,14 @@ def _match_level(
         weight = float(weights[row])
         # A whole return must bring us closer to the drawn weight. Leave a tie
         # for widening. Deciding before the walk keeps refusals cheap.
-        left = first + after[i]
-        if weight > left and weight >= 2 * (left - group.excess):
+        left, over = first + after[i], group.excess
+        gaps = weight - left, weight - 2 * (left - over)
+        if min(map(abs, gaps)) <= 1e-9 * (weight + left):
+            # The running sums are rounded. Settle a close call exactly.
+            if settled[0] != (i, first):
+                settled = (i, first), sum(Fraction(width) for _, width in line[i:])
+            left, over = settled[1], Fraction(over)
+        if weight > left and weight >= 2 * (left - over):
             if clip:
                 # A lighter return further down may still fit.
                 continue
@@ -185,7 +193,7 @@ def _move(
     joint: np.ndarray,
     *,
     seed: int,
-) -> tuple[np.ndarray, float, list[dict[str, object]]]:
+) -> tuple[np.ndarray, float]:
     """Give every group first claim on its own receivers before widening."""
     moving = (drawn > 0) & (kept == 0) & (weights > 0)
     partial = (kept > 0) & (kept < drawn)
@@ -209,7 +217,7 @@ def _move(
 
     moved = np.zeros(len(ids))
     if not groups:
-        return moved, 0.0, []
+        return moved, 0.0
     candidates = np.flatnonzero((drawn == 0) & (limits > 0) & (weights > 0))
     priorities = stable_identity_uniforms(
         ids[candidates].tolist(), seed=seed, salt=PUF_SE_HEALTH_DEDUCTION
@@ -231,7 +239,6 @@ def _move(
             pool = pool[moved[pool] == 0]
             _match_level(group, pool, weights, limits, moved)
 
-    ratios = []
     excess = 0.0
     for (band, status), group in groups.items():
         if group.remaining:
@@ -251,18 +258,7 @@ def _move(
         # A skipped stretch can offset an overshoot in this group only.
         unfilled = sum(width for _, width in group.remaining)
         excess += max(0.0, group.excess - unfilled)
-        withheld = min(int(sources.sum()), rows.size) < RECEIPT_MIN_RECORDS
-        ratios.append(
-            {
-                "income_band": band,
-                "joint": status,
-                "withheld": withheld,
-                "largest_placed_to_drawn": (
-                    None if withheld else float(moved[rows].max() / largest)
-                ),
-            }
-        )
-    return moved, excess, ratios
+    return moved, excess
 
 
 def _totals(amount: np.ndarray, weights: np.ndarray) -> dict[str, float]:
@@ -270,6 +266,15 @@ def _totals(amount: np.ndarray, weights: np.ndarray) -> dict[str, float]:
         "weighted_returns": float(weights[amount > 0].sum()),
         "weighted_dollars": float((amount * weights).sum()),
     }
+
+
+def disclosed_premiums(receipt: dict[str, object]) -> dict[str, object]:
+    """Return the part of the receipt that a release may publish.
+
+    The finished file shows every premium placed, so a total of the draws or
+    of what found no place could give one return's draw away.
+    """
+    return {half: {"held": totals["held"]} for half, totals in receipt.items()}
 
 
 def place_deductions(
@@ -304,7 +309,6 @@ def place_deductions(
     kept = np.zeros(len(ids))
     moved = np.zeros(len(ids))
     excess = 0.0
-    ratios = []
     if copies.any():
         drawn[is_copy] = tax_unit.loc[is_copy, PUF_SE_HEALTH_DEDUCTION].to_numpy(
             dtype=float
@@ -336,7 +340,7 @@ def place_deductions(
         )
         joint = tax_unit[status].isin(["JOINT", b"JOINT"]).to_numpy()
         kept = np.where(limits >= drawn / 2, np.minimum(drawn, limits), 0.0)
-        moved, excess, ratios = _move(
+        moved, excess = _move(
             ids,
             weights,
             drawn,
@@ -372,6 +376,5 @@ def place_deductions(
             "not_placed": {k: max(0.0, value) for k, value in unplaced.items()},
             "excess_weighted_returns": over,
             "held": _totals(held[indices], w),
-            "by_group": ratios if name == "puf_tax_detail" else [],
         }
     return receipt

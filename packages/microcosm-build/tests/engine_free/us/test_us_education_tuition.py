@@ -396,123 +396,69 @@ def test_rounding_adds_half_of_one_return_at_most(seed):
     assert group["receiver_weight"] == pytest.approx(weight @ holds.to_numpy())
 
 
-def _receipt(displaced, receivers, kept=0, weight=1.0, separate=0):
-    """Place credits from several income bands and return the full receipt."""
-    credit, income, students, separates, weights = [], [], [], [], []
+def _reconstructible(credit):
+    # One donor's return weighs two. The other 99 donors have no student, and
+    # 101 returns can each take one.
+    units = _units([credit, *range(101, 200), *([0] * 101)], weight=[2] + [1] * 200)
+    people = _people(units.index, [True] + [False] * 99 + [True] * 101)
+    return place_education_tuition(people, units, seed=2)
 
-    def add(count, amount, level, student, alone=False, size=1.0):
-        credit.extend([amount] * count)
-        income.extend([level] * count)
-        students.extend([student] * count)
-        separates.extend([alone] * count)
-        weights.extend([size] * count)
 
-    for level, (out, into) in enumerate(zip(displaced, receivers, strict=True)):
-        cut = 10_000 + 25_000 * level
-        add(out, 2_500, cut, False, size=weight)
-        add(into, 0, cut, True)
-    add(kept, 2_500, 600_000, True)
-    add(separate, 0, 600_000, False, alone=True)
+def test_published_receipt_does_not_give_one_credit_away():
+    # A hundred donors weighing 101 would mean that the return of weight two
+    # gave something up. The file shows its $4,000 of tuition and the $100
+    # that two receivers hold, which together give back its $2,600 draw.
+    (placed, drawn), (_, fitting) = map(_reconstructible, (2_600, 2_500))
+    assert placed[TUITION].iloc[0] == 4_000
+    assert (placed[TUITION] == 100).sum() == 2
+    assert drawn["aotc_moves"][0]["displaced_returns"] == 100
+    assert drawn["aotc_moves"][0]["displaced_weight"] == 101
+    assert fitting["aotc_moves"][0]["displaced_returns"] == 99
+    assert disclosed_placement(drawn) == disclosed_placement(fitting)
+
+
+def _lifetime(separate, unplaced, weight=1):
+    """Give Lifetime Learning tuition to separate filers and to empty returns."""
+    count = separate + unplaced
     units = _units(
-        credit,
-        tuition=[900 if x else 0 for x in separates],
-        weight=weights,
-        income=income,
-        separate=separates,
+        [0] * count,
+        tuition=900,
+        weight=weight,
+        separate=[True] * separate + [False] * unplaced,
     )
-    return place_education_tuition(_people(units.index, students), units, seed=2)[1]
+    people = _people(
+        units.index, False, roles=["HEAD"] * separate + ["DEPENDENT"] * unplaced
+    )
+    return disclosed_placement(place_education_tuition(people, units, seed=2)[1])
 
 
-_SHOWN = {
-    "displaced_returns",
-    "receiving_returns",
-    "displaced_weight",
-    "receiver_weight",
-    "student_ratio",
-}
-
-
-def test_receipt_shows_groups_and_total_when_every_group_has_ten_returns():
-    full = _receipt([10, 12], [10, 12], kept=10, separate=10)
-    shown = disclosed_placement(full)
-    assert [row["displaced_returns"] for row in shown["aotc_moves"]] == [10, 12]
-    assert not shown["aotc_moves_withheld"]
-    assert shown["aotc_moves_total"]["displaced_returns"] == 22
-    assert not shown["separate_llc_withheld"] and shown["separate_llc_returns"] == 10
-
-
-def test_receipt_names_only_counts_weights_and_a_student_ratio():
-    # An amount beside the finished file could give one return away.
-    shown = disclosed_placement(_receipt([10, 12], [10, 12], kept=10, separate=10))
-    assert set(shown) == {
-        "aotc_moves",
-        "aotc_moves_withheld",
-        "aotc_moves_total",
-        "aotc_moves_total_withheld",
-        *(
-            f"{kind}_llc_{name}"
-            for kind in ("separate", "unplaced")
-            for name in ("returns", "weight", "withheld")
-        ),
+def test_published_receipt_only_counts_lifetime_learning_returns():
+    # An amount, or anything about the credits that moved, could give one
+    # return away beside the finished file.
+    shown = _lifetime(10, 12)
+    assert shown == {
+        "separate_llc_withheld": False,
+        "separate_llc_returns": 10,
+        "separate_llc_weight": 10,
+        "unplaced_llc_withheld": False,
+        "unplaced_llc_returns": 12,
+        "unplaced_llc_weight": 12,
     }
-    assert set(shown["aotc_moves_total"]) == _SHOWN
-    for row in shown["aotc_moves"]:
-        assert set(row) == {"income_band", "joint", *_SHOWN}
     json.dumps(shown, allow_nan=False)
 
 
-def test_one_small_group_hides_every_group_but_not_the_total():
-    # Ten returns in one band and one in another. Showing the ten beside the
-    # total would give away the one by subtraction.
-    full = _receipt([10, 1], [10, 1])
-    assert [row["displaced_returns"] for row in full["aotc_moves"]] == [10, 1]
-    shown = disclosed_placement(full)
-    assert shown["aotc_moves_withheld"] and shown["aotc_moves"] is None
-    assert shown["aotc_moves_total"]["displaced_returns"] == 11
-
-
 @pytest.mark.parametrize(
-    "displaced,receivers,ratio",
-    [
-        (99, 99, None),
-        (100, 100, 1.0),
-        # One return's credit found no place, then six, then most of them.
-        (200, 199, 0.99),
-        (100, 94, 0.94),
-        (100, 40, 0.4),
-    ],
+    "separate,weight",
+    # A return without weight does not count toward the ten.
+    [(9, 1), (1, 1), (10, [1] * 9 + [0])],
 )
-def test_student_ratio_needs_a_hundred_returns(displaced, receivers, ratio):
-    total = disclosed_placement(_receipt([displaced], [receivers]))["aotc_moves_total"]
-    assert total["displaced_returns"] == displaced
-    assert total["student_ratio"] == ratio
-
-
-@pytest.mark.parametrize("small,large", [(2_501, 2_502), (2_501, 5_000)])
-def test_receipt_does_not_change_with_one_credit(small, large):
-    # The finished file shows what 19 receivers of weight one hold. A share of
-    # the credit placed would then bound the 100 donors' total to one amount.
-    def shown(credit):
-        units = _units(
-            [credit, *([1] * 99), *([0] * 19)],
-            weight=[500] * 100 + [1] * 19,
-            income=[30_000] * 119,
-        )
-        people = _people(units.index, [True] + [False] * 99 + [True] * 19)
-        _, receipt = place_education_tuition(people, units, seed=2)
-        return receipt["aotc_moves"], disclosed_placement(receipt)
-
-    (low, shown_low), (high, shown_high) = map(shown, (small, large))
-    assert low != high
-    assert shown_low == shown_high
-    assert shown_low["aotc_moves_total"]["displaced_returns"] == 100
-
-
-def test_nothing_displaced_leaves_no_ratio():
-    shown = disclosed_placement(_receipt([0], [10]))
-    assert shown["aotc_moves"] == []
-    assert shown["aotc_moves_total"]["displaced_returns"] == 0
-    assert shown["aotc_moves_total"]["student_ratio"] is None
+def test_published_receipt_withholds_fewer_than_ten_returns(separate, weight):
+    shown = _lifetime(separate, 0, weight)
+    assert shown["separate_llc_withheld"]
+    assert shown["separate_llc_returns"] is None
+    assert shown["separate_llc_weight"] is None
+    assert not shown["unplaced_llc_withheld"]
+    assert shown["unplaced_llc_returns"] == shown["unplaced_llc_weight"] == 0
 
 
 @pytest.mark.parametrize("clipped", [0, 9, 10, 10_000])
@@ -535,34 +481,6 @@ def test_share_bound_record_leaves_out_every_amount(clipped):
         "largest_weighted_draw_after": None,
         "recipient_count": 40,
     }
-
-
-@pytest.mark.parametrize(
-    "displaced,receivers,weight",
-    [([9], [10], 1.0), ([4, 5], [9, 9], 1.0), ([10], [5], 0.5)],
-)
-def test_a_small_total_is_withheld_too(displaced, receivers, weight):
-    shown = disclosed_placement(
-        _receipt(displaced, receivers, weight=weight, separate=9)
-    )
-    assert shown["aotc_moves"] is None and shown["aotc_moves_total"] is None
-    assert shown["aotc_moves_withheld"] and shown["aotc_moves_total_withheld"]
-    assert shown["separate_llc_withheld"] and shown["separate_llc_returns"] is None
-    assert shown["separate_llc_weight"] is None
-    assert not shown["unplaced_llc_withheld"] and shown["unplaced_llc_returns"] == 0
-
-
-def test_returns_without_weight_do_not_count_toward_the_floor():
-    units = _units(
-        [2_500] * 10 + [0] * 10,
-        tuition=[900] * 10 + [0] * 10,
-        weight=[1] * 9 + [0] + [1] * 10,
-    )
-    full = place_education_tuition(
-        _people(units.index, [False] * 10 + [True] * 10), units, seed=2
-    )[1]
-    assert full["aotc_moves"][0]["displaced_returns"] == 9
-    assert disclosed_placement(full)["aotc_moves_total"] is None
 
 
 def test_swap_must_fit_the_weight_budget():

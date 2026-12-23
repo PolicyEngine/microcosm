@@ -195,19 +195,15 @@ return at all, the free return nearest its weight takes a single student,
 however much it weighs. Cap the
 credit at $2,500 per student and leave the rest unplaced.
 
-The receipt shows no dollar amount, because the finished file is public and an
-amount beside it could give one return away. It counts and weighs the returns
-that lost credit, those that received it, and the separate and unplaced
-returns with Lifetime Learning tuition. Each count needs ten returns with a
-weight, or none. If one group falls short, the receipt leaves out every group
-and gives the total alone, if that passes. From 100 returns up it adds one
-ratio: weighted students after the move over those before it, to two decimals.
-It gives no share of the credit placed, because the file shows the receivers'
-credit and a share would bound the donors' total. The `donor_aging` and
-`donor_level_pin` records withhold the levels of Lifetime Learning tuition for
-the same reason. The copies' drawn returns, students and credit appear only as
-ratios to the donors'. The record of the recipient share bound counts the
-clipped returns of both totals and leaves out their amounts.
+The receipt shows no dollar amount and says nothing about the credit that
+moved. The finished file is public and shows what each receiver holds, so even
+the count and weight of the returns that lost credit could give one return's
+draw away. It counts and weighs only the separate and unplaced returns with
+Lifetime Learning tuition. Each count needs ten returns with a weight, or none.
+The `donor_aging` and `donor_level_pin` records withhold the levels of Lifetime
+Learning tuition for the same reason. The copies' drawn returns, students and
+credit appear only as ratios to the donors'. The record of the recipient share
+bound counts the clipped returns of both totals and leaves out their amounts.
 
 Place all Lifetime Learning tuition on the youngest remaining full-time
 student, else the head, else the spouse. Never use a holder of American

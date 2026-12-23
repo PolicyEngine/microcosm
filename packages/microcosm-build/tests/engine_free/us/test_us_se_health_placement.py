@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from fractions import Fraction
 from importlib.resources import files
+from itertools import accumulate
 
 import numpy as np
 import pandas as pd
@@ -120,14 +122,6 @@ def test_weighted_stretches_split_returns_and_conserve_both_totals():
         "not_placed": _counts(0, 0),
         "held": _counts(5, 1600),
         "excess_weighted_returns": 0,
-        "by_group": [
-            {
-                "income_band": 0,
-                "joint": False,
-                "withheld": True,
-                "largest_placed_to_drawn": None,
-            }
-        ],
     }
     # A receiver of weight two straddles the two donor amounts.
     result, receipt = _place(
@@ -185,14 +179,6 @@ def test_clipped_dollars_cannot_pile_up_on_one_large_business():
     assert result[_PREMIUMS_OUTPUT].tolist() == [0] * 100 + [100] * 99 + [6000]
     evidence = receipt["puf_tax_detail"]
     assert evidence["not_placed"] == _counts(0, 584100)
-    assert evidence["by_group"] == [
-        {
-            "income_band": 0,
-            "joint": False,
-            "withheld": False,
-            "largest_placed_to_drawn": 1.0,
-        }
-    ]
 
 
 def test_three_draw_sizes_and_four_limits_share_clipped_dollars():
@@ -207,39 +193,6 @@ def test_three_draw_sizes_and_four_limits_share_clipped_dollars():
         [300] * 40 + [3000] * 30 + [18400] * 20 + [20000] * 10,
     )
     assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 0)
-
-
-def test_ratio_needs_ten_displaced_returns_and_ten_receivers():
-    for count, receivers in ((9, 10), (10, 9), (10, 10)):
-        _, receipt = _place(
-            _people([0] * count + [50] * receivers),
-            _returns(
-                [100] * count + [0] * receivers,
-                [receivers] * count + [count] * receivers,
-            ),
-        )
-        [group] = receipt["puf_tax_detail"]["by_group"]
-        if min(count, receivers) < 10:
-            assert group["withheld"] and group["largest_placed_to_drawn"] is None
-        else:
-            assert not group["withheld"]
-            assert group["largest_placed_to_drawn"] == 0.5
-
-
-def test_ratios_follow_displaced_groups_across_bands():
-    person = _people(
-        [0] * 20 + [100] * 10 + [500] * 10,
-        employment_income_before_lsr=[0] * 10 + [30000] * 10 + [0] * 20,
-    )
-    units = _returns(
-        [200] * 10 + [500] * 10 + [0] * 20,
-        status=(["SINGLE"] * 10 + ["JOINT"] * 10) * 2,
-    )
-    _, receipt = _place(person, units)
-    assert [
-        (row["income_band"], row["joint"], row["largest_placed_to_drawn"])
-        for row in receipt["puf_tax_detail"]["by_group"]
-    ] == [(0, False, 0.5), (1, True, 1.0)]
 
 
 def test_skip_unaffordable_stretch_then_widen_before_clipping():
@@ -404,10 +357,11 @@ def test_stage_uses_engine_limit_and_removes_build_column(monkeypatch):
     )
     assert EARNED_INCOME_LIMIT not in result.person
     assert result.person[_PREMIUMS_OUTPUT].iloc[15] == pytest.approx(limit)
-    assert receipt["puf_tax_detail"]["not_placed"]["weighted_dollars"] == pytest.approx(
-        (19000 - limit) / 2
-    )
-    assert receipt["asec"]["held"] == _counts(0.5, 1500)
+    # Of a $19,000 draw the file shows the part that fits. The receipt says no more.
+    assert receipt == {
+        "asec": {"held": _counts(0.5, 1500)},
+        "puf_tax_detail": {"held": pytest.approx(_counts(0.5, limit / 2))},
+    }
     # The release gate must accept a tax premium different from the report.
     result = result.with_columns("person", **{_OTHER: result.person[_REPORTED]})
     assert health.us_other_health_insurance_signal_gate(result).passed
@@ -533,7 +487,8 @@ def test_last_pass_refuses_returns_at_twice_the_line_at_one_look_each(step):
     group, moved = _last_pass(line, 2.0 * n + step * np.arange(n), np.full(n, 500.0))
     assert not moved.any()
     assert len(group.remaining) == n
-    assert line.reads == n + 1
+    # The first return is a close call, so the line is added up once.
+    assert line.reads == n + 2
 
 
 def test_long_line_leaves_the_last_small_draw_its_exact_weight():
@@ -549,6 +504,31 @@ def test_long_line_leaves_the_last_small_draw_its_exact_weight():
     assert moved[n] > 0
     assert moved[n + 1] == 0
     assert group.remaining == []
+
+
+@pytest.mark.parametrize("limit", [1000, 750])
+def test_running_sums_do_not_turn_a_tie_into_a_match(limit):
+    # The return weighs three, twice the draws' 1.5. Added up from the end,
+    # the draws come to a hair more, which would make the return fit.
+    weights = [0.3, 0.4, 0.2, 0.6]
+    assert [*accumulate(reversed(weights))][-1] > 1.5 == sum(map(Fraction, weights))
+    person = _people([0, 0, 0, 0, limit])
+    result, receipt = _place(person, _returns([1000] * 4 + [0], [*weights, 3]))
+    assert not result[_PREMIUMS_OUTPUT].any()
+    assert receipt["puf_tax_detail"]["not_placed"] == pytest.approx(_counts(1.5, 1500))
+
+
+def test_a_close_call_adds_the_line_up_once():
+    # Every return ties at the same place, so one exact sum serves them all.
+    n = 500
+    widths = [0.3, 0.4, 0.2, 0.6] * (n // 4)
+    assert sum(map(Fraction, widths)) == 187.5
+    line = _CountedLine([(1000.0, width) for width in widths])
+    group, moved = _last_pass(line, np.full(n, 375.0), np.full(n, 500.0))
+    assert len(group.remaining) == n
+    assert not moved.any()
+    # One look for each return, the exact sum and the final slice.
+    assert line.reads == n + 2
 
 
 def test_refuses_a_receipt_that_places_more_than_was_drawn(monkeypatch):

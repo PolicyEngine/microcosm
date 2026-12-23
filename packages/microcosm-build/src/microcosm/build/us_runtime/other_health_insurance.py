@@ -56,6 +56,7 @@ from microcosm.build.us_runtime.puf_support import PUF_SE_HEALTH_DEDUCTION
 from microcosm.build.us_runtime.se_health_placement import (
     EARNED_INCOME_LIMIT,
     INCOME_BAND_EDGES,
+    disclosed_premiums,
     place_deductions,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -1075,7 +1076,10 @@ def with_us_se_health_inputs(
     maximum_microsim_batch_size: int | None = None,
     run_batches: InputBatchRunner | None = None,
 ) -> tuple[Frame, dict[str, object]]:
-    """Set direct premiums before eligibility runs. Consume the donor total."""
+    """Set direct premiums before eligibility runs. Consume the donor total.
+
+    The receipt is the part that a release may publish.
+    """
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
     copies = require_se_health_draw(frame)
@@ -1116,7 +1120,7 @@ def with_us_se_health_inputs(
             column: output[column].to_numpy()
             for column in US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS
         },
-    ), receipt
+    ), disclosed_premiums(receipt)
 
 
 @fragmentation_warnings_silenced()

@@ -803,8 +803,8 @@ reported premiums on the survey half and tax deductions on the copies.
 When there are positive tax amounts to place, the build runs the engine
 on copies in household batches to get the Form 7206 earned income limits.
 This pass uses the same worker pool settings as the later premium pass. The receipt
-`us_se_health_premiums.json` records the weighted returns and dollars by
-half, including amounts left unplaced.
+`us_se_health_premiums.json` records the weighted returns and dollars that hold
+a premium in each half.
 
 Five whole-frame input runs follow before calibration. Each starts with
 the previous run's outputs. They cover December SSI candidate amounts

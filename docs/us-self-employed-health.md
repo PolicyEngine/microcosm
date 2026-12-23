@@ -61,7 +61,8 @@ the current amount. It gets the mean over its own weight, which can span
 several draws. Skip stretches no return can carry and retry them in the
 next search. Take a last return that crosses the end only if it reduces
 the gap in weighted returns. Divide the remaining dollars over its full
-weight. A tie waits for the next search.
+weight. A tie waits for the next search. A close call adds up the remaining
+draws' weights exactly, so that rounding decides nothing.
 
 After all searches, try the remaining stretches on open returns in order
 of decreasing limit. Go past a return whose weight is too large for what is
@@ -71,18 +72,14 @@ holdings. Stop raising each premium at its own limit or the group's largest
 displaced draw, whichever is lower.
 A group with no receivers leaves its extra dollars unplaced.
 
-The receipt in `build/us_se_health_premiums.json` gives weighted returns
-and dollars by half before calibration. `usable_as_drawn` counts the
-amounts kept on their original returns, including partial amounts.
-`moved` counts actual receipts. `not_placed` gives missing weight and
-dollars. Excess receiver weight is reported separately. `held` counts
-each return once, even on a survey return with two holders.
-
-For each group that displaced returns, `by_group` gives the income band
-(numbered from zero), joint status and the largest premium placed divided
-by the largest displaced draw. The ratio is withheld unless at least ten
-returns were displaced and at least ten received premiums. Both counts
-use positive-weight records without weighting.
+The receipt `us_se_health_premiums.json` gives the weighted returns and dollars
+that hold a premium in each half, before calibration. `held` counts each return
+once, even on a survey return with two holders. The release publishes the
+receipt and the finished file, which shows every premium placed. So the receipt
+gives no total of the draws, of what moved or of what found no place: with the
+file, one could give a return's draw away. The base file on the build machine
+keeps the draws, so compare it with `held` there. The build itself stops if
+matching places more than was drawn.
 
 ## Medical expenses
 
