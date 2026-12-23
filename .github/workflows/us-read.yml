@@ -1,0 +1,47 @@
+name: US engine comparison (test copy)
+
+# Test-only branches named us-read-*: compare two policyengine-us versions on
+# their source, on synthetic households and on a public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  contents: read
+
+env:
+  BASE: 9e42a71dab62b6c342b99a3083b4b9a57f7039ce
+  HERE: .github/us-read
+
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [sources, core, values, national-old, national-new]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: ${{ matrix.part != 'core' && matrix.part != 'national-new' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          path: old
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - if: ${{ matrix.part != 'national-old' }}
+        run: uv sync --all-packages --locked --extra us
+      - if: ${{ matrix.part != 'core' && matrix.part != 'national-new' }}
+        run: cd old && uv sync --all-packages --locked --extra us
+      - run: bash "$HERE/read.sh" "${{ matrix.part }}" "$RUNNER_TEMP/out"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
