@@ -4,8 +4,9 @@ The retired eCPS pipeline carried annual person-level child support received
 directly from ASEC ``CSP_VAL`` and annual child support paid from ``CHSP_VAL``.
 After its PUF support clone received PUF-imputed income, one second-stage QRF
 jointly replaced both child-support leaves on the clone half using eight
-documented predictors and at most 5,000 ASEC training people.  Immutable
-archived source coordinates are exposed below.
+documented predictors and at most 5,000 ASEC training people.  The stage's
+entry in ``us/source_stages.json`` lists the predictors the QRF gets.
+Immutable archived source coordinates are exposed below.
 
 This port preserves the annual positive-dollar semantics, observed top-coded
 values, and person grain.  It does not balance paid against received, negate
@@ -32,6 +33,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeConfig,
     SourceRuntimeContext,
     SourceRuntimeError,
+    declared_predictors,
     run_source_stage,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -99,16 +101,6 @@ US_CHILD_SUPPORT_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
 _PERSON_WEIGHT_COLUMN = "person_weight"
 _BASE_ASEC_SUPPORT_CHANNEL = "asec"
 _PUF_TAX_DETAIL_SUPPORT_CHANNEL = "puf_tax_detail"
-_PREDICTORS: tuple[str, ...] = (
-    "age",
-    "is_male",
-    "has_esi",
-    "tax_unit_is_joint",
-    "tax_unit_count_dependents",
-    "employment_income",
-    "self_employment_income",
-    "social_security",
-)
 _PREDICTOR_PREFIX = "child_support_predictor_"
 _EXPECTED_DIRECT_PARAMETERS = {
     "received_source": "CSP_VAL",
@@ -274,12 +266,7 @@ def impute_us_child_support_to_puf_support_from_manifest(
     if not has_support_role_metadata(frame, entity="person"):
         return copy_for_pandas_writes(frame)
 
-    predictors = tuple(str(value) for value in operation.parameters["predictors"])
-    if predictors != _PREDICTORS:
-        raise SourceRuntimeError(
-            "US child-support PUF predictors drifted from the archived method: "
-            f"expected {list(_PREDICTORS)}, got {list(predictors)}."
-        )
+    predictors = declared_predictors(operation, frame.columns, prefix=_PREDICTOR_PREFIX)
     if operation.parameters["weight"] != _PERSON_WEIGHT_COLUMN:
         raise SourceRuntimeError(
             "US child-support PUF imputation must use typed person weights."
@@ -398,7 +385,7 @@ def impute_us_child_support_to_puf_support_from_manifest(
 
 
 def _person_child_support_predictors(frame: Frame) -> pd.DataFrame:
-    """Build the retired eight second-stage QRF predictors on people."""
+    """Build the predictors the stage file can list, on people."""
 
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
@@ -538,7 +525,8 @@ def with_us_child_support_inputs(
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     if has_support_role_metadata(person, entity="person"):
         predictors = _person_child_support_predictors(frame)
-        for column in _PREDICTORS:
+        # The stage file picks the model's predictors from these.
+        for column in predictors.columns:
             stage_person[_PREDICTOR_PREFIX + column] = predictors[column].to_numpy()
     output = run_source_stage(
         us_child_support_stage_spec(),

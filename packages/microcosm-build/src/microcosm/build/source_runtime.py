@@ -8,7 +8,7 @@ shared runtimes, not named inside manifests.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +22,7 @@ __all__ = [
     "SourceRuntimeContext",
     "SourceRuntimeError",
     "UnsupportedSourceOperationError",
+    "declared_predictors",
     "run_source_stage",
 ]
 
@@ -73,6 +74,50 @@ class SourceRuntimeError(RuntimeError):
 
 class UnsupportedSourceOperationError(SourceRuntimeError):
     """Raised when a manifest operation has no injected runtime handler."""
+
+
+def declared_predictors(
+    operation: SourceOperationSpec,
+    columns: Collection[str],
+    *,
+    prefix: str,
+) -> tuple[str, ...]:
+    """Return the predictors the stage file lists for a model, in its order.
+
+    The stage file decides which predictors a model gets. ``columns`` are the
+    stage table's columns, where the stage has written each predictor it can
+    build under ``prefix`` and the predictor's name. A list that is empty,
+    repeats a name or names a predictor with no such column stops the build.
+    """
+
+    declared = operation.parameters.get("predictors")
+    if (
+        not isinstance(declared, list | tuple)
+        or not declared
+        or not all(isinstance(name, str) and name for name in declared)
+    ):
+        raise SourceRuntimeError(
+            f"Source operation {operation.kind!r} must list one or more predictor "
+            f"names, got {declared!r}."
+        )
+    repeated = sorted({name for name in declared if declared.count(name) > 1})
+    if repeated:
+        raise SourceRuntimeError(
+            f"Source operation {operation.kind!r} lists predictor(s) {repeated} "
+            "more than once."
+        )
+    unknown = [name for name in declared if prefix + name not in columns]
+    if unknown:
+        buildable = [
+            column.removeprefix(prefix)
+            for column in columns
+            if column.startswith(prefix)
+        ]
+        raise SourceRuntimeError(
+            f"Source operation {operation.kind!r} lists predictor(s) {unknown} that "
+            f"the stage cannot build; it can build {buildable}."
+        )
+    return tuple(declared)
 
 
 def run_source_stage(

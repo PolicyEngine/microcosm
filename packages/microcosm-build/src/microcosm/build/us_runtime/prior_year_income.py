@@ -10,7 +10,8 @@ and remain signed.
 After the PUF support clone is created, the retired second-stage CPS-only QRF
 jointly replaces the wage and self-employment prior-year amounts on the PUF
 half using eight demographic/income predictors and a 5,000-person training
-cap.  Microcosm preserves that treatment and strengthens it with typed person
+cap.  The stage's entry in ``us/source_stages.json`` lists the predictors.
+Microcosm preserves that treatment and strengthens it with typed person
 design weights.  ``employment_income_last_year`` is formula-owned in
 PolicyEngine-US 2.2.1 and the retired finalizer explicitly dropped it, so it
 is retained only through the joint fit and removed from the export-ready
@@ -37,6 +38,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeConfig,
     SourceRuntimeContext,
     SourceRuntimeError,
+    declared_predictors,
     run_source_stage,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -134,16 +136,6 @@ _FORMULA_OWNED_OUTPUT = "employment_income_last_year"
 _PUF_QRF_OUTPUT_COLUMNS: tuple[str, ...] = (
     "employment_income_last_year",
     "self_employment_income_last_year",
-)
-_PUF_PREDICTORS: tuple[str, ...] = (
-    "age",
-    "is_male",
-    "has_esi",
-    "tax_unit_is_joint",
-    "tax_unit_count_dependents",
-    "employment_income",
-    "self_employment_income",
-    "social_security",
 )
 _PUF_PREDICTOR_PREFIX = "prior_year_income_predictor_"
 _DERIVE_PARAMETER_KEYS = frozenset(
@@ -426,13 +418,14 @@ def impute_us_prior_year_income_to_puf_support_from_manifest(
     if not has_support_role_metadata(frame, entity="person"):
         return copy_for_pandas_writes(frame)
 
-    predictors = tuple(str(value) for value in operation.parameters["predictors"])
+    predictors = declared_predictors(
+        operation, frame.columns, prefix=_PUF_PREDICTOR_PREFIX
+    )
     outputs = tuple(str(value) for value in operation.parameters["outputs"])
-    if predictors != _PUF_PREDICTORS or outputs != _PUF_QRF_OUTPUT_COLUMNS:
+    if outputs != _PUF_QRF_OUTPUT_COLUMNS:
         raise SourceRuntimeError(
-            "US prior-year-income PUF predictors/outputs drifted from the "
-            f"archived joint fit: predictors={list(predictors)}, "
-            f"outputs={list(outputs)}."
+            "US prior-year-income PUF outputs drifted from the archived joint fit: "
+            f"expected {list(_PUF_QRF_OUTPUT_COLUMNS)}, got {list(outputs)}."
         )
     if operation.parameters["weight"] != _PERSON_WEIGHT_COLUMN:
         raise SourceRuntimeError(
@@ -576,7 +569,7 @@ def impute_us_prior_year_income_to_puf_support_from_manifest(
 
 
 def _person_prior_year_income_predictors(frame: Frame) -> pd.DataFrame:
-    """Build the archived eight second-stage predictors on person rows."""
+    """Build the predictors the stage file can list, on person rows."""
 
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
@@ -709,10 +702,13 @@ def with_us_prior_year_income_inputs(
 
     stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
+    predictor_columns: list[str] = []
     if has_support_roles:
         predictors = _person_prior_year_income_predictors(frame)
-        for column in _PUF_PREDICTORS:
+        # The stage file picks the model's predictors from these.
+        for column in predictors.columns:
             stage_person[_PUF_PREDICTOR_PREFIX + column] = predictors[column].to_numpy()
+            predictor_columns.append(_PUF_PREDICTOR_PREFIX + column)
     output = run_source_stage(
         us_prior_year_income_stage_spec(),
         tables={"person": stage_person},
@@ -724,10 +720,7 @@ def with_us_prior_year_income_inputs(
         },
         config=SourceRuntimeConfig(seed=seed, target_year=time_period),
     ).drop(
-        columns=[
-            _PERSON_WEIGHT_COLUMN,
-            *(_PUF_PREDICTOR_PREFIX + value for value in _PUF_PREDICTORS),
-        ],
+        columns=[_PERSON_WEIGHT_COLUMN, *predictor_columns],
         errors="ignore",
     )
     if has_support_roles:

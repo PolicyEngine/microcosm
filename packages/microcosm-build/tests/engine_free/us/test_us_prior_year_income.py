@@ -190,7 +190,10 @@ def test_puf_support_joint_qrf_is_weighted_signed_and_drops_formula_output(
         "employment_income_last_year",
         "self_employment_income_last_year",
     ]
-    assert call["predictors"] == list(module._PUF_PREDICTORS)
+    assert (
+        call["predictors"]
+        == us_prior_year_income_stage_spec().operations[2].parameters["predictors"]
+    )
     assert np.all(np.asarray(call["weights"]) > 0)
     assert call["kwargs"] == {"n_estimators": 100, "seed": 7}
 
@@ -212,9 +215,9 @@ def test_puf_qrf_rejects_zero_weight_capped_training_sample() -> None:
             "self_employment_income_last_year": np.ones(n_asec + 1),
         }
     )
-    for predictor in module._PUF_PREDICTORS:
-        person[module._PUF_PREDICTOR_PREFIX + predictor] = 1.0
     operation = us_prior_year_income_stage_spec().operations[2]
+    for predictor in operation.parameters["predictors"]:
+        person[module._PUF_PREDICTOR_PREFIX + predictor] = 1.0
 
     with pytest.raises(SourceRuntimeError, match="sampled training weights"):
         impute_us_prior_year_income_to_puf_support_from_manifest(
