@@ -331,6 +331,21 @@ us_immigration_composition_gate
    filled from QRF predictions. No blanket null-to-zero synthesis occurs,
    every producer cell stays byte-identical, and zero residual nulls are
    required.
+
+   On the original ASEC rows, the retirement stage splits the reported
+   total across five accounts. On copies, the primary PUF draw supplies
+   the traditional IRA and self-employed pension deductions. Later copies
+   inherit both amounts from clone 1. The callback checks their bytes and
+   writes only the two 401(k) amounts and the Roth IRA. When the tax unit
+   has an IRA deduction, the callback clears both workplace plans for its
+   head and spouse. This keeps a predicted plan from reducing the deduction
+   again. It also clears the Roth IRA of the person who holds the deduction,
+   because the two accounts share one limit. A partner or farmer can have a
+   pension without Schedule C income. The engine caps it at net earnings. The
+   late transfer fills these two deductions on the original ACS rows. It fills
+   workplace plans and the Roth IRA on every ACS row, copies included. After
+   its last group, the pool applies the same two rules to the cells that the
+   transfer filled. Each group's own output digest comes before that step.
 7. The transferred checkpoint records the early gap-fill banks, 19 distinct
    late-transfer banks, the primary-QRF bank, the complete 38-node DAG receipt,
    tail manifest and its per-status support receipt, weights audit,
@@ -648,7 +663,8 @@ schema-16 late-producer contracts. The loader verifies the payload SHA-256
 of `us/legacy_schema16_late_producer_schedule.json` against
 `02e618cc656eb39990ed99dca2b30a52794e01e2b06a3c2df87ca4a7d85ab086`.
 The file supplies the execution receipt contract (registry schema 16,
-receipt contract v3 and transition authority v1) and the input inventories of
+receipt contract v3 and transition authority v1), the historical overlap
+ownership and the input inventories of
 `with_us_immigration_inputs` and `transfer:person/source_operator_immigration`.
 Their historical contracts must match the two sealed digests. The source
 has 57 historical inputs and 56 today. The transfer has 93 historical inputs
@@ -656,7 +672,8 @@ and 102 today, including seven requirements for humanitarian reconciliation,
 the entry clock and the public pension dependency.
 
 The reconstruction also applies the historical pension, housing tenure and
-entry-clock exclusions. It preserves the primary-PUF and transfer grouping
+entry-clock exclusions. It omits the two current retirement deduction inputs.
+It preserves the primary-PUF and transfer grouping
 changes in #1239 and #1258. The loader checks the derived schedule and
 authority separately from the frozen file's payload digest. It restores the
 historical source asset digest and immigration declaration, including the
@@ -753,7 +770,7 @@ excuse a present invalid raw value.
 | `with_us_medicare_take_up_input` | `p.MCARE + p.person_id + p.@weight` |
 | `with_us_pregnancy_inputs` | `p.A_SEX + p.A_AGE + p.person_id + p.@weight + ([p.source_year + p.source_household_id + p.source_person_id] | p.person_id)` |
 | `with_us_prior_year_income_inputs` | `C + F(p.source_year) + F(p.PERIDNUM) + F(p.WSAL_VAL) + F(p.SEMP_VAL) + F(p.I_ERNVAL) + F(p.I_SEVAL) + F(p.employment_income_last_year) + F(p.self_employment_income_last_year)` |
-| `with_us_retirement_contribution_inputs` | `C + p.RETCB_VAL + p.WSAL_VAL + p.SEMP_VAL` |
+| `with_us_retirement_contribution_inputs` | `C + p.RETCB_VAL + p.WSAL_VAL + p.SEMP_VAL` and, on copies, `F(p.traditional_ira_contributions_desired) + F(p.self_employed_pension_contributions_desired)` |
 | `with_us_retirement_distribution_inputs` | `C + p.DST_SC1 + p.DST_VAL1 + p.DST_SC2 + p.DST_VAL2 + p.DST_SC1_YNG + p.DST_VAL1_YNG + p.DST_SC2_YNG + p.DST_VAL2_YNG + p.taxable_ira_distributions` |
 | `with_us_weeks_unemployed` | `F(p.source_year) + F(p.PERIDNUM) + F(p.LKWEEKS) + (F(p.age) | F(p.A_AGE)) + (F(p.is_male) | F(p.is_female) | F(p.A_SEX)) + (F(p.tax_unit_is_joint) | [p.person_tax_unit_id + tu.tax_unit_id + tu.filing_status_input] | [p.person_tax_unit_id + tu.tax_unit_id + tu.filing_status]) + (p.tax_unit_role_input | [F(p.is_tax_unit_head) + F(p.is_tax_unit_spouse) + F(p.is_tax_unit_dependent)]) + (F(p.unemployment_compensation) | F(p.UC_VAL)) ?R + p.person_support_channel + p.@weight` |
 | `with_us_wic_claim_input` | `F(p.age) + F(p.is_female) + F(p.is_pregnant) + F(p.own_children_in_household) + F(p.person_family_id) + p.@weight + ([p.source_year + p.source_household_id + p.source_person_id] | p.person_support_source_id | p.person_id)` |
@@ -777,7 +794,7 @@ table. These counts make that expansion auditable:
 | `with_us_medicare_take_up_input` | 19 | 33 |
 | `with_us_pregnancy_inputs` | 21 | 35 |
 | `with_us_prior_year_income_inputs` | 38 | 59 |
-| `with_us_retirement_contribution_inputs` | 33 | 54 |
+| `with_us_retirement_contribution_inputs` | 35 | 58 |
 | `with_us_retirement_distribution_inputs` | 39 | 61 |
 | `with_us_weeks_unemployed` | 26 | 41 |
 | `with_us_wic_claim_input` | 23 | 38 |
@@ -967,7 +984,7 @@ primary-PUF-to-source edges:
 | `with_us_medicare_take_up_input` | — |
 | `with_us_pregnancy_inputs` | — |
 | `with_us_prior_year_income_inputs` | person support channel; employment; self-employment; four Social Security components |
-| `with_us_retirement_contribution_inputs` | person support channel; employment; self-employment; four Social Security components |
+| `with_us_retirement_contribution_inputs` | Person support channel, employment, self-employment, four Social Security components and both retirement deductions |
 | `with_us_retirement_distribution_inputs` | person support channel; employment; self-employment; four Social Security components; `taxable_ira_distributions` |
 | `with_us_weeks_unemployed` | person support channel |
 | `with_us_wic_claim_input` | — |
@@ -998,8 +1015,8 @@ The remaining 19 edges are:
 | `with_us_medicare_take_up_input` | `transfer:person/source_operator_medicare_take_up` | `takes_up_medicare_if_eligible` |
 | `with_us_pregnancy_inputs` | `with_us_wic_claim_input` | `is_pregnant` |
 | `with_us_pregnancy_inputs` | `transfer:person/model_required_boolean` | `is_pregnant` |
-| `with_us_retirement_contribution_inputs` | `transfer:person/puf_tax_itemization__batch_2` | `traditional_ira_contributions_desired` source scope |
-| `with_us_retirement_contribution_inputs` | `transfer:person/puf_tax_itemization__batch_3` | `self_employed_pension_contributions_desired` source scope |
+| `with_us_retirement_contribution_inputs` | `transfer:person/puf_tax_itemization__batch_2` | `traditional_ira_contributions_desired` on original ASEC rows |
+| `with_us_retirement_contribution_inputs` | `transfer:person/puf_tax_itemization__batch_3` | `self_employed_pension_contributions_desired` on original ASEC rows |
 | `with_us_retirement_contribution_inputs` | `transfer:person/source_operator_retirement_contributions` | three contribution outputs listed above |
 | `with_us_retirement_distribution_inputs` | `transfer:person/source_operator_retirement_distributions` | five distribution outputs listed above |
 | `with_us_weeks_unemployed` | `transfer:person/source_operator_weeks_unemployed` | `weeks_unemployed` |
@@ -1170,7 +1187,7 @@ runs:
 | Childcare | post | Role-aware QRF uses remapped SPM-unit IDs. |
 | Adult care | post | Clone-local unit imputation requires support roles. |
 | Energy subsidy | post | Role-aware QRF uses remapped SPM-unit IDs. |
-| Retirement contributions | post | Role-aware QRF uses remapped structural IDs. |
+| Retirement contributions | post | Copies keep both PUF deductions. The stage uses remapped tax units to clear workplace draws for filers with an IRA deduction, and the holder's Roth IRA. |
 | Retirement distributions | post | Forced PUF imputation requires support roles. |
 | Immigration | post | Source-keyed draws preserve equality across clones. |
 | Education | post | Deterministic rowwise derivation follows PUF tuition imputation. |

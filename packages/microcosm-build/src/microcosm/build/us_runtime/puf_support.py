@@ -85,6 +85,9 @@ from microcosm.build.us_runtime.unit_placement import (
     tax_unit_carrier_mask,
     tax_unit_filer_mask,
 )
+from microcosm.build.us_runtime.us_late_overlap_ownership import (
+    US_LATE_RETIREMENT_PUF_TARGETS,
+)
 from microcosm.frame import (
     US_SCHEMA,
     Frame,
@@ -802,8 +805,11 @@ _PERSON_OUTPUT_TAX_UNIT_GRAIN_SOURCES: Mapping[str, str] = {
         "self_employed_pension_contribution_ald"
     ),
 }
-# Distribution basis for person outputs the ASEC channel carries no values
-# for: the imputed tax-unit total is split by its holders' shares of these
+# The base builder can split survey contributions before cloning. Ignore
+# those shares for tax deductions because each filer's limit uses earnings.
+_PERSON_OUTPUT_EARNINGS_ONLY = frozenset(US_LATE_RETIREMENT_PUF_TARGETS)
+
+# The imputed tax-unit total is split by its holders' shares of these
 # person columns, and goes to the unit's head, else its spouse, when no holder
 # has any. The holders are the head and spouse, or for tuition everybody.
 # Contributions require compensation, so an earnings basis keeps per-person
@@ -5102,7 +5108,8 @@ def _write_person_tax_unit_totals(
 
     ``mask`` marks the rows that may hold the output, and every one of them is
     written. The unit's head and spouse hold the total; with ``all_members``,
-    everybody in ``mask`` may. The split follows the holders' current values of
+    everybody in ``mask`` may. Retirement deductions use the earnings basis
+    directly. Other splits follow the holders' current values of
     ``column``, those on the total's side of zero first. Where a unit has none,
     it follows ``fallback_basis_columns`` (clipped at zero), and otherwise the
     head takes the total, or the spouse where ``mask`` leaves the head out (see
@@ -5146,7 +5153,7 @@ def _write_person_tax_unit_totals(
         rows[TAX_UNIT_ROLE_COLUMN],
         totals=totals,
         unit_weights=unit_weights,
-        own=rows[column],
+        own=basis if column in _PERSON_OUTPUT_EARNINGS_ONLY else rows[column],
         allowed=np.ones(len(rows), dtype=bool),
         basis=basis,
         superset=basis if fallback_basis_is_signed_superset else None,

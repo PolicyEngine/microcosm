@@ -69,6 +69,7 @@ from microcosm.build.us_runtime.puf_support import (
 )
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_OVERLAP_OWNERSHIP_TARGETS,
+    US_LATE_RETIREMENT_PUF_TARGETS,
     US_LATE_SOURCE_CALLBACK_PASSTHROUGH_OUTPUTS,
     us_late_overlap_ownership_receipt,
 )
@@ -943,6 +944,16 @@ _source_input_inventories = {
         "with_us_retirement_contribution_inputs",
         *_raw_person_requirements(("RETCB_VAL", "WSAL_VAL", "SEMP_VAL")),
         *_COMMON_ROLE_AWARE_INPUTS,
+        *(
+            _single(
+                column,
+                "person",
+                column,
+                value_kind="finite_numeric",
+                required_scope=_PUF_CLONE_SCOPE,
+            )
+            for column in US_LATE_RETIREMENT_PUF_TARGETS
+        ),
     ),
     "with_us_retirement_distribution_inputs": _inventory(
         "with_us_retirement_distribution_inputs",
@@ -1728,7 +1739,9 @@ def _build_registry(
     primary_puf_input_inventory: SourceInputInventory = US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
     excluded_primary_puf_outputs: frozenset[tuple[str, str]] = frozenset(),
     excluded_late_outputs: frozenset[tuple[str, str]] = frozenset(),
-    transfer_groups: Sequence[TransferProducerGroup] = CANONICAL_US_LATE_TRANSFER_GROUPS,
+    transfer_groups: Sequence[
+        TransferProducerGroup
+    ] = CANONICAL_US_LATE_TRANSFER_GROUPS,
     source_input_inventories: Mapping[
         str, SourceInputInventory
     ] = US_LATE_SOURCE_INPUT_INVENTORIES,
@@ -2200,6 +2213,9 @@ _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
             "impute_us_housing_assistance_to_puf_support": frozenset(
                 {"spm_unit_tenure_type"}
             ),
+            "with_us_retirement_contribution_inputs": frozenset(
+                US_LATE_RETIREMENT_PUF_TARGETS
+            ),
         }
     )
 )
@@ -2322,6 +2338,7 @@ def _schedule_payload(
     *,
     schema_version: int,
     execution_receipt_contract: Mapping[str, object],
+    overlap_ownership: Mapping[str, object],
     schedule: ProducerSchedule,
     transfer_groups: Sequence[TransferProducerGroup],
     primary_puf_input_inventory: SourceInputInventory,
@@ -2330,7 +2347,7 @@ def _schedule_payload(
 ) -> dict[str, object]:
     return {
         "schema_version": schema_version,
-        "overlap_ownership": dict(us_late_overlap_ownership_receipt()),
+        "overlap_ownership": dict(overlap_ownership),
         "execution_receipt_contract": json.loads(
             json.dumps(dict(execution_receipt_contract))
         ),
@@ -2369,6 +2386,7 @@ def us_late_producer_schedule_payload() -> dict[str, object]:
     return _schedule_payload(
         schema_version=US_LATE_PRODUCER_REGISTRY_SCHEMA_VERSION,
         execution_receipt_contract=_live_execution_receipt_contract(),
+        overlap_ownership=us_late_overlap_ownership_receipt(),
         schedule=CANONICAL_US_LATE_PRODUCER_SCHEDULE,
         transfer_groups=CANONICAL_US_LATE_TRANSFER_GROUPS,
         primary_puf_input_inventory=US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
@@ -2404,10 +2422,9 @@ def us_late_producer_schedule_receipt() -> Mapping[str, object]:
 
 #: Content hash of the schema-16 schedule that attested schema-9 pools sealed.
 #: The schedule is a frozen resource checked against this digest. Attested
-#: legacy scoring takes two things from it: the schema-16 execution receipt
-#: contract, and the input inventories of the two producers microcosm #767
-#: changed (the immigration source stage and its transfer group). Apply these
-#: inventories alongside the historical clock, pension and tenure exclusions.
+#: legacy scoring takes its execution receipt contract, overlap ownership
+#: and input inventories for the immigration source and transfer group.
+#: The legacy contracts omit the two new retirement deduction inputs.
 LEGACY_SCHEMA16_LATE_PRODUCER_SCHEDULE_PAYLOAD_SHA256 = (
     "02e618cc656eb39990ed99dca2b30a52794e01e2b06a3c2df87ca4a7d85ab086"
 )
@@ -2603,6 +2620,7 @@ def _legacy_schedule_receipt_json() -> str:
     payload = _schedule_payload(
         schema_version=frozen["schema_version"],
         execution_receipt_contract=frozen["execution_receipt_contract"],
+        overlap_ownership=frozen["overlap_ownership"],
         schedule=legacy.schedule,
         transfer_groups=LEGACY_US_LATE_TRANSFER_GROUPS,
         primary_puf_input_inventory=_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY,

@@ -521,35 +521,51 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
                 owner_by_cell[("qualified_tuition_expenses", origin, clone_index)]
                 == US_LATE_PRIMARY_PUF_STAGE
             )
-    for target in (
-        "traditional_ira_contributions_desired",
-        "self_employed_pension_contributions_desired",
+    source = source_producer_name("with_us_retirement_contribution_inputs")
+    for target, batch in (
+        ("traditional_ira_contributions_desired", 2),
+        ("self_employed_pension_contributions_desired", 3),
     ):
-        for clone_index in range(3):
-            assert owner_by_cell[(target, "asec", clone_index)] == source_producer_name(
-                "with_us_retirement_contribution_inputs"
-            )
-        assert owner_by_cell[(target, "acs", 0)] == transfer_producer_name(
-            "person",
-            "puf_tax_itemization__batch_2"
-            if target == "traditional_ira_contributions_desired"
-            else "puf_tax_itemization__batch_3",
+        transfer = transfer_producer_name(
+            "person", f"puf_tax_itemization__batch_{batch}"
         )
-        for clone_index in (1, 2):
-            assert owner_by_cell[(target, "acs", clone_index)] == (
-                US_LATE_PRIMARY_PUF_STAGE
+        expected = {
+            ("asec", 0): (source, "source_direct_split", "final_write"),
+            ("acs", 0): (
+                transfer,
+                "late_transfer_owner_last",
+                "origin_projection_masked_noop",
+            ),
+        }
+        for origin, action in (
+            ("asec", "consume_only_byte_exact_noop"),
+            ("acs", "origin_projection_masked_noop"),
+        ):
+            expected[origin, 1] = (US_LATE_PRIMARY_PUF_STAGE, "primary_write", action)
+            expected[origin, 2] = (
+                US_LATE_PRIMARY_PUF_STAGE,
+                "byte_exact_clone_1_inheritance",
+                action,
             )
-
-    finalization_by_cell = {
-        (row["target"], row["origin"], row["clone_index"]): row["finalization"]
-        for row in receipt["ownership"]
-    }
-    for target in (
-        "traditional_ira_contributions_desired",
-        "self_employed_pension_contributions_desired",
-    ):
-        assert finalization_by_cell[(target, "asec", 2)] == (
-            "byte_exact_clone_1_mirror"
+        observed = {
+            (row["origin"], row["clone_index"]): (
+                row["final_owner"],
+                row["finalization"],
+                next(
+                    a["action"]
+                    for a in row["producer_actions"]
+                    if a["producer"] == source
+                ),
+            )
+            for row in receipt["ownership"]
+            if row["target"] == target
+        }
+        assert observed == expected
+        assert any(
+            item.column == target
+            and item.required_scope == "puf_clone"
+            and item.producing_stage == US_LATE_PRIMARY_PUF_STAGE
+            for item in CANONICAL_US_LATE_PRODUCER_REGISTRY[source].inputs
         )
 
     schedule_receipt = us_late_producer_schedule_receipt()
@@ -1374,6 +1390,8 @@ def test_source_numeric_input_audit_is_fully_executable() -> None:
             "RETCB_VAL",
             "WSAL_VAL",
             "SEMP_VAL",
+            "traditional_ira_contributions_desired",
+            "self_employed_pension_contributions_desired",
         },
         "with_us_retirement_distribution_inputs": {
             "DST_SC1",

@@ -2218,7 +2218,8 @@ def _assert_invariants(
     # The 19 late transfers read the survey's own rent report, RNT_VAL, where
     # they read rental_income (microcosm#2254). That is no output of
     # primary_puf_qrf, so each drops its second row for the column (-19 inputs).
-    expected_graph_counts = (2756, 94, 231, 36, 0, 216)
+    # Each retirement deduction adds a finite input and its primary PUF dependency.
+    expected_graph_counts = (2760, 94, 231, 36, 0, 216)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

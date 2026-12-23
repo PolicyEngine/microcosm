@@ -271,6 +271,7 @@ def test_late_dag_validator_rejects_forged_execution_row(
         ("extra_target_receipt", "target surface is non-canonical"),
         ("stripped_owner_count", "reference_rows evidence is misbound"),
         ("stripped_live_output", "live-output binding is absent"),
+        ("stripped_retirement_count", "does not count the retirement draws"),
     ),
 )
 def test_late_transfer_validator_rejects_stripped_calibration_evidence(
@@ -289,7 +290,9 @@ def test_late_transfer_validator_rejects_stripped_calibration_evidence(
         for group in forged["groups"].values()
         if group["post_transfer_calibration"]["target_count"] > 0
     )
-    if mutation == "stripped_group_summary":
+    if mutation == "stripped_retirement_count":
+        forged.pop("acs_retirement_removals")
+    elif mutation == "stripped_group_summary":
         group_receipt.pop("post_transfer_calibration")
     else:
         target_key = group_receipt["post_transfer_calibration"]["targets"][0]
@@ -1622,6 +1625,7 @@ def test_pool_imputation_wires_post_clone_source_chain_after_primary_and_tail(
         "pool_transfer_target_families",
         "AcsTransferTargetBankStore",
         "transfer_acs_inputs",
+        "finalize_pool_retirement_transfers",
     )
     calls = sorted(
         (
@@ -2070,6 +2074,7 @@ def test_production_transferred_checkpoint_bytes_ignore_bank_interruption_proven
     )
 
     canonical_acs_receipt_keys = {
+        "acs_retirement_removals",
         "target_families",
         "n_estimators",
         "max_targets_per_fit",

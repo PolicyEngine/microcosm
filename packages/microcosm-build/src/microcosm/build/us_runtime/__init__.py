@@ -2735,8 +2735,10 @@ US_DONORS: Mapping[str, DonorSpec] = {
         notes=(
             "Measured ASEC RETCB_VAL is allocated across five desired "
             "retirement-contribution leaves using archived IRS/BEA/Vanguard/"
-            "PSCA shares, then CPS-trained QRF predictions replace the PUF "
-            "support half. PolicyEngine-US owns all statutory caps."
+            "PSCA shares. On tax-file copies the CPS-trained QRF fills "
+            "traditional and Roth 401(k) contributions and Roth IRA contributions. "
+            "Copies keep the traditional IRA and self-employed pension deductions. "
+            "PolicyEngine-US applies the contribution limits."
         ),
     ),
     "capital_gain_distributions": DonorSpec(

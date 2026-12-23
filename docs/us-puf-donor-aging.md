@@ -66,7 +66,7 @@ anchor: a refund is income only of its carriers in every year, so the
 published level per carrier describes the donor's carriers. No target sets
 how many records carry a refund, so the donor keeps its TY2015 share of
 carriers. Fewer returns itemize after 2017, so fewer report a taxable
-refund: the anchor corrects the level per carrier, not that count. Three
+refund: the anchor corrects the level per carrier, not that count. Five
 deductions stay on the index. Table 1.4's
 student loan interest deduction is of TY2023, in the federal payment pause
 (interest started again on 1 September 2023), so an anchor would carry the
@@ -85,6 +85,13 @@ full losses. Table 1.4 limits deductible losses, so its loss amount cannot
 anchor the donor. Collectibles and unrecaptured section 1250 gains follow
 the same factor as long-term gains. Direct distributions have their own rule.
 
+Two retirement deductions each have their own AGI per return group. The
+pinned 2023 IRS SOI Table 1.4 gives the self-employed pension total without
+a count of returns. It has no IRA deduction line. Neither amount has an
+anchor per claimant. The source checks use `E03300` for the pension and
+`E03150` for the traditional IRA. Tax-file copies keep both aged draws.
+The survey split still supplies all five accounts on the original records.
+
 A signed leg ages a record's profit and its loss by one factor. Schedule C and
 rent and royalty take it from Historic Table 2's net of income less loss.
 Where that net is small next to the gross amounts, a small difference in the
@@ -99,8 +106,7 @@ A column outside every group *follows* group members: it takes the record
 factor of its base (a derived column keeps its ratio to its base), the sum of
 its components each aged by its own base, or the ratio of a base sum's
 positive part after and before aging. Flags and years are *structural* and are
-not aged. A column that a later stage writes on the PUF arm is *replaced*,
-with the stage named.
+not aged. No deduction is classified as *replaced*.
 
 ## Where it is declared and where it runs
 
@@ -222,7 +228,9 @@ Choose one:
    amount and returns, or an index leg with the level the donor's file
    carries and a gate check against the TY2015 source.
 3. Add a follow rule that names its base.
-4. Declare it unaged, with its kind (`structural` or `replaced`) and a reason.
+4. Declare it unaged and give a reason. Use `structural` for flags and years.
+   Use `replaced` only if a later stage overwrites the column. Name that
+   stage in `stage`.
 
 Then run `tests/engine_free/us/test_us_puf_donor_aging.py` and
 `tests/engine_free/shared/test_donor_aging.py`. The build refuses an anchor

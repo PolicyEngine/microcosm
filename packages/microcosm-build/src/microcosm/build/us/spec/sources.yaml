@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 43736162e47f8c08a28a489222117d820746f05a9a50eb35cc7a528b24f89d81
+  sha256: 281f231deec2d6a2484288f8ff51254c8599d61595ddeb8cf6ae20a8e3267907
 stage_manifest:
   version: 1
   country: us
@@ -506,6 +506,9 @@ stages:
     roth_dc_share: 0.15
     traditional_ira_share: 0.392
   - kind: impute_retirement_contributions_to_puf_support
+    puf_owned_columns:
+    - traditional_ira_contributions_desired
+    - self_employed_pension_contributions_desired
     predictors:
     - age
     - is_male
@@ -531,13 +534,11 @@ stages:
   - traditional_ira_contributions_desired
   - roth_ira_contributions_desired
   - self_employed_pension_contributions_desired
-  notes: Exact port of the retired published-eCPS allocation at 9a823603e6b5fb916d65ec45d74c9c7eb0043db1
-    (datasets/cps/cps.py lines 1500-1552; imputation_parameters.yaml lines 24-55). Measured ASEC RETCB_VAL
-    is allocated across self-employed pension, defined-contribution, and IRA pools only where ASEC reports
-    the corresponding earned-income source. After PUF support expansion, the retired second-stage treatment
-    (extended_cps.py lines 639-780 and 1014-1073) QRF-imputes all five leaves onto the PUF half from the
-    ASEC rows and PUF-imputed income. PolicyEngine-US applies statutory limits to these five desired-contribution
-    leaves; this source stage does not cap or synthesize the measured total.
+  notes: Survey rows split measured RETCB_VAL across five accounts using ASEC earnings and the archived
+    shares (9a823603e6b5fb916d65ec45d74c9c7eb0043db1). Copies keep the tax record's traditional IRA and
+    self-employed pension deductions. The survey model supplies traditional and Roth 401(k) contributions
+    and Roth IRA contributions. A positive IRA deduction clears both workplace draws for the head and
+    spouse so plan coverage does not reduce the deduction again. The engine applies contribution limits.
 - stage: childcare_inputs
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html

@@ -209,15 +209,6 @@ class UsPufDonorAgingDeclaration:
         columns.extend(self.unaged)
         return tuple(columns)
 
-    def replaced_columns(self) -> dict[str, str]:
-        """Return each column a later stage replaces, with that stage."""
-
-        return {
-            column: str(entry["stage"])
-            for column, entry in self.unaged.items()
-            if entry["kind"] == "replaced"
-        }
-
     def index_legs(self) -> tuple[tuple[str, Mapping[str, Any]], ...]:
         """Return (group name, leg) for every index leg."""
 
