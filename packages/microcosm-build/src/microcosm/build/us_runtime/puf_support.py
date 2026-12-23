@@ -808,6 +808,11 @@ _PERSON_OUTPUT_TAX_UNIT_GRAIN_SOURCES: Mapping[str, str] = {
 # The base builder can split survey contributions before cloning. Ignore
 # those shares for tax deductions because each filer's limit uses earnings.
 _PERSON_OUTPUT_EARNINGS_ONLY = frozenset(US_LATE_RETIREMENT_PUF_TARGETS)
+# Net Schedule C income is the main column plus the service column.
+_SCHEDULE_C_COLUMNS = (
+    "self_employment_income_before_lsr",
+    "sstb_self_employment_income_before_lsr",
+)
 
 # The imputed tax-unit total is split by its holders' shares of these
 # person columns, and goes to the unit's head, else its spouse, when no holder
@@ -822,11 +827,9 @@ _PERSON_OUTPUT_DISTRIBUTION_BASIS: Mapping[str, tuple[str, ...]] = {
     "educator_expense": ("employment_income_before_lsr",),
     "traditional_ira_contributions_desired": (
         "employment_income_before_lsr",
-        "self_employment_income_before_lsr",
+        *_SCHEDULE_C_COLUMNS,
     ),
-    "self_employed_pension_contributions_desired": (
-        "self_employment_income_before_lsr",
-    ),
+    "self_employed_pension_contributions_desired": _SCHEDULE_C_COLUMNS,
     "qualified_tuition_expenses": ("is_full_time_college_student",),
     "estate_income_would_be_qualified": ("estate_income",),
     "farm_operations_income_would_be_qualified": ("farm_operations_income",),
@@ -2809,18 +2812,18 @@ def finalize_us_puf_tax_detail_predictions(
         )
         for column in person_outputs
     }
+    # Keep the draw and the table's column order. Split the deductions only
+    # after placing wages and both parts of Schedule C.
+    person = tables["person"]
     for column in person_outputs:
+        if column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls:
+            _ensure_boolean_output_column(person, column)
+        else:
+            _ensure_float_output_column(person, column, preserve_nulls=preserve_nulls)
+    for column in sorted(person_outputs, key=_PERSON_OUTPUT_EARNINGS_ONLY.__contains__):
         is_boolean_column = (
             column in _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS and preserve_nulls
         )
-        if is_boolean_column:
-            _ensure_boolean_output_column(tables["person"], column)
-        else:
-            _ensure_float_output_column(
-                tables["person"],
-                column,
-                preserve_nulls=preserve_nulls,
-            )
         allocation_mask = person_puf_mask
         if column in _PUF_EARNINGS_UNIVERSE_PERSON_OUTPUTS:
             if earnings_eligible_mask is None:  # pragma: no cover - loop invariant
@@ -5136,24 +5139,34 @@ def _write_person_tax_unit_totals(
         mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN, column, *basis_columns]
     ]
     basis = np.zeros(len(rows), dtype=np.float64)
-    basis_values = (
-        _allocation_basis_values
-        if fallback_basis_is_signed_superset
-        else _nonnegative_allocation_basis_values
-    )
+    earnings_only = column in _PERSON_OUTPUT_EARNINGS_ONLY
+    if earnings_only:
+        business = np.zeros(len(rows), dtype=np.float64)
     for basis_column in basis_columns:
-        basis += basis_values(
+        net_business = earnings_only and basis_column in _SCHEDULE_C_COLUMNS
+        basis_values = (
+            _allocation_basis_values
+            if fallback_basis_is_signed_superset or net_business
+            else _nonnegative_allocation_basis_values
+        )
+        values = basis_values(
             rows[basis_column],
             output_column=column,
             basis_column=basis_column,
             allow_legacy_numeric_boolean=allow_legacy_numeric_boolean_basis,
         )
+        if net_business:
+            business += values
+        else:
+            basis += values
+    if earnings_only:
+        basis += np.maximum(business, 0.0)
     split = split_unit_totals(
         rows["person_tax_unit_id"],
         rows[TAX_UNIT_ROLE_COLUMN],
         totals=totals,
         unit_weights=unit_weights,
-        own=basis if column in _PERSON_OUTPUT_EARNINGS_ONLY else rows[column],
+        own=basis if earnings_only else rows[column],
         allowed=np.ones(len(rows), dtype=bool),
         basis=basis,
         superset=basis if fallback_basis_is_signed_superset else None,

@@ -697,3 +697,82 @@ def test_signed_capital_gains_survive_bounds_placement_and_pin() -> None:
                 },
                 "zero": {"weighted_returns": 0, "withheld": False},
             }
+
+
+_MAIN = "self_employment_income_before_lsr"
+_SERVICE = "sstb_self_employment_income_before_lsr"
+_WAGES = "employment_income_before_lsr"
+_IRA = "traditional_ira_contributions_desired"
+_PENSION = "self_employed_pension_contributions_desired"
+
+
+def _place_draw(frame: Frame, draws: pd.DataFrame) -> pd.DataFrame:
+    placed = finalize_us_puf_tax_detail_predictions(
+        frame,
+        draws.assign(weight=1.0),
+        draws,
+        person_outputs=tuple(draws),
+        tax_unit_outputs=(),
+        recipient_share_bound_outputs=(),
+        donor_level_pin_outputs=(),
+    )
+    return _arm_rows(placed, "person")
+
+
+@pytest.mark.parametrize(
+    ("draw", "service", "pension", "ira"),
+    [
+        # Only a service business, and it is the spouse's.
+        ({_MAIN: 0, _SERVICE: 100_000}, [0, 100_000], [0, 20_000], [100, 200]),
+        # The head's service loss is larger than the head's other profit.
+        ({_MAIN: 300, _SERVICE: -500}, [-500, 0], [0, 20_000], [100, 200]),
+        # No service income: the main column decides, as before.
+        ({_MAIN: 300, _SERVICE: 0}, [0, 0], [40_000 / 3, 20_000 / 3], None),
+    ],
+)
+def test_deductions_follow_each_filers_net_business_profit(
+    draw: dict[str, float],
+    service: list[float],
+    pension: list[float],
+    ira: list[float] | None,
+) -> None:
+    only_service = not draw[_MAIN]
+    wages = [50_000.0, 0.0] if only_service else [50.0, 0.0]
+    frame = _two_person_frame(1)
+    frame = frame.with_columns("tax_unit", filing_status_input="JOINT").with_columns(
+        "person",
+        age=40,
+        **{
+            _MAIN: [200.0, 100.0] * 2,
+            # A copied service loss puts the drawn one on the head.
+            _SERVICE: ([0.0, 0.0] if only_service else [-5.0, 0.0]) * 2,
+            _WAGES: wages * 2,
+            # The flag goes to whoever runs the business.
+            _SIGNED: ([0.0, 90.0] if only_service else [90.0, 0.0]) * 2,
+        },
+    )
+    draws = pd.DataFrame(
+        [
+            {
+                _WAGES: sum(wages),
+                _MAIN: draw[_MAIN],
+                _IRA: 300,
+                _PENSION: 20_000,
+                _SIGNED: 90,
+                "business_is_sstb": 1,
+                _SERVICE: draw[_SERVICE],
+            }
+        ],
+        index=_predictions(frame).index,
+        dtype=float,
+    )
+    placed = _place_draw(frame, draws)
+    others = draws.drop(columns=[_IRA, _PENSION])
+    pd.testing.assert_frame_equal(
+        placed[list(others)], _place_draw(frame, others)[list(others)], check_exact=True
+    )
+    np.testing.assert_array_equal(placed[_SERVICE], service)
+    np.testing.assert_allclose(placed[_PENSION], pension, rtol=1e-12)
+    if ira is None:
+        ira = [300 * 250 / 350, 300 * 100 / 350]
+    np.testing.assert_allclose(placed[_IRA], ira, rtol=1e-12)
