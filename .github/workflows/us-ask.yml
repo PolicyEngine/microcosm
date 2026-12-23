@@ -1,0 +1,39 @@
+name: US engine question (test copy)
+
+# Test-only branches named us-ask-*: run one named script on one or both
+# engine versions. Never merged.
+on:
+  push:
+    branches: ["us-ask-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ask:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [new, old]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.engine == 'old' && '6a7f89db2a051c8574120f9239767fc8f197683d' || github.sha }}
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --all-packages --locked --extra us
+      - run: bash .github/us-ask/ask.sh "${{ matrix.engine }}" "$RUNNER_TEMP/out"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ask-${{ matrix.engine }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
