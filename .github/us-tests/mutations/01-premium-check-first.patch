@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_release_frees_after_last_use.py
+# rule: nothing runs between the tail gate and the release of the base frame
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -25630,9 +25630,9 @@
+     # The tail gate above is base_frame's last reader; the export frame and the
+     # written H5 carry everything later stages read. Rebinding the name frees
+     # the frame.
+-    base_frame = None
+     _check_se_health_columns(export_frame, se_health_columns, allow_selection=True)
+     del se_health_columns
++    base_frame = None
+     # Batched pre-export raise: the calibration battery, SPM measurement
+     # composition, stored model inputs, input coverage,
+     # export-mass parity, and QRF tail concentration have ALL been evaluated

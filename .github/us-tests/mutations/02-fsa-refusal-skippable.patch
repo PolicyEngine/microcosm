@@ -1,0 +1,19 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fsa_student_loan_targets.py
+# rule: no condition can skip the student-loan refusal
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -22599,9 +22599,11 @@
+         dry_run.esi_anchor_feed_mismatches = list(esi_anchor_feed_mismatches)
+     # A --scf-education-debt build on a feed with no FSA facts would compile
+     # no FSA target; refuse it before the compile (microcosm#1074).
+-    fsa_target_plan = _check_us_feed_carries_fsa_facts(
+-        ledger_artifact.facts, scf_education_debt=args.scf_education_debt
+-    )
++    fsa_target_plan = None
++    if args.age_targets:
++        fsa_target_plan = _check_us_feed_carries_fsa_facts(
++            ledger_artifact.facts, scf_education_debt=args.scf_education_debt
++        )
+     with nesting_record() as receipts:
+         target_registry = compile_us_fiscal_target_registry(
+             ledger_artifact.facts,

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/shared/test_transport_evidence_kernels.py::TestImplementationHashes::test_the_batterys_binding_identity_adds_only_the_leaf_and_its_imports
+# rule: a module that the bindings newly reach must be listed
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/education_tuition.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/education_tuition.py
+@@ -5,6 +5,8 @@
+ """
+ 
+ from __future__ import annotations
++
++import microcosm.build.us_runtime.support_half_levels  # noqa: F401
+ 
+ import numpy as np
+ import pandas as pd
