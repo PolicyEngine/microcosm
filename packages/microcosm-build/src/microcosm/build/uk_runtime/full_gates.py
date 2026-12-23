@@ -37,6 +37,11 @@ _LOCAL_FIT_GATES = frozenset(
     {"uk_local_target_fit", "uk_local_per_family_fit", "uk_local_area_support"}
 )
 _LOCAL_LEVELS = frozenset({"constituency", "local_authority", "la", "brma"})
+#: The stages a full build's report leaves out: ``calibration.household_base``,
+#: which runs before the graph, and the certifier's ``national_release.final``.
+_OUTSIDE_THE_FULL_BUILD = frozenset(
+    {"calibration.household_base", "national_release.final"}
+)
 
 
 def _scope(selection_receipt: Mapping[str, Any] | None) -> tuple[bool, dict[str, str]]:
@@ -77,13 +82,25 @@ def uk_full_gate_manifest(
     *,
     source: GatesManifest | None = None,
 ) -> GatesManifest:
-    """Return every declared UK gate, except explicitly inapplicable fit checks."""
+    """Return every declared UK gate the full build evaluates, except
+    explicitly inapplicable fit checks.
+
+    The stages the build runs outside its graph, or that only the certifier
+    runs (:data:`_OUTSIDE_THE_FULL_BUILD`), and their entries are left out.
+    """
     source = load_country_spec("uk").gates if source is None else source
     _, exclusions = _scope(selection_receipt)
     return replace(
         source,
         policy=f"{source.policy}; full_build_scope",
-        gates=tuple(entry for entry in source.gates if entry.id not in exclusions),
+        phases=tuple(
+            stage for stage in source.phases if stage not in _OUTSIDE_THE_FULL_BUILD
+        ),
+        gates=tuple(
+            entry
+            for entry in source.gates
+            if entry.id not in exclusions and entry.phase not in _OUTSIDE_THE_FULL_BUILD
+        ),
     )
 
 

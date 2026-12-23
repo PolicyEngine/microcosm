@@ -192,7 +192,6 @@ def test_normalized_routes_follow_the_design_table_and_the_concept_schema():
         ("person", "interest_income"): "capital_income",
         ("person", "dividend_income"): "capital_income",
         ("person", "rental_income"): "capital_income",
-        ("person", "realized_capital_gains"): "capital_income",
         ("person", "private_pension_income"): "pensions",
         ("person", "liquid_financial_assets"): "consumer_prices",
         ("household", "mortgage_interest"): "owner_housing_costs",
@@ -203,6 +202,7 @@ def test_normalized_routes_follow_the_design_table_and_the_concept_schema():
         ("person", "employment_income"),
         ("household", "rent"),
         ("household", "mortgage_principal"),
+        ("person", "realized_capital_gains"),
     }
     assert {route for route, _ in rosters.values()} == {
         "normalized",
@@ -210,7 +210,9 @@ def test_normalized_routes_follow_the_design_table_and_the_concept_schema():
         "pending",
     }
     # Rule 1 (d3058): the pinned donor carries no principal, so it waits.
-    assert set(declaration["pending"]) == {"household"}
+    # Realized gains wait too: US tail records start at ordinary weights here.
+    assert set(declaration["pending"]) == {"household", "person"}
+    assert set(declaration["pending"]["person"]) == {"realized_capital_gains"}
     assert set(declaration["pending"]["household"]) == {"mortgage_principal"}
     route, awaits = rosters["household", "mortgage_principal"]
     assert route == "pending"

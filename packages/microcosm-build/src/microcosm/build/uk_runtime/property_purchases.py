@@ -101,7 +101,12 @@ from microcosm.build.uk_runtime.receipt_counts import (
     support_band,
 )
 from microcosm.build.uk_runtime.rowwise_geography import FRS_REGION_TO_COUNTRY
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 if TYPE_CHECKING:
     from microcosm.build.uk_runtime.purchase_probability import PurchaserFacts
@@ -1051,6 +1056,7 @@ def sdlt_region_mask(regions: pd.Series) -> np.ndarray:
     return values.isin(SDLT_REGIONS).to_numpy()
 
 
+@fragmentation_warnings_silenced()
 def impute_property_purchases(
     frame: Frame,
     *,
@@ -1079,7 +1085,7 @@ def impute_property_purchases(
             "The 2024-25 Stamp Tax facts are mapped to build period "
             f"{PROPERTY_PURCHASES_BUILD_PERIOD}, but the frame's period is {period!r}."
         )
-    household = frame.table("household").copy()
+    household = copy_for_pandas_writes(frame.table("household"))
     for kind in PROPERTY_PURCHASE_KINDS:
         if kind.output in household.columns:
             raise ValueError(
@@ -1172,8 +1178,8 @@ def impute_property_purchases(
         reason=PROPERTY_PURCHASES_MASS_CHANGE_REASON,
     )
     result = uk_national_frame(
-        person=frame.table("person").copy(),
-        benunit=frame.table("benunit").copy(),
+        person=person,
+        benunit=frame.table("benunit"),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),

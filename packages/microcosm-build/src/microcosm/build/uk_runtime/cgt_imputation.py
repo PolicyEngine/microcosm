@@ -144,7 +144,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     record_source_households,
 )
 from microcosm.calibrate.geography_constants import UK_REGION_TIER_ENUM
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import Frame, MassChangeRecord, copy_for_pandas_writes
 
 __all__ = [
     "UK_CGT_IMPUTATION_SEED",
@@ -2177,7 +2177,7 @@ def impute_uk_capital_gains_with_report(
         placed_share_by_wealth_decile=placement["placed_share_by_wealth_decile"],
     )
 
-    new_person = person.copy()
+    new_person = copy_for_pandas_writes(person)
     new_person["capital_gains"] = new_gains
     # Person-only replacement: mass is untouched and the kind carries
     # through; the appended record is a conservation receipt, not a change —

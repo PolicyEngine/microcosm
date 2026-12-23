@@ -97,6 +97,9 @@ if str(_TOOLS) not in sys.path:
 import check_us_acs_local_reviewed_fills as reviewed_fills  # noqa: E402
 import us_acs_local_county_surface as county_surface  # noqa: E402
 
+from microcosm.build.us_runtime.household_batch_files import (  # noqa: E402
+    remove_leftover_batch_directories,
+)
 from microcosm.data.us_engine_variables import (  # noqa: E402
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
@@ -114,6 +117,11 @@ EXIT_R2_REFUSES = 3
 DEFAULT_HH_CHUNK = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK
 DEFAULT_BATCH = county_surface.DEFAULT_MATERIALIZE_BATCH
 _RELEASE_TOOL = _TOOLS / "build_us_acs_local_release.py"
+#: The start of the name of the directory beside the staging H5 that holds
+#: the take-up steps' batch files while ``--feed`` replays them (tracker task
+#: 3.1 · 7). Its own name, so that removing what a killed pre-check left
+#: touches no other run's batch files.
+COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY = "county_agi_take_up_batches"
 
 
 def _release_tool():
@@ -683,6 +691,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.feed is None:
         frame = release._load_staging_frame(args.h5)
     else:
+        # As materialize does (tracker task 3.1 · 7): the take-up steps run on
+        # the columns they read, and their engine runs read every other
+        # column from the staging H5 in household batches, so the file is
+        # hashed first and every read refuses other bytes.
+        staging_sha256 = release._sha256(args.h5)
         # Staging can replace the feed, even temporarily. Hash and compile
         # the same private copy, including the manifest the loader verifies.
         with tempfile.TemporaryDirectory() as directory:
@@ -692,7 +705,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 release=release,
                 expected_sha256=args.expect_feed_sha256,
             )
-            frame = release._load_staging_frame(args.h5)
+            frame = release._load_staging_columns(
+                args.h5,
+                release._materialize_columns(),
+                expected_sha256=staging_sha256,
+            )
             # Take-up reads the full registry before selection and needs
             # only the main feed, not county or ladder rows.
             surface = release.state_admin_surface(
@@ -704,20 +721,45 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             aca = release.acs_local_aca_take_up_targets(feed, compiled=compiled)
             del compiled, surface
-        # As in R2, assign take-up on the whole frame before the AGI chunks.
+        # As in R2, assign take-up on every household before the AGI chunks.
         frame, _ = release._with_local_take_up(frame, seed=args.seed)
         # One context for both take-up steps' engine runs, with no request
         # to plan a pool: every run computes its batches in this process
-        # (tracker task 3.1 · 5).
-        take_up_engine = release._TakeUpEngineRuns(
-            summary_path=summary_path, hh_chunk=args.hh_chunk
-        )
-        frame, _ = release._with_local_ssi_medicaid_take_up(
-            frame, seed=args.seed, targets=ssi_medicaid, engine=take_up_engine
-        )
-        frame, _ = release._with_local_aca_take_up(
-            frame, seed=args.seed, targets=aca, engine=take_up_engine
-        )
+        # (tracker task 3.1 · 5), from batch files in a new directory beside
+        # the staging H5, removed when the steps are done (tracker task
+        # 3.1 · 7). A killed pre-check leaves its directory behind, a copy
+        # of every column of its households that the free-disk check would
+        # count as used, so those are removed first.
+        for leftover in remove_leftover_batch_directories(
+            args.h5.parent, prefix=COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY
+        ):
+            print(
+                f"removed the take-up batch files a killed pre-check left: {leftover}",
+                flush=True,
+            )
+        with (
+            tempfile.TemporaryDirectory(
+                prefix=COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY, dir=args.h5.parent
+            ) as batch_parent,
+            release._TakeUpEngineRuns(
+                staging_h5=args.h5,
+                staging_sha256=staging_sha256,
+                summary_path=summary_path,
+                hh_chunk=args.hh_chunk,
+                batch_parent=Path(batch_parent),
+            ) as take_up_engine,
+        ):
+            frame, _ = release._with_local_ssi_medicaid_take_up(
+                frame, seed=args.seed, targets=ssi_medicaid, engine=take_up_engine
+            )
+            frame, _ = release._with_local_aca_take_up(
+                frame, seed=args.seed, targets=aca, engine=take_up_engine
+            )
+        # The AGI pass reads every stored column of the households.
+        with release._open_staging_households(
+            args.h5, expected_sha256=staging_sha256
+        ) as staging:
+            frame = release._with_stored_columns(staging, frame, staging_h5=args.h5)
     households = frame.table("household")
     agi, engine = household_agi(
         frame, summary_path, release=release, hh_chunk=args.hh_chunk, batch=args.batch

@@ -36,6 +36,7 @@ from types import MappingProxyType, ModuleType
 TRANSPORT_COMPILE_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.build.transport.graph_inputs",
     "microcosm.build.transport.artifact_types",
+    "microcosm.build.transport.fact_filters",
     "microcosm.build.country_spec",
     "microcosm.build.ledger_targets",
     "microcosm.build.ledger_artifact",

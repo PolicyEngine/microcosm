@@ -73,7 +73,11 @@ from microcosm.build.uk_runtime.support_clip import (
     UKSupportClipReceipt,
     support_clip_to_donor_with_receipt,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 UK_NTS_BUS_TRAVEL_STAGE_NAME = "nts_bus_travel"
@@ -1884,6 +1888,7 @@ class UKNTSBusTravelStageTransform:
             columns=columns.tab_columns(role),
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         derive = _operation(self.stage, CLEAN_NTS_TRAVEL_TABLES_KIND)
@@ -2054,7 +2059,7 @@ class UKNTSBusTravelStageTransform:
         )
         clipped = clip.clipped
         # Outputs.
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         person[BAND_COLUMN] = clipped[BAND_COLUMN].to_numpy().astype(np.int64)
         for column in (
             SERIES_TRIP_COLUMNS[BUS_IN_LONDON],
@@ -2068,7 +2073,7 @@ class UKNTSBusTravelStageTransform:
         person[SINGLE_FARE_SHARE_COLUMN] = clipped[SINGLE_FARE_SHARE_COLUMN].to_numpy(
             dtype=float
         )
-        household = household_table.copy()
+        household = copy_for_pandas_writes(household_table)
         by_household = (
             pd.Series(
                 person[TRIPS_COLUMN].to_numpy(),
@@ -2122,7 +2127,7 @@ class UKNTSBusTravelStageTransform:
         }
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),

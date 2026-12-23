@@ -41,6 +41,7 @@ from microcosm.calibrate import (
     TargetSpec,
 )
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.uk_household_base import passing_household_base
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -437,6 +438,9 @@ def _bound_checkpoint(tmp_path, frame):
         },
         "fit_weight_records": {"model": {"fit_weights_used": True}},
     }
+    # The household base's own part file, every entry passed, bound in its
+    # sidecar as a household-base build binds it.
+    passing_household_base(tmp_path, sidecar)
     sidecar_path = tmp_path / "spine.build.json"
     sidecar_path.write_text(json.dumps(sidecar))
     return sidecar_path, report_path, sidecar

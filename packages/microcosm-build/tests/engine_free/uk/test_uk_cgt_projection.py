@@ -30,7 +30,10 @@ from microcosm.build.uk_runtime.hmrc_capital_gains import (
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.terminal_gates import uk_cgt_projection_entrants_gate
 from test_support.microcosm_build.uk_cgt_projection import GATE_ID, manifest_entry
-from test_support.microcosm_build.uk_check_parts import uk_part_ids
+from test_support.microcosm_build.uk_check_parts import (
+    uk_conditions_holding,
+    uk_part_ids,
+)
 
 
 class _Reader:
@@ -230,11 +233,13 @@ def test_gate_fails_closed_on_missing_or_malformed_evidence() -> None:
 
 
 def _outcome(frame, artifacts):
+    gates = load_country_spec("uk").gates
     battery = evaluate_phase(
-        load_country_spec("uk").gates,
+        gates,
         "calibration.end",
         EvidenceContext(frame=frame, artifacts=artifacts),
         registry=check_bindings("uk"),
+        conditions=uk_conditions_holding(gates),
     )
     return battery, next(o for o in battery.outcomes if o.entry.id == GATE_ID)
 
