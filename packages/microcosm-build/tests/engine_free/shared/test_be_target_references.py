@@ -1529,11 +1529,12 @@ def test_a_comparison_node_selects_only_its_digest(node_id, resource):
 
 
 @pytest.mark.parametrize(("node_id", "resource"), COMPARED_FILES.items())
-def test_a_comparison_node_without_rows_is_caught(node_id, resource):
+@pytest.mark.parametrize("rows", [[], {}, None])
+def test_a_comparison_node_without_rows_is_caught(node_id, resource, rows):
     spec = switched_on_spec()
     params = _graph_node(spec, node_id)["params"]
     carried = json.loads(params["references"])
-    params["references"] = json.dumps({**carried, "target_references": []})
+    params["references"] = json.dumps({**carried, "target_references": rows})
     references = _graph_reference_resources(spec)
     assert _role_violations(_documents(), references) == [("graph_read", resource)]
 

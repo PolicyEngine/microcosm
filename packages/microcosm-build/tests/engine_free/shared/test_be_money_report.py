@@ -115,6 +115,7 @@ def test_the_report_marks_capital_gains_as_unusable():
     result = report.money_report(person, household, weights, columns)
     gains = result["columns"]["person.realized_capital_gains"]
     assert gains["label"] == report.GAINS_LABEL
+    assert gains["label"].endswith("Don't use.")
     assert gains["all"]["total"] == 28.0
 
 

@@ -239,24 +239,27 @@ def _graph_problems(spec):
     """
 
     params = {
-        f"{node['id']}.{name}": value
+        (node["id"], name): value
         for node in spec["resources"]["transport_graph"]["nodes"]
         for name, value in (node.get("params") or {}).items()
     }
     for place, resource in _GRAPH_READS.items():
         whole = {"resource": resource, "path": []}
-        if params.get(place) != {**whole, "encoding": "json"}:
+        node_id, _, name = place.rpartition(".")
+        if params.get((node_id, name)) != {**whole, "encoding": "json"}:
             yield place
-        digest = params.get(f"{place}_sha256")
+        digest = params.get((node_id, f"{name}_sha256"))
         # The filters' node takes no digest of its file.
         if place != _FILTERS and digest != {**whole, "encoding": "sha256"}:
             yield f"{place}_sha256"
     # The filters' file is pinned too, but it holds no reference rows.
-    row_files = _GRAPH_READS.keys() - {_FILTERS}
-    row_files |= {f"{node_id}.references" for node_id in permitted_comparisons(spec)}
+    row_files = {
+        tuple(place.rsplit(".", 1)) for place in _GRAPH_READS if place != _FILTERS
+    }
+    row_files |= {(node_id, "references") for node_id in permitted_comparisons(spec)}
     for place, value in params.items():
         if place not in row_files and _holds_rows(spec, value):
-            yield place
+            yield ".".join(place)
     if ENTITLEMENT_RESOURCE in spec["resources"]:
         yield ENTITLEMENT_RESOURCE
 
@@ -995,6 +998,17 @@ def test_comparison_on_weights_nobody_fitted_is_refused(compared, node_id):
 
 
 @pytest.mark.parametrize("node_id", COMPARED_FILES)
+def test_an_endpoint_that_sets_no_weights_permits_nothing(compared, node_id):
+    """Calling ``be.open`` the calibration doesn't make its weights fitted ones."""
+
+    graph = compared["resources"]["transport_graph"]
+    graph["nodes"].append(builder.boundary("side", "open"))
+    graph["endpoints"]["calibration"] = "be.open"
+    _node(compared, node_id)["population"] = "be.side"
+    assert permitted_comparisons(compared) == set()
+
+
+@pytest.mark.parametrize("node_id", COMPARED_FILES)
 def test_two_comparisons_with_one_id_are_refused(compared, node_id):
     """The first copy runs before the fit, and the valid one must not hide it."""
 
@@ -1052,6 +1066,17 @@ def _add_a_parked_row(spec, node):
     node["params"]["references"] = _text_of(carried)
 
 
+def _repeat_a_row(spec, node):
+    carried = json.loads(node["params"]["references"])
+    carried["target_references"].append(carried["target_references"][0])
+    node["params"]["references"] = _text_of(carried)
+
+
+def _add_a_field(spec, node):
+    carried = json.loads(node["params"]["references"])
+    node["params"]["references"] = _text_of({**carried, "more": 1})
+
+
 def _take_the_other_rows(spec, node):
     node["params"]["references"] = _node_params(spec, DIAGNOSTICS)["references"]
 
@@ -1078,6 +1103,8 @@ def _use_another_name(spec, node):
         _change_a_row,
         _change_the_country,
         _add_a_parked_row,
+        _repeat_a_row,
+        _add_a_field,
         _take_the_other_rows,
         _select_the_file,
         _name_another_digest,
@@ -1098,6 +1125,20 @@ def test_no_other_place_after_the_fit_may_hold_compared_rows(compared, node_id):
     text = _node_params(compared, HOLDOUTS)["references"]
     _node_params(compared, node_id)["copy"] = text
     assert list(_graph_problems(compared)) == [f"{node_id}.copy"]
+
+
+def test_a_dotted_parameter_name_cannot_borrow_the_exception(compared):
+    """``be.evidence`` + ``x.references`` spells the same place as ``be.evidence.x``."""
+
+    node_id, _, name = HOLDOUTS.rpartition(".")
+    text = _node_params(compared, HOLDOUTS)["references"]
+    other = {**_node(compared, HOLDOUTS), "id": node_id}
+    other["params"] = {f"{name}.references": text}
+    nodes = compared["resources"]["transport_graph"]["nodes"]
+    for place in (0, len(nodes)):
+        nodes.insert(place, other)
+        assert list(_graph_problems(compared)) == [f"{HOLDOUTS}.references"]
+        nodes.remove(other)
 
 
 def test_graph_digest_must_name_the_same_file(spec, decided):

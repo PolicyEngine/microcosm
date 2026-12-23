@@ -30,6 +30,12 @@ def _runs_on_fixed_weights(graph, node):
 
     bases = {row["id"]: row.get("base") for row in graph["nodes"]}
     fit = graph["endpoints"]["calibration"]
+    # The endpoint is only a name: the node must also set weights.
+    fitted = {
+        row["id"] for row in graph["nodes"] if row.get("structural") == "reweight"
+    }
+    if fit not in fitted:
+        return False
     version, seen = node.get("population"), set()
     while version != fit:
         if version is None or version in seen:
@@ -40,7 +46,7 @@ def _runs_on_fixed_weights(graph, node):
 
 
 def _holds_only_its_rows(node, resource, document):
-    """Whether a node carries active rows of its own file, unchanged."""
+    """Whether a node carries active rows of its own file, unchanged and once each."""
 
     params = node.get("params") or {}
     carried = builder.from_json(params.get("references"))
@@ -54,6 +60,7 @@ def _holds_only_its_rows(node, resource, document):
         and isinstance(rows, list)
         and rows != []
         and all(row in active for row in rows)
+        and len({row["name"] for row in rows}) == len(rows)
         and params.get("references_sha256") == builder.select(resource, "sha256")
     )
 
@@ -123,7 +130,8 @@ def _switched_on():
 def switched_on_spec():
     """The package with the pay rows and both comparisons on, in memory only.
 
-    It holds whether the package itself has them on or off.
+    It holds whether the package itself has them on or off. Use it to read the
+    declarations: it keeps the package's own resource hashes, so it can't compose.
     """
 
     return copy.deepcopy(_switched_on())
