@@ -114,6 +114,12 @@ def test_postclone_chain_receipts_education_tuition_passthrough_noop() -> None:
         household_mass_shares={"asec": 0.5, "acs": 0.5},
     )
     cloned = clone_us_frame_for_puf_support(assembled)
+    # The primary draw sets every fact on the copies before this step.
+    people = cloned.table("person")
+    copies = people["person_support_clone_index"] > 0
+    cloned = _replace_person(
+        cloned, people.assign(**dict.fromkeys(EDUCATION_FACTS, copies))
+    )
 
     def education(available: Frame) -> Frame:
         person = available.table("person").copy()
