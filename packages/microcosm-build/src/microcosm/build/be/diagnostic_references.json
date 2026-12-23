@@ -1,0 +1,74 @@
+{
+  "country": "be",
+  "schema_version": 2,
+  "reference_set": "diagnostic",
+  "description": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. No graph node reads this resource, and every row is parked until its measure has a producer.",
+  "allowed_value_operations": [
+    "identity"
+  ],
+  "hierarchy": {
+    "providers": {
+      "fpb": {
+        "label": "Federal Planning Bureau"
+      }
+    },
+    "categories": {
+      "fpb.household_account": {
+        "provider_id": "fpb",
+        "label": "Household account"
+      }
+    },
+    "target_labels": {
+      "fpb_gross_wages_and_salaries": "FPB gross wages and salaries (salaires bruts), 2025"
+    }
+  },
+  "target_references": [
+    {
+      "name": "fpb_gross_wages_and_salaries",
+      "ledger_selector": {
+        "source_name": "fpb_economic_outlook",
+        "source_measure_id": "amount_meur",
+        "source_concept": "fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries",
+        "entity_name": "household",
+        "period_type": "calendar_year",
+        "period_value": 2025,
+        "geography_level": "country",
+        "geography_id": "BE",
+        "geography_vintage": "current",
+        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.gross_wages_and_salaries",
+        "dimensions": [],
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55"
+      },
+      "entity": "person",
+      "measure": "employment_income",
+      "period": 2025,
+      "family": "household_accounts",
+      "category_id": "fpb.household_account",
+      "assertion_policy": "observed_only",
+      "metadata": {
+        "contract_target_id": "fpb_gross_wages_and_salaries",
+        "activation_status": "requires_holdout_measure",
+        "criticality": "diagnostic",
+        "measure_kind": "transported_input",
+        "publisher": "Federal Planning Bureau",
+        "target_role": "diagnostic",
+        "reference_set": "diagnostic",
+        "method_card_row": "BE-MC5",
+        "method_card_status": "pending_session_decision",
+        "parking_reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18).",
+        "ageing": "none: observation for the target year",
+        "source_period": "2025",
+        "target_period": "2025",
+        "reuses_inputs": [
+          "factor:fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed"
+        ]
+      },
+      "notes": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18).",
+      "period_match_policy": "exact"
+    }
+  ],
+  "target_profile": {
+    "schema_version": 1,
+    "hierarchy_reconciliations": []
+  }
+}

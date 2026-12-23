@@ -1,0 +1,932 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "status": "pending_d4552",
+  "description": "Belgium's work-income rules, kept outside the package until the pay switch is on. The graph builder merges this file into its documents only then.",
+  "periods": {
+    "2025": {
+      "kind": "calendar_year",
+      "start": "2025-01-01",
+      "end": "2025-12-31"
+    }
+  },
+  "bindings": [
+    {
+      "id": "worker_contributions",
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "sha256": "0d583fffc45b3069b76a37f5dbce55297a492af71f9eec85a1d58798ad5b614f",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2025",
+      "role": "amount_component",
+      "variables": [
+        "belgium_employee_social_security_article_38_contribution_before_reductions",
+        "belgium_employee_social_security_article_38_total_worker_reduction",
+        "belgium_employee_social_security_ordinary_worker_contribution"
+      ],
+      "relations_declared": false,
+      "imports_declared": true,
+      "root_input_count": 4,
+      "rule_dates": {
+        "first_day": "2025-01-01",
+        "last_day": "2025-12-31",
+        "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
+      },
+      "notes": "One worker rate, 13.07%, for everyone. Civil servants pay about 3.55% on this line, which makes the total too high. One gap makes it too low: manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. The special social security contribution is a separate liability that this module leaves out. Whether that affects the comparison with ONSS's personal contributions isn't confirmed. The work bonus assumes a full-time year unless reference pay says otherwise, and no part-time fraction applies."
+    },
+    {
+      "id": "self_employed_contributions",
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "sha256": "e1202f3d1950a7423a8388e99e6ca605472e133bfff9c677743a5a003f4edcc7",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2025",
+      "role": "amount_component",
+      "variables": [
+        "belgium_self_employed_selected_annual_social_contribution"
+      ],
+      "relations_declared": false,
+      "imports_declared": false,
+      "root_input_count": 20,
+      "rule_dates": {
+        "first_day": "2025-01-01",
+        "last_day": "2025-12-31",
+        "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
+      },
+      "notes": "One annual rule for 2025. People past pension age without a pension pay the main minimum by default only since October 2025, so their amount is too high for the first nine months. The module assigns at least the main minimum, EUR 3,486.82 in 2025, to anyone below pension age with a positive profit and no pay, because it treats that profit as main-activity income. That includes profit the US donor puts on children (microcosm#2105). It doesn't mean a child owes it in law, so the total is too high there."
+    },
+    {
+      "id": "individual_income_tax",
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "sha256": "81014c8b30ea63a8c291c95f04aa50d9e49b5745b75baca447d1bef4fb506117",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2025",
+      "role": "amount",
+      "variables": [
+        "belgium_pit_self_employment_reduced_state_tax_after_autonomy_factor",
+        "belgium_pit_self_employment_regional_additional_tax",
+        "belgium_pit_self_employment_local_additional_tax",
+        "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+      ],
+      "relations_declared": false,
+      "imports_declared": true,
+      "root_input_count": 59,
+      "rule_dates": {
+        "first_day": "2025-01-01",
+        "last_day": "2025-12-31",
+        "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
+      },
+      "notes": "Income tax on work income, each person assessed alone. It leaves out pensions, benefits, couples, children, dependants, disability, movable income and most reductions. The work-bonus credit uses the pinned module's order (rulespec-be#162)."
+    }
+  ],
+  "rulespec_paths": {
+    "be/regulations/social_security/workers/employee_contributions.yaml": "0d583fffc45b3069b76a37f5dbce55297a492af71f9eec85a1d58798ad5b614f",
+    "be/regulations/social_security/self_employed/contributions.yaml": "e1202f3d1950a7423a8388e99e6ca605472e133bfff9c677743a5a003f4edcc7",
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml": "81014c8b30ea63a8c291c95f04aa50d9e49b5745b75baca447d1bef4fb506117"
+  },
+  "mapping_bindings": [
+    {
+      "module": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "engine_input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "engine_entity": "Person",
+      "concepts": [
+        "fact:person.employment_income"
+      ],
+      "transform": {
+        "kind": "scale",
+        "factor": 1.1601963409192324
+      },
+      "relation": "approximate",
+      "canonical_input": "be:regulations/social_security/workers/work_bonus#input.belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "note": "Pay for a full-time year: pay x 260 / 224.1. 224.1 is the average paid days, premiums included, behind the RSZ pay map. 260 is a labelled assumption with no legal basis found. It gives everyone the average work time, so it misses part-time work. The factor belongs to the pay map, and each sensitivity run states its own."
+    },
+    {
+      "module": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "engine_input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "engine_entity": "Person",
+      "concepts": [
+        "fact:person.employment_income"
+      ],
+      "transform": {
+        "kind": "scale",
+        "factor": 1.1601963409192324
+      },
+      "relation": "approximate",
+      "canonical_input": "be:regulations/social_security/workers/work_bonus#input.belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "note": "Pay for a full-time year: pay x 260 / 224.1. 224.1 is the average paid days, premiums included, behind the RSZ pay map. 260 is a labelled assumption with no legal basis found. It gives everyone the average work time, so it misses part-time work. The factor belongs to the pay map, and each sensitivity run states its own."
+    }
+  ],
+  "texts": {
+    "bindings": {
+      "description": "This file binds fourteen modules. The three income modules compute worker contributions, self-employed contributions, and income tax on work income with each person assessed alone. They run on Person for the calendar year 2025 and declare no view. The rest of this text covers only the eleven family-benefit modules:",
+      "period_note": "There are two period labels. The three income bindings run for 2025, a calendar year, because their rules are annual. The rest of this text covers only the eleven family-benefit bindings and their month:",
+      "rulespec.verification": "This check covers fourteen modules. The committed input surface also holds the three income modules, and each one's SHA-256 at the pin equals the surface's. In the rest of this text, the eleven bound modules are the family-benefit modules:",
+      "input_surface.notes": "The root_input_count of the three income modules counts Person inputs and, for the tax module, Household inputs too. The rest of this text covers only the eleven family-benefit modules:"
+    },
+    "closure": {
+      "description": "This closure covers fourteen modules. The three income modules have 83 entries, 67 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. The rest of this text covers only the eleven family-benefit modules:",
+      "status": "This closure holds 212 defaults from two sources. The Belgium session set the 67 defaults of the three income modules: BE-MC13 doesn't cover them, and Max hasn't ruled on them. The rest of this text covers only the eleven family-benefit modules and their 145 defaults:"
+    }
+  },
+  "entries": [
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_employee_social_security_contribution_base",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_employee_social_security_supplied_other_worker_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column identifies another reduction of personal contributions, such as the one for restructured firms. Contributions are too high for the workers who get one and still owe something after the work bonus.",
+      "citation": "Law of 29 June 1981, article 38; Law of 20 December 1999, article 2; Royal Decree of 17 January 2000, article 1",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_employee_social_security_supplied_work_bonus_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Zero makes the module compute the work bonus. A positive value would replace it.",
+      "citation": "Law of 29 June 1981, article 38; Law of 20 December 1999, article 2; Royal Decree of 17 January 2000, article 1; work_bonus.yaml",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_14_index_factor",
+      "class": "defaulted",
+      "value": 4.639439281617473,
+      "reason": "The 2025 factor in the pinned module's own test, contributions.test.yaml, case euromod_2025_main_activity_statutory_rate_bridge. It takes the first threshold to EUR 73,447.52. It holds for 2025 only, and the module can't tell.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 14",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_cessation_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds gains on ending an activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_exclusion_condition_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only for cessation income, which is zero.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor is a US file, so it holds no Belgian early pension.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13 section 3",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_gross_professional_income",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_has_reached_pension_age",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "Age on 1 January against the Federal Pensions Service's ages by birth year: 65 before 1960, 66 for 1960 to 1963, 67 from 1964."
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_secondary_activity",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "True when self-employment income is zero or less, or the person has pay, unless the person is past pension age and receives a pension. The law tests the size of the salaried job; this tests only that there is one."
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_starter_main_activity",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_prior_activity_income_taxed_current_year",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds income from an earlier activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_expenses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is already net of costs.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_losses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is signed, so a loss is already in it.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_receives_retirement_or_survivor_pension",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "A scenario, not a finding. The mapping binds this input to public_pension_income, which transport drops. The main case says everyone past pension age receives a pension; the other case says nobody does."
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_main_starter",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_post_pension_with_pension",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_secondary_or_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_fiscally_attributed_professional_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor doesn't record helping spouses, so nobody is taxed as one.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_only_indemnity_sector",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_agglomeration_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 468",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_132_child_count",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 132bis and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_23_worker_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466_total_tax_before_communal_additions",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_children_under_3_without_childcare_reduction_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_communal_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 465",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_dependent_elderly_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_other_dependent_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_actual_professional_expenses_are_justified",
+      "class": "defaulted",
+      "value": true,
+      "reason": "The donor's income is already net of costs. False would deduct the standard expenses as well.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 49 and 51",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_agglomeration_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The Brussels agglomeration's rate is 0 for income year 2025.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 468",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_article_466_separately_taxed_income_tax_included_in_total",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No income is taxed separately in this build.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 171 and 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_article_466_tax_share_on_nonprofessional_movable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Movable income isn't taxed in this build.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_article_51_business_purchase_costs",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's income is already net of costs.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 51",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_communal_additional_tax_rate",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.rates",
+      "reason": "The commune's rate for the policy year, from additional_tax_rates.json. Zero is a rate (Knokke-Heist)."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_is_business_profit_category",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't separate business profits from the income of liberal professions. The category changes only purchase costs, which are zero, and standard expenses, which aren't used.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 51",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_justified_professional_expenses_excluding_social_contribution_and_purchase_costs",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's income is already net of costs, so nothing more is deducted.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 49",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_prior_period_professional_losses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor holds one year, so losses carried forward are unknown. Tax is too high for people who have them only when this year's net professional income is above the tax-free amount, EUR 10,910 in 2025. Up to that amount, tax before credits is already zero.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 23 paragraph 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_regional_additional_tax_rate",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.rates",
+      "reason": "The region's rate for the policy year, from additional_tax_rates.json."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody has encoded the credit for low self-employment income. Tax is too high for those who get it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter; the module takes it as a supplied, unencoded amount",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_taxpayer_disability_count",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_14_index_factor",
+      "class": "defaulted",
+      "value": 4.639439281617473,
+      "reason": "The 2025 factor in the pinned module's own test, contributions.test.yaml, case euromod_2025_main_activity_statutory_rate_bridge. It takes the first threshold to EUR 73,447.52. It holds for 2025 only, and the module can't tell.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 14",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_cessation_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds gains on ending an activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_exclusion_condition_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only for cessation income, which is zero.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor is a US file, so it holds no Belgian early pension.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13 section 3",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_gross_professional_income",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_has_reached_pension_age",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "Age on 1 January against the Federal Pensions Service's ages by birth year: 65 before 1960, 66 for 1960 to 1963, 67 from 1964."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_secondary_activity",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "True when self-employment income is zero or less, or the person has pay, unless the person is past pension age and receives a pension. The law tests the size of the salaried job; this tests only that there is one."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_starter_main_activity",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_prior_activity_income_taxed_current_year",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds income from an earlier activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_expenses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is already net of costs.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_losses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is signed, so a loss is already in it.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_receives_retirement_or_survivor_pension",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "A scenario, not a finding. The mapping binds this input to public_pension_income, which transport drops. The main case says everyone past pension age receives a pension; the other case says nobody does."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_main_starter",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_post_pension_with_pension",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_secondary_or_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_fiscally_attributed_professional_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor doesn't record helping spouses, so nobody is taxed as one.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_only_indemnity_sector",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_assessment_established",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_child_credit_equivalent_count_with_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_child_credit_equivalent_count_without_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_lower_income_spouse_supplement_assignment_reduces_joint_state_tax",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_spouse_a_uncapped_refundable_child_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_spouse_b_uncapped_refundable_child_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_joint_article_132_supplements_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_a_base_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_a_taxable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_b_base_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_b_taxable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    }
+  ]
+}
