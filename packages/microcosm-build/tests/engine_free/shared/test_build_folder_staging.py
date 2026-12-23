@@ -377,6 +377,34 @@ def test_the_run_id_names_the_verification(us_national, tmp_path):
     ).is_file()
 
 
+def test_the_default_run_id_names_the_verification(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """``default_staged_run_id`` is ``<build>-v<verified_at>``, read from the
+    folder's listed verification report, and the command stages under it when
+    no ``--run-id`` is given, as the UK driver will."""
+    folder, root = us_national
+    expected = f"{RELEASE_ID}-v20261224T101112Z"
+    assert build_folder_staging.default_staged_run_id(folder) == expected
+    emitters: list[FakeEmitterClient] = []
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
+    )
+
+    exit_code = build_folder_staging.main([str(folder), "--artifact-root", str(root)])
+
+    assert exit_code == 0
+    (emitter,) = emitters
+    (request,) = emitter.bundle_requests
+    assert request.run_id == build_folder_staging.default_staged_run_id(folder)
+    assert json.loads(capsys.readouterr().out)["prefix"] == f"staged/{expected}"
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    assert (
+        build_folder_staging.default_staged_run_id(folder)
+        == f"{RELEASE_ID}-v20261225T080000Z"
+    )
+
+
 def test_the_report_and_check_results_are_in_the_bundle(us_national, tmp_path):
     """The verification report and the check results go over from the build
     folder with their roles, and the staged manifest lists their digests, as
