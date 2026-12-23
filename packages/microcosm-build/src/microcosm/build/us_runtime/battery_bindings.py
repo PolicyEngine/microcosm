@@ -197,8 +197,7 @@ class USGateSpec:
             returning at all is a pass and whose ``refusals`` are its
             failures.
         refusals: Exception types a refusal-style check raises to fail; the
-            binding reads one as a failure whose line is its message, as
-            the shadow reads today's.
+            binding reads one as a failure whose line is its message.
         flags: Routed parameter to the tool's argparse destination that
             also sets it per run. The entry declares the parser's default,
             and the battery grades the entry at the declared value.
@@ -438,8 +437,15 @@ class USCheckBinding:
                 else None
             ),
         )
-        if isinstance(value, GateResult) and value.name == spec.legacy_name:
+        if (
+            isinstance(value, GateResult)
+            and value.name == spec.legacy_name
+            and value.name != self.name
+        ):
             value = replace(value, name=self.name)
+        # A result already under the check's name is returned as the gate
+        # minted it: a copy would drop the seal the stacked end checks put on
+        # their results, which the pool's manifest requires.
         return value
 
     def evidence_payload(
@@ -952,6 +958,82 @@ def _us_pool_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         _IMMIGRATION_COMPOSITION,
+        USGateSpec(
+            check="us_spine_agreement",
+            legacy_name="us_spine_agreement",
+            gate=f"{_US}.spine_agreement:spine_agreement_gate",
+            positional=(FRAME,),
+            arguments={"registry": "spine_agreement_registry"},
+        ),
+    )
+
+
+#: The release-check preflight's module, whose wrappers grade each check.
+_PREFLIGHT = f"{_US}.release_gate_preflight"
+
+
+def _preflight_spec(check: str, wrapper: str, *evidence: str) -> USGateSpec:
+    """A preflight check: a wrapper that grades one of the preflight's own
+    checks and returns its verdict under the check's name."""
+
+    return USGateSpec(
+        check=check,
+        legacy_name=check,
+        gate=f"{_PREFLIGHT}:{wrapper}",
+        positional=evidence,
+    )
+
+
+def _us_release_check_preflight_specs() -> tuple[USGateSpec, ...]:
+    """The checks Route A's release-check preflight
+    (``tools/preflight_us_release_gates.py``) runs before a release solve.
+
+    Four take a check the preflight graded before its stage ran: the selection
+    carryover, whose mapping also gives the selected households every other
+    check grades; the smoke-probe audit, which its support and thin-support
+    entries both grade; and the SPM composition, whose unreadable inputs mean
+    no evidence rather than a failure.
+    """
+
+    return (
+        _preflight_spec(
+            "us_preflight_selection_carryover",
+            "selection_carryover_verdict",
+            "selection_carryover",
+        ),
+        _preflight_spec(
+            "us_preflight_capital_gains_tail",
+            "capital_gains_tail_verdict",
+            "base_frame",
+        ),
+        _preflight_spec(
+            "us_preflight_zero_support",
+            "zero_support_verdict",
+            "selected_frame",
+            "target_specs",
+        ),
+        _preflight_spec(
+            "us_preflight_export_mass_parity_risk",
+            "export_mass_parity_risk_verdict",
+            "export_mass_parity_gate",
+            "pool_on_terms",
+            "reference_on_terms",
+        ),
+        _preflight_spec(
+            "us_preflight_smoke_probe_support",
+            "smoke_probe_support_verdict",
+            "smoke_probe_support",
+        ),
+        _preflight_spec(
+            "us_preflight_smoke_probe_thin_support",
+            "smoke_probe_thin_support_verdict",
+            "smoke_probe_support",
+        ),
+        _preflight_spec(
+            "us_preflight_spm_composition",
+            "spm_composition_verdict",
+            "spm_composition",
+        ),
     )
 
 
@@ -1680,6 +1762,7 @@ def _check_specs() -> Mapping[str, USGateSpec]:
     for spec in (
         *_us_base_specs(),
         *_us_pool_specs(),
+        *_us_release_check_preflight_specs(),
         *_us_national_specs(),
         *_us_local_specs(),
     ):
@@ -1731,8 +1814,9 @@ def us_declared_thresholds(entry_id: str) -> dict[str, object]:
 
 @cache
 def us_part_manifest(part: str) -> GatesManifest:
-    """One part of ``us/checks.json`` (``base``, ``pool``, ``national`` or
-    ``local``): its stages and entries
+    """One part of ``us/checks.json`` (``base``, ``pool``,
+    ``release_check_preflight``, ``national`` or ``local``): its stages and
+    entries
     (:func:`~microcosm.build.gate_battery.part_manifest`).
 
     Raises:

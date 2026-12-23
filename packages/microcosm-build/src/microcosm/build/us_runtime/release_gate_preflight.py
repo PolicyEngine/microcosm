@@ -84,13 +84,27 @@ The pure check functions take frames and already-loaded registry material so the
 unit-test on tiny synthetic fixtures with no policyengine-us and no large H5.
 :func:`run_preflight` is the runbook entry point that loads the real artifacts
 and reuses the release tool's own register and engine input-variable surface.
+
+**Entries** (microcosm#1585 item 11). :func:`run_preflight` grades the checks
+as the entries of the ``release_check_preflight`` part of ``us/checks.json``,
+in that part's one stage, through the shared check runner: each ``*_verdict``
+function here grades one check and returns its verdict under the entry's
+check name. The run reports every entry and stops at none (it does not
+enforce, and it is not a release candidate), and it writes the part's results
+file. A ``release_blocking`` entry that fails makes the exit code 1; a
+``diagnostic`` one, the export-mass parity risk or thin smoke-probe support,
+makes it 2 when nothing blocks. A check with nothing to grade is
+``evidence_absent``, which blocks nothing, and the report lists it as
+``SKIPPED`` with today's reason.
 """
 
 from __future__ import annotations
 
 import hashlib
 import sys
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -98,8 +112,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.check_run import (
+    CHECK_RESULTS_FILENAME,
+    StageResult,
+    open_check_run,
+)
+from microcosm.build.gate_battery import GateStatus
 from microcosm.build.gates import GateResult
 from microcosm.build.input_mass_policy import INPUT_MASS_FAILING_CLASSES
+from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
@@ -147,18 +168,26 @@ __all__ = [
     "MAX_REPORTED_SPM_UNITS_HARD_CAP",
     "NEW_LINEAGE_SKIP_REASON",
     "SPM_COMPOSITION_REMEDY",
+    "US_RELEASE_CHECK_PREFLIGHT_PART",
     "CheckResult",
     "PreflightReport",
+    "capital_gains_tail_verdict",
     "check_capital_gains_tail_presence",
     "check_export_mass_parity_risk",
     "check_selection_carryover",
     "check_smoke_probe_support",
     "check_spm_composition",
     "check_zero_support_preview",
+    "export_mass_parity_risk_verdict",
     "new_lineage_selection_carryover_skip",
     "run_preflight",
     "selected_household_ids",
+    "selection_carryover_verdict",
+    "smoke_probe_support_verdict",
+    "smoke_probe_thin_support_verdict",
+    "spm_composition_verdict",
     "spm_independence_role",
+    "zero_support_verdict",
 ]
 
 
@@ -196,15 +225,26 @@ _NEW_LINEAGE_SKIP_EXPLANATION = (
 
 @dataclass(frozen=True)
 class PreflightReport:
-    """Every check's verdict plus the run's inputs, and the process exit code."""
+    """Every check's verdict plus the run's inputs, and the process exit code.
+
+    Attributes:
+        check_stage: The ``release_check_preflight`` stage's result, when
+            :func:`run_preflight` graded the checks as its entries; its
+            entries then give the exit code. A report built from checks alone
+            takes it from their statuses.
+    """
 
     checks: tuple[CheckResult, ...]
     inputs: Mapping[str, Any] = field(default_factory=dict)
     base_pool: Mapping[str, Any] | None = None
+    check_stage: StageResult | None = None
 
     @property
     def status(self) -> PreflightStatus:
-        """The worst check status: FAIL > AT_RISK > (PASS/SKIPPED)."""
+        """The worst check status: FAIL > AT_RISK > (PASS/SKIPPED); from the
+        entries, what their exit code says."""
+        if self.check_stage is not None:
+            return _EXIT_CODE_STATUS[self.exit_code]
         worst = max((_STATUS_RANK[c.status] for c in self.checks), default=0)
         for status, rank in (("FAIL", 2), ("AT_RISK", 1)):
             if worst == rank:
@@ -213,7 +253,20 @@ class PreflightReport:
 
     @property
     def exit_code(self) -> int:
-        """1 on any FAIL, 2 on AT-RISK only, 0 clean."""
+        """1 on any FAIL, 2 on AT-RISK only, 0 clean.
+
+        From the entries: 1 when a ``release_blocking`` entry blocks, 2 when
+        only a ``diagnostic`` entry failed, 0 otherwise.
+        """
+        if self.check_stage is not None:
+            if self.check_stage.blocking:
+                return 1
+            if any(
+                outcome.status is GateStatus.FAILED
+                for outcome in self.check_stage.outcomes.values()
+            ):
+                return 2
+            return 0
         if any(c.status == "FAIL" for c in self.checks):
             return 1
         if any(c.status == "AT_RISK" for c in self.checks):
@@ -285,6 +338,185 @@ class PreflightReport:
             f"[FAIL=1, AT-RISK=2, clean=0]"
         )
         return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# The checks as entries of us/checks.json
+# ---------------------------------------------------------------------------
+
+#: The part of ``us/checks.json`` whose entries are the preflight's checks.
+US_RELEASE_CHECK_PREFLIGHT_PART = "release_check_preflight"
+
+#: The part's one stage: every check grades the run's inputs.
+_PREFLIGHT_STAGE = "release_check_preflight.inputs"
+
+#: The report status each exit code stands for.
+_EXIT_CODE_STATUS: Mapping[int, PreflightStatus] = {
+    0: "PASS",
+    1: "FAIL",
+    2: "AT_RISK",
+}
+
+#: The details key under which each verdict carries the check it graded.
+_GRADED_CHECK = "preflight_check"
+
+
+def _verdict(check: str, graded: CheckResult, *, fails_on: str) -> GateResult:
+    """``graded`` as entry ``check``'s verdict: failed when its status is
+    ``fails_on``, with its failure lines (``FAIL``) or its at-risk lines
+    (``AT_RISK``), and the whole check in its details."""
+
+    failed = graded.status == fails_on
+    lines = graded.failures if fails_on == "FAIL" else graded.at_risks
+    return GateResult(
+        name=check,
+        passed=not failed,
+        failures=(tuple(lines) or (graded.summary,)) if failed else (),
+        details={_GRADED_CHECK: graded.to_dict()},
+    )
+
+
+def selection_carryover_verdict(selection_carryover: CheckResult) -> GateResult:
+    """The selection-carryover entry: the graded mapping of the frozen
+    selection onto the base, which every other check's selection comes
+    from."""
+
+    return _verdict(
+        "us_preflight_selection_carryover", selection_carryover, fails_on="FAIL"
+    )
+
+
+def capital_gains_tail_verdict(base_frame: Frame) -> GateResult:
+    """The base-level PUF capital-gains own-tail entry."""
+
+    return _verdict(
+        "us_preflight_capital_gains_tail",
+        check_capital_gains_tail_presence(base_frame),
+        fails_on="FAIL",
+    )
+
+
+def zero_support_verdict(
+    selected_frame: Frame, target_specs: Sequence[TargetSpec]
+) -> GateResult:
+    """The zero-support preview entry."""
+
+    return _verdict(
+        "us_preflight_zero_support",
+        check_zero_support_preview(selected_frame, target_specs),
+        fails_on="FAIL",
+    )
+
+
+def export_mass_parity_risk_verdict(
+    export_mass_parity_gate: GateResult,
+    pool_on_terms: Mapping[str, float],
+    reference_on_terms: Mapping[str, float],
+) -> GateResult:
+    """The export-mass parity-risk entry, diagnostic: a risk fails it."""
+
+    return _verdict(
+        "us_preflight_export_mass_parity_risk",
+        check_export_mass_parity_risk(
+            export_mass_parity_gate, pool_on_terms, reference_on_terms
+        ),
+        fails_on="AT_RISK",
+    )
+
+
+def smoke_probe_support_verdict(smoke_probe_support: CheckResult) -> GateResult:
+    """The smoke-probe support entry: a probe leaf with no selected support
+    fails it. The preflight grades the audit once, before its stage, for this
+    entry and its thin-support one."""
+
+    return _verdict(
+        "us_preflight_smoke_probe_support", smoke_probe_support, fails_on="FAIL"
+    )
+
+
+def smoke_probe_thin_support_verdict(
+    smoke_probe_support: CheckResult,
+) -> GateResult:
+    """The smoke-probe audit's diagnostic entry: thin support, or a net sign
+    against the probe's, fails it when no leaf lacks support."""
+
+    return _verdict(
+        "us_preflight_smoke_probe_thin_support",
+        smoke_probe_support,
+        fails_on="AT_RISK",
+    )
+
+
+def spm_composition_verdict(spm_composition: CheckResult) -> GateResult:
+    """The SPM composition entry: the composition check graded before the
+    stage ran, since a pool with no readable inputs is one with no evidence."""
+
+    return _verdict("us_preflight_spm_composition", spm_composition, fails_on="FAIL")
+
+
+def _graded_check(stage: StageResult, entry_id: str) -> CheckResult:
+    """The check entry ``entry_id``'s verdict graded, as the report lists it."""
+
+    result = stage.outcomes[entry_id].result
+    if result is None or _GRADED_CHECK not in result.details:
+        raise RuntimeError(
+            f"preflight entry {entry_id!r} has no graded check: "
+            f"{stage.outcomes[entry_id].status.value}."
+        )
+    graded = result.details[_GRADED_CHECK]
+    return CheckResult(
+        name=graded["name"],
+        status=graded["status"],
+        summary=graded["summary"],
+        failures=tuple(graded["failures"]),
+        at_risks=tuple(graded["at_risks"]),
+        rows=tuple(graded["rows"]),
+        details=graded["details"],
+    )
+
+
+def _run_preflight_entries(
+    evidence: Mapping[str, object],
+    *,
+    release_id: str,
+    selection_source_supplied: bool,
+    check_results_path: Path | None,
+) -> StageResult:
+    """Grade the part's one stage on ``evidence`` and write its results.
+
+    The run reports and stops at nothing; its results go to
+    ``check_results_path``, or to a temporary file when none is given.
+
+    Raises:
+        RuntimeError: A check raised; the results file records it.
+    """
+
+    with ExitStack() as stack:
+        if check_results_path is None:
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            check_results_path = folder / CHECK_RESULTS_FILENAME
+        run = stack.enter_context(
+            open_check_run(
+                us_part_manifest(US_RELEASE_CHECK_PREFLIGHT_PART),
+                US_RELEASE_CHECK_PREFLIGHT_PART,
+                release_id=release_id,
+                results_path=check_results_path,
+                release_candidate=False,
+                conditions={"selection_source_supplied": selection_source_supplied},
+                enforcing=False,
+            )
+        )
+        stage = run.run_stage(_PREFLIGHT_STAGE, artifacts=evidence)
+        run.finish()
+    if stage.errors:
+        raise RuntimeError(
+            "The release-check preflight's checks raised: "
+            + "; ".join(
+                f"{entry_id}: {error_type}: {message}"
+                for entry_id, (error_type, message) in stage.errors.items()
+            )
+        )
+    return stage
 
 
 # ---------------------------------------------------------------------------
@@ -986,6 +1218,7 @@ def run_preflight(
     export_mass_reviewed_exclusions: Mapping[str, USReviewedExclusion] | None = None,
     allow_gate_failed_base_pool: bool = False,
     max_reported_spm_units: int = _MAX_REPORTED_SPM_UNITS,
+    check_results_path: str | Path | None = None,
 ) -> PreflightReport:
     """Load the real artifacts and run every preflight check (no solve).
 
@@ -1001,6 +1234,12 @@ def run_preflight(
     :data:`NEW_LINEAGE_SKIP_REASON`), its base-level refusal runs as
     :func:`check_capital_gains_tail_presence`, and checks 2-5 run unchanged on
     the whole base, which is what a no-selection release calibrates.
+
+    The checks are the entries of the ``release_check_preflight`` part of
+    ``us/checks.json``: each is handed its evidence and graded in the part's
+    one stage, whose results go to ``check_results_path`` (a temporary file
+    when it is ``None``), and the entries give the report's exit code. A
+    check with nothing to grade is listed as ``SKIPPED``, as before.
     """
 
     if new_lineage and selection_source_manifest is not None:
@@ -1023,14 +1262,20 @@ def run_preflight(
         allow_gate_failed_base_pool=allow_gate_failed_base_pool,
     )
 
-    checks: list[CheckResult] = []
+    # The report lists each check in this order: one the run grades is named
+    # by its entry, and one with nothing to grade is its SKIPPED result.
+    listed: list[CheckResult | str] = []
+    # Each entry's evidence. The base-level capital-gains own-tail refusal is
+    # graded on every run; with a selection source the selection check
+    # carries the same refusal, so the report lists it only for a new lineage.
+    evidence: dict[str, object] = {"base_frame": base_frame}
 
     if new_lineage:
         # No selection source: the release calibrates the whole base, so the
         # whole base is the "selection" checks 2-5 grade. Check 1 has nothing to
         # map and is recorded as skipped; its base-level refusal still runs.
-        checks.append(new_lineage_selection_carryover_skip())
-        checks.append(check_capital_gains_tail_presence(base_frame))
+        listed.append(new_lineage_selection_carryover_skip())
+        listed.append("us_preflight_capital_gains_tail")
         mask: np.ndarray | None = np.ones(base_frame.n("household"), dtype=bool)
         selected = selected_household_ids(base_frame, mask)
         selected_frame: Frame | None = base_frame
@@ -1040,7 +1285,8 @@ def run_preflight(
         )
 
         carryover, mask = check_selection_carryover(base_frame, selection_source)
-        checks.append(carryover)
+        evidence["selection_carryover"] = carryover
+        listed.append("us_preflight_selection_carryover")
 
         selected = (
             selected_household_ids(base_frame, mask)
@@ -1064,9 +1310,11 @@ def run_preflight(
             ledger_facts_sha256=ledger_facts_sha256,
             congressional_district_vintage_crosswalk=crosswalk_path,
         )
-        checks.append(check_zero_support_preview(selected_frame, target_specs))
+        evidence["selected_frame"] = selected_frame
+        evidence["target_specs"] = target_specs
+        listed.append("us_preflight_zero_support")
     else:
-        checks.append(
+        listed.append(
             CheckResult(
                 name="zero_support_preview",
                 status="SKIPPED",
@@ -1099,11 +1347,12 @@ def run_preflight(
         pool_on_terms, reference_on_terms = us_totals_on_terms(
             base_totals, reference, term_carriers=carriers
         )
-        checks.append(
-            check_export_mass_parity_risk(gate, pool_on_terms, reference_on_terms)
-        )
+        evidence["export_mass_parity_gate"] = gate
+        evidence["pool_on_terms"] = pool_on_terms
+        evidence["reference_on_terms"] = reference_on_terms
+        listed.append("us_preflight_export_mass_parity_risk")
     else:
-        checks.append(
+        listed.append(
             CheckResult(
                 name="export_mass_parity_risk",
                 status="SKIPPED",
@@ -1117,9 +1366,15 @@ def run_preflight(
         probe_set = tuple(
             probes if probes is not None else us_release_reform_coverage_probes()
         )
-        checks.append(check_smoke_probe_support(base_frame, selected, probe_set))
+        # The report lists the audit once, and its two entries grade it: the
+        # support entry its failure lines, the thin-support entry its at-risk
+        # lines.
+        evidence["smoke_probe_support"] = check_smoke_probe_support(
+            base_frame, selected, probe_set
+        )
+        listed.append("us_preflight_smoke_probe_support")
     else:
-        checks.append(
+        listed.append(
             CheckResult(
                 name="smoke_probe_support",
                 status="SKIPPED",
@@ -1135,15 +1390,14 @@ def run_preflight(
     # otherwise, which is still the right answer about the pool's own validity.
     # A new lineage has no selection: the base pool is the calibrated population.
     try:
-        checks.append(
-            check_spm_composition(
-                base_frame,
-                None if new_lineage else selected_frame,
-                max_reported=max_reported_spm_units,
-            )
+        evidence["spm_composition"] = check_spm_composition(
+            base_frame,
+            None if new_lineage else selected_frame,
+            max_reported=max_reported_spm_units,
         )
+        listed.append("us_preflight_spm_composition")
     except ValueError as exc:
-        checks.append(
+        listed.append(
             CheckResult(
                 name="spm_composition",
                 status="SKIPPED",
@@ -1154,6 +1408,19 @@ def run_preflight(
                 details={"reason": "composition_inputs_unavailable", "error": str(exc)},
             )
         )
+
+    stage = _run_preflight_entries(
+        evidence,
+        release_id=f"us-release-check-preflight:{base_h5.name}",
+        selection_source_supplied=not new_lineage,
+        check_results_path=(
+            None if check_results_path is None else Path(check_results_path)
+        ),
+    )
+    checks = [
+        check if isinstance(check, CheckResult) else _graded_check(stage, check)
+        for check in listed
+    ]
 
     inputs = {
         "base_h5": str(base_h5),
@@ -1203,6 +1470,7 @@ def run_preflight(
         checks=tuple(checks),
         inputs=inputs,
         base_pool=base_pool,
+        check_stage=stage,
     )
 
 
