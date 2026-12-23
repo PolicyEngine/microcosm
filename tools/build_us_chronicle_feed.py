@@ -306,7 +306,8 @@ def require_pin(pin_path: Path, receipt: dict[str, object]) -> None:
             ("fact_row_count", "row_count"),
             ("facts_sha256", "facts_sha256"),
         )
-        if pin.get(pinned) != receipt[built]
+        if type(pin.get(pinned)) is not type(receipt[built])
+        or pin[pinned] != receipt[built]
     ]
     if differences:
         raise SystemExit(

@@ -10,13 +10,6 @@ name: US facts feed
 on:
   pull_request:
     branches: [main]
-    paths:
-      - .github/workflows/us-chronicle-feed.yml
-      - tools/build_us_chronicle_feed.py
-      - packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json
-      - packages/microcosm-build/src/microcosm/build/us/chronicle_feed_scope.json
-      - packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts.json
-      - packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json
 
 permissions:
   contents: read
@@ -30,7 +23,40 @@ defaults:
     shell: bash
 
 jobs:
+  changes:
+    # A `paths` filter reads only the first 300 changed files, so a big pull
+    # request could move a pin without this check. Git reads them all.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rebuild: ${{ steps.diff.outputs.rebuild }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge commit GitHub tests, and its first parent, main.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Look for a changed pin, scope or build tool
+        id: diff
+        run: |
+          us=packages/microcosm-build/src/microcosm/build/us
+          changed="$(git diff --name-only HEAD^1 HEAD -- \
+            .github/workflows/us-chronicle-feed.yml \
+            tools/build_us_chronicle_feed.py \
+            "$us/chronicle_feed.json" \
+            "$us/chronicle_feed_scope.json" \
+            "$us/chronicle_county_facts.json" \
+            "$us/chronicle_county_facts_scope.json")"
+          echo "$changed"
+          if [[ -n "$changed" ]]; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+          fi
+
   rebuild:
+    needs: changes
+    if: needs.changes.outputs.rebuild == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +98,8 @@ jobs:
             --pin "$US/$FEED.json" \
             --out "$RUNNER_TEMP/feed" \
             --skip-artifact --slim
+          test -s "$RUNNER_TEMP/feed/consumer_facts.jsonl"
+          test -s "$RUNNER_TEMP/feed/receipt.json"
       - name: Keep the feed and its receipt
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

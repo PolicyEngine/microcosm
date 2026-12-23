@@ -16,22 +16,25 @@ new pin.
 ## Rebuild it on GitHub
 
 A full rebuild writes many gigabytes of working files, so let GitHub do it.
-The workflow `.github/workflows/us-chronicle-feed.yml` runs on every pull
-request that changes a pin, a scope file or the tool. For both feeds, it checks
-out Chronicle at the scope's commit, rebuilds the file and compares the commit,
-the scope, the row count and the hash with the pin.
+The workflow `.github/workflows/us-chronicle-feed.yml` looks at every pull
+request to `main`. When a pin, a scope file, the tool or the workflow changed,
+it checks out Chronicle at each scope's commit and rebuilds both files. It then
+compares the commit, the scope, the row count and the hash with the pins.
 
-To move a pin:
+To move the pins:
 
-1. Change `source_commit`, and the pairs if needed, in the scope file. Open a
-   draft pull request. The check fails, because the pin still names the old
-   file.
-2. Download the artifact `us-chronicle_feed` or `us-chronicle_county_facts`. It
-   holds `consumer_facts.jsonl` and `receipt.json`, and GitHub keeps it for a
-   week.
-3. Copy the commit, scope hash, row count and file hash from the receipt into
-   the pin. Regenerate the parity resources with the downloaded file.
-4. Push. The check passes when the rebuilt file is the pinned one.
+1. Change `source_commit`, and the pairs if needed, in both scope files, so
+   that the main feed and the county facts stay at one commit. Open a draft
+   pull request. The check fails, because the pins still name the old files.
+2. Download the artifacts `us-chronicle_feed` and `us-chronicle_county_facts`.
+   Each holds `consumer_facts.jsonl` and `receipt.json`, and GitHub keeps them
+   for a week.
+3. Copy the commit, scope hash, row count and file hash from each receipt into
+   its pin.
+4. Regenerate the parity resources with the main feed's file. The parity tool
+   refuses the county file. Update the values that
+   `test_us_chronicle_feed.py` pins.
+5. Push. The check passes when the rebuilt files are the pinned ones.
 
 ## The county facts pin (microcosm#922)
 

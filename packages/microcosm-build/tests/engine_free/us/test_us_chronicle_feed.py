@@ -626,6 +626,8 @@ def test_slim_builds_the_same_feed(chronicle: dict, tmp_path: Path) -> None:
         ("source_commit", "0" * 40),
         ("scope_sha256", "0" * 64),
         ("fact_row_count", 3),
+        # The pin's loader refuses a count that isn't a whole number.
+        ("fact_row_count", 2.0),
         ("facts_sha256", "0" * 64),
     ],
 )
@@ -655,17 +657,27 @@ def test_builder_holds_the_feed_to_its_pin(
 
 def test_the_feed_workflow_reads_both_pins_and_runs_when_they_change() -> None:
     workflow = (_ROOT / ".github/workflows/us-chronicle-feed.yml").read_text()
-    resources = "packages/microcosm-build/src/microcosm/build/us/"
-    paths = re.findall(r"^      - (\S+)$", workflow, flags=re.MULTILINE)
-    assert set(paths) == {
+    us = "packages/microcosm-build/src/microcosm/build/us"
+    assert f"          us={us}\n" in workflow
+    diff = workflow.split("git diff --name-only HEAD^1 HEAD -- \\\n")[1]
+    watched = [
+        line.strip(' "\\)').replace("$us", us)
+        for line in diff.split(')"\n')[0].splitlines()
+    ]
+    assert set(watched) == {
         ".github/workflows/us-chronicle-feed.yml",
         "tools/build_us_chronicle_feed.py",
         *(
-            f"{resources}{stem}{suffix}.json"
+            f"{us}/{stem}{suffix}.json"
             for stem in ("chronicle_feed", "chronicle_county_facts")
             for suffix in ("", "_scope")
         ),
     }
-    assert all((_ROOT / path).is_file() for path in paths)
+    assert all((_ROOT / path).is_file() for path in watched)
+    # GitHub reads a `paths` filter against 300 changed files at most.
+    assert "paths:" not in workflow
     assert "feed: [chronicle_feed, chronicle_county_facts]" in workflow
+    assert f"      US: {us}\n" in workflow
+    assert '--scope "$US/${FEED}_scope.json"' in workflow
+    assert '--pin "$US/$FEED.json"' in workflow
     assert "secrets." not in workflow
