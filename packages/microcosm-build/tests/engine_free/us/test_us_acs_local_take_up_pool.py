@@ -73,6 +73,7 @@ import copy
 import importlib.util
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -1252,6 +1253,37 @@ def test_leaving_the_context_removes_its_batch_directories_and_nothing_else(
         "reused",
     ]
     assert sorted(batch_parent.iterdir()) == [kept]
+
+
+def test_the_log_gives_the_bytes_each_batch_file_set_takes(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """The batch files are removed when the steps end, so a build's log is
+    where the disk they took can be read afterwards."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    remove_directory = runs.module.remove_household_batch_directory
+    bytes_on_disk: dict[str, int] = {}
+
+    def measure_then_remove(directory, *made) -> None:
+        bytes_on_disk[str(directory)] = sum(
+            path.stat().st_size for path in Path(directory).iterdir()
+        )
+        remove_directory(directory, *made)
+
+    monkeypatch.setattr(
+        runs.module, "remove_household_batch_directory", measure_then_remove
+    )
+    runs.run(label="logged-bytes")
+    logged = {
+        directory: int(count.replace(",", ""))
+        for count, directory in re.findall(
+            r"take-up engine pre-pass: wrote .*, ([\d,]+) bytes, to (.+) \(peakRSS",
+            capsys.readouterr().out,
+        )
+    }
+    assert bytes_on_disk and all(bytes_on_disk.values())
+    assert logged == bytes_on_disk
 
 
 # ---------------------------------------------------------------------------
