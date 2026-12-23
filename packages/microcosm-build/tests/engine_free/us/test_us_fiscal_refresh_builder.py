@@ -8163,7 +8163,9 @@ def _run_green_register_release(
         assert record["terminal_gate_failures"] == []
         # The check results carry the failure and why it was let through.
         assert "informational_checks" not in record["sample"]
-        assert record["sample"]["size_dependent_lines"] == []
+        # The lines a sample build lets through are entries' outcomes in the
+        # check results (2.1 · 5), not a list of the record's own.
+        assert "size_dependent_lines" not in record["sample"]
         (part,) = json.loads((out / "check_results.json").read_text())["parts"]
         assert part["run"]["reduced_build"]["sample_fraction"] == 0.05
         (verdict,) = [
@@ -21959,12 +21961,10 @@ def _record_qrf_tail(
     allow,
     failures,
     sample=None,
-    size_dependent_lines=None,
 ):
     """The tail check at the end of the build, under the run's check run:
     ``allow`` is the run's --allow-qrf-tail-concentration, which waives the entry, and
-    ``sample`` a sample build's, whose let-through lines
-    ``size_dependent_lines`` collects."""
+    ``sample`` a sample build's."""
     recorder = _RecordingTelemetry()
     with open_national_check_run(
         builder, tmp_path / "out", allow_qrf_tail_concentration=allow, sample=sample
@@ -21977,9 +21977,6 @@ def _record_qrf_tail(
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(recorder, failures),
-            size_dependent_lines=(
-                [] if size_dependent_lines is None else size_dependent_lines
-            ),
         )
     return register_failures, recorder
 
@@ -22014,7 +22011,6 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(recorder, failures),
-            size_dependent_lines=[],
         )
 
     assert register_failures == []
@@ -25838,6 +25834,114 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
     assert coverage.lineno < manifests.lineno
 
 
+_STALE_TAKE_UP = {
+    "programs": [
+        {
+            "variable": "takes_up_snap_if_eligible",
+            "populace_treatment": "count_calibrated",
+            "ships_at_engine_default": True,
+        },
+        {
+            "variable": "takes_up_wic_if_eligible",
+            "populace_treatment": "count_calibrated",
+            "ships_at_engine_default": False,
+        },
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    "evidence_release", [False, True], ids=["certified", "evidence"]
+)
+@pytest.mark.parametrize("failing", [False, True], ids=["passing", "failing"])
+def test_us_certification_writes_its_part(
+    tmp_path: Path, evidence_release: bool, failing: bool
+) -> None:
+    """Certification decides its own three checks as the entries of the
+    national_release part and writes the part's file in the release
+    directory, at both tiers (2.1 · 5). The certified tier's run is a release
+    candidate that enforces; the evidence tier's records in report mode,
+    since that tier publishes failed builds. Each blocking entry's lines are
+    today's: certification refuses or owner-checks them where it did. The
+    reform-coverage probes are a diagnostic, so their failure blocks neither
+    tier (microcosm#2088)."""
+
+    builder = _load_builder_module()
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+    smoke = builder.GateResult(
+        name="us_reform_coverage_smoke",
+        passed=not failing,
+        failures=("a probe below its floor",) if failing else (),
+    )
+    checked = builder._decide_national_release_checks(
+        build_id="populace-us-2024-test-build",
+        release_dir=release_dir,
+        evidence_release=evidence_release,
+        reform_coverage_smoke_gate=smoke,
+        source_coverage_gate=(
+            {"passed": False, "failures": ["a column without a source"]}
+            if failing
+            else {"passed": True, "failures": []}
+        ),
+        take_up_participation=_STALE_TAKE_UP if failing else {"programs": []},
+    )
+
+    lines = {
+        entry_id: builder._national_release_lines(checked, entry_id)
+        for entry_id in (
+            "us_national_release_reform_coverage_probes",
+            "us_national_release_source_coverage",
+            "us_national_release_take_up_not_count_calibrated",
+        )
+    }
+    assert lines == {
+        "us_national_release_reform_coverage_probes": [],
+        "us_national_release_source_coverage": (
+            ["Source coverage failed: a column without a source"] if failing else []
+        ),
+        "us_national_release_take_up_not_count_calibrated": (
+            [
+                "count-calibrated take-up column(s) ['takes_up_snap_if_eligible'] "
+                "ship at the engine default on the export frame despite the "
+                "stage having run."
+            ]
+            if failing
+            else []
+        ),
+    }
+    results_file = release_dir / "national_release.check_results.json"
+    (part,) = json.loads(results_file.read_text())["parts"]
+    assert part["part"] == "national_release"
+    assert part["run"]["release_candidate"] is True
+    assert part["run"]["mode"] == ("report" if evidence_release else "enforce")
+    outcomes = _part_outcomes(results_file)
+    status = "failed" if failing else "passed"
+    assert {entry_id: outcome["status"] for entry_id, outcome in outcomes.items()} == {
+        "us_national_release_reform_coverage_probes": status,
+        "us_national_release_source_coverage": status,
+        "us_national_release_take_up_not_count_calibrated": status,
+    }
+
+    # _certify_us_build decides the part once, at its tier, and reads both
+    # refusals' lines from it.
+    import ast
+
+    certify_fn = _builder_function(builder, "_certify_us_build")
+    (decided,) = _calls_named(certify_fn, "_decide_national_release_checks")
+    keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in decided.keywords}
+    assert keywords["evidence_release"] == "args.evidence_release"
+    assert keywords["release_dir"] == "release_dir"
+    read = [
+        ast.unparse(call.args[1])
+        for call in _calls_named(certify_fn, "_national_release_lines")
+    ]
+    assert sorted(read) == [
+        "'us_national_release_source_coverage'",
+        "'us_national_release_take_up_not_count_calibrated'",
+    ]
+
+
 def test_a_standing_owner_pattern_owns_a_line_only_from_its_start(
     monkeypatch,
 ) -> None:
@@ -26898,8 +27002,12 @@ def test_each_target_fit_entry_reports_its_part_of_the_release_checks() -> None:
 
 def test_the_medicaid_quarantine_follows_the_final_ssi_take_up_entry() -> None:
     """A failed final SSI take-up law leaves the Medicaid measurement
-    unevaluated. Its line fails the build where that entry's failure does, so
-    a sample build lets both through; a crashed evaluation always fails."""
+    unevaluated. Its line is the entry
+    us_national_medicaid_final_diagnostics_not_evaluated, which declares that
+    law's size dependence, so a sample build lets both through; a crashed
+    evaluation is us_national_medicaid_final_diagnostics, which always fails
+    (2.1 · 5). Read by structure: ``_main`` adds the lines the stage leaves
+    blocking to the build's early failures, as it added the lines before."""
     import ast
 
     builder = _load_builder_module()
@@ -26908,27 +27016,28 @@ def test_the_medicaid_quarantine_follows_the_final_ssi_take_up_entry() -> None:
         for node in ast.parse(Path(builder.__file__).read_text()).body
         if isinstance(node, ast.FunctionDef) and node.name == "_main"
     )
-    followed = [
+    recorded = [
         node
         for node in ast.walk(main_fn)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
-        and node.func.id == "_enforced_lines_of"
+        and node.func.id == "_record_medicaid_final_diagnostics"
     ]
-    assert [ast.unparse(call) for call in followed] == [
-        "_enforced_lines_of('us_national_ssi_take_up_final', "
-        "medicaid_guard_failures, let_through=size_dependent_lines)"
+    assert [ast.unparse(call) for call in recorded] == [
+        "_record_medicaid_final_diagnostics(medicaid_guard_failures, "
+        "quarantined=ssi_law_degraded, "
+        "degraded=bool(early_terminal_gate_failures))"
     ]
-    (guard,) = [
+    (statement,) = [
         node
         for node in ast.walk(main_fn)
-        if isinstance(node, ast.If)
-        and any(call is followed[0] for call in ast.walk(node))
+        if isinstance(node, ast.Expr)
+        and any(call is recorded[0] for call in ast.walk(node))
     ]
-    assert ast.unparse(guard.test) == "ssi_law_degraded"
-    assert [ast.unparse(statement) for statement in guard.orelse] == [
-        "early_terminal_gate_failures.extend(medicaid_guard_failures)"
-    ]
+    assert ast.unparse(statement) == (
+        f"early_terminal_gate_failures.extend({ast.unparse(recorded[0])})"
+    )
+    assert not hasattr(builder, "_enforced_lines_of")
 
 
 def test_a_sample_builds_record_names_its_sample_and_no_tier_certifies_it(
@@ -27220,7 +27329,6 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
                 telemetry=builder._TerminalBatchProgress(
                     _RecordingTelemetry(), failures
                 ),
-                size_dependent_lines=[],
             )
             outcome = check_run.outcome("us_national_qrf_tail_concentration")
         payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
@@ -27235,9 +27343,10 @@ def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
     tmp_path: Path,
 ) -> None:
     """The register is written for full builds and names columns a sample
-    leaves unchecked. Its mismatch follows the tail check's entry: a sample
-    build records the line with that entry's reason, and a full build fails
-    on the same line."""
+    leaves unchecked. Its mismatch is the entry
+    us_national_qrf_tail_register_current, which declares the tail check's
+    size dependence (2.1 · 5): a sample build records the entry's failure with
+    that reason and goes on, and a full build fails on the same line."""
     from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
     builder = _load_builder_module()
@@ -27250,37 +27359,158 @@ def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
         for entry in us_part_manifest("national").gates
         if entry.id == "us_national_qrf_tail_concentration"
     ]
-    outcomes = {}
+    entry_id = "us_national_qrf_tail_register_current"
+    results = {}
     for sample in (None, {"households": 3000, "fraction": 0.05}):
         failures: list[str] = []
-        let_through: list[dict] = []
-        register_failures, _ = _record_qrf_tail(
-            builder,
-            tmp_path,
-            frame,
-            register=register,
-            allow=False,
-            failures=failures,
-            sample=sample,
-            size_dependent_lines=let_through,
-        )
-        outcomes[sample is not None] = (register_failures, failures, let_through)
+        with open_national_check_run(
+            builder, tmp_path / "out", sample=sample
+        ) as check_run:
+            register_failures = builder._record_qrf_tail_concentration_gate(
+                frame,
+                base_frame=frame,
+                exclusions_path=register,
+                allow_concentration=False,
+                terminal_gate_failures=failures,
+                release_dir=tmp_path,
+                telemetry=builder._TerminalBatchProgress(
+                    _RecordingTelemetry(), failures
+                ),
+            )
+            results[sample is not None] = (
+                register_failures,
+                failures,
+                check_run.outcome(entry_id),
+                check_run.size_dependence(entry_id),
+            )
 
-    (line,), full_failures, full_let_through = outcomes[False]
+    (line,), full_failures, full_outcome, full_reason = results[False]
     assert line.startswith(builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX)
     assert line in full_failures
-    assert full_let_through == []
-    assert outcomes[True] == (
-        [],
-        [],
-        [
-            {
-                "line": line,
-                "entry": "us_national_qrf_tail_concentration",
-                **declared.to_payload(),
-            }
-        ],
+    assert full_outcome.status.value == "failed"
+    assert full_outcome.result.failures == (line,)
+    assert full_reason is None
+    sample_lines, sample_failures, sample_outcome, sample_reason = results[True]
+    assert (sample_lines, sample_failures) == ([], [])
+    assert sample_outcome.status.value == "failed"
+    assert sample_outcome.result.failures == (line,)
+    assert sample_reason == declared
+
+
+_MEDICAID_QUARANTINE_LINE = (
+    "Medicaid final diagnostics not evaluated: SSI decision integrity failed "
+    "upstream (Bernoulli-law violation) and Medicaid eligibility consumes the "
+    "frozen SSI decisions; quarantined instead of mis-measured (microcosm#547)."
+)
+_MEDICAID_CRASH_LINE = (
+    "Medicaid final diagnostics evaluation crashed in degraded mode; recorded "
+    "instead of masking earlier failures: a stand-in crash"
+)
+
+
+def _part_outcomes(results_file: Path) -> dict[str, dict]:
+    """The outcomes a check results file records, by entry."""
+
+    (part,) = json.loads(results_file.read_text())["parts"]
+    return {
+        outcome["entry"]: outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [None, {"households": 3000, "fraction": 0.05}],
+    ids=["full-build", "sample-build"],
+)
+def test_medicaid_and_qrf_lines_are_entries(tmp_path: Path, sample) -> None:
+    """The Medicaid measurement's guard lines and the QRF register's lines are
+    entries of the national part (2.1 · 5), decided where the lines are made
+    and waiting for the end of the build. Each place adds the same lines to
+    the same list as before, so a build stops where it stopped and with the
+    same message, and the part's results file records the entry's failed
+    outcome. A quarantined measurement fails
+    us_national_medicaid_final_diagnostics_not_evaluated and a register
+    mismatch us_national_qrf_tail_register_current, which a sample build lets
+    through with the reason each declares; a crashed evaluation fails
+    us_national_medicaid_final_diagnostics, which every build stops on."""
+
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_dispersed_values())
+    register = _qrf_tail_register(
+        tmp_path, {"short_term_capital_gains": "absent from this export"}
     )
+    full_build = sample is None
+
+    # A quarantined measurement, then a register mismatch, in one run.
+    quarantined_out = tmp_path / "quarantined"
+    with open_national_check_run(builder, quarantined_out, sample=sample):
+        quarantined = builder._record_medicaid_final_diagnostics(
+            [_MEDICAID_QUARANTINE_LINE], quarantined=True, degraded=True
+        )
+        failures: list[str] = []
+        register_lines = builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            exclusions_path=register,
+            allow_concentration=False,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
+        )
+        builder._finish_national_checks()
+    assert quarantined == ([_MEDICAID_QUARANTINE_LINE] if full_build else [])
+    assert len(register_lines) == (1 if full_build else 0)
+    outcomes = _part_outcomes(quarantined_out / builder.CHECK_RESULTS_FILENAME)
+    not_evaluated = outcomes["us_national_medicaid_final_diagnostics_not_evaluated"]
+    assert not_evaluated["status"] == "failed"
+    assert not_evaluated["failures"] == [_MEDICAID_QUARANTINE_LINE]
+    register_outcome = outcomes["us_national_qrf_tail_register_current"]
+    assert register_outcome["status"] == "failed"
+    (register_line,) = register_outcome["failures"]
+    assert register_line.startswith(builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX)
+    for outcome in (not_evaluated, register_outcome):
+        recorded = outcome.get("reduced_build_record")
+        if full_build:
+            assert recorded is None
+        else:
+            assert recorded["classification"] == "size_dependent"
+    # The quarantine line is not the evaluated measurement's entry.
+    assert outcomes["us_national_medicaid_final_diagnostics"]["status"] == "passed"
+
+    # A crashed evaluation stops every build, a sample build included.
+    crashed_out = tmp_path / "crashed"
+    with open_national_check_run(builder, crashed_out, sample=sample):
+        crashed = builder._record_medicaid_final_diagnostics(
+            [_MEDICAID_CRASH_LINE], quarantined=False, degraded=True
+        )
+        builder._finish_national_checks()
+    assert crashed == [_MEDICAID_CRASH_LINE]
+    outcomes = _part_outcomes(crashed_out / builder.CHECK_RESULTS_FILENAME)
+    evaluated = outcomes["us_national_medicaid_final_diagnostics"]
+    assert evaluated["status"] == "failed"
+    assert evaluated["failures"] == [_MEDICAID_CRASH_LINE]
+    assert evaluated.get("reduced_build_record") is None
+    assert (
+        outcomes["us_national_medicaid_final_diagnostics_not_evaluated"]["status"]
+        == "passed"
+    )
+
+    # A measurement with no guard line fails neither entry.
+    clean_out = tmp_path / "clean"
+    with open_national_check_run(builder, clean_out, sample=sample) as check_run:
+        assert (
+            builder._record_medicaid_final_diagnostics(
+                [], quarantined=False, degraded=False
+            )
+            == []
+        )
+        for entry_id in (
+            "us_national_medicaid_final_diagnostics",
+            "us_national_medicaid_final_diagnostics_not_evaluated",
+        ):
+            assert check_run.outcome(entry_id).status.value == "passed"
 
 
 def test_a_sample_build_has_no_incumbent_to_compare_against(

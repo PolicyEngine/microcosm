@@ -641,7 +641,6 @@ def test_a_tail_register_that_never_loads_leaves_its_entry_without_an_outcome(
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=None,
-            size_dependent_lines=[],
         )
         == []
     )
@@ -654,6 +653,8 @@ def test_a_tail_register_that_never_loads_leaves_its_entry_without_an_outcome(
     assert f"[{tail}] no outcome" in " ".join(
         check_run.absent_evidence_lines(NATIONAL_END_STAGE)
     )
+    # Nor does the register's own entry, which reads the register's match.
+    assert check_run.outcome("us_national_qrf_tail_register_current") is None
 
 
 # ---------------------------------------------------------------------------
@@ -1052,36 +1053,32 @@ def test_a_sample_build_still_stops_on_a_check_that_declares_nothing(
 def test_lines_the_tool_writes_follow_their_entrys_declaration(
     tmp_path, release
 ) -> None:
-    """The Medicaid quarantine line follows the final SSI take-up law, and the
-    QRF register lines the tail check: a sample build lets them through with
-    their entry's reason, and a full build fails on them."""
+    """The Medicaid quarantine line and the QRF register lines are entries of
+    their own (2.1 · 5), each declaring the size dependence of the entry its
+    lines followed: the final SSI take-up law and the tail check. A sample
+    build lets their failures through with that reason, and a full build fails
+    on them. The line of a Medicaid evaluation that crashed declares nothing,
+    so it fails a sample build too."""
 
-    for entry_id in (
-        "us_national_ssi_take_up_final",
-        "us_national_qrf_tail_concentration",
-    ):
-        lines = [f"{entry_id}: first line.", f"{entry_id}: second line."]
+    assert not hasattr(release, "_enforced_lines_of")
+    followed = {
+        "us_national_medicaid_final_diagnostics_not_evaluated": (
+            "us_national_ssi_take_up_final"
+        ),
+        "us_national_qrf_tail_register_current": "us_national_qrf_tail_concentration",
+    }
+    for entry_id, follows in followed.items():
+        assert _SIZE_DEPENDENT[entry_id] == _SIZE_DEPENDENT[follows], entry_id
         _open(release, _args(tmp_path, **_sample(tmp_path)))
-        let_through: list[dict] = []
-        assert (
-            release._enforced_lines_of(entry_id, lines, let_through=let_through) == []
-        )
-        assert let_through == [
-            {"line": line, "entry": entry_id, **_SIZE_DEPENDENT[entry_id].to_payload()}
-            for line in lines
-        ]
+        assert release._national_lets_through(entry_id) is True
         _open(release, _args(tmp_path))
-        let_through = []
-        assert (
-            release._enforced_lines_of(entry_id, lines, let_through=let_through)
-            == lines
-        )
-        assert let_through == []
-    # A line that follows an entry declaring nothing fails a sample build too.
+        assert release._national_lets_through(entry_id) is False
+    assert "us_national_medicaid_final_diagnostics" not in _SIZE_DEPENDENT
     _open(release, _args(tmp_path, **_sample(tmp_path)))
-    assert release._enforced_lines_of(_PREGNANCY, ["a line"], let_through=[]) == [
-        "a line"
-    ]
+    assert (
+        release._national_lets_through("us_national_medicaid_final_diagnostics")
+        is False
+    )
 
 
 # ---------------------------------------------------------------------------
