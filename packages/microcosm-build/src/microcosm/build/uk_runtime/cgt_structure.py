@@ -37,13 +37,13 @@ from microcosm.build.uk_runtime.advani_summers import (
 from microcosm.build.uk_runtime.cgt_imputation import (
     UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS,
     UKCGTPolicyParameters,
+    uk_cgt_component_sum_columns,
     uk_cgt_component_sum_income,
     uk_cgt_policy_parameters,
 )
 from microcosm.build.uk_runtime.hmrc_capital_gains import (
     HMRC_CGT_INCOME_BAND_LOWER_BOUNDS,
 )
-from microcosm.build.uk_runtime.hmrc_income import LOSS_RELIEF_COLUMN
 from microcosm.build.uk_runtime.national_frame import (
     uk_national_frame,
     uk_time_period,
@@ -757,12 +757,9 @@ def _component_sum_income(person: pd.DataFrame, rows: np.ndarray) -> np.ndarray:
     microcosm#1879). Only the columns that sum reads are selected; a missing
     component is refused by name there.
     """
-    read = [
-        column
-        for column in (*UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS, LOSS_RELIEF_COLUMN)
-        if column in person.columns
-    ]
-    income = uk_cgt_component_sum_income(person.loc[rows, read])
+    income = uk_cgt_component_sum_income(
+        person.loc[rows, uk_cgt_component_sum_columns(person)]
+    )
     if not np.isfinite(income).all():
         raise ValueError("CGT component-sum income contains non-finite values.")
     return income
