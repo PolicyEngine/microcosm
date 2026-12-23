@@ -19399,9 +19399,10 @@ def _print_build_result(
 
     The release is the release directory's name. ``publication`` is
     :func:`_finish_build_folder_release`'s result: ``publish_command`` lists
-    the build in its release without making it current, and
-    ``promote_command``, run after review, makes it the release's current
-    build, as ``promotion`` says.
+    the build in its release, current only when its verification report
+    allows it (``docs/automatic-promotion.md``), and ``promote_command``, run
+    after review, makes it the release's current build, as ``promotion``
+    says.
     """
 
     release = release_dir.name

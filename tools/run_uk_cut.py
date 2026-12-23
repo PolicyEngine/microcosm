@@ -1066,7 +1066,8 @@ def certify_argv(paths: CutPaths, *, python: str) -> list[str]:
 
 
 def publish_argv(paths: CutPaths, *, python: str, preflight_only: bool) -> list[str]:
-    """Publish the build into its folder; never make it the current build.
+    """Publish the build into its folder, current only when its verification
+    report allows it (``docs/automatic-promotion.md``); never ``--make-current``.
 
     The assembler leaves the dataset and its calibration in the build
     folder's ``artifacts/``, outside the release directory, so that is the artifact

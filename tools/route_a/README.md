@@ -743,8 +743,11 @@ never the build. Once certification is accepted the driver removes
 and the published build ID, the candidate paths and preflight verdicts, plus
 two manual commands the driver never runs: `publish_command` publishes the
 build through the emitter into its folder of the release certification chose,
-and `promote_command` then makes it that release's current build (the root
-README's "Releasing & alerts").
+which makes it current only when its verification report allows it, and
+`promote_command` makes a build it left not current that release's current
+build, with `--forced-reason "<why>"` where the report does not allow it
+(the root README's "Releasing & alerts", and
+[automatic promotion](../../docs/automatic-promotion.md)).
 
 ## Published run's release argv
 

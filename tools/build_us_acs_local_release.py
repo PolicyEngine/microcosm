@@ -14809,8 +14809,8 @@ def do_package(
         },
         "is_default": False,
         "files": sorted(path.name for path in release_dir.iterdir()),
-        # Publishing lists the build without making it current; promoting,
-        # after review, makes it the release's current build.
+        # Publishing lists the build, current only when its verification
+        # report allows it; promoting, after review, makes it current.
         **publication_commands(
             release_dir, repo_id=HF_REPO_ID, artifact_root=artifact_root
         ),

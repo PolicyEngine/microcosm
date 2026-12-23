@@ -21,9 +21,10 @@ record of that kind. The release manifest lists the record under the key
 The national release publishes each build into its own folder,
 ``releases/microcosm-uk-2024-25-national/<build>/``, through the emitter.
 The build is the calibration attempt ID, and both manifests name the release
-and the build; nothing is tagged. The publication command lists the build
-without making it current; the promotion command, run after review, makes
-it the release's current build.
+and the build; nothing is tagged. The publication command lists the build,
+and makes it current only when its verification report allows it
+(docs/automatic-promotion.md); the promotion command, run after review,
+makes a build it left not current the release's current build.
 """
 
 from __future__ import annotations
@@ -708,8 +709,8 @@ def _stage_and_finalize(
         npz_destination.unlink(missing_ok=True)
         raise
 
-    # Publication lists the build without making it current; the reviewed
-    # promotion is the second command.
+    # Publication lists the build, current only when its verification report
+    # allows it; the reviewed promotion is the second command.
     publish_command = shlex.join(
         [
             "uv",

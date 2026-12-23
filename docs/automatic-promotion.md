@@ -48,16 +48,19 @@ The upload makes the build current in the same change, one commit to
   promotion part compared the build with: the `details.current_build` of the
   `*_current_build_comparison` outcome in the `<part>.current_build` stage of
   `national_promotion` or `local_promotion`. A comparison that found no
-  current build (`evidence_absent`) matches only a release that still has
-  none.
+  current build to compare with is recorded as `evidence_absent` and blocks
+  the promotion group, so a release's first verified build is uploaded
+  without becoming current, and is made current with a forced promotion.
 
 Otherwise the build is uploaded without becoming current. The printed JSON's
 `not_current_reason` says which rule kept it, and the explanation on stderr
 repeats it; neither makes the command fail. A `releases.json` that cannot be
 read also keeps the build from becoming current, because its current build
 is not known. A build that is current already, because an earlier upload of
-it that was pending or expired landed later, stays current when the upload is
-run again.
+it that was pending or expired landed later or a forced promotion made it
+current, stays current when the upload is run again, and the output gives no
+`not_current_reason`. A `--make-current` refused while `releases.json` cannot
+be read uploads nothing: run the command again once it can be read.
 
 Once an upload that made its build current has landed, the command runs the
 check a promotion runs (`_check_promotion`: `microcosm.data.load` returns the
@@ -93,7 +96,9 @@ it. It refuses:
 - a report that lists a waived outcome;
 - a build compared with another current build, with the message
   `build <build> was compared with <compared>, but the current build of
-  <release> is now <current>; verify it again, or give --forced-reason`.
+  <release> is now <current>; verify it again, or give --forced-reason`;
+- the build that is current already, saying so: promoting it again needs
+  `--forced-reason`.
 
 Making an older build current again is a promotion like any other, so its
 report, which compared it with the build that was current then, usually needs
@@ -112,7 +117,9 @@ The reason must be one line of text, not blank, at most 500 characters, with
 no control characters (`check_forced_reason` in
 `microcosm_emitter_interface.verification_reports`); the command checks it
 before anything else and sends it with the promotion
-(`PromoteBuild.forced_reason`). A reason makes current a build without a
+(`PromoteBuild.forced_reason`). The emitter writes it, with the report's path
+and SHA-256, into the description of the release commit on the Hugging Face
+Hub, which anyone who can read the repository sees. A reason makes current a build without a
 report, a build whose promotion group failed or was skipped, a build with a
 waived outcome, and a build compared with another current build. No reason
 makes current:

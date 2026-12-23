@@ -747,7 +747,8 @@ The command hands the withdrawal to the emitter's release writer, which sets
 the build's `withdrawn` flag in `releases.json` and leaves its folder as
 published. The writer refuses the release's current build (make another
 build current first: `microcosm-promote-release-build <repository> <release>
-<that build>`) and a
+<that build>`, with `--forced-reason "<why>"` when that build's verification
+report does not allow it) and a
 build `releases.json` does not list, and never makes a withdrawn build
 current: `--promote` is refused, and publishing it again with
 `--make-current` reports it published but not current. The command refuses
