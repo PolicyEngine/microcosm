@@ -14,6 +14,10 @@ stop anyway: the stop names a stage where it named a phase, and, on a stopped
 run with a missing earlier file, an entry without an outcome in a stage after
 the stop is ``unreached`` (not blocking) where it was ``evidence_absent`` in
 the rest of the old phase. The run stops in the same step either way.
+
+Finalize's own two decisions became entries after the recording (2.1 · 5):
+they pass with their stand-in checks wherever finalize runs, and are
+``unreached`` where the run stops before it.
 """
 
 from __future__ import annotations
@@ -58,6 +62,16 @@ _STOPPED_AT = {
     "stop_at_finalize_on_two_entries": ("local.end", "local.take_up"),
     "stop_at_package": ("local.end", "local.work_experience_inputs"),
 }
+
+
+#: Finalize's own decisions, entries since 2.1 · 5, after the recording.
+_ADDED_SINCE_THE_RECORDING = ("us_local_calibration", "us_local_consumer_ready")
+
+
+def _finalize_ran(case: str) -> bool:
+    stopped_step = _RECORDED["cases"][case]["stopped_step"]
+    steps = list(US_LOCAL_STEP_ENTRIES)
+    return stopped_step is None or steps.index(stopped_step) >= steps.index("finalize")
 
 
 @pytest.fixture
@@ -129,12 +143,22 @@ def _expected(case: str) -> dict[str, dict]:
         ):
             row = {**row, "status": "unreached", "blocking": False}
         expected[entry_id] = row
+    for entry_id in _ADDED_SINCE_THE_RECORDING:
+        expected[entry_id] = {
+            "status": "passed" if _finalize_ran(case) else "unreached",
+            "failures": [],
+            "details": {},
+            "blocking": False,
+            "waived": False,
+        }
     return expected
 
 
 def test_the_recording_covers_every_local_entry_and_names_each_stop() -> None:
     for name, case in _RECORDED["cases"].items():
-        assert sorted(case["entries"]) == sorted(us_local_entries())
+        assert sorted(case["entries"]) == sorted(
+            set(us_local_entries()) - set(_ADDED_SINCE_THE_RECORDING)
+        )
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
         assert (case["stopped_step"] is not None) is (name in _STOPPED_AT)
 
