@@ -138,7 +138,7 @@ EXPECTED_COUNTS = {
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 184,
+    "typed_columns": 185,
     "typed_entities": 8,
     "typed_scopes": 7,
 }

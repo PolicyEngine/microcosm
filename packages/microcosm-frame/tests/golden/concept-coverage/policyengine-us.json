@@ -296,6 +296,10 @@
     "name": "takes_up_nm_premium_assistance_if_eligible"
    },
    {
+    "entity": "person",
+    "name": "takes_up_part_d_lis_if_eligible"
+   },
+   {
     "entity": "spm_unit",
     "name": "takes_up_school_meals_if_eligible"
    },
@@ -341,7 +345,7 @@
    }
   ]
  },
- "covered_count": 60,
+ "covered_count": 61,
  "covered_inputs": [
   {
    "entity": "person",
@@ -524,6 +528,10 @@
    "name": "takes_up_nm_premium_assistance_if_eligible"
   },
   {
+   "entity": "person",
+   "name": "takes_up_part_d_lis_if_eligible"
+  },
+  {
    "entity": "spm_unit",
    "name": "takes_up_school_meals_if_eligible"
   },
@@ -585,8 +593,8 @@
   }
  ],
  "engine": "policyengine-us",
- "engine_version": "2.180.7",
- "input_count": 1421,
+ "engine_version": "2.239.23",
+ "input_count": 1830,
  "schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
  "structural_inputs": [
   {
@@ -644,6 +652,10 @@
    "name": "able_contributions_person"
   },
   {
+   "entity": "person",
+   "name": "aca_advance_ptc_paid_on_eligible_estimate"
+  },
+  {
    "entity": "tax_unit",
    "name": "aca_take_up_draw"
   },
@@ -658,6 +670,10 @@
   {
    "entity": "tax_unit",
    "name": "aca_take_up_reference_probability"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "actual_state_and_local_sales_tax"
   },
   {
    "entity": "person",
@@ -685,11 +701,19 @@
   },
   {
    "entity": "person",
+   "name": "ak_ccap_has_developmental_disability"
+  },
+  {
+   "entity": "person",
    "name": "ak_ccap_provider_type"
   },
   {
    "entity": "spm_unit",
    "name": "ak_hap_dwelling_type"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ak_hap_wood_coal_source"
   },
   {
    "entity": "person",
@@ -702,6 +726,22 @@
   {
    "entity": "household",
    "name": "ak_ssp_excluded_institutional_setting"
+  },
+  {
+   "entity": "person",
+   "name": "ak_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ak_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ak_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ak_ui_quarters_with_wages"
   },
   {
    "entity": "spm_unit",
@@ -765,19 +805,15 @@
   },
   {
    "entity": "person",
+   "name": "al_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
    "name": "al_ui_high_quarter_wages"
   },
   {
    "entity": "person",
-   "name": "al_ui_quarters_with_wages"
-  },
-  {
-   "entity": "person",
    "name": "al_ui_second_high_quarter_wages"
-  },
-  {
-   "entity": "person",
-   "name": "al_ui_weekly_earnings"
   },
   {
    "entity": "person",
@@ -830,6 +866,26 @@
   {
    "entity": "person",
    "name": "ar_sra_care_type"
+  },
+  {
+   "entity": "person",
+   "name": "ar_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ar_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ar_ui_is_succeeding_benefit_year_claim"
+  },
+  {
+   "entity": "person",
+   "name": "ar_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ar_ui_wages_since_previous_claim"
   },
   {
    "entity": "spm_unit",
@@ -893,6 +949,26 @@
   },
   {
    "entity": "person",
+   "name": "az_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "az_ui_benefit_determination_day"
+  },
+  {
+   "entity": "person",
+   "name": "az_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "az_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "az_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
    "name": "bank_account_assets"
   },
   {
@@ -906,6 +982,10 @@
   {
    "entity": "household",
    "name": "block_geoid"
+  },
+  {
+   "entity": "person",
+   "name": "boarder_income"
   },
   {
    "entity": "person",
@@ -960,6 +1040,10 @@
    "name": "ca_liheap_approved_wood_delivery_cost"
   },
   {
+   "entity": "spm_unit",
+   "name": "ca_liheap_local_energy_burden_group"
+  },
+  {
    "entity": "tax_unit",
    "name": "ca_other_additions"
   },
@@ -1009,6 +1093,18 @@
   },
   {
    "entity": "person",
+   "name": "ca_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ca_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ca_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
    "name": "care_and_support_costs"
   },
   {
@@ -1030,6 +1126,14 @@
   {
    "entity": "household",
    "name": "cbsa_code"
+  },
+  {
+   "entity": "person",
+   "name": "census_group_income_recipient"
+  },
+  {
+   "entity": "person",
+   "name": "census_group_income_sources_received"
   },
   {
    "entity": "person",
@@ -1108,14 +1212,6 @@
    "name": "co_care_worker_credit_eligible_care_worker"
   },
   {
-   "entity": "spm_unit",
-   "name": "co_ccap_is_in_entry_process"
-  },
-  {
-   "entity": "spm_unit",
-   "name": "co_ccap_is_in_re_determination_process"
-  },
-  {
    "entity": "person",
    "name": "co_denver_employee_occupational_privilege_tax_months"
   },
@@ -1130,6 +1226,18 @@
   {
    "entity": "spm_unit",
    "name": "co_leap_dwelling_type"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "co_leap_gathers_own_wood"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "co_leap_uses_propane_bottles"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "co_leap_vendor_heating_cost_available"
   },
   {
    "entity": "person",
@@ -1158,6 +1266,30 @@
   {
    "entity": "person",
    "name": "co_sheridan_employee_occupational_privilege_tax_months"
+  },
+  {
+   "entity": "person",
+   "name": "co_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "co_ui_claim_start_month"
+  },
+  {
+   "entity": "person",
+   "name": "co_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "co_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "co_ui_highest_consecutive_two_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "co_ui_second_high_quarter_wages"
   },
   {
    "entity": "spm_unit",
@@ -1209,7 +1341,27 @@
   },
   {
    "entity": "person",
+   "name": "ct_c4k_provider_town"
+  },
+  {
+   "entity": "person",
    "name": "ct_c4k_provider_type"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ct_chet_contributions"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ct_chet_eligible_carryforward"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ct_funeral_honor_guard_compensation"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ct_licensed_family_child_care_homes"
   },
   {
    "entity": "tax_unit",
@@ -1240,6 +1392,30 @@
    "name": "ct_tfa_region"
   },
   {
+   "entity": "person",
+   "name": "ct_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ct_ui_construction_worker"
+  },
+  {
+   "entity": "person",
+   "name": "ct_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ct_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ct_ui_in_loco_parentis_claimant_id"
+  },
+  {
+   "entity": "person",
+   "name": "ct_ui_second_high_quarter_wages"
+  },
+  {
    "entity": "household",
    "name": "current_home_energy_use"
   },
@@ -1254,6 +1430,14 @@
   {
    "entity": "spm_unit",
    "name": "dc_ccsp_enrolled"
+  },
+  {
+   "entity": "person",
+   "name": "dc_ccsp_provider_capital_quality_designation"
+  },
+  {
+   "entity": "person",
+   "name": "dc_ccsp_provider_participates_in_qin"
   },
   {
    "entity": "person",
@@ -1278,6 +1462,26 @@
   {
    "entity": "person",
    "name": "dc_other_subtractions"
+  },
+  {
+   "entity": "person",
+   "name": "dc_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "dc_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "dc_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "dc_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "dc_ui_second_high_quarter_wages"
   },
   {
    "entity": "marital_unit",
@@ -1306,6 +1510,22 @@
   {
    "entity": "household",
    "name": "de_ssp_living_arrangement"
+  },
+  {
+   "entity": "person",
+   "name": "de_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "de_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "de_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "de_ui_second_high_quarter_wages"
   },
   {
    "entity": "person",
@@ -1489,6 +1709,10 @@
   },
   {
    "entity": "person",
+   "name": "early_childhood_educator_expense"
+  },
+  {
+   "entity": "person",
    "name": "early_withdrawal_penalty"
   },
   {
@@ -1526,6 +1750,10 @@
   {
    "entity": "tax_unit",
    "name": "electric_wiring_expenditures"
+  },
+  {
+   "entity": "person",
+   "name": "elects_medicaid_waiver_payments_in_earned_income"
   },
   {
    "entity": "person",
@@ -1665,6 +1893,26 @@
   },
   {
    "entity": "person",
+   "name": "esi_family_coverage_eligible"
+  },
+  {
+   "entity": "person",
+   "name": "esi_family_coverage_offered"
+  },
+  {
+   "entity": "person",
+   "name": "esi_family_required_contribution"
+  },
+  {
+   "entity": "person",
+   "name": "esi_provides_minimum_value"
+  },
+  {
+   "entity": "person",
+   "name": "esi_self_only_required_contribution"
+  },
+  {
+   "entity": "person",
    "name": "estate_income"
   },
   {
@@ -1780,6 +2028,22 @@
    "name": "fl_sr_provider_type"
   },
   {
+   "entity": "person",
+   "name": "fl_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "fl_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "fl_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "fl_ui_quarters_with_wages"
+  },
+  {
    "entity": "tax_unit",
    "name": "foreign_earned_income_exclusion_allocable_deductions"
   },
@@ -1837,15 +2101,19 @@
   },
   {
    "entity": "person",
+   "name": "ga_caps_pre_k_at_previous_determination"
+  },
+  {
+   "entity": "person",
+   "name": "ga_caps_pre_k_enrolled"
+  },
+  {
+   "entity": "person",
    "name": "ga_caps_provider_type"
   },
   {
    "entity": "person",
    "name": "ga_caps_quality_rating"
-  },
-  {
-   "entity": "tax_unit",
-   "name": "ga_investment_in_529_plan_deduction"
   },
   {
    "entity": "tax_unit",
@@ -1860,12 +2128,40 @@
    "name": "ga_other_subtractions"
   },
   {
+   "entity": "household",
+   "name": "ga_power_iqd_electricity_provider"
+  },
+  {
    "entity": "person",
    "name": "ga_rla_hourly_component_overtime"
   },
   {
    "entity": "person",
    "name": "ga_ssp_in_nursing_home_or_institutionalized_hospice"
+  },
+  {
+   "entity": "person",
+   "name": "ga_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ga_ui_claim_filing_month"
+  },
+  {
+   "entity": "person",
+   "name": "ga_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ga_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ga_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ga_ui_second_high_quarter_wages"
   },
   {
    "entity": "person",
@@ -1898,6 +2194,10 @@
   {
    "entity": "person",
    "name": "gi_cash_assistance"
+  },
+  {
+   "entity": "person",
+   "name": "has_als"
   },
   {
    "entity": "person",
@@ -2008,8 +2308,16 @@
    "name": "has_va_health_coverage_at_interview"
   },
   {
+   "entity": "person",
+   "name": "head_start_age_at_public_school_cutoff"
+  },
+  {
    "entity": "spm_unit",
    "name": "head_start_applies_housing_cost_adjustment"
+  },
+  {
+   "entity": "person",
+   "name": "head_start_compulsory_school_age"
   },
   {
    "entity": "spm_unit",
@@ -2094,6 +2402,22 @@
   {
    "entity": "tax_unit",
    "name": "hi_required_to_itemize"
+  },
+  {
+   "entity": "person",
+   "name": "hi_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "hi_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "hi_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "hi_ui_quarters_with_wages"
   },
   {
    "entity": "tax_unit",
@@ -2216,6 +2540,14 @@
    "name": "ia_dependent_claimant_spouse_net_income"
   },
   {
+   "entity": "person",
+   "name": "ia_employee_owner_stock_capital_gain"
+  },
+  {
+   "entity": "person",
+   "name": "ia_farm_capital_gain"
+  },
+  {
    "entity": "spm_unit",
    "name": "ia_liheap_dwelling_type"
   },
@@ -2257,6 +2589,22 @@
   },
   {
    "entity": "person",
+   "name": "ia_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ia_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ia_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ia_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
    "name": "id_aabd_living_arrangement"
   },
   {
@@ -2273,6 +2621,10 @@
   },
   {
    "entity": "spm_unit",
+   "name": "id_liheap_heat_designated_in_rent"
+  },
+  {
+   "entity": "spm_unit",
    "name": "id_liheap_natural_gas_provider"
   },
   {
@@ -2282,6 +2634,22 @@
   {
    "entity": "tax_unit",
    "name": "id_other_subtractions"
+  },
+  {
+   "entity": "person",
+   "name": "id_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "id_ui_forecasted_unemployment_rate"
+  },
+  {
+   "entity": "person",
+   "name": "id_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "id_ui_high_quarter_wages"
   },
   {
    "entity": "spm_unit",
@@ -2313,6 +2681,14 @@
   },
   {
    "entity": "spm_unit",
+   "name": "il_ihwap_receives_qualifying_hud_assistance"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "il_ihwap_receives_qualifying_usda_assistance"
+  },
+  {
+   "entity": "spm_unit",
    "name": "il_liheap_electricity_provider"
   },
   {
@@ -2341,6 +2717,30 @@
   },
   {
    "entity": "person",
+   "name": "il_tanf_lpr_admission_date"
+  },
+  {
+   "entity": "person",
+   "name": "il_tanf_lpr_wait_exempt"
+  },
+  {
+   "entity": "person",
+   "name": "il_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "il_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "il_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "il_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
    "name": "illicit_income"
   },
   {
@@ -2350,6 +2750,18 @@
   {
    "entity": "person",
    "name": "immigration_status_str"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "in_adjacent_state_locally_taxed_income"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "in_adjacent_state_locally_taxed_qualified_overtime"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "in_adjacent_state_locally_taxed_qualified_tips"
   },
   {
    "entity": "tax_unit",
@@ -2428,6 +2840,42 @@
    "name": "in_tax_add_back"
   },
   {
+   "entity": "person",
+   "name": "in_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_last_two_quarters_wages"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_prior_base_period_overlap_wages"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_received_benefits_in_prior_benefit_year"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_requalification_performed_insured_work"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_requalification_wages"
+  },
+  {
+   "entity": "person",
+   "name": "in_ui_requalification_weeks"
+  },
+  {
    "entity": "tax_unit",
    "name": "in_use_tax"
   },
@@ -2462,6 +2910,14 @@
   {
    "entity": "person",
    "name": "investment_interest_expense"
+  },
+  {
+   "entity": "household",
+   "name": "is_affected_by_natural_disaster"
+  },
+  {
+   "entity": "person",
+   "name": "is_american_indian_or_alaska_native_for_chip"
   },
   {
    "entity": "person",
@@ -2501,6 +2957,10 @@
   },
   {
    "entity": "person",
+   "name": "is_eitc_qualified_youth"
+  },
+  {
+   "entity": "person",
    "name": "is_english_proficient"
   },
   {
@@ -2521,6 +2981,10 @@
   },
   {
    "entity": "person",
+   "name": "is_experiencing_domestic_violence"
+  },
+  {
+   "entity": "person",
    "name": "is_farmer_fisher"
   },
   {
@@ -2534,6 +2998,10 @@
   {
    "entity": "person",
    "name": "is_grandparent_of_filer_or_spouse"
+  },
+  {
+   "entity": "person",
+   "name": "is_grandparent_raising_grandchild"
   },
   {
    "entity": "person",
@@ -2785,11 +3253,23 @@
   },
   {
    "entity": "tax_unit",
+   "name": "itemized_medical_expenses_filer_only"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "itemized_medical_expenses_is_schedule_a"
+  },
+  {
+   "entity": "tax_unit",
    "name": "k12_tuition_and_fees"
   },
   {
    "entity": "person",
    "name": "keogh_distributions"
+  },
+  {
+   "entity": "person",
+   "name": "ks_ccap_countable_child_support"
   },
   {
    "entity": "person",
@@ -2810,6 +3290,34 @@
   {
    "entity": "tax_unit",
    "name": "ks_other_subtractions"
+  },
+  {
+   "entity": "person",
+   "name": "ks_personal_property_taxes"
+  },
+  {
+   "entity": "person",
+   "name": "ks_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ks_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ks_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ks_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ks_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ky_ccap_has_protection_permanency_referral"
   },
   {
    "entity": "person",
@@ -2857,6 +3365,22 @@
   },
   {
    "entity": "person",
+   "name": "ky_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ky_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ky_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ky_ui_last_two_quarters_wages"
+  },
+  {
+   "entity": "person",
    "name": "la_ccap_provider_type"
   },
   {
@@ -2870,6 +3394,10 @@
   {
    "entity": "spm_unit",
    "name": "la_general_relief_recipient"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "la_liheap_energy_cost_included_in_rent"
   },
   {
    "entity": "tax_unit",
@@ -2886,6 +3414,26 @@
   {
    "entity": "person",
    "name": "la_receives_blind_exemption"
+  },
+  {
+   "entity": "person",
+   "name": "la_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "la_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "la_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "la_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "la_ui_second_high_quarter_wages"
   },
   {
    "entity": "person",
@@ -2969,15 +3517,51 @@
   },
   {
    "entity": "person",
+   "name": "ma_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ma_ui_benefit_year_start_day"
+  },
+  {
+   "entity": "person",
+   "name": "ma_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ma_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ma_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ma_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
    "name": "major_industry_recode"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "major_purchase_sales_tax"
   },
   {
    "entity": "tax_unit",
    "name": "md_capital_gains_surtax_excepted_gain"
   },
   {
+   "entity": "person",
+   "name": "md_ccs_business_property_sale_proceeds"
+  },
+  {
    "entity": "spm_unit",
    "name": "md_ccs_enrolled"
+  },
+  {
+   "entity": "person",
+   "name": "md_ccs_local_market_rate"
   },
   {
    "entity": "person",
@@ -3004,6 +3588,30 @@
    "name": "md_paa_pending_federal_benefit"
   },
   {
+   "entity": "spm_unit",
+   "name": "md_tca_child_support_noncooperation"
+  },
+  {
+   "entity": "person",
+   "name": "md_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "md_ui_election_judge_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "md_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "md_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "md_ui_quarters_with_wages"
+  },
+  {
    "entity": "tax_unit",
    "name": "me_affordability_payment_subtraction_reported"
   },
@@ -3014,6 +3622,10 @@
   {
    "entity": "spm_unit",
    "name": "me_heap_dwelling_type"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "me_heap_heats_with_wood_pellets"
   },
   {
    "entity": "tax_unit",
@@ -3034,6 +3646,22 @@
   {
    "entity": "tax_unit",
    "name": "me_step_4_share_of_child_care_expenses"
+  },
+  {
+   "entity": "person",
+   "name": "me_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "me_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "me_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "me_ui_second_high_quarter_wages"
   },
   {
    "entity": "person",
@@ -3061,7 +3689,15 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_abd_explicit_marker"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_applicant_separate_resources"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_carry_forward_synth_bitmask"
   },
   {
    "entity": "person",
@@ -3074,6 +3710,22 @@
   {
    "entity": "person",
    "name": "medicaid_ltss_cost_of_care"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_cost_of_care_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_countable_income_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_countable_income_sparse_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_countable_interest_and_dividend_income"
   },
   {
    "entity": "person",
@@ -3093,6 +3745,10 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_csra_override"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_csra_resources_awaiting_transfer_precision_residual"
   },
   {
@@ -3101,11 +3757,31 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_earned_income_deposited_to_qit_precision_residual"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_exempt_earned_income_deposited_to_qit"
   },
   {
    "entity": "person",
    "name": "medicaid_ltss_exempt_unearned_income_deposited_to_qit"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_gross_earned_income_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_gross_earned_income_sparse_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_gross_unearned_income_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_gross_unearned_income_sparse_explicit_marker"
   },
   {
    "entity": "person",
@@ -3181,6 +3857,30 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_irwe_monthly_business_expenses_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_irwe_monthly_payments_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_irwe_monthly_reimbursements_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_irwe_nonrecurring_business_expenses_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_irwe_nonrecurring_payment_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_irwe_nonrecurring_reimbursement_precision_residual"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_is_hospital_inpatient"
   },
   {
@@ -3189,11 +3889,19 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_is_medicare_eligible_explicit_marker"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_long_term_care_insurance_income"
   },
   {
    "entity": "person",
    "name": "medicaid_ltss_medically_needy_expenses"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_medicare_enrolled_explicit_marker"
   },
   {
    "entity": "person",
@@ -3218,6 +3926,18 @@
   {
    "entity": "person",
    "name": "medicaid_ltss_non_delaware_community_spouse_countable_resources_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_qit_adjusted_earned_income_sparse_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_qit_adjusted_needs_based_income_sparse_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_qit_adjusted_unearned_income_sparse_explicit_marker"
   },
   {
    "entity": "person",
@@ -3261,7 +3981,15 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_reported_gross_earned_income_precision_residual"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_reported_gross_unearned_income"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_reported_gross_unearned_income_precision_residual"
   },
   {
    "entity": "person",
@@ -3289,11 +4017,19 @@
   },
   {
    "entity": "person",
+   "name": "medicaid_ltss_state_local_needs_based_assistance"
+  },
+  {
+   "entity": "person",
    "name": "medicaid_ltss_state_needs_based_public_assistance_income"
   },
   {
    "entity": "person",
    "name": "medicaid_ltss_unearned_income_deposited_to_qit"
+  },
+  {
+   "entity": "person",
+   "name": "medicaid_ltss_unearned_income_deposited_to_qit_precision_residual"
   },
   {
    "entity": "person",
@@ -3308,6 +4044,10 @@
    "name": "medicaid_tax_dependent_exception_non_custodial_parent"
   },
   {
+   "entity": "tax_unit",
+   "name": "medicare_irmaa_lived_apart_all_tax_year"
+  },
+  {
    "entity": "person",
    "name": "medicare_part_b_premiums_reported"
   },
@@ -3318,6 +4058,10 @@
   {
    "entity": "spm_unit",
    "name": "meets_ccdf_activity_test"
+  },
+  {
+   "entity": "person",
+   "name": "meets_medicare_esrd_entitlement"
   },
   {
    "entity": "person",
@@ -3344,6 +4088,14 @@
    "name": "mi_ccap_star_rating"
   },
   {
+   "entity": "person",
+   "name": "mi_medicaid_ltss_first_institutionalized_before_oct_1989"
+  },
+  {
+   "entity": "person",
+   "name": "mi_medicaid_ltss_shelter_area"
+  },
+  {
    "entity": "tax_unit",
    "name": "mi_non_refundable_credits"
   },
@@ -3356,8 +4108,28 @@
    "name": "mi_other_subtractions"
   },
   {
+   "entity": "tax_unit",
+   "name": "mi_qualifying_moving_expense_adjustment"
+  },
+  {
    "entity": "person",
    "name": "mi_ssp_living_arrangement"
+  },
+  {
+   "entity": "person",
+   "name": "mi_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mi_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "mi_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mi_ui_quarters_with_wages"
   },
   {
    "entity": "person",
@@ -3369,7 +4141,15 @@
   },
   {
    "entity": "person",
+   "name": "military_retirement_pay_is_armed_forces"
+  },
+  {
+   "entity": "person",
    "name": "military_retirement_pay_survivors"
+  },
+  {
+   "entity": "person",
+   "name": "military_retirement_pay_survivors_is_armed_forces"
   },
   {
    "entity": "person",
@@ -3378,6 +4158,10 @@
   {
    "entity": "person",
    "name": "miscellaneous_income"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "mn_additions_included_in_amt"
   },
   {
    "entity": "spm_unit",
@@ -3456,6 +4240,38 @@
    "name": "mn_renters_credit_qualifying_crp"
   },
   {
+   "entity": "tax_unit",
+   "name": "mn_subtractions_included_in_amt"
+  },
+  {
+   "entity": "person",
+   "name": "mn_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mn_ui_benefit_account_effective_date"
+  },
+  {
+   "entity": "person",
+   "name": "mn_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "mn_ui_has_prior_benefit_account"
+  },
+  {
+   "entity": "person",
+   "name": "mn_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mn_ui_subsequent_covered_wages"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "mo_ccs_assigned_fee_tier"
+  },
+  {
    "entity": "spm_unit",
    "name": "mo_ccs_enrolled"
   },
@@ -3466,6 +4282,10 @@
   {
    "entity": "person",
    "name": "mo_kansas_city_earnings_tax_taxable_earnings"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "mo_liheap_cylinder_propane"
   },
   {
    "entity": "person",
@@ -3505,6 +4325,26 @@
   },
   {
    "entity": "person",
+   "name": "mo_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mo_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "mo_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mo_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mo_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
    "name": "months_receiving_social_security_disability"
   },
   {
@@ -3524,8 +4364,20 @@
    "name": "ms_ccpp_provider_type"
   },
   {
+   "entity": "person",
+   "name": "ms_ccpp_short_term_disability_payments"
+  },
+  {
    "entity": "tax_unit",
    "name": "ms_charitable_contributions_to_qualifying_foster_care_organizations"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ms_liheap_rent_energy_charge"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ms_liheap_rent_energy_intakes"
   },
   {
    "entity": "person",
@@ -3538,6 +4390,26 @@
   {
    "entity": "tax_unit",
    "name": "ms_refundable_credits"
+  },
+  {
+   "entity": "person",
+   "name": "ms_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ms_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ms_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ms_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "msp_payment_was_allocated"
   },
   {
    "entity": "person",
@@ -3580,8 +4452,8 @@
    "name": "mt_elderly_homeowner_or_renter_credit_unbilled_occupancy_months"
   },
   {
-   "entity": "tax_unit",
-   "name": "mt_federal_itemized_personal_property_taxes"
+   "entity": "spm_unit",
+   "name": "mt_liheap_application_month"
   },
   {
    "entity": "spm_unit",
@@ -3598,6 +4470,50 @@
   {
    "entity": "person",
    "name": "mt_ssp_payment_category"
+  },
+  {
+   "entity": "person",
+   "name": "mt_tanf_continuous_presence_until_qualified"
+  },
+  {
+   "entity": "person",
+   "name": "mt_tanf_immigration_screen_date"
+  },
+  {
+   "entity": "person",
+   "name": "mt_tanf_qualified_status_date"
+  },
+  {
+   "entity": "person",
+   "name": "mt_tanf_qualifying_quarters"
+  },
+  {
+   "entity": "person",
+   "name": "mt_tanf_school_attendance"
+  },
+  {
+   "entity": "person",
+   "name": "mt_tanf_us_entry_date"
+  },
+  {
+   "entity": "person",
+   "name": "mt_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mt_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "mt_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mt_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "mt_us_govt_mutual_fund_dividends_person"
   },
   {
    "entity": "tax_unit",
@@ -3642,6 +4558,30 @@
   {
    "entity": "person",
    "name": "nc_sa_facility_rate"
+  },
+  {
+   "entity": "person",
+   "name": "nc_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nc_ui_claim_month"
+  },
+  {
+   "entity": "person",
+   "name": "nc_ui_disaster_related_unemployment"
+  },
+  {
+   "entity": "person",
+   "name": "nc_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "nc_ui_last_two_quarters_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nc_ui_quarters_with_wages"
   },
   {
    "entity": "spm_unit",
@@ -3701,7 +4641,35 @@
   },
   {
    "entity": "person",
+   "name": "nd_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nd_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "nd_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nd_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nd_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nd_ui_third_high_quarter_wages"
+  },
+  {
+   "entity": "person",
    "name": "ne_aabd_alternate_living_arrangement"
+  },
+  {
+   "entity": "person",
+   "name": "ne_aabd_board_and_room_charge"
   },
   {
    "entity": "spm_unit",
@@ -3724,6 +4692,10 @@
    "name": "ne_liheap_dwelling_type"
   },
   {
+   "entity": "spm_unit",
+   "name": "ne_liheap_heats_with_corn"
+  },
+  {
    "entity": "tax_unit",
    "name": "ne_other_additions"
   },
@@ -3738,6 +4710,30 @@
   {
    "entity": "person",
    "name": "ne_school_readiness_credit_eligible_worker"
+  },
+  {
+   "entity": "person",
+   "name": "ne_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ne_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ne_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ne_ui_previous_weekly_benefit_amount"
+  },
+  {
+   "entity": "person",
+   "name": "ne_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ne_ui_wages_since_previous_claim"
   },
   {
    "entity": "tax_unit",
@@ -3776,6 +4772,10 @@
    "name": "nh_ccap_provider_type"
   },
   {
+   "entity": "tax_unit",
+   "name": "nh_education_tax_credit_qualified_contributions"
+  },
+  {
    "entity": "spm_unit",
    "name": "nh_fap_dwelling_type"
   },
@@ -3800,6 +4800,30 @@
    "name": "nh_ssp_has_essential_person"
   },
   {
+   "entity": "person",
+   "name": "nh_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nh_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "nh_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nh_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "nj_alternative_business_loss_carryforward"
+  },
+  {
+   "entity": "person",
+   "name": "nj_ccap_child_in_active_authorization"
+  },
+  {
    "entity": "spm_unit",
    "name": "nj_ccap_enrolled"
   },
@@ -3820,10 +4844,6 @@
    "name": "nj_medicaid_ltss_pre_october_1989_institutionalization"
   },
   {
-   "entity": "tax_unit",
-   "name": "nj_non_refundable_credits"
-  },
-  {
    "entity": "person",
    "name": "nj_other_additions"
   },
@@ -3841,31 +4861,23 @@
   },
   {
    "entity": "person",
-   "name": "nj_unemployment_insurance_base_period_wages"
+   "name": "nj_ui_base_period_wages"
   },
   {
    "entity": "person",
-   "name": "nj_unemployment_insurance_base_period_weeks"
+   "name": "nj_ui_base_weeks"
   },
   {
    "entity": "person",
-   "name": "nj_unemployment_insurance_qualifying_dependents"
+   "name": "nj_ui_dependent_count"
   },
   {
    "entity": "person",
-   "name": "nj_unemployment_insurance_spouse_employed_when_claim_established"
+   "name": "nj_ui_gross_weekly_earnings"
   },
   {
-   "entity": "person",
-   "name": "nj_unemployment_insurance_weekly_gross_wages"
-  },
-  {
-   "entity": "person",
-   "name": "nj_unemployment_insurance_weeks_claimed"
-  },
-  {
-   "entity": "person",
-   "name": "nj_unemployment_insurance_working_less_than_full_time"
+   "entity": "tax_unit",
+   "name": "nm_business_sale_net_capital_gain"
   },
   {
    "entity": "spm_unit",
@@ -3929,11 +4941,39 @@
   },
   {
    "entity": "person",
+   "name": "nm_qualifying_medical_expenses_paid"
+  },
+  {
+   "entity": "person",
+   "name": "nm_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nm_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "nm_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nm_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
    "name": "non_public_school_tuition"
   },
   {
    "entity": "person",
    "name": "non_sch_d_capital_gains"
+  },
+  {
+   "entity": "person",
+   "name": "noncovered_government_pension"
+  },
+  {
+   "entity": "person",
+   "name": "noncovered_other_pension"
   },
   {
    "entity": "spm_unit",
@@ -3958,6 +4998,22 @@
   {
    "entity": "person",
    "name": "nv_oss_care_setting"
+  },
+  {
+   "entity": "person",
+   "name": "nv_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nv_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "nv_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "nv_ui_quarters_with_wages"
   },
   {
    "entity": "person",
@@ -4008,6 +5064,26 @@
    "name": "ny_drive_clean_vehicle_electric_range"
   },
   {
+   "entity": "tax_unit",
+   "name": "ny_geothermal_energy_system_credit_carryover"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ny_geothermal_energy_system_refund_elected"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ny_geothermal_energy_system_service_date"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ny_geothermal_lease_credit_prior_years"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ny_geothermal_lease_years_elapsed"
+  },
+  {
    "entity": "spm_unit",
    "name": "ny_heap_dwelling_type"
   },
@@ -4020,12 +5096,16 @@
    "name": "ny_other_subtractions"
   },
   {
-   "entity": "tax_unit",
-   "name": "ny_pass_through_entity_tax_credit_claimed"
+   "entity": "person",
+   "name": "ny_pass_through_entity_tax_direct_share"
   },
   {
    "entity": "tax_unit",
    "name": "ny_qualified_geothermal_energy_system_expenditures"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ny_qualified_geothermal_lease_total_payments"
   },
   {
    "entity": "tax_unit",
@@ -4042,6 +5122,10 @@
   {
    "entity": "person",
    "name": "ny_ssp_care_setting"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "ny_state_only_charitable_deduction"
   },
   {
    "entity": "person",
@@ -4064,10 +5148,6 @@
    "name": "ny_ui_second_high_quarter_wages"
   },
   {
-   "entity": "person",
-   "name": "ny_ui_weekly_hours_worked"
-  },
-  {
    "entity": "spm_unit",
    "name": "ny_veteran_assistance_received"
   },
@@ -4076,12 +5156,16 @@
    "name": "ny_yonkers_nonresident_earnings"
   },
   {
+   "entity": "person",
+   "name": "nyc_pass_through_entity_tax_direct_share"
+  },
+  {
    "entity": "tax_unit",
    "name": "nyc_unincorporated_business_credit"
   },
   {
    "entity": "person",
-   "name": "offered_aca_disqualifying_esi"
+   "name": "offered_esi"
   },
   {
    "entity": "person",
@@ -4152,6 +5236,10 @@
    "name": "oh_other_subtractions"
   },
   {
+   "entity": "spm_unit",
+   "name": "oh_pipp_plus_enrolled"
+  },
+  {
    "entity": "person",
    "name": "oh_qualifying_capital_gain"
   },
@@ -4172,12 +5260,32 @@
    "name": "oh_section_179_expense_add_back"
   },
   {
-   "entity": "tax_unit",
-   "name": "ok_adjustments"
+   "entity": "person",
+   "name": "oh_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "oh_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "oh_ui_qualifying_weeks"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ok_ccs_certified_assets"
+  },
+  {
+   "entity": "person",
+   "name": "ok_ccs_financial_exemption"
   },
   {
    "entity": "person",
    "name": "ok_ccs_provider_setting"
+  },
+  {
+   "entity": "person",
+   "name": "ok_ccs_school_age_pause_exception"
   },
   {
    "entity": "person",
@@ -4205,6 +5313,10 @@
   },
   {
    "entity": "tax_unit",
+   "name": "ok_other_adjustments"
+  },
+  {
+   "entity": "tax_unit",
    "name": "ok_other_subtractions"
   },
   {
@@ -4217,7 +5329,7 @@
   },
   {
    "entity": "person",
-   "name": "ok_ui_base_period_total_wages"
+   "name": "ok_ui_base_period_wages"
   },
   {
    "entity": "person",
@@ -4229,7 +5341,7 @@
   },
   {
    "entity": "person",
-   "name": "ok_ui_high_quarter_total_wages"
+   "name": "ok_ui_high_quarter_wages"
   },
   {
    "entity": "person",
@@ -4289,6 +5401,34 @@
   },
   {
    "entity": "person",
+   "name": "or_ui_base_period_hours"
+  },
+  {
+   "entity": "person",
+   "name": "or_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "or_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "or_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "or_ui_post_preceding_benefit_year_wages"
+  },
+  {
+   "entity": "person",
+   "name": "or_ui_received_preceding_benefit_year_benefits"
+  },
+  {
+   "entity": "person",
+   "name": "orr_eligibility_date"
+  },
+  {
+   "entity": "person",
    "name": "other_credits"
   },
   {
@@ -4332,6 +5472,14 @@
    "name": "pa_ccw_provider_type"
   },
   {
+   "entity": "spm_unit",
+   "name": "pa_liheap_blended_fuel"
+  },
+  {
+   "entity": "person",
+   "name": "pa_medicaid_ltss_prior_disability_medicaid_before_age_65"
+  },
+  {
    "entity": "tax_unit",
    "name": "pa_other_additions"
   },
@@ -4357,19 +5505,23 @@
   },
   {
    "entity": "person",
-   "name": "pa_uc_base_year_wages"
+   "name": "pa_ui_base_period_wages"
   },
   {
    "entity": "person",
-   "name": "pa_uc_credit_weeks"
+   "name": "pa_ui_credit_weeks"
   },
   {
    "entity": "person",
-   "name": "pa_uc_gross_weekly_earnings"
+   "name": "pa_ui_full_time_weekly_wage"
   },
   {
    "entity": "person",
-   "name": "pa_uc_highest_quarter_wages"
+   "name": "pa_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "pa_ui_high_quarter_wages"
   },
   {
    "entity": "person",
@@ -4382,6 +5534,58 @@
   {
    "entity": "household",
    "name": "parent_has_less_than_high_school_education"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_application_month"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_blind_work_expense_exclusion"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_countable_life_insurance_value"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_expects_burial_use"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_impairment_work_expense_exclusion"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_in_kind_support"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_owned_real_estate_equity"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_pre_application_earned_income"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_pre_application_unearned_income"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_rental_equity_meeting_return_test"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_retirement_resource_conversion"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_social_security_cola_exclusion"
+  },
+  {
+   "entity": "person",
+   "name": "part_d_lis_withdrawable_retirement_assets"
   },
   {
    "entity": "person",
@@ -4409,27 +5613,19 @@
   },
   {
    "entity": "person",
-   "name": "pell_grant_dependent_available_income"
-  },
-  {
-   "entity": "person",
-   "name": "pell_grant_dependent_other_allowances"
-  },
-  {
-   "entity": "person",
-   "name": "pell_grant_head_allowances"
+   "name": "pell_grant_dependent_income_tax_paid"
   },
   {
    "entity": "person",
    "name": "pell_grant_months_in_school"
   },
   {
-   "entity": "tax_unit",
-   "name": "pell_grant_primary_income"
+   "entity": "person",
+   "name": "pension_survivors"
   },
   {
    "entity": "person",
-   "name": "pension_survivors"
+   "name": "permanent_disability_retirement_pay_weeks"
   },
   {
    "entity": "person",
@@ -4438,6 +5634,10 @@
   {
    "entity": "person",
    "name": "personal_property"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "personal_property_taxes"
   },
   {
    "entity": "person",
@@ -4481,6 +5681,10 @@
   },
   {
    "entity": "person",
+   "name": "pre_tax_contributions_last_year"
+  },
+  {
+   "entity": "person",
    "name": "pre_tax_health_insurance_premiums"
   },
   {
@@ -4506,6 +5710,10 @@
   {
    "entity": "person",
    "name": "prior_year_minimum_tax_credit"
+  },
+  {
+   "entity": "household",
+   "name": "projected_year_reweighted"
   },
   {
    "entity": "tax_unit",
@@ -4542,6 +5750,10 @@
   {
    "entity": "tax_unit",
    "name": "qualified_furnace_or_hot_water_boiler_expenditures"
+  },
+  {
+   "entity": "person",
+   "name": "qualified_medicaid_waiver_payments"
   },
   {
    "entity": "household",
@@ -4581,6 +5793,10 @@
   },
   {
    "entity": "person",
+   "name": "receives_medicare_part_d_low_income_subsidy"
+  },
+  {
+   "entity": "person",
    "name": "receives_or_needs_protective_services"
   },
   {
@@ -4594,6 +5810,10 @@
   {
    "entity": "spm_unit",
    "name": "receives_tanf"
+  },
+  {
+   "entity": "person",
+   "name": "receives_veterans_pension"
   },
   {
    "entity": "person",
@@ -4656,6 +5876,14 @@
    "name": "ri_liheap_electricity_provider"
   },
   {
+   "entity": "person",
+   "name": "ri_medicaid_ltss_facility_type"
+  },
+  {
+   "entity": "person",
+   "name": "ri_medicaid_ltss_first_institutionalized_before_oct_1989"
+  },
+  {
    "entity": "tax_unit",
    "name": "ri_other_additions"
   },
@@ -4678,6 +5906,42 @@
   {
    "entity": "person",
    "name": "ri_ssp_certified_residential_care"
+  },
+  {
+   "entity": "person",
+   "name": "ri_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ri_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "ri_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ri_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "ri_works_expects_to_finish_secondary_school_before_19"
+  },
+  {
+   "entity": "person",
+   "name": "ri_works_is_case_head"
+  },
+  {
+   "entity": "person",
+   "name": "ri_works_is_excluded_from_assistance_unit"
+  },
+  {
+   "entity": "person",
+   "name": "roomer_income"
+  },
+  {
+   "entity": "household",
+   "name": "rooms"
   },
   {
    "entity": "person",
@@ -4752,6 +6016,14 @@
    "name": "sc_ccap_second_child_discount_rate"
   },
   {
+   "entity": "spm_unit",
+   "name": "sc_liheap_energy_cost_in_rent"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "sc_liheap_service_season"
+  },
+  {
    "entity": "tax_unit",
    "name": "sc_other_additions"
   },
@@ -4761,11 +6033,15 @@
   },
   {
    "entity": "person",
-   "name": "sc_tuition_credit"
+   "name": "sc_ui_base_period_wages"
   },
   {
    "entity": "person",
-   "name": "sc_tuition_credit_eligible"
+   "name": "sc_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "sc_ui_high_quarter_wages"
   },
   {
    "entity": "person",
@@ -4802,6 +6078,22 @@
   {
    "entity": "spm_unit",
    "name": "sd_tanf_is_shared_living"
+  },
+  {
+   "entity": "person",
+   "name": "sd_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "sd_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "sd_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "sd_ui_second_high_quarter_wages"
   },
   {
    "entity": "tax_unit",
@@ -4864,6 +6156,10 @@
    "name": "separate_filer_itemizes"
   },
   {
+   "entity": "tax_unit",
+   "name": "separate_filer_spouse_exemption_eligible"
+  },
+  {
    "entity": "spm_unit",
    "name": "sewage_expense"
   },
@@ -4882,6 +6178,10 @@
   {
    "entity": "person",
    "name": "snap_alien_qualifying_quarters"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "snap_self_employment_has_allowable_cost"
   },
   {
    "entity": "spm_unit",
@@ -5006,6 +6306,18 @@
   {
    "entity": "person",
    "name": "social_security_retirement_cola_withheld"
+  },
+  {
+   "entity": "person",
+   "name": "social_security_retirement_data_year"
+  },
+  {
+   "entity": "person",
+   "name": "social_security_retirement_data_year_age"
+  },
+  {
+   "entity": "person",
+   "name": "social_security_retirement_data_year_reported"
   },
   {
    "entity": "person",
@@ -5321,6 +6633,10 @@
   },
   {
    "entity": "person",
+   "name": "ssi_payment_was_allocated"
+  },
+  {
+   "entity": "person",
    "name": "ssi_qualifying_quarters_earnings"
   },
   {
@@ -5354,6 +6670,10 @@
   {
    "entity": "person",
    "name": "ssi_resource_deeming_waiver"
+  },
+  {
+   "entity": "person",
+   "name": "ssi_section_1619a_continuing_recipient"
   },
   {
    "entity": "person",
@@ -5440,10 +6760,6 @@
    "name": "tax_unit_count"
   },
   {
-   "entity": "tax_unit",
-   "name": "tax_unit_income_ami_ratio"
-  },
-  {
    "entity": "person",
    "name": "tax_unit_role_input"
   },
@@ -5525,6 +6841,26 @@
   },
   {
    "entity": "person",
+   "name": "tn_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "tn_ui_claim_start_month"
+  },
+  {
+   "entity": "person",
+   "name": "tn_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "tn_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "tn_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
    "name": "total_disability_payments"
   },
   {
@@ -5557,6 +6893,14 @@
   },
   {
    "entity": "person",
+   "name": "tx_ccs_provider_full_day_charge"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ccs_provider_part_day_charge"
+  },
+  {
+   "entity": "person",
    "name": "tx_ccs_provider_rating"
   },
   {
@@ -5570,6 +6914,34 @@
   {
    "entity": "spm_unit",
    "name": "tx_ottanf_crisis_criteria"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ui_claim_start_month"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ui_has_prior_benefit_year"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "tx_ui_wages_since_prior_benefit_year"
   },
   {
    "entity": "person",
@@ -5590,6 +6962,10 @@
   {
    "entity": "person",
    "name": "unemployment_compensation_start_month"
+  },
+  {
+   "entity": "person",
+   "name": "unemployment_insurance_benefit_year_start_day"
   },
   {
    "entity": "tax_unit",
@@ -5628,8 +7004,20 @@
    "name": "used_clean_vehicle_sale_price"
   },
   {
+   "entity": "spm_unit",
+   "name": "ut_ccap_at_redetermination"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "ut_ccap_enrolled"
+  },
+  {
    "entity": "person",
    "name": "ut_ccap_provider_type"
+  },
+  {
+   "entity": "person",
+   "name": "ut_ccap_special_needs_approved"
   },
   {
    "entity": "spm_unit",
@@ -5661,14 +7049,6 @@
   },
   {
    "entity": "person",
-   "name": "ut_ui_weekly_hours_worked"
-  },
-  {
-   "entity": "person",
-   "name": "ut_ui_weeks_unemployed"
-  },
-  {
-   "entity": "person",
    "name": "va_529_plan_carryforward"
   },
   {
@@ -5680,6 +7060,10 @@
    "name": "va_ag_facility_rate"
   },
   {
+   "entity": "tax_unit",
+   "name": "va_business_interest_deduction_recovery"
+  },
+  {
    "entity": "spm_unit",
    "name": "va_ccsp_enrolled"
   },
@@ -5688,8 +7072,48 @@
    "name": "va_ccsp_provider_type"
   },
   {
+   "entity": "tax_unit",
+   "name": "va_disallowed_business_interest"
+  },
+  {
    "entity": "person",
    "name": "va_educator_expenses"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_home_tax_assessed_value"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_home_tax_assessed_value_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_incurred_institutional_expenses_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_is_qualifying_foster_care_18_to_20"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_locality_group"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_prior_period_unpaid_medical_bills"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_prior_period_unpaid_medical_bills_explicit_marker"
+  },
+  {
+   "entity": "person",
+   "name": "va_medicaid_ltss_prior_period_unpaid_medical_bills_precision_residual"
+  },
+  {
+   "entity": "person",
+   "name": "va_national_guard_pay"
   },
   {
    "entity": "tax_unit",
@@ -5698,6 +7122,34 @@
   {
    "entity": "tax_unit",
    "name": "va_other_subtractions"
+  },
+  {
+   "entity": "person",
+   "name": "va_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "va_ui_claim_effective_month"
+  },
+  {
+   "entity": "person",
+   "name": "va_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "va_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "va_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "va_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "tax_unit",
+   "name": "va_utility_interconnect_upgrade_expenses"
   },
   {
    "entity": "person",
@@ -5744,12 +7196,68 @@
    "name": "vt_other_subtractions"
   },
   {
+   "entity": "person",
+   "name": "vt_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "vt_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "vt_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "vt_ui_prior_benefit_year_weekly_benefit_amount"
+  },
+  {
+   "entity": "person",
+   "name": "vt_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "vt_ui_subsequent_wages"
+  },
+  {
    "entity": "household",
    "name": "vtd"
   },
   {
    "entity": "person",
    "name": "w2_wages_from_qualified_business"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "wa_eceap_application_family_income_cents"
+  },
+  {
+   "entity": "person",
+   "name": "wa_eceap_care_arrangement"
+  },
+  {
+   "entity": "person",
+   "name": "wa_eceap_care_grant_cents"
+  },
+  {
+   "entity": "person",
+   "name": "wa_eceap_child_support_paid"
+  },
+  {
+   "entity": "person",
+   "name": "wa_eceap_has_begun_kindergarten"
+  },
+  {
+   "entity": "person",
+   "name": "wa_eceap_has_documented_priority_factor"
+  },
+  {
+   "entity": "person",
+   "name": "wa_eceap_kinship_care"
+  },
+  {
+   "entity": "person",
+   "name": "wa_eceap_kinship_care_grant"
   },
   {
    "entity": "person",
@@ -5792,12 +7300,48 @@
    "name": "wa_pte_cotenant_disposable_income"
   },
   {
+   "entity": "tax_unit",
+   "name": "wa_pte_levies_exempt_for_all_tiers"
+  },
+  {
    "entity": "person",
    "name": "wa_pte_va_service_connected_rating"
   },
   {
    "entity": "spm_unit",
    "name": "wa_show_all_cash_assistance_programs"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_base_period_hours"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_base_period_includes_pre_claim_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_claim_effective_day"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_second_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wa_ui_wages_since_prior_claim_separation"
   },
   {
    "entity": "person",
@@ -5884,6 +7428,14 @@
    "name": "wi_cts_tribal_area_i"
   },
   {
+   "entity": "person",
+   "name": "wi_medicaid_ltss_first_institutionalized_before_oct_1989"
+  },
+  {
+   "entity": "person",
+   "name": "wi_military_reserve_inactive_duty_pay"
+  },
+  {
    "entity": "tax_unit",
    "name": "wi_other_additions"
   },
@@ -5910,6 +7462,26 @@
   {
    "entity": "person",
    "name": "wi_ssp_institutional_continuation"
+  },
+  {
+   "entity": "person",
+   "name": "wi_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wi_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "wi_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wi_ui_prior_weekly_benefit_amount"
+  },
+  {
+   "entity": "person",
+   "name": "wi_ui_wages_since_prior_benefit_year_began"
   },
   {
    "entity": "tax_unit",
@@ -5996,6 +7568,38 @@
    "name": "wv_sctc_property_tax_paid_on_covered_value"
   },
   {
+   "entity": "person",
+   "name": "wv_ui_accepted_part_time_bonus_paid"
+  },
+  {
+   "entity": "person",
+   "name": "wv_ui_accepted_part_time_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wv_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wv_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "wv_ui_not_separated_from_employment"
+  },
+  {
+   "entity": "person",
+   "name": "wv_ui_quarters_with_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wv_ui_weekly_bonus_paid"
+  },
+  {
+   "entity": "person",
+   "name": "wv_ui_weekly_bonus_payable"
+  },
+  {
    "entity": "spm_unit",
    "name": "wy_ccap_enrolled"
   },
@@ -6004,12 +7608,44 @@
    "name": "wy_ccap_provider_type"
   },
   {
+   "entity": "person",
+   "name": "wy_medicaid_ltss_imd_has_pre_age_21_service_days"
+  },
+  {
    "entity": "spm_unit",
    "name": "wy_power_countable_real_estate_equity"
   },
   {
    "entity": "spm_unit",
+   "name": "wy_power_nonexempt_parcel_equities"
+  },
+  {
+   "entity": "spm_unit",
+   "name": "wy_power_reported_cash_assets"
+  },
+  {
+   "entity": "spm_unit",
    "name": "wy_power_shelter_qualified"
+  },
+  {
+   "entity": "person",
+   "name": "wy_ui_base_period_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wy_ui_gross_weekly_earnings"
+  },
+  {
+   "entity": "person",
+   "name": "wy_ui_high_quarter_wages"
+  },
+  {
+   "entity": "person",
+   "name": "wy_ui_received_benefits_in_prior_benefit_year"
+  },
+  {
+   "entity": "person",
+   "name": "wy_ui_wages_since_prior_benefit_year"
   },
   {
    "entity": "person",
@@ -6022,6 +7658,10 @@
   {
    "entity": "person",
    "name": "years_in_military"
+  },
+  {
+   "entity": "person",
+   "name": "years_of_substantial_earnings"
   },
   {
    "entity": "person",

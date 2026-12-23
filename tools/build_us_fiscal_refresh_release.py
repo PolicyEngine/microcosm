@@ -7476,7 +7476,7 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 #: 2.180.7 ``medicaid_slcsp_relative_cost_index`` returns the baseline's
 #: index on a reform branch; the others reach
 #: ``get_behavioral_response_measurements``, which measures a reform against
-#: ``get_branch("baseline")`` and would measure it against itself here. A reform
+#: ``simulation.baseline`` and would measure it against itself here. A reform
 #: pass refuses an engine that computed any of them, whatever its batch count;
 #: so does each JCT reform batch of target compilation, whose engines also get
 #: the reform's system alone (``_refuse_batch_baseline_branch_readers``).
@@ -7491,7 +7491,22 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
     "substitution_elasticity_lsr",
 )
 
-#: The other formulas that read ``simulation.baseline``, and the parameter
+#: Formulas that read current law and that a batch reform engine may still
+#: compute. Over a dataset, policyengine-us 2.239.23 takes the reported child
+#: care cost less the reform's change in child care subsidies. An engine given
+#: the reform's system alone has no current law to compare with and keeps the
+#: reported cost, which the engine documents. So a batch pass leaves out one
+#: effect: how the reform moves child care subsidies. Of the shipped reforms,
+#: those scored against a target or a benchmark can reach the subsidies only
+#: through filing status, the income-related Medicare Part B premium or
+#: Medicaid eligibility. Score a reform of child care subsidies, or of income
+#: they count, with ``reform=`` instead.
+POST_EXPORT_REPORTED_CHILD_CARE_READERS = (
+    "childcare_expenses",
+    "spm_unit_capped_work_childcare_expenses",
+)
+
+#: The other formulas that compare with current law, and the parameter
 #: subtree each response is computed from. Without a baseline branch each
 #: returns 0; with one it returns 0 at baseline parameter values (zero
 #: elasticities / zero employee share). Every reform pass, and each JCT reform

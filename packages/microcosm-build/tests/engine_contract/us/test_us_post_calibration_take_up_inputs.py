@@ -8,17 +8,20 @@ intersect each variable's static dependency graph in the installed engine
 branch and in any period) with the columns the stages between the two passes
 write.
 
-On policyengine-us 2.180.7:
+On policyengine-us 2.239.23:
 
-* December ``uncapped_ssi``'s graph reaches eleven columns that stages
+* December ``uncapped_ssi``'s graph reaches twelve columns that stages
   between the two SSI passes write, all through one variable: the Social
   Security COLA factors and calculated benefits read
   ``social_security_cola_means_test_withheld``, and through it adjusted gross
   income. That variable reads nothing while the COLA means test of
   ``gov.contrib.ssa.benefit_levers.cola`` is off, as it is in the release
   year. Without it the graph reaches no column written between the passes. The
-  graph reads no weight and no population aggregate. The reuse's digest
-  follows the full graph, so it reruns each household the stages write to.
+  graph reads no weight and no population aggregate. The reuse's list adds
+  three take-up flags (ACA, Medicaid and SNAP), which the engine reads only
+  through Virginia's test of a parent's own Medicaid coverage, behind the same
+  means test. The reuse's digest follows the full list, so it reruns each
+  household the stages write to.
 * Between the two Medicaid passes, the Medicaid and SNAP take-up stages' flags
   and three outputs of the other-health-insurance stage are inputs of
   ``is_medicaid_eligible``. ``takes_up_snap_if_eligible`` reaches it only
@@ -29,8 +32,10 @@ On policyengine-us 2.180.7:
   435.119(c) adult-group child-coverage requirement
   (``meets_medicaid_adult_group_child_coverage_requirement`` ->
   ``has_child_coverage_for_medicaid_adult_group`` -> ``medicaid_enrolled``);
-  the reuse digest includes ``takes_up_medicaid_if_eligible`` so households
-  with modified flags are safely rerun. The other-health outputs also reach it
+  that rule finds a caretaker's children through the claiming tax unit and,
+  since 2.239.23, through each child's parent ids, always inside one
+  household. The reuse digest includes ``takes_up_medicaid_if_eligible`` so
+  households with modified flags are safely rerun. The other-health outputs also reach it
   through formulas that run in 2024.
 
 ``engine_workflow/us/test_us_post_calibration_take_up_inputs.py`` runs the
@@ -238,11 +243,11 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
     closure = metadata_index.variable_dependency_closure(SSI_PASS_VARIABLE)
     # A new engine graph needs this review again.
     assert _closure_identity(closure) == (
-        "2.180.7",
-        693,
-        2385,
-        9223,
-        "870d1a0adac81abb250b88c14f11b8cb002c3b85f88ff42ef6e81d17671e5caf",
+        "2.239.23",
+        974,
+        2851,
+        11348,
+        "7513c77ce3ca7f605fa04fba4b1681c15b18f3ad21ddac4eab232adf0dc5b529",
     )
 
     expected = {
@@ -251,7 +256,9 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
         "scf_education_debt": (),
         "sipp_vehicles": ("household_vehicles_owned", "household_vehicles_value"),
         "voluntary_filing": ("would_file_taxes_voluntarily",),
-        "sipp_tips": ("tip_income",),
+        # The tip deduction's occupation test reads the occupation code. The
+        # static graph follows that read since 2.239.23.
+        "sipp_tips": ("tip_income", "treasury_tipped_occupation_code"),
         "org_wages": ("fsla_overtime_premium", "is_military"),
         "aca_marketplace": (),
         "medicaid_take_up": (),
@@ -264,12 +271,19 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
     }
     stages = stages_between_ssi_passes(builder)
     assert _graph_nodes_written(closure, stages) == expected
-    # The list also names the tipped-occupation code, which the tip
-    # deduction's occupation test reads.
-    assert _listed_columns_written(SSI_PASS_VARIABLE, stages, metadata_index) == {
-        **expected,
-        "sipp_tips": ("tip_income", "treasury_tipped_occupation_code"),
-    }
+    # The list also follows the engine's helpers. From 2.239.23 the one that
+    # finds the parents whose income is deemed to a child, called by
+    # ``medicaid_parental_medical_expense_share``, asks in Virginia whether
+    # each parent qualifies for Medicaid (``va_medicaid_parent_eligible``),
+    # and that calculation reads the three take-up flags.
+    assert _listed_columns_written(SSI_PASS_VARIABLE, stages, metadata_index) == (
+        expected
+        | {
+            "aca_marketplace": ("takes_up_aca_if_eligible",),
+            "medicaid_take_up": ("takes_up_medicaid_if_eligible",),
+            "snap_state_take_up": ("takes_up_snap_if_eligible",),
+        }
+    )
 
     means_test = "social_security_cola_means_test_withheld"
     reached = _reachable(
@@ -278,6 +292,9 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
     )
     assert "adjusted_gross_income" not in reached
     assert all(not set(stage.columns) & reached for stage in stages)
+    # So does the formula whose helper reads the take-up flags.
+    assert "medicaid_parental_medical_expense_share" in closure.formula_nodes
+    assert "medicaid_parental_medical_expense_share" not in reached
     parameters = CountryTaxBenefitSystem().parameters
     for year in (builder.PERIOD - 1, builder.PERIOD):
         cola = parameters(f"{year}-01-01").gov.contrib.ssa.benefit_levers.cola
@@ -289,11 +306,11 @@ def test_take_up_and_other_health_outputs_are_medicaid_eligibility_inputs(
 ) -> None:
     closure = metadata_index.variable_dependency_closure(MEDICAID_PASS_VARIABLE)
     assert _closure_identity(closure) == (
-        "2.180.7",
-        826,
-        3106,
-        12079,
-        "2b391d29b0a7f40c7a8dcf7ea752564da851b4bdac9c729d2d02b0773c7259bb",
+        "2.239.23",
+        1107,
+        3588,
+        14289,
+        "e8602a9be8fc1846eecc437e4b7d0be69b816209b4e6950170bb2cbf27980c95",
     )
 
     expected = {

@@ -105,6 +105,7 @@ EXPECTED_PROGRAM_IDS = (
     "basic_health_program",
     "medicare",
     "medicare_part_d",
+    "part_d_lis",
     "ssi",
     "dc_ptc",
     "head_start",
@@ -144,6 +145,7 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
     ),
     "medicare": ("measured", ("measured_map",), "out_of_scope"),
     "medicare_part_d": ("engine", ("engine_default",), "rate_unsourced"),
+    "part_d_lis": ("engine", ("engine_default",), "rate_unsourced"),
     "ssi": (
         "modeled",
         ("probability_seed", "delivery_gate"),
@@ -650,7 +652,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 184,
+    "typed_columns": 185,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -1459,7 +1461,7 @@ def build_inventory_coverage(
         "take_up_program_order_exact",
         clauses={
             "program order differs": program_ids == EXPECTED_PROGRAM_IDS,
-            "legacy program count differs": len(legacy_programs) == 24,
+            "legacy program count differs": len(legacy_programs) == 25,
             "legacy variable order differs": [
                 _mapping(value, "legacy program")["variable"]
                 for value in legacy_programs
@@ -1482,7 +1484,7 @@ def build_inventory_coverage(
             "pipeline step count differs": sum(
                 len(value) for value in step_map.values()
             )
-            == 37,
+            == 38,
             "legacy contract differs from typed projection": _json_equal(
                 actual_take_up, expected_take_up
             ),

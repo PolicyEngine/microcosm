@@ -488,11 +488,14 @@ REFORM_COVERAGE_PROBES = [
         "binding_inputs": ["employer_sponsored_insurance_premiums"],
         "min_abs_effect": 500_000_000_000.0,
         "reason": (
-            "PolicyEngine-US 2.2.1 adds employer_sponsored_insurance_premiums "
+            "PolicyEngine-US adds employer_sponsored_insurance_premiums "
             "to CBO household market income through "
-            "gov.household.cbo_market_income_additions, its only consumer, so "
-            "neutralizing it lowers cbo_household_market_income by the "
-            "weighted employer-premium total: about $864 billion at 2024 (the "
+            "gov.household.cbo_market_income_additions, so neutralizing it "
+            "lowers cbo_household_market_income by the weighted "
+            "employer-premium total. In 2.239.23 its only other reader is the "
+            "expanded base of a contributed surtax "
+            "(gov.contrib.crfb.surtax.increased_base.sources), which is off. "
+            "The total is about $864 billion at 2024 (the "
             "employed policyholders' part of BEA NIPA 7.8 line 17's $977.0 "
             "billion, the meps_esi_premiums anchor; the stage measured $863.9 "
             "billion over 74.0 million weighted employed policyholders on the "
@@ -516,10 +519,12 @@ REFORM_COVERAGE_PROBES = [
         "reason": (
             "PolicyEngine-US adds self_employment_income_last_year to "
             "earned_income_last_year and then aggregates it over tax-unit "
-            "nondependents. The Wyden-Smith ACTC lookback is the downstream "
-            "policy consumer, but its parameter also reads formula-owned "
-            "prior-year wages, so neutralizing this one leaf is the unique "
-            "coverage probe. The SHA-locked strict equal-share 2022-2024 ASEC "
+            "nondependents. The Wyden-Smith ACTC lookback is a downstream "
+            "policy consumer, and from PolicyEngine-US 2.239.23 Oklahoma's "
+            "EITC is another, because a filer may use the prior year's "
+            "earnings. Both also read formula-owned prior-year wages, so "
+            "neutralizing this one leaf is the unique coverage probe. The "
+            "SHA-locked strict equal-share 2022-2024 ASEC "
             "pool carries $357.24 billion of weighted net source amount; "
             "without the adjacent-year carry the neutralization is a "
             "structural zero. The distinct "
@@ -1552,8 +1557,10 @@ REFORM_COVERAGE_PROBES = [
             "+$11.731 billion. Without nondefault ACS rent, that effect is a "
             "structural zero. The "
             "other source-mapped housing leaves are enforced by their exact "
-            "ASEC mappings and signal gate; household tenure_type has no "
-            "standalone PolicyEngine-US 2.2.1 formula consumer."
+            "ASEC mappings and signal gate. In PolicyEngine-US 2.239.23 only "
+            "two state formulas read household tenure_type: Hawaii's LIHEAP "
+            "flat rate and Colorado's in-kind support rule for its SSI "
+            "supplement."
         ),
         "issue": "PolicyEngine/microcosm#32",
     },

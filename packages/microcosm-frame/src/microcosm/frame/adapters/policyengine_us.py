@@ -210,7 +210,7 @@ _PERIOD_BY_DEFINITION: dict[str, str] = {"year": "year", "month": "month"}
 # Regenerate with:
 #   uv run python tools/refresh_us_generated_variable_audit.py
 # The block below is generated from the installed wheels; never edit a
-# digest or a name by hand. 120 default-system variables are
+# digest or a name by hand. 121 default-system variables are
 # created outside ordinary top-level ``class ...(Variable)``
 # declarations, so the snapshot is tied to every source and activation
 # surface that produced it: a changed wheel fails closed until this
@@ -218,19 +218,22 @@ _PERIOD_BY_DEFINITION: dict[str, str] = {"year": "year", "month": "month"}
 # formula-owned output. A name policyengine_us.spm.DATASET_SOURCE_INPUTS
 # declares source-deliverable is recorded as an input leaf despite its
 # fallback formula; spm.py is pinned so that declaration cannot drift.
-_GENERATED_SOURCE_VERSION = "2.180.7"
+_GENERATED_SOURCE_VERSION = "2.239.23"
 _GENERATED_SOURCE_SHA256: dict[str, str] = {
-    "model_api.py": "70c1c154fe9f22fbeeb6c8cb5108cf25bebd28da897265ed9b0592c71ef56bb5",
+    "model_api.py": "64d9e68b274e53b4bdcb17aa0fe1f08f84df84415a26d8517121e37e0d77176e",
     "reforms/reforms.py": (
-        "93b62fd1e85be4afcf6402013367653dc3566c40f0d801522a5bba9fc95f89af"
+        "0c21a70db09a1283265cf2c98c55542ebab0aa33df5eca2c5078b9567bb4e3d5"
     ),
     "reforms/states/mi/surtax.py": (
         "7b9ff5915df57d3d1d7901980d60dd82bf7e7479b5fe3c4f6268c50df1f61278"
     ),
-    "spm.py": "c522db251cabc8df1af1cc632a6eaaf7631398d6ec62febf1af415ce98b188e9",
-    "system.py": "1b4d5a9e65c0a140801ebe6a82639702019e689d1b5ee9e115590c8e2c3917b5",
+    "spm.py": "627afdc1e39365514555b1302f91a432d2939b7ef825285ca35ccbabc2f65661",
+    "system.py": "871bf13031b080e24f1c316360c20f2330b1f72d00f7187efd93ed57b104ada3",
     "variables/gov/puf.py": (
         "17545c43549ecf34016107bc8ed2dce25a53610afb802431a1b0ea6724215e7b"
+    ),
+    "variables/gov/states/ok/dhs/ccs/eligibility/ok_ccs_certified_assets.py": (
+        "a162ee31e5b58d0f14f64333a7968a3787879ab091c48d6cbfaed01ac82cd216"
     ),
     "variables/gov/states/tax/income/_generate_state_mfs_variables.py": (
         "1b8a262ce480871dc03fc013b7342c736c0ddd3c1d4e6e9f36c0c60c4413c13e"
@@ -264,6 +267,13 @@ _GENERATED_VARIABLE_GROUPS: tuple[tuple[tuple[str, ...], str, str, str, bool], .
         "person",
         "float",
         "year",
+        False,
+    ),
+    (
+        ("ok_ccs_certified_assets",),
+        "spm_unit",
+        "float",
+        "month",
         False,
     ),
     (
@@ -524,18 +534,22 @@ class PolicyEngineUSVariableMetadataIndex:
     compact audited snapshot whose source and activation files are fingerprinted;
     an unreviewed wheel version or source change fails closed.
 
-    A read inside a module-level helper function in ``variables/`` belongs to
-    the helper's name, which :meth:`variable_dependency_closure` does not
+    A read inside a module-level helper function in ``variables/`` is recorded
+    under the helper's name, which :meth:`variable_dependency_closure` does not
     follow, so by default a variable's graph stops where its formula calls
     such a helper. That is the graph the pool's pinned SSI contract and the
     US engine ABI lock record. With ``follow_helpers``, each helper read is
     also a read of every variable whose formula reaches the helper call,
     directly or through other helpers, at the helper's own reference site.
+    ``follow_helpers`` changes the graph only: :meth:`consumer_receipts` names
+    those variables with and without it.
     """
 
     def __init__(self, *, follow_helpers: bool = False) -> None:
         source_index = _installed_policyengine_us_variable_sources()
         self._definitions = source_index.definitions
+        self._recorded_consumers = source_index.consumers
+        self._helper_consumers = source_index.helper_consumers
         self._consumers = (
             _installed_policyengine_us_consumers_following_helpers()
             if follow_helpers
@@ -574,11 +588,30 @@ class PolicyEngineUSVariableMetadataIndex:
         )
 
     def consumer_receipts(self, name: str) -> tuple[ConsumerReceipt, ...]:
-        """Return immutable external reference sites for an engine variable."""
+        """Return immutable external reference sites for an engine variable.
+
+        Each site names the variable that reads ``name`` there. A read inside a
+        module-level helper names every variable whose formula reaches the
+        helper, directly or through other helpers in any file, at the line in
+        the helper where the read happens. The helper's own name stays only
+        where the index finds no such variable, for instance because a class
+        uses the helper as its formula or only ``name`` itself calls it. A
+        check that looks the reader up then fails instead of missing the read.
+        """
 
         if name not in self._definitions:
             raise ValueError(f"Unknown PolicyEngine-US source variable {name!r}.")
-        return self._consumers.get(name, ())
+        called = self._helper_consumers.get(name, ())
+        # No formula has a line inside a helper, so every other record of such
+        # a line is the helper's. That holds for a helper named like a variable
+        # too (``ssi_countable_income`` is both).
+        helper_lines = {(receipt.path, receipt.line) for receipt in called}
+        recorded = (
+            receipt
+            for receipt in self._recorded_consumers.get(name, ())
+            if (receipt.path, receipt.line) not in helper_lines
+        )
+        return tuple(sorted({*recorded, *called}))
 
     def variable_dependency_closure(self, name: str) -> VariableDependencyClosure:
         """Return the statically authenticated transitive graph for ``name``.

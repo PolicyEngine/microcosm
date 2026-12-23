@@ -148,7 +148,7 @@ def test_jct_reform_batch_refuses_a_baseline_branch_reader_on_policyengine_us(
     branch is refused, in one batch, where the population-aggregate refusal is
     off. ``income_tax`` reaches none of those formulas on the installed engine,
     so the engine here also computes ``medicaid_cost``, which reaches
-    ``medicaid_slcsp_relative_cost_index`` (policyengine-us 2.180.7): given
+    ``medicaid_slcsp_relative_cost_index`` (from policyengine-us 2.180.7): given
     ``reform=``, that index would be read from the ``baseline`` branch."""
 
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation

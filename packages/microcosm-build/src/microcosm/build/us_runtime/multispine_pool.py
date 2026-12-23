@@ -344,29 +344,29 @@ class PoolEngineInputProjectionContract:
 
 
 POOL_SSI_DEPENDENCY_CONTRACT = PoolSsiDependencyContract(
-    engine_version="2.180.7",
+    engine_version="2.239.23",
     root="ssi",
-    input_leaf_count=693,
-    formula_node_count=2385,
-    edge_count=9223,
-    sha256="c56b98c1ee83e878588e992a6316b353fadb9c35a86ee11e80faa91ab79d064f",
+    input_leaf_count=974,
+    formula_node_count=2851,
+    edge_count=11348,
+    sha256="1847fc07619233125a313f42c2305746f34dd3d011ecaa1c3fdc65faa43ba4ff",
 )
 """Exact static graph consumed by the terminal SSI agreement simulation."""
 
 POOL_ENGINE_INPUT_PROJECTION_CONTRACT = PoolEngineInputProjectionContract(
-    engine_version="2.180.7",
-    input_count=1421,
-    default_count=1420,
-    sha256="3f04418d484ffbd6860c476c31ab0239af7436a0c2e29b7280974363a5beb7ae",
-    defaults_sha256="3a15b8823107c2a0007f3ef583fa423e351c457560ae39320e20ca6fcda4980c",
+    engine_version="2.239.23",
+    input_count=1830,
+    default_count=1829,
+    sha256="eb0d2eeb974b660fde561636a5302777cce82da4c1d22f2a8c20de01228f3167",
+    defaults_sha256="45e9591a7158ddf4e6b2a392efcfd1d713093ca61866eb6036ff5afbc1868720",
 )
 """Exact installed input registry scanned by the disposable projection."""
 
 POOL_SSI_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_person_input", 1),
-    ("declared_absent_engine_input", 572),
+    ("declared_absent_engine_input", 849),
     ("declared_deferred_null_input", 3),
-    ("materialized_pool_input_surface", 111),
+    ("materialized_pool_input_surface", 115),
     ("seed_stage_program_contract", 6),
 )
 """How each SSI input leaf is provisioned, by count.
@@ -379,14 +379,14 @@ is asserted.
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1245),
+    ("declared_absent_engine_input", 1653),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
     ("materialized_pool_input_surface", 125),
     ("pre_clone_source_and_acs_native_engine_input", 2),
     ("preserved_stacked_engine_input", 5),
-    ("seed_stage_program_contract", 22),
+    ("seed_stage_program_contract", 23),
     ("unprovisioned_source_input", 1),
 )
 """How every installed engine input is provisioned, by count.
@@ -396,9 +396,9 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "46117678abfb4f2200fd0bf2bbc2e0a5f6d26d00294073fcda93754411aefff5"
+    "ec4f5598fcda188f08f37099c0a418c66d5212557d1c6337b46627688119aab9"
 )
-"""Pinned content digest of all 2,198 post-transfer consumer/input rows."""
+"""Pinned content digest of all 2,889 post-transfer consumer/input rows."""
 
 
 @dataclass(frozen=True)
