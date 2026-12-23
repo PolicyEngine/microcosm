@@ -220,24 +220,24 @@ PINNED_REGISTERS = {
 #: set.
 PINNED_COMPILES = {
     "unaged": (
-        34_737,
-        "6e8028c39fbc",
-        "d82c5a79b33ce40d2cd1ac1671a073f23eee4d6ffd875ccae7cdd21064a6ddd3",
+        34_806,
+        "47fe84a8ad99",
+        "3a0e1b73a0eafab4c8379c4d635884a5bc1306697ad7498be09a766fcd891de5",
     ),
     "aged": (
-        34_737,
-        "53b06a6265a0",
-        "6e32c5b0942089e6b7fd73229254464ad5f55012b188b61805bb1481f8002a38",
+        34_806,
+        "2074d4412486",
+        "cea045d3810dd241b5a9c52588cd49bde5a99a18f195a2ddabcf62f618b59396",
     ),
     "unaged_student_loans": (
-        34_867,
-        "d90cbd748b4a",
-        "db3c8da1c83b8556bb8c89966bc42876f00c5337f4c196e1cf502d36b305c614",
+        34_936,
+        "10cf0bf1e87c",
+        "959a23eb556545c92ecc3bee438f292ea256fe56884e91cde45298538e3a99eb",
     ),
     "aged_student_loans": (
-        34_867,
-        "8d620b4dcf81",
-        "deed8dacd8e88f0c2d2e04cc851c45ef7e78da0bcf24b994e19837e349e0b19b",
+        34_936,
+        "5b8dc8e7bc04",
+        "879ff67376d2741d3a2255b9defe1e77c592927f8e7bbcb606891ad5b74c73db",
     ),
 }
 COMPILE_FLAGS = {

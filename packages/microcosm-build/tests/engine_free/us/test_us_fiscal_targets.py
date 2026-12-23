@@ -1392,12 +1392,12 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 34_738
+    assert len(registry.specs) == 34_807
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "bea881165cf3"
-    assert len(surface.specs) == 6_458
-    assert surface.version == "0e77d160e04c"
+    assert TargetRegistry(full, country="us").version == "ae8ff5443901"
+    assert len(surface.specs) == 6_527
+    assert surface.version == "fad29976a10b"
     chip = [
         spec
         for spec in surface.specs

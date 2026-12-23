@@ -167,12 +167,12 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,738 | `bea881165cf3` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,458 | `0e77d160e04c` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `fb4907bb22e7` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `full` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `85ec12b04df8` | 4,635 | 4,584 | 4,380 |
+| `national` | `full` | 34,807 | `ae8ff5443901` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,527 | `fad29976a10b` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `84c021a306a8` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `full` | 33,017 compiled | `0808ed6c07f0` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 33,017 compiled | `0808ed6c07f0` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `4ed7e0a048fd` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -493,10 +493,10 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `da86efe7c1e5` (without population), `d0d5e1db6998` (with population) |
-| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `641866f5536d` |
-| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `641866f5536d` |
-| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `4187cc2c840d` |
+| `state` | 5,502 compiled + 487 population = **5,989** | `94487c9f2626` (without population), `d0d5e1db6998` (with population) |
+| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `ec97c6a6abc2` |
+| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `ec97c6a6abc2` |
+| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `bb2296bff35d` |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
@@ -604,7 +604,7 @@ CMS ACA rows in their place, and the local build fits the 51 APTC recipient
 rows of them (4,788 state rows without the `aca` clause). The state populations
 differ: the national build fits the Census Vintage 2024 age rows, and the
 local build the sums of the Vintage 2025 age groups, both for July 1, 2024
-(-0.03% in the US). `national_state` also has 393 country rows (336 of them
+(-0.03% in the US). `national_state` also has 462 country rows (405 of them
 IRS SOI). `local` `state` has none, and it has 436 district population
 rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
@@ -765,7 +765,7 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 3 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 336 | every local mode |
+| `irs_soi` | `country` | 405 | every local mode |
 | `irs_soi` | `congressional_district` | 28,280 | `state` and `state_county` |
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
 | `census_population` | `congressional_district` | 7,848 | `state`, `totals` and `state_county`, with the `age` clause on |
