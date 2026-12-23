@@ -8119,6 +8119,8 @@ def _run_green_register_release(
             Path(dataset_path),
             captured.get("scorer_closed", False),
         )
+        weights = Path(kwargs["calibration_path"])
+        captured["population_structure_weights"] = (weights, weights.is_file())
         return read_population_structure(dataset_path, **kwargs)
 
     monkeypatch.setattr(
@@ -8344,6 +8346,11 @@ def _run_green_register_release(
     # records the report as unavailable and the release still publishes it.
     assert captured["population_structure_read"] == (
         captured["written_dataset"],
+        True,
+    )
+    # It gets the calibration file beside that H5, for the starting weights.
+    assert captured["population_structure_weights"] == (
+        captured["written_dataset"].with_name(builder.CALIBRATION_FILENAME),
         True,
     )
     population_path = release_dir / "us_population_structure_holdout.json"
@@ -17654,6 +17661,8 @@ def test_build_manifests_selects_population_structure_holdout_for_publication(
                 "age": [70.0, 68.0, 80.0],
                 "is_female": [False, True, True],
                 "A_MARITL": [1, 1, 4],
+                "is_household_head": [True, False, True],
+                "is_unmarried_partner_of_household_head": [False, False, False],
                 **{name: [0.0, 0.0, 0.0] for name in SOCIAL_SECURITY_COMPONENTS},
             }
         )
@@ -17666,8 +17675,17 @@ def test_build_manifests_selects_population_structure_holdout_for_publication(
             )
     else:
         dataset_path.write_bytes(b"not an h5")
+    calibration_path = tmp_path / "written" / builder.CALIBRATION_FILENAME
+    np.savez(
+        calibration_path,
+        household_weight=[2.0, 3.0],
+        initial_household_weight=[1.0, 4.0],
+    )
     builder._write_population_structure_holdout(
-        release_dir=release_dir, dataset_path=dataset_path, release_id=release_id
+        release_dir=release_dir,
+        dataset_path=dataset_path,
+        release_id=release_id,
+        calibration_path=calibration_path,
     )
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
@@ -17684,6 +17702,10 @@ def test_build_manifests_selects_population_structure_holdout_for_publication(
         assert holdout["living_alone_65_plus"]["share"] == pytest.approx(3 / 7)
         structure = holdout["social_security_component_structure"]
         assert structure["records_with_multiple_components"] == 0
+        assert holdout["household_types"]["weighted_households"] == {
+            "final": 5.0,
+            "starting": 5.0,
+        }
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
     assert manifest["artifacts"]["us_population_structure_holdout"] == {
         "kind": "diagnostics",

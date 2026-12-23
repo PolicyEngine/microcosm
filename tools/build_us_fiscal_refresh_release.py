@@ -16585,14 +16585,20 @@ def _write_snap_caseload_composition_holdout(
 
 
 def _write_population_structure_holdout(
-    *, release_dir: Path, dataset_path: Path, release_id: str
+    *,
+    release_dir: Path,
+    dataset_path: Path,
+    release_id: str,
+    calibration_path: Path | None = None,
 ) -> None:
     """Report held-out population structure without refusing the release.
 
-    It reads marital status and living arrangement of people 65+, and Social
-    Security beneficiary counts, from the written H5 without an engine. The
-    target surface holds none of these margins, so a release can meet every
-    target while missing them (microcosm#880).
+    It reads household types, marital status and living arrangement of people
+    65+, and Social Security beneficiary counts, from the written H5 without an
+    engine. The target surface holds none of these margins, so a release can
+    meet every target while missing them (microcosm#880). ``calibration_path``,
+    the release's calibration NPZ, adds household types at the weights
+    calibration started from.
     """
     path = release_dir / "us_population_structure_holdout.json"
     try:
@@ -16600,7 +16606,10 @@ def _write_population_structure_holdout(
         # cannot hold observational as well.
         write_population_structure_holdout(
             population_structure_holdout_from_h5(
-                dataset_path, period=PERIOD, release_id=release_id
+                dataset_path,
+                period=PERIOD,
+                release_id=release_id,
+                calibration_path=calibration_path,
             ),
             path,
         )
@@ -26324,7 +26333,10 @@ def _certify_us_build(
             message="Writing held-out population-structure checks.",
         )
     _write_population_structure_holdout(
-        release_dir=release_dir, dataset_path=dataset_path, release_id=release_id
+        release_dir=release_dir,
+        dataset_path=dataset_path,
+        release_id=release_id,
+        calibration_path=artifact_root / calibration_filename,
     )
     if telemetry is not None:
         telemetry.attach_artifact(

@@ -13,6 +13,8 @@ from microcosm.build.us_runtime.population_structure_holdout import (
     ACS_2024_B09021_65_PLUS_ADULTS,
     ACS_2024_B09021_65_PLUS_LIVES_ALONE,
     ACS_2024_B12002_65_PLUS,
+    ACS_2024_DP02_HOUSEHOLDS,
+    ACS_2024_DP02_TOTAL_HOUSEHOLDS,
     SOCIAL_SECURITY_COMPONENTS,
     SSA_SNAPSHOT_2024_12_TABLE_1,
     SSA_SNAPSHOT_2024_12_TABLE_2_BY_COMPONENT,
@@ -497,6 +499,180 @@ def test_only_visibly_missing_native_ids_count_as_fallbacks():
     assert work["one_person"]["share"] == 0
     assert work["multi_person"]["fallback_spm_units"] == 0
     assert work["multi_person"]["share"] == 1
+
+
+def _homes(**changes):
+    # Household 1: a married couple and their son, 10.
+    # Household 2: a woman, her unmarried partner and his daughter, 12.
+    # Household 3: a woman with her daughter, 7, and her own mother, 70.
+    # Household 4: a man living alone.
+    # Household 5: a woman whose only child at home is 25.
+    n = 12
+    values = dict(
+        age=np.array([40, 38, 10, 35, 36, 12, 30, 7, 70, 50, 60, 25]),
+        is_female=np.array([0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0], dtype=bool),
+        household_id=np.array([1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 5, 5]),
+        marital_unit_id=np.array([1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+        marital_code=np.array([1, 1, 7, 7, 7, 7, 7, 7, 4, 7, 5, 7]),
+        is_household_head=np.array([1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0], dtype=bool),
+        is_unmarried_partner=np.array([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], dtype=bool),
+        # 40 and 41 the householder, 42 spouse, 43 partner, 48 child, 50 parent,
+        # 54 the partner's child: anyone else's child isn't the householder's.
+        relationship_code=np.array([40, 42, 48, 40, 43, 54, 40, 48, 50, 41, 40, 48]),
+        components=_components(n),
+        weights=np.array([4.0] * 3 + [2.0] * 3 + [3.0] * 3 + [1.0] + [10.0] * 2),
+        starting_weights=np.array([6.0] * 3 + [1.0] * 6 + [2.0] + [10.0] * 2),
+    )
+    return values | changes
+
+
+def _types(payload):
+    return {r["household_type"]: r for r in payload["household_types"]["by_type"]}
+
+
+def test_dp02_types_add_up_to_all_households():
+    counts = ACS_2024_DP02_HOUSEHOLDS.values()
+    assert sum(c.households for c in counts) == ACS_2024_DP02_TOTAL_HOUSEHOLDS
+    assert all(c.with_own_children_under_18 < c.households for c in counts)
+
+
+def test_household_types_at_starting_and_final_weights():
+    payload = population_structure_holdout_payload(**_homes(), period=2024)
+    section = payload["household_types"]
+    assert section["status"] == "available"
+    assert section["starting_weights_note"] is None
+    assert section["weighted_households"] == {"final": 20.0, "starting": 20.0}
+    types = _types(payload)
+    want = {
+        # type: (starting, final), then the same with own children under 18
+        "married_couple": ((6, 4), (6, 4)),
+        "cohabiting_couple": ((1, 2), (0, 0)),
+        "man_no_spouse_or_partner": ((2, 1), (0, 0)),
+        "woman_no_spouse_or_partner": ((11, 13), (1, 3)),
+    }
+    assert set(types) == set(want)
+    for name, (everyone, parents) in want.items():
+        for key, (starting, final) in (
+            ("all", everyone),
+            ("with_own_children_under_18", parents),
+        ):
+            row = types[name][key]
+            assert row["starting"]["weighted_households"] == starting, (name, key)
+            assert row["final"]["weighted_households"] == final, (name, key)
+            assert row["final"]["share"] == pytest.approx(final / 20)
+            assert row["final"]["difference_percentage_points"] == pytest.approx(
+                100 * (final / 20 - row["benchmark_share"])
+            )
+
+
+@pytest.mark.parametrize("codes", [None, [40.0] * 11 + [np.nan]])
+def test_without_relationship_codes_only_the_children_rows_are_null(codes):
+    payload = population_structure_holdout_payload(
+        **_homes(relationship_code=codes, starting_weights=None), period=2024
+    )
+    for row in _types(payload).values():
+        assert row["all"]["final"] is not None and row["all"]["starting"] is None
+        assert row["with_own_children_under_18"]["final"] is None
+    section = payload["household_types"]
+    assert section["starting_weights_note"] == "No calibration file was given."
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"is_household_head": None}, "is_household_head"),
+        ({"is_unmarried_partner": None}, "is_unmarried_partner_of_household_head"),
+        (
+            {"is_household_head": np.array([1, 1] + [0] * 10, dtype=bool)},
+            "5 of 5 household(s) don't have exactly one householder",
+        ),
+    ],
+    ids=["no-head-flag", "no-partner-flag", "two-heads-and-none"],
+)
+def test_an_unusable_roster_leaves_only_household_types_out(change, reason):
+    payload = population_structure_holdout_payload(**_homes(**change), period=2024)
+    assert payload["status"] == "available"
+    assert payload["household_types"]["status"] == "unavailable"
+    assert reason in payload["household_types"]["reason"]
+    assert payload["living_alone_65_plus"]["share"] is not None
+
+
+def _write_homes(tmp_path, homes):
+    first = pd.Series(homes["household_id"]).drop_duplicates().index
+    person = pd.DataFrame(
+        {
+            "person_household_id": homes["household_id"],
+            "person_marital_unit_id": homes["marital_unit_id"],
+            "age": homes["age"].astype(float),
+            "is_female": homes["is_female"],
+            "A_MARITL": homes["marital_code"],
+            "is_household_head": homes["is_household_head"],
+            "is_unmarried_partner_of_household_head": homes["is_unmarried_partner"],
+            "PERRP": homes["relationship_code"],
+            **homes["components"],
+        }
+    )
+    # The household table isn't sorted, so an index mix-up shows.
+    order = [3, 0, 4, 2, 1]
+    household = pd.DataFrame(
+        {
+            "household_id": homes["household_id"][first],
+            "household_weight": homes["weights"][first],
+        }
+    ).iloc[order]
+    path = tmp_path / "release.h5"
+    with pd.HDFStore(path, "w") as store:
+        store["person"] = person
+        store["household"] = household
+    return path, homes["weights"][first][order], homes["starting_weights"][first][order]
+
+
+def test_h5_reader_takes_starting_weights_from_the_calibration_file(tmp_path):
+    homes = _homes()
+    path, final, starting = _write_homes(tmp_path, homes)
+    npz = tmp_path / "calibration.npz"
+    # The release's file also holds names as objects, which must stay unread.
+    np.savez_compressed(
+        npz,
+        household_weight=final,
+        initial_household_weight=starting,
+        target_names=np.array(["a"], dtype=object),
+    )
+    from_h5 = population_structure_holdout_from_h5(
+        path, period=2024, calibration_path=npz
+    )
+    assert from_h5 == population_structure_holdout_payload(**homes, period=2024)
+    out = tmp_path / "report.json"
+    assert (
+        report_us_population_structure.main(
+            [str(path), "--calibration", str(npz), "--out", str(out)]
+        )
+        == 0
+    )
+    assert json.loads(out.read_text())["household_types"] == from_h5["household_types"]
+
+
+@pytest.mark.parametrize("fault", ["another-build", "another-length", "no-file"])
+def test_a_calibration_file_that_does_not_match_is_left_out(tmp_path, fault):
+    path, final, starting = _write_homes(tmp_path, _homes())
+    npz = tmp_path / "calibration.npz"
+    if fault == "another-build":
+        # The same weights in another order: the totals match, the rows don't.
+        final = final[::-1]
+    elif fault == "another-length":
+        final, starting = final[:-1], starting[:-1]
+    if fault != "no-file":
+        np.savez(npz, household_weight=final, initial_household_weight=starting)
+    payload = population_structure_holdout_from_h5(
+        path, period=2024, calibration_path=npz
+    )
+    assert payload["status"] == "available"
+    section = payload["household_types"]
+    assert section["status"] == "available"
+    assert all(row["all"]["starting"] is None for row in section["by_type"])
+    assert section["starting_weights_note"].startswith(
+        "FileNotFoundError" if fault == "no-file" else "ValueError"
+    )
 
 
 def test_unavailable_receipt_is_observational():

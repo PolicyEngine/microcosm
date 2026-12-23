@@ -626,7 +626,8 @@ row of the local file and for each spine apart (`by_spine`), and beside it
 `us_snap_state_fit.json`, the calibration's state SNAP rows, target against
 fitted (microcosm#1712).
 It also writes `us_population_structure_holdout.json` from the written H5
-alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
+alone (no engine): household types, each also with own children under 18 (ACS
+2024 DP02), marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
 total, 65+ and under 65 (SSA Monthly Statistical Snapshot, December 2024,
 Table 1), beneficiaries per component against Table 2's benefit types, and the
@@ -636,10 +637,13 @@ and multi-person SPM units. The shares exclude adults with unknown work
 status and the report counts them separately.
 `tools/benchmark_us_zero_weeks.py --person <income-year> <person.csv>`
 tabulates the comparison from a complete local CPS ASEC person file.
+Household types are also reported at the weights calibration started from,
+which the calibration NPZ stores, because calibration can move households
+between types that no target counts.
 The release calibrates to none of these, and when the step cannot make a
 measurement it records the report as unavailable instead of refusing the release.
 `tools/report_us_population_structure.py <h5>` writes the same report for an
-already published release.
+already published release; add `--calibration <npz>` for the starting weights.
 Before a release rerun, run the small-H5 guard sweep described in
 [the release build rule](us-release-build-rule.md#post-export-scoring).
 That fixture check is separate from full-export timing and release

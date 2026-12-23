@@ -9,8 +9,13 @@ dollars sit on too few, or synthetic, beneficiaries (microcosm#880, #1212,
 diagnostics. It reads the written H5 directly and simulates, fits and enforces
 nothing.
 
-Four comparisons, each against fixed published observations:
+Five comparisons, each against fixed published observations:
 
+- Household types (married couple, cohabiting couple, and a man or a woman
+  without a spouse or partner), each also with own children under 18: ACS 2024
+  1-year data profile DP02. This is the one comparison that also reports the
+  weights calibration started from, because calibration can move households
+  between types that no target counts (microcosm#880).
 - Marital status of people 65 and over, by sex: ACS 2024 1-year table B12002.
 - People 65 and over who live alone: ACS 2024 1-year table B09021.
 - People receiving Social Security, total, 65 and over, and under 65:
@@ -19,7 +24,7 @@ Four comparisons, each against fixed published observations:
   SSA payment targets (retired-worker, disabled-worker, survivor, spouse and
   child): the same snapshot's Table 2.
 
-A fifth, structural field counts people with more than one positive Social
+A structural field counts people with more than one positive Social
 Security component. The CPS-carried split assigns each reporter's whole
 benefit to one component, so a positive count points to imputed records
 (microcosm#1214). It doesn't check entitlement exactly: SSA counts a dually
@@ -47,6 +52,9 @@ import pandas as pd
 # module; it stays importable from here under its name.
 from microcosm.build.cps_constants import A_MARITL_STATUS
 from microcosm.build.us_runtime.spm_universe_source import ASEC_NATIVE_UNIT_COLUMN
+
+#: CPS PERRP code 48, "Child" (ASEC persons' expanded relationship categories).
+_PERRP_CHILD = 48
 
 SOCIAL_SECURITY_COMPONENTS = (
     "social_security_retirement",
@@ -194,6 +202,27 @@ SSA_SNAPSHOT_2024_12_TABLE_2_BY_COMPONENT = MappingProxyType(
     }
 )
 SSA_SNAPSHOT_2024_12_TABLE_2_TOTAL = 68_456
+
+
+@dataclass(frozen=True)
+class HouseholdCounts:
+    households: int
+    with_own_children_under_18: int
+
+
+#: ACS 2024 1-year, national, data profile DP02 "Households by type":
+#: DP02_0002E and 0003E, 0004E and 0005E, 0006E and 0007E, 0010E and 0011E. The
+#: four types add up to DP02_0001E, total households.
+ACS_2024_DP02_HOUSEHOLDS = MappingProxyType(
+    {
+        "married_couple": HouseholdCounts(61_980_084, 22_999_943),
+        "cohabiting_couple": HouseholdCounts(9_593_464, 2_949_936),
+        "man_no_spouse_or_partner": HouseholdCounts(24_549_743, 1_595_145),
+        "woman_no_spouse_or_partner": HouseholdCounts(36_613_855, 6_157_028),
+    }
+)
+ACS_2024_DP02_TOTAL_HOUSEHOLDS = 132_737_146
+ACS_2024_DP02_SOURCE_URL = "https://data.census.gov/table/ACSDP1Y2024.DP02?g=010XX00US"
 
 
 def _benchmark_people(component: str) -> int:
@@ -354,6 +383,143 @@ def zero_weeks_by_spm_size(
     }
 
 
+def household_types(
+    *,
+    age: np.ndarray,
+    is_female: np.ndarray,
+    household_id: np.ndarray,
+    spouse_present: np.ndarray,
+    weights: np.ndarray,
+    is_household_head: np.ndarray | None,
+    is_unmarried_partner: np.ndarray | None,
+    relationship_code: np.ndarray | None,
+    starting_weights: np.ndarray | None,
+    starting_weights_note: str | None = None,
+) -> dict[str, Any]:
+    """Household types at final and, when given, starting weights, against ACS.
+
+    A household takes its type from its householder: married when the
+    householder's spouse is present, else cohabiting when an unmarried partner
+    is, else the householder's sex. Own children are the householder's children
+    under 18, by the CPS relationship code; unless everyone has that code, their
+    rows are null. ``starting_weights`` are the household weights calibration
+    began from, one per person like ``weights``; ``starting_weights_note`` says
+    why they are missing. Missing flags, or a household without exactly one
+    householder, make the section unavailable with the reason. They never stop
+    the other sections.
+    """
+    if is_household_head is None or is_unmarried_partner is None:
+        absent = [
+            name
+            for name, values in (
+                ("is_household_head", is_household_head),
+                ("is_unmarried_partner_of_household_head", is_unmarried_partner),
+            )
+            if values is None
+        ]
+        return {"status": "unavailable", "reason": f"the file has no {absent}."}
+    head = _flag(is_household_head, age.shape)
+    _, index = np.unique(household_id, return_inverse=True)
+    n = int(index.max()) + 1 if len(index) else 0
+    heads = np.bincount(index[head], minlength=n)
+    if n == 0 or (heads != 1).any():
+        return {
+            "status": "unavailable",
+            "reason": (
+                f"{int((heads != 1).sum())} of {n} household(s) don't have "
+                "exactly one householder."
+            ),
+        }
+
+    def of_head(values: np.ndarray) -> np.ndarray:
+        out = np.empty(n, dtype=values.dtype)
+        out[index[head]] = values[head]
+        return out
+
+    def any_member(mask: np.ndarray) -> np.ndarray:
+        return np.bincount(index[mask], minlength=n) > 0
+
+    married = of_head(spouse_present)
+    partner = ~married & any_member(_flag(is_unmarried_partner, age.shape))
+    woman = of_head(is_female)
+    types = {
+        "married_couple": married,
+        "cohabiting_couple": partner,
+        "man_no_spouse_or_partner": ~married & ~partner & ~woman,
+        "woman_no_spouse_or_partner": ~married & ~partner & woman,
+    }
+    own_child = None
+    if relationship_code is not None:
+        code = pd.to_numeric(pd.Series(relationship_code), errors="coerce")
+        if code.notna().all():
+            own_child = any_member((code == _PERRP_CHILD).to_numpy() & (age < 18))
+    bases = {"final": of_head(weights)}
+    if starting_weights is not None:
+        bases["starting"] = of_head(starting_weights)
+
+    def row(mask: np.ndarray | None, benchmark: int) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "benchmark_households": benchmark,
+            "benchmark_share": benchmark / ACS_2024_DP02_TOTAL_HOUSEHOLDS,
+        }
+        for basis in ("starting", "final"):
+            w = bases.get(basis)
+            if w is None or mask is None:
+                out[basis] = None
+                continue
+            weighted = float(w[mask].sum())
+            share = _share(weighted, float(w.sum()))
+            out[basis] = {
+                "weighted_households": weighted,
+                "share": share,
+                "difference_percentage_points": _difference_pp(
+                    share, out["benchmark_share"]
+                ),
+            }
+        return out
+
+    rows = []
+    for name, mask in types.items():
+        counts = ACS_2024_DP02_HOUSEHOLDS[name]
+        rows.append(
+            {
+                "household_type": name,
+                "all": row(mask, counts.households),
+                "with_own_children_under_18": row(
+                    None if own_child is None else mask & own_child,
+                    counts.with_own_children_under_18,
+                ),
+            }
+        )
+    return {
+        "status": "available",
+        "measure": (
+            "Households by the householder's spouse, partner and sex, as shares "
+            "of all households. Starting weights are the ones calibration began "
+            "from."
+        ),
+        "weighted_households": {
+            basis: float(w.sum()) for basis, w in sorted(bases.items())
+        },
+        "starting_weights_note": (
+            None
+            if starting_weights is not None
+            else starting_weights_note or "No calibration file was given."
+        ),
+        "by_type": rows,
+        "benchmark": {
+            "source": "ACS 2024 1-year, data profile DP02, national",
+            "source_url": ACS_2024_DP02_SOURCE_URL,
+            "total_households": ACS_2024_DP02_TOTAL_HOUSEHOLDS,
+        },
+        "note": (
+            "No target counts household types, so calibration can move weight "
+            "between them. The model's household total isn't held to ACS, so "
+            "compare shares."
+        ),
+    }
+
+
 def population_structure_holdout_payload(
     *,
     age: np.ndarray,
@@ -370,11 +536,17 @@ def population_structure_holdout_payload(
     worked_last_year: np.ndarray | None = None,
     wkswork: np.ndarray | None = None,
     spm_id_fallback: np.ndarray | None = None,
+    is_household_head: np.ndarray | None = None,
+    is_unmarried_partner: np.ndarray | None = None,
+    relationship_code: np.ndarray | None = None,
+    starting_weights: np.ndarray | None = None,
+    starting_weights_note: str | None = None,
     release_id: str | None = None,
 ) -> dict[str, Any]:
     """Population-structure comparisons from aligned person arrays.
 
-    ``weights`` are each person's household weight. A person lives alone when
+    ``weights`` are each person's household weight, and ``starting_weights``
+    the weight that household had before calibration. A person lives alone when
     no other person shares their ``household_id``; a spouse is present when
     another adult shares their ``marital_unit_id``. Empty weighted groups
     report null shares, never zero or a failure.
@@ -406,6 +578,10 @@ def population_structure_holdout_payload(
         ("worked_last_year", worked_last_year),
         ("wkswork", wkswork),
         ("spm_id_fallback", spm_id_fallback),
+        ("is_household_head", is_household_head),
+        ("is_unmarried_partner", is_unmarried_partner),
+        ("relationship_code", relationship_code),
+        ("starting_weights", starting_weights),
     ):
         if values is not None:
             arrays[name] = np.asarray(values)
@@ -414,7 +590,14 @@ def population_structure_holdout_payload(
             "Population structure needs aligned one-dimensional person arrays."
         )
     numeric = [age, weights, *component_values.values()]
-    if any(not np.isfinite(values).all() for values in numeric) or np.any(weights < 0):
+    if starting_weights is not None:
+        starting_weights = np.asarray(starting_weights, dtype=np.float64)
+        numeric.append(starting_weights)
+    if (
+        any(not np.isfinite(values).all() for values in numeric)
+        or np.any(weights < 0)
+        or (starting_weights is not None and np.any(starting_weights < 0))
+    ):
         raise ValueError(
             "Population structure needs finite values and nonnegative weights."
         )
@@ -592,6 +775,18 @@ def population_structure_holdout_payload(
                 spm_id_fallback=spm_id_fallback,
             ),
         },
+        "household_types": household_types(
+            age=age,
+            is_female=is_female,
+            household_id=household_id,
+            spouse_present=spouse_present,
+            weights=weights,
+            is_household_head=is_household_head,
+            is_unmarried_partner=is_unmarried_partner,
+            relationship_code=relationship_code,
+            starting_weights=starting_weights,
+            starting_weights_note=starting_weights_note,
+        ),
         "marital_status_65_plus": {
             "measure": marital_measure,
             "benchmark": {
@@ -672,10 +867,43 @@ def _spm_id_fallback(person: pd.DataFrame) -> np.ndarray | None:
     return person[ASEC_NATIVE_UNIT_COLUMN].isna().to_numpy()
 
 
+def _starting_household_weights(
+    calibration_path: Path | str, household_weight: np.ndarray
+) -> np.ndarray:
+    """The release's starting weights, in the household table's order.
+
+    The calibration file stores both weight vectors in calibration order, which
+    is the file's own only if the final weights match row for row. If they
+    don't, this refuses instead of pairing weights with the wrong households.
+    """
+    with np.load(str(calibration_path), allow_pickle=False) as stored:
+        final = np.asarray(stored["household_weight"], dtype=np.float64)
+        starting = np.asarray(stored["initial_household_weight"], dtype=np.float64)
+    if final.shape != household_weight.shape or starting.shape != final.shape:
+        raise ValueError(
+            f"The calibration file has {len(final)} household weights and the "
+            f"release {len(household_weight)}."
+        )
+    if not np.allclose(final, household_weight, rtol=1e-6, atol=1e-9):
+        raise ValueError(
+            "The calibration file's final weights aren't the release's, row for row."
+        )
+    return starting
+
+
 def population_structure_holdout_from_h5(
-    dataset_path: Path | str, *, period: int, release_id: str | None = None
+    dataset_path: Path | str,
+    *,
+    period: int,
+    release_id: str | None = None,
+    calibration_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Read the written release H5's person and household tables (no engine)."""
+    """Read the written release H5's person and household tables (no engine).
+
+    ``calibration_path`` is the release's calibration NPZ. With it, household
+    types are also reported at the weights calibration started from. A file that
+    can't be read, or doesn't match the release, leaves those out and says why.
+    """
     person_columns = [
         "person_household_id",
         "person_marital_unit_id",
@@ -690,6 +918,9 @@ def population_structure_holdout_from_h5(
         "A_MARITL",
         "is_surviving_spouse",
         "is_separated",
+        "is_household_head",
+        "is_unmarried_partner_of_household_head",
+        "PERRP",
         *SOCIAL_SECURITY_COMPONENTS,
     ]
     household_columns = [
@@ -716,6 +947,20 @@ def population_structure_holdout_from_h5(
         raise ValueError(
             f"{int(weights.isna().sum())} person(s) have no household weight."
         )
+    starting_weights = starting_weights_note = None
+    if calibration_path is not None:
+        try:
+            starting = _starting_household_weights(
+                calibration_path, weight_by_household.to_numpy()
+            )
+        except (OSError, KeyError, ValueError) as error:
+            starting_weights_note = f"{type(error).__name__}: {error}"
+        else:
+            starting_weights = (
+                person["person_household_id"]
+                .map(pd.Series(starting, index=weight_by_household.index))
+                .to_numpy(dtype=np.float64)
+            )
     age_column = "age" if "age" in person else "A_AGE"
     if "is_female" in person:
         is_female = person["is_female"].to_numpy(dtype=bool)
@@ -743,6 +988,11 @@ def population_structure_holdout_from_h5(
         marital_code=optional("A_MARITL"),
         is_surviving_spouse=optional("is_surviving_spouse"),
         is_separated=optional("is_separated"),
+        is_household_head=optional("is_household_head"),
+        is_unmarried_partner=optional("is_unmarried_partner_of_household_head"),
+        relationship_code=optional("PERRP"),
+        starting_weights=starting_weights,
+        starting_weights_note=starting_weights_note,
         release_id=release_id,
     )
 
