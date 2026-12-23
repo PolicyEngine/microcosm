@@ -5321,6 +5321,11 @@ def _write_person_tax_unit_boolean_counts(
     before its spouse. A count larger than the unit's number of holders flags
     them all, and the people left over are returned, weighted by
     ``unit_weights``.
+
+    ``service_survey`` holds the survey's own business amounts in units that
+    drew service income alone, signed so that a positive amount is on the draw's
+    side. There, both service flags rank people by that amount, then by its
+    size, then by the source columns of ``business_is_sstb``.
     """
 
     rank_service = service_survey is not None and column in {

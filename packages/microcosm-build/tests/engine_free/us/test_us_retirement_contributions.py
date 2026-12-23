@@ -337,10 +337,13 @@ def test_retirement_predictor_accepts_main_alone_or_the_survey_total():
         predictors["self_employment_income"], frame.person[main]
     )
     survey = frame.replace_tables(person=frame.person.drop(columns=main))
-    predictors = module._person_retirement_predictors(survey)
-    np.testing.assert_array_equal(
-        predictors["self_employment_income"], survey.person["SEMP_VAL"]
-    )
+    # The survey total covers the whole business, so a service amount adds nothing.
+    service = {"sstb_self_employment_income_before_lsr": [5, 5, 5, 5]}
+    for people in (survey, survey.with_columns("person", **service)):
+        predictors = module._person_retirement_predictors(people)
+        np.testing.assert_array_equal(
+            predictors["self_employment_income"], survey.person["SEMP_VAL"]
+        )
 
 
 def test_a_loss_supplies_no_self_employed_pension_earnings() -> None:

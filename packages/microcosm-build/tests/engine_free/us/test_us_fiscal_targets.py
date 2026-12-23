@@ -1716,7 +1716,13 @@ def test_feed_allows_only_the_four_table_1_4_business_legs(include_business_rows
         leg = legs[0]
         with pytest.raises(AssertionError):
             _assert_only_national_business_legs(
-                [dataclasses.replace(leg, name=leg.name.replace(".all.", ".band."))]
+                [
+                    dataclasses.replace(
+                        leg,
+                        name=leg.name.replace(".all.", ".band."),
+                        hierarchy=None,
+                    )
+                ]
             )
         with pytest.raises(AssertionError):
             other = {**leg.metadata, "source_variable": "rent_and_royalty_net_losses"}

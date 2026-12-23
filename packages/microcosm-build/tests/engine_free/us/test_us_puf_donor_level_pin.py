@@ -18,6 +18,8 @@ from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.puf_support as puf_support_module
 from microcosm.build.us_runtime.puf_support import (
+    PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
+    PUF_ABSENT_CELLS_PRESERVE_NULLS,
     PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
@@ -749,7 +751,7 @@ _PENSION = "self_employed_pension_contributions_desired"
 _WAGES = "employment_income_before_lsr"
 
 
-def _place_business(frame, draws):
+def _place_business(frame, draws, **options):
     frame = frame.with_columns("tax_unit", filing_status_input="JOINT")
     draws = draws.set_axis(_predictions(frame).index)
     return finalize_us_puf_tax_detail_predictions(
@@ -760,9 +762,14 @@ def _place_business(frame, draws):
         tax_unit_outputs=(),
         recipient_share_bound_outputs=(),
         donor_level_pin_outputs=(),
+        **options,
     )
 
 
+@pytest.mark.parametrize(
+    "absent_cells",
+    [PUF_ABSENT_CELLS_LEGACY_ZERO_FILL, PUF_ABSENT_CELLS_PRESERVE_NULLS],
+)
 @pytest.mark.parametrize(
     ("survey", "partnership", "draw", "count", "owner"),
     [
@@ -780,7 +787,7 @@ def _place_business(frame, draws):
     ],
 )
 def test_service_only_flags_and_amount_survive_reconciliation(
-    survey, partnership, draw, count, owner
+    survey, partnership, draw, count, owner, absent_cells
 ):
     frame = _two_person_frame(1).with_columns(
         "person", age=40, **{_MAIN: list(survey) * 2, _SIGNED: list(partnership) * 2}
@@ -796,17 +803,41 @@ def test_service_only_flags_and_amount_survive_reconciliation(
         dtype=float,
     )
     draws.loc[0, [_SSTB, _QUALIFIED, _SERVICE]] = [count, count, draw]
-    placed = _place_business(frame, draws)
+    placed = _place_business(frame, draws, absent_cells=absent_cells)
     expected = np.arange(2) == owner
     before = _arm_rows(placed, "person")
     for flag in (_SSTB, _QUALIFIED):
         np.testing.assert_array_equal(before[flag], expected | (count == 2))
+    if absent_cells == PUF_ABSENT_CELLS_PRESERVE_NULLS:
+        # A later transfer fills the survey half before reconciliation reads it.
+        person = placed.table("person")
+        blank = {
+            column: person[column].astype(float).fillna(0.0)
+            for column in US_QBI_OUTPUT_COLUMNS
+        }
+        assert person.loc[~person.index.isin(before.index), _SERVICE].isna().all()
+        placed = placed.with_columns("person", **blank)
     after = _arm_rows(with_us_qbi_input_reconciliation(placed), "person")
     for people in (before, after):
         np.testing.assert_array_equal(people[_MAIN], [0, 0])
         np.testing.assert_array_equal(people[_SERVICE], expected * draw)
     for flag in (_SSTB, _QUALIFIED):
         np.testing.assert_array_equal(after[flag], expected)
+
+
+@pytest.mark.parametrize("column", ["s_corp_income", "estate_income"])
+def test_other_business_income_breaks_a_tie_in_the_survey(column):
+    frame = _two_person_frame(1).with_columns(
+        "person",
+        age=40,
+        **{_MAIN: [10.0, 10.0] * 2, _SIGNED: 0.0, column: [0.0, 100.0] * 2},
+    )
+    draws = pd.DataFrame(
+        [{_MAIN: 0, _SSTB: 1, _QUALIFIED: 1, _SERVICE: 500}], dtype=float
+    )
+    placed = _arm_rows(_place_business(frame, draws), "person")
+    for name, amount in ((_SSTB, 1), (_QUALIFIED, 1), (_SERVICE, 500)):
+        np.testing.assert_array_equal(placed[name], [0, amount])
 
 
 @pytest.mark.parametrize(
