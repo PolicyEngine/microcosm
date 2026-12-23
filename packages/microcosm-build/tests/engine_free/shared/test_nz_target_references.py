@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.ledger_artifact import (
@@ -38,7 +39,6 @@ from microcosm.build.transport import compose
 from microcosm.build.transport.gate_bindings import (
     DIAGNOSTICS,
     SURFACE,
-    TRANSPORT_GATE_REGISTRY,
 )
 from microcosm.build.transport.target_kernels import parse_reference_document
 from microcosm.calibrate import (
@@ -56,6 +56,9 @@ from microcosm.diagnostics import (
 from microcosm.frame.weights import WeightKind, Weights
 from test_support.paths import paths_for
 from tools.generate_nz_target_references import build_reference_documents
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 _PATHS = paths_for("microcosm-build")
 _SPEC = _PATHS.package / "src/microcosm/build/nz"
@@ -1716,7 +1719,7 @@ def test_nz_super_proxy_is_selected_by_the_national_aggregate_gate(nz_super_ta_f
             }
         ],
     }
-    outcome = TRANSPORT_GATE_REGISTRY["aggregate_admin"].evaluate(
+    outcome = SHARED_BINDINGS["aggregate_admin"].evaluate(
         EvidenceContext(artifacts={SURFACE: surface, DIAGNOSTICS: diagnostics}),
         {
             **parameters,

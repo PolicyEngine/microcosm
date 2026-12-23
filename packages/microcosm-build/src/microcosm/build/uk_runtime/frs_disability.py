@@ -42,7 +42,11 @@ from microcosm.build.uk_runtime.receipt_counts import (
     small_cell_share,
     support_band,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 UK_INTERNAL_DISABILITY_REPORTED_COLUMNS = (
     "attendance_allowance_reported",
@@ -301,6 +305,7 @@ def _assert_frs_disability_stage_parameters(stage: SourceStageSpec) -> None:
     )
 
 
+@fragmentation_warnings_silenced()
 def add_frs_disability(
     frame: Frame,
     *,
@@ -309,7 +314,7 @@ def add_frs_disability(
     carer_min_hours: float | None = None,
     evidence: dict[str, object] | None = None,
 ) -> Frame:
-    person = frame.table("person").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
     derived = derive_frs_disability(
         person, category_rates=category_rates, flag_rates=flag_rates
     )

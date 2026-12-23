@@ -179,7 +179,7 @@ def test_aggregate_admin_totals_find_the_anchors_by_check_in_either_part():
     entries = [
         entry
         for entry in load_country_spec("uk").gates.gates
-        if entry.gate == "aggregate_admin"
+        if entry.gate == "uk_aggregate_admin"
     ]
     assert [(entry.id, entry.phase) for entry in entries] == [
         ("uk_aggregate_admin", "national.end"),
@@ -193,7 +193,7 @@ def test_aggregate_admin_totals_find_the_anchors_by_check_in_either_part():
     assert measured[1] == measured[0] == measured[2]
     calibration = calibration_run._calibration_gate_manifest()
     assert [
-        entry.id for entry in calibration.gates if entry.gate == "aggregate_admin"
+        entry.id for entry in calibration.gates if entry.gate == "uk_aggregate_admin"
     ] == ["uk_calibration_aggregate_admin"]
     assert calibration_run.uk_aggregate_admin_totals(frame, calibration) == measured[0]
 
@@ -207,7 +207,7 @@ def test_aggregate_admin_totals_refuse_entries_whose_anchors_differ():
     anchors = list(national.parameters["anchors"])
     differing = SimpleNamespace(
         id="uk_calibration_aggregate_admin",
-        gate="aggregate_admin",
+        gate="uk_aggregate_admin",
         parameters={**national.parameters, "anchors": anchors[:-1]},
     )
     with pytest.raises(ValueError, match="anchors differ"):

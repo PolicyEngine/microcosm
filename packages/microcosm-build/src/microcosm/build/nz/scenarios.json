@@ -4549,7 +4549,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -4590,12 +4589,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -4646,11 +4639,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {
@@ -12629,7 +12617,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -12670,12 +12657,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -12726,11 +12707,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {
@@ -20709,7 +20685,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -20750,12 +20725,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -20806,11 +20775,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {
@@ -28789,7 +28753,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -28830,12 +28793,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -28886,11 +28843,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {
@@ -36869,7 +36821,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -36910,12 +36861,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -36966,11 +36911,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {
@@ -44949,7 +44889,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -44990,12 +44929,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -45046,11 +44979,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {
@@ -53025,7 +52953,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -53066,12 +52993,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -53122,11 +53043,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {
@@ -61105,7 +61021,6 @@
                 "interest_income",
                 "dividend_income",
                 "rental_income",
-                "realized_capital_gains",
                 "private_pension_income",
                 "liquid_financial_assets"
               ]
@@ -61146,12 +61061,6 @@
             {
               "entity": "person",
               "column": "rental_income",
-              "dtype": "float64",
-              "rewrite": true
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains",
               "dtype": "float64",
               "rewrite": true
             },
@@ -61202,11 +61111,6 @@
             {
               "entity": "person",
               "column": "rental_income_cents",
-              "dtype": "int64"
-            },
-            {
-              "entity": "person",
-              "column": "realized_capital_gains_cents",
               "dtype": "int64"
             },
             {

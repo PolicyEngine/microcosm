@@ -30,6 +30,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
     EvidenceContext,
@@ -71,7 +72,6 @@ from microcosm.build.transport.evidence_kernels import (
     TRANSPORT_DONOR_RECEIPT,
     TransportInputClosureKernel,
 )
-from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 from microcosm.build.transport.gate_kernels import GateBatteryKernel, _graph_evidence
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 from microcosm.frame.adapters.axiom_input_surface import (
@@ -92,6 +92,9 @@ from microcosm.graph.kernel import source_hash
 from test_support.microcosm_build.money_normalization import graph_declaration
 from test_support.microcosm_build.transport_composed import make_composed_fixture
 from test_support.paths import paths_for
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 _BUILD = paths_for("microcosm-build")
 _FRAME = paths_for("microcosm-frame")
@@ -532,7 +535,7 @@ def _entry(parameters=None):
     )
 
 
-def _evaluate(artifacts, frame, *, registry=TRANSPORT_GATE_REGISTRY, parameters=None):
+def _evaluate(artifacts, frame, *, registry=SHARED_BINDINGS, parameters=None):
     report = evaluate_phase(
         _entry(parameters),
         "build.end",
@@ -749,7 +752,7 @@ class TestImplementationHashes:
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()
-        for name, binding in TRANSPORT_GATE_REGISTRY.items():
+        for name, binding in SHARED_BINDINGS.items():
             _, digests = binding_identity.describe(binding, path=name)
             modules |= set(digests)
         assert len(modules) == (
@@ -2115,14 +2118,14 @@ class TestGraphEvidence:
         "alias", (GRAPH_EVIDENCE, DONOR_ARTIFACT_RECEIPT, AXIOM_INPUT_CLOSURE)
     )
     def test_an_artifact_alias_is_never_a_gates_json_parameter(self, alias) -> None:
-        binding = TRANSPORT_GATE_REGISTRY[GATE]
+        binding = SHARED_BINDINGS[GATE]
         assert alias not in binding.parameter_keys
         from microcosm.build.gate_battery import validate_gate_parameters
 
         with pytest.raises(ValueError, match="does not route"):
             validate_gate_parameters(
                 _entry({"allow_engine_optional": False, alias: {}}),
-                TRANSPORT_GATE_REGISTRY,
+                SHARED_BINDINGS,
             )
 
     def test_the_battery_lists_the_leaf_in_its_hash(self) -> None:
@@ -2372,8 +2375,8 @@ def test_an_always_pass_stub_passes_forged_evidence(passing_stub_world) -> None:
         closure, lambda d: d["producer"].update(implementation_hash="0" * 64)
     )
     stub = {
-        **TRANSPORT_GATE_REGISTRY,
-        GATE: replace(TRANSPORT_GATE_REGISTRY[GATE], gate=_always_pass),
+        **SHARED_BINDINGS,
+        GATE: replace(SHARED_BINDINGS[GATE], gate=_always_pass),
     }
     artifacts = _decoded(receipt, forged)
     assert _evaluate(artifacts, frame, registry=stub).status is GateStatus.PASSED
@@ -2634,7 +2637,7 @@ def _weights_entry(limit=0.02):
 
 
 def _weights_outcome(
-    audit, payloads, frame, *, limit=0.02, registry=TRANSPORT_GATE_REGISTRY, edges=None
+    audit, payloads, frame, *, limit=0.02, registry=SHARED_BINDINGS, edges=None
 ):
     report = evaluate_phase(
         _weights_entry(limit),
@@ -2858,16 +2861,15 @@ class TestWeightsAudit:
             outcome.result.failures
         )
 
-    def test_the_default_and_uk_bindings_are_untouched(self) -> None:
-        from microcosm.build.gate_battery import DEFAULT_REGISTRY
-        from microcosm.build.gates import weights_audit_gate
+    def test_the_us_and_uk_audits_read_the_fit_records_alone(self) -> None:
+        from microcosm.build.check_registry import check_bindings
 
-        default = DEFAULT_REGISTRY["weights_audit"]
-        assert default.gate is weights_audit_gate
-        assert default.parameter_keys == {"allowed_unweighted"}
-        assert dict(default.artifact_arguments) == {"fit_records": "fit_weight_records"}
-        transport = TRANSPORT_GATE_REGISTRY["weights_audit"]
-        assert transport is not default
+        us = check_bindings("us", checks={"us_weights_audit"})["us_weights_audit"]
+        assert us.required_artifacts({}) == {"fit_weight_records"}
+        assert us.parameter_keys == {"allowed_unweighted"}
+        uk = check_bindings("uk")["uk_weights_audit"]
+        assert uk.required_artifacts({}) == {"fit_weight_records"}
+        transport = SHARED_BINDINGS["weights_audit"]
         assert dict(transport.artifact_arguments) == {
             FIT_WEIGHT_RECORDS: FIT_WEIGHT_RECORDS,
             GRAPH_EVIDENCE: GRAPH_EVIDENCE,
@@ -3625,7 +3627,7 @@ def _support_outcome(
                 ),
             },
         ),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
     (outcome,) = report.outcomes
     return outcome

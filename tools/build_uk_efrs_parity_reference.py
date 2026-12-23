@@ -507,6 +507,9 @@ def build_weighted_totals(
             if column in keep or requested.get(column) == entity
         ]
 
+    # These tables come straight from PyTables, so their number columns are
+    # spread out in memory, and the frame shares them. The totals copy each
+    # column before they multiply it by the weights, so they don't depend on it.
     frame = uk_national_frame(
         person=tables["person"][_gate_columns("person")],
         benunit=tables["benunit"][_gate_columns("benunit")].sort_values(

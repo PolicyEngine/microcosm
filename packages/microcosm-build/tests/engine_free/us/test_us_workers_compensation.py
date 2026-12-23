@@ -428,14 +428,13 @@ def test_release_promotion_plan_builders_and_probe_are_wired() -> None:
     fiscal_builder = (ROOT / "tools/build_us_fiscal_refresh_release.py").read_text()
     cache_driver = (ROOT / "experiments/build_j_recert/buildj_base.sh").read_text()
     assert support_builder.count("with_us_workers_compensation(") == 4
-    # The base's gate battery runs the gate (microcosm#1585 item 11), in the
+    # The base runs the check's stage (microcosm#1585 item 11) in the
     # single-process and the checkpointed pipelines.
-    assert support_builder.count('"us_base_workers_compensation"') == 2
-    # The national release's gate battery runs it at the base frame's site
-    # (microcosm#1585 item 11).
+    assert support_builder.count('"base.workers_compensation"') == 2
+    # The national release runs its stage on the base frame (microcosm#1585
+    # item 11).
     assert re.search(
-        r'_national_frame_gate\(\s*"us_national_workers_compensation",',
-        fiscal_builder,
+        r'_national_check\(\s*"national.workers_compensation",', fiscal_builder
     )
     assert f'"{_OUTPUT}"' in cache_driver
 
