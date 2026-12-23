@@ -5,23 +5,42 @@ to read a published dataset.
 
 The build figures come from real full-size builds, through the
 [per-stage cost model](docs/stage-cost-model.md)
-(`packages/microcosm-build/src/microcosm/build/stage_cost_model.json`). Each
-figure is a step's newest reading, and the tables name the run, the commit and
-the date. Nearly all were read on one Mac (Apple M5 Max, 18 cores, 128 GB).
-Memory is counted in GiB (1,073,741,824 bytes), as the build prints it; a
-"32 GB machine" has 32 GiB.
+(`packages/microcosm-build/src/microcosm/build/stage_cost_model.json`) and the
+telemetry of the same runs, which the tables name with their commits and dates.
+All were read on one Mac (Apple M5 Max, 18 cores, 128 GB). Memory is counted in
+GiB (1,073,741,824 bytes), as the build prints it; a "32 GB machine" has 32 GiB.
 
 **In short:**
 
 - **32 GB** is the smallest machine for the US national dataset, from its base
   to its certification.
-- **128 GB** is needed for the US local-area dataset, by the readings of
-  17 and 18 December 2026. Changes that lower its memory have merged since, and
-  no full build has measured them yet.
+- **128 GB** is the only one of these four sizes that fits the US local-area
+  dataset, by the readings of 17 and 18 December 2026. Changes that lower its
+  memory have merged since, and no full build has measured them yet.
 - **16 GB** is enough to work on the library and to read the published national
   dataset's stored variables, but not to build a dataset ([What a 16 GB machine
   would take](#what-a-16-gb-machine-would-take)), nor to calculate net income
   for every household in it.
+
+## The US builds
+
+The national dataset takes three builds, in this order:
+
+1. The **base** (`tools/build_us_puf_support_base.py`): survey households with
+   tax details added.
+2. The **national release** (`tools/build_us_fiscal_refresh_release.py`): adds
+   the other inputs and calibrates the weights.
+3. Its **certification** (`tools/certify_build.py`): the checks before it is
+   published.
+
+The [national build runbook](docs/national-build-runbook.md) says how to run
+them. The local-area dataset, for states, districts and counties, takes two
+more, after the base:
+
+1. **Staging** (`tools/build_us_acs_multispine_base.py`): joins the base and the
+   American Community Survey.
+2. The **local-area release** (`tools/build_us_acs_local_release.py`):
+   calibrates the joined households to local targets.
 
 ## Which US builds fit which machine
 
@@ -32,33 +51,36 @@ when each of its steps, run with one worker process, stays within that budget.
 
 | Machine | Budget | Base | National release | Certification | Local-area staging | Local-area release |
 |---|---|---|---|---|---|---|
-| 16 GB | 12 GiB | No: 19 of 23 steps are recorded above it | No: 16 of 48 steps are above it | No: its comparison with a published build needs about 12.7 to 15.5 GiB | No | No |
-| 32 GB | 24 GiB | Yes | Yes, with 1 worker for target compilation and 5 to 9 for the input runs | Yes, with 4 workers | No | No |
+| 16 GB | 12 GiB | No: 19 of 23 steps are recorded above it | No: 16 of 48 steps are above it | Not reliably: with 1 worker, its comparison with a published build takes about the whole budget (12.1 GiB, an estimate) | No | No |
+| 32 GB | 24 GiB | Yes | Yes, with 1 worker for target compilation and 5 to 9 for the input runs | Yes, with 4 workers: at most about 23.1 GiB (an estimate) | No | No |
 | 64 GB | 48 GiB | Yes | Yes, with 5 workers for target compilation and up to 13 for the input runs | Yes, with 10 workers | Yes | No: `materialize` needs 52.4 GiB |
-| 128 GB | 96 GiB | Yes | Yes, with 13 workers for target compilation and up to 17 for the input runs | Yes, with 17 workers | Yes | Yes |
+| 128 GB | 96 GiB | Yes | Yes, with 13 workers for target compilation and up to 17 for the input runs | Yes, with 17 workers | Yes | Yes. `materialize` chooses its worker count when it starts |
 
 How the table counts:
 
-- **Memory of a step.** The most that the build's own process and one worker
-  process held at one moment (`one_worker_peak`). Runs from before that figure
-  existed give the largest of each, added up, which is at most a little more.
-  Runs that recorded neither give the whole process tree, which for those
-  steps is one process.
+- **Memory of a step.** No run so far recorded the main process and one worker
+  at the same moment. For the national release, certification and the
+  local-area release, a figure is the main process's peak plus the largest
+  worker's, and never more than all the processes held together, so a step may
+  need less. For the base and staging it is all the build's processes
+  together, read over about 30 seconds. For some short base steps it is the
+  peak of the process that ran them.
 - **Certification's comparison.** It runs two large processes, the certifying
-  one and one that scores the published build, and the workers. Its range is an
-  estimate: both processes at their peaks (11.8 GiB), or two minutes in
-  (10.6 GiB), plus one worker of 2.1 to 3.7 GiB. These peaks may not coincide.
-  With both processes loaded and few workers or none, the build held 7.8 to
-  9.2 GiB, so with one worker it may need only 11 to 13 GiB. The build's plan
-  doesn't count the second process.
+  one and one that scores the published build, beside the workers. The two hold
+  about 8.4 GiB, and the largest worker measured held 3.7. The planner counts
+  only the first process, so some machines need fewer workers than it plans.
+  "Workers for the comparison" in the
+  [release build rule](docs/us-release-build-rule.md#post-export-scoring) lists
+  them, and `MICROCOSM_POST_EXPORT_WORKERS` sets the number.
 - **Workers.** The counts are the pooled-stage planner's, which plans each
   measured figure 25% higher. It never starts more workers than the machine's
   cores less one, so the counts above need 10 cores at 32 GB, 14 at 64 GB and
   18 at 128 GB. Fewer cores or workers make a build slower, not smaller than
   the figures here.
 - **Linux.** A Linux worker's memory is read as resident plus swapped memory
-  and can be about 0.7 GiB higher (an estimate). No US build has run on a
-  Linux machine with less than 112 GiB.
+  and can be about 0.7 GiB higher (an estimate). For certification that leaves
+  room for 3 workers at 32 GB and 9 at 64 GB. No US build that sent telemetry
+  since 7 December 2026 ran on a Linux machine with less than 112 GiB.
 
 ## The largest steps of each build
 
@@ -70,7 +92,7 @@ How the table counts:
 | National release | `spm_independence_role` | 18.9 GiB |
 | | `target_compilation` | 18.3 GiB |
 | | `medicaid_take_up` | 15.3 GiB |
-| Certification | `comparison` | about 12.7 to 15.5 GiB (estimate) |
+| Certification | `comparison` | about 12.1 GiB (estimate) |
 | | `reform_coverage_smoke` | 7.5 GiB |
 | | `reform_validation` | 6.9 GiB |
 | Local-area staging | `build_multispine` | 39.7 GiB |
@@ -80,9 +102,15 @@ How the table counts:
 | | `calibrate` | 17.8 GiB |
 | | `finalize` | 9.5 GiB |
 
-The model also gives the base's `household_location_assignment` 15.7 GiB. That
-reading covers 30 seconds that began in the step before it. The step's own
-process held at most 4.2 GiB, beside the 2.3 GiB of the build's main process.
+Calibration isn't among them: the national release's solve (`calibrating`)
+held 9.0 GiB. Compiling its targets (`target_compilation`) holds more, because
+the main process keeps the build's tables and the published facts (13.2 GiB)
+beside each worker (5.1 GiB).
+
+Neighbouring steps can share a reading. The model gives the base's
+`household_location_assignment` 15.7 GiB, but that reading takes in the three
+steps before it. The step's own process held at most 4.2 GiB, beside 2.3 GiB in
+the build's main process.
 
 The runs these readings come from:
 
@@ -96,13 +124,16 @@ The runs these readings come from:
 | Local-area `calibrate` | `us-acs-local-release-20261219T013439Z-d45bee59` | `15dab735d` | 19 December 2026 |
 | Local-area `finalize` | `us-acs-local-release-20261219T042621Z-c14f4e89` | `15dab735d` | 19 December 2026 |
 
+The local-area commits are on branches, not on `main`.
+
 ## The memory setting
 
 `MICROCOSM_MEMORY_BUDGET`, or a build command's option `--memory-budget`, sets
 the memory that a build may plan to use: a share of the machine's memory, such
 as `0.75`, or an amount, such as `28GiB`. The default is `0.75`: 24 GiB on a
-32 GB machine and 12 GiB on a 16 GB one. The national build's driver reads it
-from `tools/route_a/route_a.env`.
+32 GB machine and 12 GiB on a 16 GB one. Route A, the national build's driver,
+reads it from the environment or from `tools/route_a/route_a.env`, your copy of
+`route_a.env.example`.
 
 ```bash
 export MICROCOSM_MEMORY_BUDGET=28GiB
@@ -113,8 +144,8 @@ export MICROCOSM_MEMORY_BUDGET=28GiB
 - **A larger budget starts more workers.** On a 32 GB machine, target
   compilation gets 1 worker in 24 GiB and 2 in 28 GiB, and certification 4 and
   5. The rest of the machine then has 4 GiB, so close other programs first.
-- **The national build stops at the budget.** Its driver, Route A
-  (`tools/route_a/supervise.py`), ends any stage whose processes together hold
+- **The national build stops at the budget.** Route A
+  (`tools/route_a/supervise.py`) ends any stage whose processes together hold
   more than the budget.
 - **The local-area commands don't stop at the budget.** They print it and record
   it. For staging it changes nothing else: two limits of its own, 30 GB each,
@@ -126,18 +157,19 @@ export MICROCOSM_MEMORY_BUDGET=28GiB
 ## What a 16 GB machine would take
 
 A 16 GB machine's budget is 12 GiB. By the December 2026 builds, 42 of the 93
-steps of the full-size US builds need more than that with one worker process.
-Running fewer workers doesn't help them: in most, one process holds the memory.
-The table groups the steps by what holds it.
+steps of the full-size US builds are recorded or estimated above that with one
+worker process. Some short steps share a reading with the steps beside them, so
+a few may need less. Running fewer workers doesn't help: in most, one process
+holds the memory. The table groups the steps by what holds it.
 
 | Steps | How many | Main process plus one worker | Changes needed | Run time with one worker |
 |---|---|---|---|---|
 | Base: reading the surveys | 2 | 15.4 to 18.9 GiB | Not known, at least 2 | The same: no workers |
-| Base: steps that share one process | 17 | 12.1 to 15.7 GiB | 2 | The same: no workers |
+| Base: steps that share one process, and the step after them | 17 | 12.1 to 15.7 GiB | 2 | The same: no workers |
 | National release: copies of the person table | 13 | 12.9 to 18.9 GiB | 2 | 6 to 8 minutes for each of the three that use workers, against about 2 |
 | National release: checking the written file | 2 | 14.9 to 15.2 GiB | 1 | The same: no workers |
 | National release: `target_compilation` | 1 | 18.3 GiB | 2 more | About 72 minutes, against 18 |
-| Certification: `comparison` | 1 | About 12.7 to 15.5 GiB (estimate) | 1 | About 37 hours, against 5. With the scoring before it, about 56 against 8 |
+| Certification: `comparison` | 1 | About 12.1 GiB (estimate) | At least 1 | About 37 hours, against 5. With the scoring before it, about 56 against 8 |
 | Local-area staging: the joined surveys | 4 | 28.3 to 39.7 GiB (older) | At least 3 | About 2 hours, against 25 minutes |
 | Local-area release: `materialize` | 1 | 52.4 GiB (older) | 0 to 2 | About 10 hours, against 6 |
 | Local-area release: `calibrate` | 1 | 17.8 GiB (older) | 2 | The same: no workers |
@@ -176,8 +208,8 @@ they start with `tools/` or `packages/`.
   used. The changes: give the steps their own processes again, and copy the
   tables once less in the first one (`_clone_and_transfer` in
   `us_runtime/puf_capital_gains_tail.py`). The group's 17th step,
-  `household_location_assignment`, needs no change: its reading includes the
-  end of the step before it.
+  `household_location_assignment`, needs no change: its reading takes in the
+  steps before it.
 - **National release: copies of the person table** (`non_sch_d_cgd_repair`,
   `retirement_contribution_inputs`, `immigration_inputs`, `take_up_inputs`,
   `hours_worked_inputs`, `snap_take_up_inputs`, `relationship_inputs`,
@@ -202,10 +234,12 @@ they start with `tools/` or `packages/`.
   table, two more might be enough: drop the published facts after their last
   use, and keep the build's tables on disk while the workers run.
 - **Certification: `comparison`.** One process scores the published dataset
-  while the certifying process still holds the whole new one, which it read for
-  a few columns (`population_structure_holdout_from_h5` in
-  `us_runtime/population_structure_holdout.py`). The change: read that file in
-  parts and keep only those columns.
+  beside the certifying process. That one grew from 3.9 to 5.8 GiB when it read
+  the new dataset's file for a few columns
+  (`population_structure_holdout_from_h5` in
+  `us_runtime/population_structure_holdout.py`), and stayed there. The change:
+  read that file in parts, which saves about 1.8 GiB. It may not be enough if
+  the two processes peak together.
 
 ### Local-area dataset
 
@@ -232,10 +266,10 @@ they start with `tools/` or `packages/`.
 |---|---|---|
 | Python environment, without a country engine | 0.9 GB | `uv sync --all-packages`, 24 December 2026 |
 | The same with policyengine-us | 1.2 GB | `uv sync --all-packages --extra us`, 24 December 2026 |
-| Base build | about 50 GB: 44 GB of checkpoints, a 2.35 GB dataset and about 2.4 GB of inputs | [Modal runbook](docs/us-modal-stage-runbook.md), and the 16 December build, whose disk lost 48 GB of free space |
+| Base build | 70 GiB free to start. It uses about 50 GB: 44 GB of checkpoints, a 2.35 GB dataset and about 2.4 GB of inputs | [Modal runbook](docs/us-modal-stage-runbook.md), and the 16 December build, whose disk lost 48 GB of free space; Route A's admission check |
 | National release | 3.8 GB, and 45 GiB free to start | 16 December build; Route A's admission check |
 | Certification | 4.0 GB, and 45 GiB free to start | 16 December certification; Route A's admission check |
-| Local-area staging | a file of about 10.7 GB, and the SIPP 2023 file it reads, 3.73 GB | [Modal runbook](docs/us-modal-stage-runbook.md) |
+| Local-area staging | about 14 GB written, and the SIPP 2023 file it reads, 3.73 GB | 17 December build; [Modal runbook](docs/us-modal-stage-runbook.md) |
 | Local-area `materialize` | up to 44 GB while it runs | 18 December build, the most free space its disk lost |
 | Local-area `calibrate` and `package` | 15.8 GB and 13.7 GB | 19 December builds, the most free space the disk lost |
 | Published national dataset | 0.8 GB | [Hugging Face](https://huggingface.co/datasets/policyengine/populace-us), 24 December 2026 |
@@ -267,11 +301,20 @@ variables, but not to calculate net income for every household in it.
   hasn't been measured for this page.
 
 UK builds aren't covered here: the [cost model](docs/stage-cost-model.md) has
-their entries once a build has reported, and a full-size UK household build
-compares the machine's memory with what it needs when it starts.
+their entries once a build has reported. A full-size UK household build that
+makes more than one copy of each household checks the machine's memory when it
+starts.
 
 ## Refreshing this page
 
-The figures above are copied by hand from the cost model. When a refresh of the
-model moves a step above or below 12, 24 or 28 GiB, update the tables here in
-the same pull request ([Refreshing it](docs/stage-cost-model.md#refreshing-it)).
+The figures above are copied by hand, from the cost model and, for each step's
+largest worker, from the telemetry of the runs named above. After a refresh of
+the model, update in the same pull request:
+
+- the runs, commits and dates;
+- any step that moved above or below 12, 24, 28, 48 or 96 GiB;
+- the worker counts, which `microcosm.build.pool_planner` works out from the
+  model.
+
+[Refreshing it](docs/stage-cost-model.md#refreshing-it) says how to refresh the
+model.
