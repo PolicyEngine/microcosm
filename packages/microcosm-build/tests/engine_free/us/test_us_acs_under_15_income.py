@@ -511,8 +511,10 @@ _LEFT_OUT = {
     ),
     "schooling": (
         "attends_eligible_educational_institution_for_american_opportunity_credit",
+        "attends_eligible_educational_institution_for_lifetime_learning_credit",
         "has_american_opportunity_credit_1098_t_or_exception",
         "has_american_opportunity_credit_institution_ein",
+        "has_lifetime_learning_credit_1098_t_or_exception",
         "is_enrolled_at_least_half_time_for_american_opportunity_credit",
         "is_full_time_college_student",
         "is_pursuing_credential_for_american_opportunity_credit",

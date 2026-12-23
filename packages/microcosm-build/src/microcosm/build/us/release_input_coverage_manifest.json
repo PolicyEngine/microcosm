@@ -154,7 +154,7 @@
    "status": "required"
   },
   "health_insurance_premiums": {
-   "note": "Self-employed premium attribution leaf (PolicyEngine/microcosm#451 item 2): the deterministic attribution operation of the other_health_insurance_premiums release stage copies the reported non-Part-B premium onto this person input for strictly-positive Schedule C people outside the Medicare proxy, which is the only channel populating the section 162(l) self-employed health ALD (SOI Pub 1304 Table 1.4 TY2023: 3,595,764 returns / $31.23B, ledger#105). Absent on pre-attribution artifacts by construction; any new release produces it.",
+   "note": "The survey rule copies the reported non-Part-B premium for self-employed people outside the Medicare proxy and without job coverage. On tax-file copies, one eligible filer holds the assigned deduction as a direct premium. Other people on copies hold zero so medical expenses retain the survey fallback.",
    "status": "required"
   },
   "health_insurance_premiums_without_medicare_part_b": {
@@ -237,7 +237,7 @@
    "status": "required"
   },
   "is_self_employed": {
-   "note": "Gate flag for the self-employed premium attribution (PolicyEngine/microcosm#451 item 2): opens the defined_for gate on the engine's self_employed_health_insurance_premiums adds-aggregation for every strictly-positive Schedule C person. Written by the same attribution operation as health_insurance_premiums.",
+   "note": "Positive combined Schedule C income, farm operations income or partnership self-employment earnings set this flag. It gates self_employed_health_insurance_premiums and self_employed_long_term_care_premiums.",
    "status": "required"
   },
   "is_separated": {
@@ -707,7 +707,7 @@
    "neutralized_variable": "health_insurance_premiums",
    "parameter_changes": {},
    "period": 2024,
-   "reason": "PolicyEngine-US computes the section 162(l) self-employed health ALD as min(total_self_employment_income, self_employed_health_insurance_premiums), where the premium aggregation adds the person health_insurance_premiums input under the is_self_employed gate — the two leaves the deterministic attribution operation of the other_health_insurance_premiums release stage populates for strictly-positive Schedule C people outside the Medicare proxy and outside measured employer-sponsored coverage (the 162(l)(2)(B) subsidized-plan exclusion proxy). The Medicare-proxy guard keeps the statutory medical-expense premium concept numerically invariant, so this neutralization isolates exactly the ALD channel on federal income tax. Measured on the certified Build N frame (c3e378a-20260722T010408Z, seed 0): $16.37 billion attributed to 1,402 carrier rows (3.57 million weighted people, against the SOI Pub 1304 Table 1.4 TY2023 fact of 3,595,764 returns / $31.23 billion, ledger#105, buildn v9.2 feed), baseline ALD $11.97 billion, baseline-minus-reform -$1.45 billion; the level gap to the banked SOI fact is the calibration solve's to close over this support. A structural zero means the attribution operation was dropped or the defined_for gate never opened."
+   "reason": "The engine limits the self-employed health deduction to earnings from the plan business under Form 7206. Setting the direct premium to zero can change the deduction and restore the survey premium for medical expenses on tax-file copies. Schedule A excludes premiums already deducted for self-employment. The probe measures the combined effect on federal income tax."
   },
   {
    "binding_inputs": [

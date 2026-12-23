@@ -554,7 +554,9 @@ class TestBaseBuildWeightsAudit:
             n_estimators=2,
         )
         monkeypatch.setattr(
-            builder, "_puf_tax_unit_donor_from_h5", lambda *a, **k: _support_donor()
+            builder,
+            "_checked_puf_donor",
+            lambda args: (_support_donor(), {"tail_preflight": {}}),
         )
         monkeypatch.setattr(builder, "_puf_e01000_reconciliation_basis", lambda *a: {})
         monkeypatch.setattr(builder, "_sha256", lambda path: "synthetic")
