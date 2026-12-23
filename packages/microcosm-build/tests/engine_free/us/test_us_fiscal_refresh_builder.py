@@ -10984,9 +10984,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["health_stage_events"].append("se_health")
         assert seed == (17 if prepared_pool else 0)
         assert time_period == builder.PERIOD
-        assert (
-            maximum_microsim_batch_size == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
-        )
+        captured["se_health_batch_size"] = maximum_microsim_batch_size
         return frame, {"synthetic": True}
 
     monkeypatch.setattr(builder, "with_us_se_health_inputs", fake_with_se_health_inputs)
@@ -12465,6 +12463,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     assert captured["other_health_insurance_period"] == builder.PERIOD
     assert (
         captured["other_health_insurance_batch_size"]
+        == captured["se_health_batch_size"]
         == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
     )
     assert json.loads((release_dir / "us_se_health_premiums.json").read_text()) == {
