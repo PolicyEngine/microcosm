@@ -703,6 +703,7 @@ def test_mixed_capital_terms_age_by_the_sign_of_the_net() -> None:
     source = _synthetic_source(declaration, rng)
     source[["P22250", "P23250"]] = [2_000.0, -10_000.0]
     source.loc[0, ["P22250", "P23250"]] = [-2_000.0, 6_000.0]
+    source.loc[2, ["P22250", "P23250"]] = [2_000.0, -2_000.0]
     arrays = _synthetic_arrays(source, rng)
     table = _synthetic_table(declaration, source, arrays, rng)
     short, long = "short_term_capital_gains", "long_term_capital_gains_before_response"
@@ -730,10 +731,13 @@ def test_mixed_capital_terms_age_by_the_sign_of_the_net() -> None:
     np.testing.assert_allclose(
         aged.loc[1, [short, long]], [2_000 * index, -10_000 * index]
     )
+    # Equal and opposite amounts take the gain factor and still cancel.
+    np.testing.assert_allclose(aged.loc[2, [short, long]], [gain / 2, -gain / 2])
+    assert aged.loc[2, short] + aged.loc[2, long] == 0
     for part in (
         "long_term_capital_gains_on_collectibles",
         "unrecaptured_section_1250_gain",
     ):
-        for row in (0, 1):
+        for row in (0, 1, 2):
             factor = aged.loc[row, long] / table.loc[row, long]
             assert aged.loc[row, part] == pytest.approx(table.loc[row, part] * factor)

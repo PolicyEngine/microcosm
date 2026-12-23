@@ -35,6 +35,9 @@ from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
 from microcosm.build.us_runtime.pension_source import validate_federal_pension
+from microcosm.build.us_runtime.puf_aggregate_records import (
+    load_default_puf_aggregate_disaggregation_spec,
+)
 from microcosm.build.us_runtime.puf_e01000_reconciliation import (
     PUF_SCHEDULE_D_JOINT_COLUMNS,
     puf_capital_gains_by_sign,
@@ -2080,6 +2083,30 @@ def _split_us_puf_e19200_components(donor: pd.DataFrame) -> None:
     )
 
 
+_DONOR_DISCLOSURE_COLUMN = "_puf_regular_donor"
+
+
+def _regular_donor_records(donor: pd.DataFrame) -> np.ndarray:
+    """Identify regular returns before the model replaces the source IDs."""
+
+    spec = load_default_puf_aggregate_disaggregation_spec()
+    ids = pd.to_numeric(donor["tax_unit_id"], errors="raise").to_numpy()
+    return ids < spec.synthetic_recid_start
+
+
+def _tax_detail_model_donor(
+    donor: pd.DataFrame, predictors: Sequence[str], outputs: Sequence[str]
+) -> pd.DataFrame:
+    """Keep the disclosure mask in the donor bank, outside the predictors."""
+
+    model = donor.loc[:, [*predictors, *outputs, "weight"]].copy()
+    for column in model.columns:
+        model[column] = pd.to_numeric(model[column], errors="coerce").fillna(0.0)
+    if "tax_unit_id" in donor:
+        model[_DONOR_DISCLOSURE_COLUMN] = _regular_donor_records(donor)
+    return model
+
+
 def impute_us_puf_tax_detail_support(
     frame: Frame,
     donor_tax_units: pd.DataFrame,
@@ -2214,9 +2241,7 @@ def impute_us_puf_tax_detail_support(
 
         QRF = import_module("microcosm.fit").QRF
 
-    donor = donor_tax_units.loc[:, [*predictors, *outputs, "weight"]].copy()
-    for column in donor.columns:
-        donor[column] = pd.to_numeric(donor[column], errors="coerce").fillna(0.0)
+    donor = _tax_detail_model_donor(donor_tax_units, predictors, outputs)
     donor_frame = _tax_unit_model_frame(donor)
     fitted = QRF(n_estimators=n_estimators, seed=seed).fit(
         donor_frame,
@@ -2325,9 +2350,7 @@ def prepare_us_puf_tax_detail_chain_inputs(
             f"PUF donor tax-unit table missing column(s): {missing_donor}."
         )
 
-    donor = donor_tax_units.loc[:, [*predictors, *outputs, "weight"]].copy()
-    for column in donor.columns:
-        donor[column] = pd.to_numeric(donor[column], errors="coerce").fillna(0.0)
+    donor = _tax_detail_model_donor(donor_tax_units, predictors, outputs)
     donor_frame = _tax_unit_model_frame(donor)
     features = (
         strict_features
@@ -2541,7 +2564,7 @@ def finalize_us_puf_tax_detail_predictions(
     if tail_bound_diagnostics is not None and set(
         PUF_SCHEDULE_D_JOINT_COLUMNS
     ).issubset(person_outputs):
-        gains_before = puf_capital_gains_by_sign(predictions, recipient_weights)
+        gains_before = predictions.loc[:, list(PUF_SCHEDULE_D_JOINT_COLUMNS)].copy()
     # A copied record's drawn totals go to its head and spouse.
     filers = (
         _recipient_filer_rows(frame, puf_mask)
@@ -2876,8 +2899,9 @@ def finalize_us_puf_tax_detail_predictions(
                 tax_unit_clone_index=tax_unit_clone_index,
                 puf_role_only=preserve_nulls,
             )
+    disclosed_terms: set[str] = set()
     if pin_units:
-        _pin_puf_arm_levels_to_donor(
+        disclosed_terms = _pin_puf_arm_levels_to_donor(
             tables,
             donor=donor,
             units=pin_units,
@@ -2926,8 +2950,12 @@ def finalize_us_puf_tax_detail_predictions(
             {
                 "rule": "capital_gains_by_sign",
                 "output": "net_capital_gain",
-                "before": gains_before,
-                "after": puf_capital_gains_by_sign(gains_after, recipient_weights),
+                "before": puf_capital_gains_by_sign(
+                    gains_before, recipient_weights, disclosed_terms=disclosed_terms
+                ),
+                "after": puf_capital_gains_by_sign(
+                    gains_after, recipient_weights, disclosed_terms=disclosed_terms
+                ),
             }
         )
     return frame.replace_tables(**tables)
@@ -5393,6 +5421,8 @@ def _donor_level_pin_legs(
     arm_weights: np.ndarray,
     donor_values: np.ndarray,
     donor_weights: np.ndarray,
+    *,
+    disclosure_records: np.ndarray | None = None,
 ) -> dict[str, _DonorLevelPinLeg]:
     """Return the factor that sets each sign leg's level per carrier to the donor's.
 
@@ -5404,7 +5434,8 @@ def _donor_level_pin_legs(
 
     The receipt gives a leg's factor, its level ratio before the pin and the
     arm's carrier rate only when the donor and the arm each have at least the
-    donor-aging receipt floor of carriers in it. It gives no donor level or
+    donor-aging receipt floor of carriers in it. Synthetic donors enter the
+    level but do not count toward that floor. It gives no donor level or
     donor carrier rate. The donor-aging receipt gives those under its own
     rule: synthetic records do not count toward its floor, and where one sign
     is below the floor it withholds both signs' levels. A donor level per sign
@@ -5477,8 +5508,13 @@ def _donor_level_pin_legs(
                     f"The donor-level pin found no finite positive factor for the "
                     f"{leg} leg."
                 )
+            counted = (
+                donor_in_leg
+                if disclosure_records is None
+                else donor_in_leg & disclosure_records
+            )
             disclosed = (
-                min(int(arm_in_leg.sum()), int(donor_in_leg.sum()))
+                min(int(arm_in_leg.sum()), int(counted.sum()))
                 >= _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
             )
             receipt["status"] = "pinned"
@@ -5621,7 +5657,7 @@ def _pin_puf_arm_levels_to_donor(
     return_holders: Mapping[str, np.ndarray],
     diagnostics: list[dict[str, object]] | None,
     survey_rental_map: dict[str, object] | None = None,
-) -> None:
+) -> set[str]:
     """Set the PUF arm's level per carrier, by sign leg, to the donor's.
 
     Each unit's value is its tax-unit total, weighted by the household design
@@ -5637,11 +5673,13 @@ def _pin_puf_arm_levels_to_donor(
     on both arms (microcosm#2105). When
     a sink is given, one diagnostics record per unit gives each leg's factor
     and its level ratio before the pin; build callers always give one, because
-    the recipient-share bound needs it.
+    the recipient-share bound needs it. Return the units whose receipts
+    disclose both signs.
     """
 
+    disclosed: set[str] = set()
     if not units:
-        return
+        return disclosed
     person = tables["person"]
     household = tables["household"]
     tax_unit = tables["tax_unit"]
@@ -5673,6 +5711,11 @@ def _pin_puf_arm_levels_to_donor(
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
     )
+    disclosure_records = None
+    if "tax_unit_id" in donor:
+        disclosure_records = _regular_donor_records(donor)
+    elif _DONOR_DISCLOSURE_COLUMN in donor:
+        disclosure_records = donor[_DONOR_DISCLOSURE_COLUMN].to_numpy(dtype=bool)
     for name, entity, members in units:
         donor_values = (
             donor.loc[:, list(members)]
@@ -5726,6 +5769,7 @@ def _pin_puf_arm_levels_to_donor(
             tax_unit_weight,
             donor_values,
             donor_weights,
+            disclosure_records=disclosure_records,
         )
         unit_factor[arm_values > 0.0] = legs["positive"].factor
         unit_factor[arm_values < 0.0] = legs["negative"].factor
@@ -5740,6 +5784,12 @@ def _pin_puf_arm_levels_to_donor(
                 )
         if diagnostics is None:
             continue
+        # An older bank without source IDs cannot establish the donor count.
+        if disclosure_records is not None and all(
+            pin.receipt["status"] == "pinned" and not pin.receipt["withheld"]
+            for pin in legs.values()
+        ):
+            disclosed.add(name)
         diagnostics.append(
             {
                 "output": name,
@@ -5749,6 +5799,7 @@ def _pin_puf_arm_levels_to_donor(
                 "legs": {leg: pin.receipt for leg, pin in legs.items()},
             }
         )
+    return disclosed
 
 
 def _rental_groups(

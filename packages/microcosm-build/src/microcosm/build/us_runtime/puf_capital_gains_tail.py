@@ -19,6 +19,9 @@ from microcosm.build.us_runtime.puf_aggregate_records import (
     PufAggregateDisaggregationSpec,
     load_default_puf_aggregate_disaggregation_spec,
 )
+from microcosm.build.us_runtime.puf_e01000_reconciliation import (
+    PUF_SCHEDULE_D_JOINT_COLUMNS,
+)
 from microcosm.build.us_runtime.puf_interest_components import (
     US_PUF_E19200_AGI_BANDS,
     PufE19200AgiBand,
@@ -106,8 +109,7 @@ PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE = 0.999
 PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE = 1_999_998.0
 
 PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS = (
-    "short_term_capital_gains",
-    "long_term_capital_gains_before_response",
+    *PUF_SCHEDULE_D_JOINT_COLUMNS,
     "long_term_capital_gains_on_collectibles",
     "non_sch_d_capital_gains",
 )
@@ -162,14 +164,15 @@ _FILING_STATUS_BY_CODE = {
     5: "SURVIVING_SPOUSE",
 }
 _FILING_STATUS_CODE = {value: key for key, value in _FILING_STATUS_BY_CODE.items()}
+_CAPITAL_LOSS_LIMIT = 3_000
+_SEPARATE_CAPITAL_LOSS_LIMIT = 1_500
 _RECIPIENT_AGI_PROXY_COLUMNS = (
     "employment_income_before_lsr",
     "self_employment_income_before_lsr",
     "taxable_interest_income",
     "qualified_dividend_income",
     "non_qualified_dividend_income",
-    "short_term_capital_gains",
-    "long_term_capital_gains_before_response",
+    *PUF_SCHEDULE_D_JOINT_COLUMNS,
 )
 
 
@@ -238,7 +241,7 @@ def puf_capital_gains_tail_concentration_controls_identity() -> dict[str, object
     """Return the explicit selected-tail and produced-frame gate controls."""
 
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "selection_quantile": PUF_CAPITAL_GAINS_TAIL_QUANTILE,
         "selection_comparison": "strictly_greater_than",
         "reference_quantile": PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
@@ -250,6 +253,8 @@ def puf_capital_gains_tail_concentration_controls_identity() -> dict[str, object
         ),
         "worsening_share_tolerance": (PUF_CAPITAL_GAINS_TAIL_WORSENING_SHARE_TOLERANCE),
         "ordered_recipient_agi_proxy_columns": list(_RECIPIENT_AGI_PROXY_COLUMNS),
+        "recipient_net_capital_loss_limit": _CAPITAL_LOSS_LIMIT,
+        "recipient_separate_net_capital_loss_limit": _SEPARATE_CAPITAL_LOSS_LIMIT,
         "ordered_joint_vector_columns": list(_JOINT_VECTOR_COLUMNS),
         "recipient_owned_candidate_overlap": sorted(_RECIPIENT_OWNED_CANDIDATE_OVERLAP),
         "top_k": PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K,
@@ -1407,12 +1412,22 @@ def _recipient_candidates(
                 "(microcosm#2105)."
             )
         filers = puf_people.loc[tax_unit_filer_mask(puf_people[TAX_UNIT_ROLE_COLUMN])]
-        proxy = (
+        totals = (
             filers.groupby("person_tax_unit_id", sort=False)[proxy_columns]
             .sum()
-            .sum(axis=1)
+            .reindex(puf_tax_units["recipient_tax_unit_id"], fill_value=0.0)
         )
-        proxy_values = puf_tax_units["recipient_tax_unit_id"].map(proxy).fillna(0.0)
+        # Net both terms across filers before limiting the loss for matching.
+        gains = totals.filter(items=PUF_SCHEDULE_D_JOINT_COLUMNS)
+        status = puf_tax_units["recipient_filing_status_code"]
+        limit = np.where(
+            status == _FILING_STATUS_CODE["SEPARATE"],
+            _SEPARATE_CAPITAL_LOSS_LIMIT,
+            _CAPITAL_LOSS_LIMIT,
+        )
+        proxy_values = totals.drop(columns=gains.columns).sum(axis=1) + np.maximum(
+            gains.sum(axis=1), -limit
+        )
     else:
         proxy_values = pd.Series(
             np.zeros(len(puf_tax_units), dtype=np.float64),

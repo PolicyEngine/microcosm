@@ -416,6 +416,34 @@ def test_tail_recipient_agi_proxy_adds_up_the_filers() -> None:
     assert couple["recipient_agi_proxy"].eq(2.0 * head["recipient_agi_proxy"]).all()
 
 
+def test_tail_host_band_limits_the_net_loss_once_per_return() -> None:
+    frame = _expanded_recipient_frame(("HEAD", "SPOUSE"))
+    people = frame.person.copy()
+    short, long = PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS[:2]
+    people.loc[:, list(tail_module._RECIPIENT_AGI_PROXY_COLUMNS)] = 0.0
+    heads = people["tax_unit_role_input"].eq("HEAD")
+    people.loc[heads, "employment_income_before_lsr"] = 600_000.0
+    people.loc[heads, long] = -500_000.0
+    people.loc[~heads, short] = [0.0, 0.0, 498_000.0, 501_000.0] * 2
+    people.loc[~heads, "tax_unit_role_input"] = [
+        "SPOUSE",
+        "DEPENDENT",
+        "SPOUSE",
+        "SPOUSE",
+    ] * 2
+    units = frame.table("tax_unit").copy()
+    units["filing_status_input"] = ["JOINT", "SEPARATE", "JOINT", "JOINT"] * 2
+    hosts = frame.replace_tables(person=people, tax_unit=units)
+
+    candidates = _candidate_proxies(hosts)
+    expected = np.array([597_000.0, 598_500.0, 598_000.0, 601_000.0])
+    np.testing.assert_array_equal(candidates["recipient_agi_proxy"], expected)
+    np.testing.assert_array_equal(
+        candidates["recipient_agi_band_index"], tail_module._agi_band_indices(expected)
+    )
+    assert hosts.person.loc[heads, long].eq(-500_000.0).all()
+
+
 def _recipients_by_origin(ages: list[float], origins: list[str]) -> Frame:
     """The four one-person tax units with these ages, from these surveys."""
 
@@ -1360,7 +1388,9 @@ def test_tail_keeps_donors_and_signed_mass_on_loss_hosts() -> None:
     detail = people[support_clone_index_column("person")].eq(1)
     people.loc[detail, long] = -100_000.0
     hosts = frame.replace_tables(person=people)
-    assert (_candidate_proxies(hosts)["recipient_agi_proxy"] < 0).all()
+    np.testing.assert_array_equal(
+        _candidate_proxies(hosts)["recipient_agi_proxy"], [47_010, 79_020, 2_030, 7_040]
+    )
     result, receipt = transfer_puf_capital_gains_tail(hosts, donor, seed=7)
     assert (
         {row["donor_source_id"] for row in receipt["records"]}

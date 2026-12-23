@@ -4380,7 +4380,9 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     }
     assert execution["capital_gains_tail"]["soi_e19200_agi_bands"]["asset_sha256"]
     assert execution["capital_gains_tail"]["concentration_gate"] == {
-        "schema_version": 2,
+        "schema_version": 3,
+        "recipient_net_capital_loss_limit": 3_000,
+        "recipient_separate_net_capital_loss_limit": 1_500,
         "selection_quantile": 0.995,
         "selection_comparison": "strictly_greater_than",
         "reference_quantile": 0.999,
@@ -4442,6 +4444,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         ("PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K", 101),
         ("PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MAX_TOP_SHARE", 0.74),
         ("PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS", 501),
+        ("_CAPITAL_LOSS_LIMIT", 2_999.0),
+        ("_SEPARATE_CAPITAL_LOSS_LIMIT", 1_499.0),
         (
             "_RECIPIENT_AGI_PROXY_COLUMNS",
             tuple(reversed(tail_module._RECIPIENT_AGI_PROXY_COLUMNS)),
@@ -10117,6 +10121,26 @@ def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
     _validate_primary_execution_binding(current)
     with pytest.raises(ValueError, match="donor-level pin changed"):
         _validate_primary_execution_binding(earlier)
+
+
+def test_a_schema_8_primary_execution_config_is_refused() -> None:
+    resource = {
+        "producer": stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE,
+        "entity": "tax_unit",
+        "column": stacked_spine_module.US_LATE_PRIMARY_EXECUTION_CONFIG_INPUT,
+    }
+    receipt = stacked_spine_module._late_available_input_receipt(
+        **resource, rows=1, binding=_primary_execution_binding()
+    )
+    # A valid digest must not let a pool with clipped losses pass.
+    receipt["binding"]["schema_version"] = 8
+    receipt["binding_sha256"] = stacked_spine_module._canonical_sha256(
+        receipt["binding"]
+    )
+    with pytest.raises(ValueError, match="malformed semantic binding"):
+        stacked_spine_module._validate_late_available_input_receipt(
+            receipt, **resource, boundary="test boundary"
+        )
 
 
 @pytest.mark.parametrize("mark", ["schema_version", "donor_level_pin"])

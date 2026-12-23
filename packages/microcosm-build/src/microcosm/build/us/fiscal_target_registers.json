@@ -1363,7 +1363,9 @@
             "measure_mode": "positive_tax_unit_sum"
           },
           "note": [
-            "Use the positive part of each return's net gains as in capital_gains_gross.",
+            "CBO counts positive net gains for every tax unit, including non-filers.",
+            "The IRS gain rows cover filers only. Both measures include dependents' own gains in the unit total.",
+            "The loss deduction leaves dependents' amounts out.",
             "Subtracting full losses would understate the gains CBO projects."
           ]
         },

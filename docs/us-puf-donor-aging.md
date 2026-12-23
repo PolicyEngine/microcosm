@@ -66,11 +66,12 @@ does not read them (PolicyEngine/chronicle#497).
 
 For capital gains the sum of short-term and long-term amounts selects
 one factor for both terms, even when their signs differ. A net gain takes
-the Table 1.4 gain per return with a gain. A net loss follows the AGI
-per return index from its carried level. The donor holds full losses.
-Table 1.4 limits deductible losses, so its loss amount cannot anchor the
-donor. Collectibles and unrecaptured section 1250 gains follow the same
-factor as long-term gains. Direct distributions have their own rule.
+the Table 1.4 gain per return with a gain. When the two terms cancel
+exactly, both take the gain factor and the net stays zero. A net loss
+follows the AGI per return index from its carried level. The donor holds
+full losses. Table 1.4 limits deductible losses, so its loss amount cannot
+anchor the donor. Collectibles and unrecaptured section 1250 gains follow
+the same factor as long-term gains. Direct distributions have their own rule.
 
 A signed leg ages a record's profit and its loss by one factor. Schedule C and
 rent and royalty take it from Historic Table 2's net of income less loss.
@@ -128,8 +129,14 @@ share are joint units. The pin runs before the CPS Social Security restore
 (#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
 primary PUF execution config (schema 9) requires signed long-term gains.
-Older pools fail the late-resource check. Unlike aging, the pin treats
-each capital term separately and matches its positive and negative levels.
+The late-resource check rejects older stacked configurations. Published
+two-spine pools with materializer versions 3 through 8 remain readable.
+The pin matches positive and negative levels separately for each term.
+
+When matching a tail donor to a host, the build estimates the host's
+income from the head and spouse. It nets both capital terms across them
+and limits the loss in that estimate to $3,000 ($1,500 for a separate
+return). The host keeps the full amounts.
 
 ### Rent and royalties in the national base
 
@@ -170,18 +177,20 @@ weighted carriers by sign, donor rates and pin receipts without dollar levels.
   count, weighted carriers and level per carrier before and after aging, and
   the review mark. It also gives each follow rule's base and the gate's match
   shares.
-- The finalize diagnostics sink gives the pin's receipt for each unit and
-  leg: its status, its factor, the arm's level over the donor's before the
-  pin and the arm's carrier rate. It gives no donor level or donor carrier
-  rate, so the `donor_aging` entry is the one place that gives the donor's
-  levels, under the rule below.
+- The pin records each sign's status in the finalization diagnostics.
+  For a pinned sign with at least 10 regular donors and 10 copies of that
+  sign, it also gives the factor, the ratio of the copies' level to the
+  donor's before the pin and the copies' carrier rate. Only `donor_aging`
+  gives the donor's levels.
 - The same sink records `capital_gains_by_sign` for the copies before
-  and after finalization. It reports weighted tax units and signed dollars
-  for negative, zero and positive short-term, long-term and net amounts.
-  The final sums cover the head and spouse only.
+  and after finalization. It gives only weighted return counts for
+  negative, zero and positive short-term, long-term and net amounts.
+  The final counts use the head and spouse only. If either sign of a
+  term misses the pin's floor, the entry marks all three counts for
+  that term and the net as withheld at both stages. It also withholds
+  counts when the donor bank lacks the information to check the floor.
 
-These are aggregates. For donor aging and pin receipts, record counts
-below 10 are banded (`<3`, `3-9`). A leg
+In `donor_aging`, record counts below 10 are banded (`<3`, `3-9`). A leg
 with fewer than 10 records has its levels withheld, and so has its factor
 unless the factor is an index, which does not depend on the donor. Where one
 sign of a signed leg has fewer than 10 records, the receipt withholds both

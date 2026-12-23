@@ -10619,6 +10619,31 @@ def _base_variables_from_metadata(metadata: Mapping[str, str]) -> tuple[str, ...
     return (metadata["base_variable"],)
 
 
+_MEASURE_MODES = frozenset(
+    {"sum", "indicator_sum", "less_than_indicator_sum", "positive_tax_unit_sum"}
+)
+
+
+def _validate_measure_mode(metadata: Mapping[str, str]) -> None:
+    """Reject unsupported options before filtering, batching or caching a row."""
+
+    mode = metadata.get("measure_mode", "sum")
+    if mode not in _MEASURE_MODES:
+        raise ValueError(f"Unknown measure mode {mode!r}.")
+    if mode == "positive_tax_unit_sum":
+        for key in (
+            "age_lower_bound",
+            "age_upper_bound",
+            "indicator_filter_variable",
+            "indicator_less_than",
+            "indicator_map_to",
+            "indicator_months",
+            "positive_indicator",
+        ):
+            if metadata.get(key) is not None:
+                raise ValueError(f"positive_tax_unit_sum does not support {key}.")
+
+
 def _less_than_from_metadata(metadata: Mapping[str, str]) -> float | None:
     mode = metadata.get("measure_mode", "sum")
     threshold = metadata.get("indicator_less_than")
@@ -10670,8 +10695,18 @@ def _combined_household_values(
     period: int | str = PERIOD,
 ) -> np.ndarray:
     if positive_tax_unit_sum:
-        # Net spouses first. Losses on a different return in the same
-        # household do not offset that return's gain.
+        if (
+            positive_indicator
+            or map_to is not None
+            or filter_variable is not None
+            or less_than is not None
+            or period != PERIOD
+        ):
+            raise ValueError(
+                "positive_tax_unit_sum requires the annual period and cannot "
+                "take a filter, indicator, threshold or map_to."
+            )
+        # Net all members of each tax unit before adding gains across units.
         (variable,) = variables
         values = _soi_tax_unit_values(
             frame=frame, simulation=simulation, system=system, variable=variable
@@ -12507,6 +12542,8 @@ def _materialize_target_frame_and_rows(
             "target_materialization_cache_context is required when "
             "target_materialization_cache_dir is set."
         )
+    for spec in target_specs:
+        _validate_measure_mode(spec.metadata)
     _assert_supported_ledger_filter_metadata(target_specs)
     _assert_no_formula_owned_columns(base_frame)
     n_households = base_frame.n("household")

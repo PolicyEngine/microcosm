@@ -53,10 +53,20 @@ us_input_mass_totals = input_mass_totals
 
 #: Columns the input-mass gate compares only as a sum, on both sides.
 #:
-#: The first column carries the signed sum on both sides. The Table 1.4
-#: gain rows, rebased state rows and CBO measure the positive part of each
-#: unit's net gains. None binds the split between terms. The check includes full
-#: losses, so restoring them can lower this sum even at fixed positive gains.
+#: The first column carries the signed sum on both sides. The Table 1.4 gain
+#: rows and rebased state rows bind positive net gains for filers. CBO binds
+#: positive net gains for all tax units. None binds the split between terms.
+#: A reference's split is an artifact of its weight solve. Grading either
+#: column alone measures that artifact (PolicyEngine/microcosm#2088).
+#: On the 5% sample at 74701b1a3 (15 December 2026), long-term gains alone
+#: drifted +51.1% at base weights against the 1 July reference. The sum
+#: drifted +31.6%. Comparing the 27 November certified build to the build
+#: under review, short-term gains changed sign (-132%). The sum moved -1.9%.
+#: So only the sum is graded, and the other columns of a sum leave both sides
+#: (María's ruling of 16 December 2026). Remove an entry when a target binds
+#: its split (for capital gains, SOI Table 1.4A's short-term legs).
+#: The check includes full losses, so restoring them can lower this sum even
+#: at fixed positive gains.
 US_INPUT_MASS_SUMMED_COLUMNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "long_term_capital_gains_before_response": (

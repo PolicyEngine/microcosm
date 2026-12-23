@@ -54,24 +54,25 @@ _METRIC_KEYS = (
 
 
 def puf_capital_gains_by_sign(
-    returns: pd.DataFrame, weights: np.ndarray
-) -> dict[str, dict[str, dict[str, float]]]:
-    """Count copied tax units by sign and retain the sign of their dollars."""
+    returns: pd.DataFrame, weights: np.ndarray, *, disclosed_terms: set[str]
+) -> dict[str, dict[str, dict[str, float | bool | None]]]:
+    """Count copies by sign only where the pin disclosed both signs."""
 
+    short_column, long_column = PUF_SCHEDULE_D_JOINT_COLUMNS
     short, long = (
         returns[column].to_numpy(dtype=np.float64)
         for column in PUF_SCHEDULE_D_JOINT_COLUMNS
     )
     result = {}
-    for name, values in (
-        ("short_term", short),
-        ("long_term", long),
-        ("net", short + long),
+    for name, values, disclosed in (
+        ("short_term", short, short_column in disclosed_terms),
+        ("long_term", long, long_column in disclosed_terms),
+        ("net", short + long, disclosed_terms.issuperset(PUF_SCHEDULE_D_JOINT_COLUMNS)),
     ):
         result[name] = {
             sign: {
-                "weighted_returns": float(weights[mask].sum()),
-                "weighted_dollars": float(np.dot(weights[mask], values[mask])),
+                "weighted_returns": float(weights[mask].sum()) if disclosed else None,
+                "withheld": not disclosed,
             }
             for sign, mask in (
                 ("negative", values < 0),

@@ -42,21 +42,30 @@ US row, and its districts sum to 29,233,660, 99.2% of HT2's N01000.
 ## What the model measures
 
 The tax-file copies retain signed short-term and long-term amounts.
-The survey supplies no losses. For `capital_gains_gross`, the build sums
-the engine's `capital_gains` within each filing unit. It counts positive
-units for col 37 and adds their gains for col 38.
+The survey supplies no losses. The IRS gain rows cover filers only.
+For `capital_gains_gross`, the build sums the engine's `capital_gains`
+within each filing unit. It counts units with a gain for col 37 and
+adds their gains for col 38.
+
+The CBO measure, `net_capital_gain`, adds positive net gains across
+all tax units, including non-filers. Both gain measures include
+dependents' own gains in the unit total. If a head loses $800 and a
+dependent gains $1,000, the unit contributes $200 to the CBO measure
+and, if it files, to the IRS gain amount.
 
 Cols 39 and 40 use the engine's `limited_capital_loss` on filing units.
-The engine nets the head's and spouse's gains, losses and distributions
+The deduction excludes dependents' amounts. The engine nets the
+head's and spouse's gains, losses and distributions
 before applying the filing status limit. Distributions on Schedule D are
 already in long-term gains. Those reported without Schedule D enter
 separately as `non_sch_d_capital_gains` (cols 35 and 36). The national
 `net_capital_loss_returns` and `net_capital_loss_amount` targets activate
-when their Table 1.4 rows arrive. N01000 spans all three routes and
-remains broader than the gain count.
+when their Table 1.4 rows arrive. Both stay at their published levels
+in later build years. The deduction limit is fixed in dollars and the
+return count stays fixed. N01000 spans all three routes and remains
+broader than the gain count.
 
-CBO's `net_capital_gain` uses the same positive part per tax unit as
-col 38. In 2023 CBO reported $981.4 billion. IRS gains plus distributions
+In 2023 CBO reported $981.4 billion. IRS gains plus distributions
 without Schedule D totaled $975.5 billion, or $946.1 billion after
 deductible losses. The build uses the existing gains concept and leaves
 direct distributions separate. No existing column combines the two on
