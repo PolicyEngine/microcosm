@@ -423,7 +423,7 @@ def stage_build_folder(
     folder = Path(build_folder).expanduser().resolve()
     _repository, release, build = build_folder_identity(folder)
     report = _listed_report(folder, artifact_root)
-    default_run_id = _run_id_for(build, report.verified_at)
+    default_run_id = default_staged_run_id(folder, artifact_root=artifact_root)
     staged_run_id = default_run_id if run_id is None else run_id
     sidecars = (
         _default_sidecar_dir(folder, staged_run_id)
