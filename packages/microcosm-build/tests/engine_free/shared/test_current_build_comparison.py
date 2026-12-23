@@ -6,7 +6,10 @@ entries name the check ``us_current_build_comparison`` and the UK entries
 :func:`microcosm.build.current_build_comparison.current_build_comparison`.
 The check reads both builds' stored per-target rows through its release's
 reader and passes when the build's total loss on the release's declared
-target set is at most ``1 + tolerance`` times the current build's.
+target set is at most ``1 + tolerance`` times the current build's. Each
+promotion entry also requires that the build store at least 80% of the current
+build's targets in that set with the same value; with fewer, the check records
+missing evidence (Anthony, 2026-12-24: "A, but minimum 0.8").
 
 Most of these tests give the check a stand-in reader, so they run on rows
 written here. ``TestEachRelease`` gives it build folders written as each
@@ -16,6 +19,7 @@ reader.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -77,9 +81,15 @@ def _rows(estimates: dict[str, float], *, target: float = 100.0) -> tuple:
 def _inputs(candidate: dict[str, float], current: dict[str, float]):
     """What a reader returns for two builds whose rows hold these estimates."""
 
+    return _inputs_from_rows(_rows(candidate), _rows(current))
+
+
+def _inputs_from_rows(candidate_rows: tuple, current_rows: tuple):
+    """What a reader returns for two builds that store these rows."""
+
     return SimpleNamespace(
-        candidate=StoredBuild(build="candidate-build", targets=_rows(candidate)),
-        reference=StoredBuild(build="current-build", targets=_rows(current)),
+        candidate=StoredBuild(build="candidate-build", targets=candidate_rows),
+        reference=StoredBuild(build="current-build", targets=current_rows),
         weigh=lambda rows: np.ones(len(rows)),
         weighting={"name": "equal", "rule": "one weight per row"},
         loss_cap=10.0,
@@ -114,6 +124,10 @@ def reader(monkeypatch):
 
 #: The current build misses each of its three targets by 10%.
 _CURRENT = {"a": 110.0, "b": 110.0, "c": 110.0}
+#: A current build of ten targets, each missed by 10%.
+_TEN = dict.fromkeys("abcdefghij", 110.0)
+#: The promotion entries' minimum share of the current build's targets.
+_MINIMUM = {"minimum_current_target_share": 0.8}
 
 
 def _compare(tmp_path, **parameters):
@@ -221,6 +235,83 @@ class TestTheRule:
             with pytest.raises(ValueError, match="tolerance"):
                 _compare(tmp_path, tolerance=tolerance)
 
+    @pytest.mark.parametrize(
+        "shared",
+        [
+            pytest.param(8, id="8-of-10-at-the-minimum"),
+            pytest.param(10, id="all-10"),
+        ],
+    )
+    def test_a_build_that_stores_enough_of_the_current_builds_targets_is_judged(
+        self, tmp_path, reader, shared
+    ):
+        reader.inputs = _inputs(dict.fromkeys(sorted(_TEN)[:shared], 105.0), _TEN)
+        result = _compare(tmp_path, **_MINIMUM)
+        assert result.passed is True
+        assert result.details["current_targets_shared"] == {
+            "current_targets": 10,
+            "shared": shared,
+            "share": pytest.approx(shared / 10),
+            "minimum": 0.8,
+        }
+
+    def test_a_build_that_stores_too_few_of_the_current_builds_targets_has_no_verdict(
+        self, tmp_path, reader
+    ):
+        """A build that stores 7 of the current build's 10 targets has a lower
+        loss on those 7, so the loss rule alone passes it; below the minimum
+        share the check records missing evidence instead, which blocks the
+        promotion."""
+
+        reader.inputs = _inputs(dict.fromkeys(sorted(_TEN)[:7], 105.0), _TEN)
+        assert _compare(tmp_path).passed is True
+        with pytest.raises(
+            EvidenceAbsent,
+            match=(
+                r"candidate-build stores 7 of the current build current-build's "
+                r"10 targets .* a share of 0\.7, below the minimum of 0\.8"
+            ),
+        ):
+            _compare(tmp_path, **_MINIMUM)
+
+    def test_only_the_current_builds_declared_targets_count_toward_the_share(
+        self, tmp_path, reader
+    ):
+        """Targets only the build adds, and the current build's targets outside
+        the declared set, don't count; a target whose value differs between
+        the builds counts as one the build doesn't store."""
+
+        current_declared = _rows(_TEN)
+        current_outside = tuple(
+            replace(row, name=f"outside_{row.name}", blocking_clause=None)
+            for row in current_declared[:5]
+        )
+        added = tuple(
+            replace(row, name=f"added_{row.name}", estimate=100.0)
+            for row in current_declared
+        )
+        candidate = tuple(replace(row, estimate=105.0) for row in current_declared)
+        reader.inputs = _inputs_from_rows(
+            candidate + added, current_declared + current_outside
+        )
+        result = _compare(tmp_path, **_MINIMUM)
+        assert result.passed is True
+        assert result.details["current_targets_shared"]["current_targets"] == 10
+        assert result.details["current_targets_shared"]["shared"] == 10
+
+        revised = tuple(replace(row, target=120.0) for row in candidate[:3])
+        reader.inputs = _inputs_from_rows(
+            revised + candidate[3:] + added, current_declared + current_outside
+        )
+        with pytest.raises(EvidenceAbsent, match=r"stores 7 of .* 10 targets"):
+            _compare(tmp_path, **_MINIMUM)
+
+    def test_a_minimum_share_outside_zero_to_one_is_refused(self, tmp_path, reader):
+        reader.inputs = _inputs(dict(_CURRENT), _CURRENT)
+        for minimum in (-0.1, 1.5, float("nan"), True, "0.8"):
+            with pytest.raises(ValueError, match="minimum_current_target_share"):
+                _compare(tmp_path, minimum_current_target_share=minimum)
+
 
 def _us_entry(entry_id: str):
     gates = load_country_spec("us").gates
@@ -253,6 +344,54 @@ class TestThroughTheRunner:
         )
         assert outcome.status is GateStatus.EVIDENCE_ABSENT
         assert "share no target with the same name" in outcome.reason
+        assert blocking_outcomes([outcome], release_candidate=False) == (outcome,)
+
+    @pytest.mark.parametrize(
+        ("country", "part"),
+        [
+            pytest.param("us", "national_promotion", id="us-national"),
+            pytest.param("us", "local_promotion", id="us-local"),
+            pytest.param("uk", "national_promotion", id="uk-national"),
+            pytest.param("uk", "local_promotion", id="uk-local"),
+        ],
+    )
+    def test_a_build_judged_on_few_of_the_current_builds_targets_is_not_promoted(
+        self, tmp_path, reader, country, part
+    ):
+        """Vahid's review of #2317: a build that stores 1 of the current
+        build's 5 targets with the same value, and fits it better, records
+        missing evidence through each promotion entry, which blocks it."""
+
+        reader.inputs = _inputs(
+            {"a": 100.5, "v": 100.0, "w": 100.0, "x": 100.0, "y": 100.0},
+            dict.fromkeys("abcde", 101.0),
+        )
+        gates = load_country_spec(country).gates
+        entry_id = (
+            f"{country}_{part.removesuffix('_promotion')}_current_build_comparison"
+        )
+        (outcome,) = evaluate_entries(
+            part_manifest(gates, part),
+            [entry_id],
+            EvidenceContext(
+                artifacts={
+                    "candidate_build_folder": tmp_path / "candidate",
+                    "current_build_folder": tmp_path / "current",
+                }
+            ),
+            registry=check_bindings(
+                country, checks=[f"{country}_current_build_comparison"]
+            ),
+            **(
+                {"conditions": {"exact_k_arm": False}}
+                if (country, part) == ("us", "national_promotion")
+                else {}
+            ),
+        )
+        assert outcome.status is GateStatus.EVIDENCE_ABSENT
+        assert (
+            "stores 1 of the current build current-build's 5 targets" in outcome.reason
+        )
         assert blocking_outcomes([outcome], release_candidate=False) == (outcome,)
 
     def test_a_release_without_a_reader_fails_naming_it(self, tmp_path):
@@ -386,7 +525,11 @@ class TestTheCheckFiles:
             assert entry.id == (
                 f"{country}_{part.removesuffix('_promotion')}_current_build_comparison"
             )
-            assert dict(entry.parameters) == {"release": release, "tolerance": 0.02}
+            assert dict(entry.parameters) == {
+                "release": release,
+                "tolerance": 0.02,
+                "minimum_current_target_share": 0.8,
+            }
             assert entry.criticality == "release_blocking"
             assert entry.evidence_absent_blocks is True
         for country in ("us", "uk"):
