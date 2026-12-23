@@ -101,7 +101,7 @@ def test_tail_artifact_manifest_schema_has_one_typed_bundle_home(
     assert (
         tail_support["manifest_schema_version"]
         == (PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION)
-        == 3
+        == 4
     )
 
 
@@ -191,7 +191,7 @@ def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 84
+    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 85
     assert [binding.site for binding in bindings] == [
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     ]
