@@ -1,0 +1,70 @@
+--- a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
++++ b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+@@ -4064,6 +4064,10 @@
+         else:
+             nested_aggregation_entity = aggregation_entity
+         for child in ast.iter_child_nodes(expression):
++            # A keyword argument is not an expression itself, but its value
++            # is, and that value can read: ``default=person("x", period)``.
++            if isinstance(child, ast.keyword):
++                child = child.value
+             if isinstance(child, ast.expr):
+                 self._scan_expression(
+                     child,
+--- a/packages/microcosm-frame/tests/engine_free/us/test_policyengine_us_consumer_index.py
++++ b/packages/microcosm-frame/tests/engine_free/us/test_policyengine_us_consumer_index.py
+@@ -1908,6 +1908,54 @@
+         )
+ 
+ 
++def test_a_read_inside_a_keyword_argument_is_recorded_and_an_unknown_one_stops(
++    tmp_path: Path,
++) -> None:
++    index = _index(
++        tmp_path,
++        {
++            "chosen.py": _tax_unit_variable(
++                "chosen",
++                """
++                def formula(tax_unit, period, parameters):
++                    return select(
++                        [tax_unit("test_leaf", period)],
++                        [0],
++                        default=tax_unit("default_leaf", period),
++                    )
++                """,
++            ),
++            "leaves.py": _variables("test_leaf", "default_leaf"),
++        },
++    )
++    assert _receipt_identities(index, "default_leaf") == {
++        ("chosen", "variables/chosen.py", "entity_call")
++    }
++    assert _receipt_targets(index) == {"test_leaf", "default_leaf"}
++
++    with pytest.raises(
++        RuntimeError,
++        match="Unresolved dynamic PolicyEngine consumer aggregation",
++    ):
++        _index(
++            tmp_path / "dynamic",
++            {
++                "chosen.py": _tax_unit_variable(
++                    "chosen",
++                    """
++                    def formula(tax_unit, period, parameters):
++                        return select(
++                            [tax_unit("test_leaf", period)],
++                            [0],
++                            default=tax_unit(choose_name(), period),
++                        )
++                    """,
++                ),
++                "leaves.py": _variables("test_leaf"),
++            },
++        )
++
++
+ @settings(
+     max_examples=25,
+     deadline=None,
