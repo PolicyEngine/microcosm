@@ -20,9 +20,9 @@ The workflow `.github/workflows/us-chronicle-feed.yml` looks at every pull
 request to `main`. When a pin, a scope file, the tool or the workflow changed,
 it checks out Chronicle at each scope's commit and rebuilds both files. It then
 compares the commit, the scope, the row count and the hash with the pins.
-Last, it regenerates the parity files and runs the tests that compile the
-targets from a feed. Those tests skip in the ordinary checks, which have no
-feed. They run here even when a pin is still old.
+Once both files match, it regenerates the parity files and runs the tests that
+compile the targets from a feed. Those tests skip in the ordinary checks, which
+have no feed.
 
 To move the pins:
 
@@ -40,13 +40,13 @@ To move the pins:
    `test_us_chronicle_feed.py` and `test_us_chronicle_county_facts.py` pin.
    Add the new feed's report to the chain in `test_us_esi_premiums.py`.
 5. Push. The check passes when the rebuilt files are the pinned ones, the
-   parity files are current and the compile tests agree. Once the pins are
-   new, the artifact `us-target-parity` holds the regenerated parity files.
+   parity files are current and the compile tests agree. When only the parity
+   files are old, the artifact `us-target-parity` holds the new ones.
 
 ## The county facts pin (microcosm#922)
 
 The ACS-local county rung (`tools/us_acs_local_county_surface.py`) reads
-county-grain facts: IRS SOI county returns and AGI for tax year 2022, Census
+county-grain facts: IRS SOI county returns and AGI for tax year 2023, Census
 PEP county population vintage 2024, and the ACS 2020-2024 5-year county tables
 B01003, B11001, B19001, B19013, B19025, B19051 and B19061. They have their own
 pin, `us/chronicle_county_facts.json`, with scope
@@ -66,13 +66,12 @@ only county builds read the rows. A main-feed rebuild with them also
 exceeded the build machine's 3.5 GB folder cap. These were measured on the build
 machine on 2026-11-13; the run notes are not in this repository.
 
-- **Commit.** Chronicle main `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0`
-  (merged 2026-11-12), which carries every county package. It is on main, so
-  it needs no branch or tag; the next main re-pin starts at or after it.
-  The rows are on the `chronicle.consumer_fact.v5` contract
-  (schema digest `acd33a09…`); the main pin stays on v3.
+- **Commit.** The main pin's, Chronicle main `54378082`. The first pin was at
+  `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0` (merged 2026-11-12). Both pins
+  are on the `chronicle.consumer_fact.v5` contract (schema digest
+  `acd33a09…`).
 - **Pairs.** 10 (record set, period) pairs from nine packages, built at their
-  own years (2022: `packages/irs_soi/county_2022`; 2024:
+  own years (2023: `packages/irs_soi/county_2023`; 2024:
   `packages/census/pep_county_2024` and the seven
   `packages/census/acs5_b*_county_2024` packages; B01003 has two record sets). The scopes share no pair,
   and `test_us_chronicle_county_facts.py` refuses a change that adds one to
@@ -119,7 +118,8 @@ machine on 2026-11-13; the run notes are not in this repository.
   file with the command above at the pinned commit, or copies a build
   machine's copy, and passes its path with `--county-facts`; the loader's
   digest check is what makes either acceptable.
-- **What it holds that the rung must handle.** SOI county 2022 has 3,143
+- **What it holds that the rung must handle.** SOI county 2022, the year of the
+  first pin, has 3,143
   counties and no Kalawao (15005). ACS B19013 (median household income) has no
   row for De Baca County (35011) and is a median, so it is a diagnostic, not a
   linear target. B01003 carries margin-of-error rows for only some counties.
@@ -137,10 +137,10 @@ the county pin in the same change.
 
 When the main feed moves to a new Chronicle commit, rebuild and re-pin the
 county facts at that commit so a US build reads one Chronicle base. Both
-pins now name `b3e7b412` (microcosm#2147), after `00151520`, `e24e290e`
-and `13294b93`. The county facts built at `00151520` and `b3e7b412` have the
-bytes of the last build at `e24e290e`, so only their commit and scope digest
-moved. Widening only
+pins now name `54378082` (microcosm#2307), after `b3e7b412`, `00151520`,
+`e24e290e` and `13294b93`. The county facts built at `00151520`, `b3e7b412`
+and `54378082` have the bytes of the last build at `e24e290e`, so only their
+commit and scope digest moved. Widening only
 the main feed's scope leaves the county pin unchanged, as it did for the
 district tables (microcosm#1731) and state attainment (microcosm#297).
 
@@ -239,9 +239,12 @@ of PolicyEngine/chronicle#506, 23 December 2026).
   Table 1.4, 627 from the national file of Historic Table 2 and 39 from
   Table 2.1. Two of them, the all-returns gift rows of Table 2.1, also name
   another key for one source cell.
-- **The targets.** The compile binds no new row and moves no target. With
-  every flag, both feeds give the same 34,867 targets for 2024, registry
-  version `8d620b4dcf81`. Each new line needs its own entry in the target
+- **The targets.** The compile binds no new row and moves no target. The
+  four compiles that `test_us_fiscal_target_registers.py` pins, aged and
+  unaged, with and without the student loan targets, keep their counts,
+  versions and digests: 34,737 targets without student loans and 34,867 with
+  them. On microcosm#2307 GitHub ran that test and the other tests that read
+  a feed on the new files. Each new line needs its own entry in the target
   registers before it can bind.
 - **Parity resources.** Regenerated: 31 compiled families and 69 reviewed
   exclusions over 99 feed families, as before. Table 1.4 has 5,280 rows (4,560

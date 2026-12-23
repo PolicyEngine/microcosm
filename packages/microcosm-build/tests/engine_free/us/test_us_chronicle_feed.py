@@ -684,9 +684,11 @@ def test_the_feed_workflow_reads_both_pins_and_runs_when_they_change() -> None:
     assert '--pin "$US/$FEED.json"' in workflow
     assert "secrets." not in workflow
     # The tests that compile from a feed skip without one, so a job gives them
-    # both files even when the rebuild finds an old pin.
+    # both files once they match the pins, and fails if one still skips.
     targets = workflow.split("\n  targets:\n")[1]
     assert "needs: [changes, rebuild]" in targets
-    assert "!cancelled() && needs.changes.outputs.rebuild == 'true'" in targets
+    assert "\n    if:" not in targets
+    assert "tools/ci_test_plan.py list" in targets
+    assert "Fail if a test that reads a feed skipped" in targets
     for name in ("MICROCOSM_US_CHRONICLE_FACTS", "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"):
         assert f'echo "{name}=' in targets
