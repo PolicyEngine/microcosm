@@ -2171,7 +2171,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "enforce (the default) stops the build at the first check that "
             "blocks, as a release build must. report runs every check, "
             "records each failure in check_results.json, writes every file "
-            "and exits 3 when a check failed. skip runs no check: it writes "
+            "and exits 3 when a check failed; only the evidence tier "
+            "certifies it. skip runs no check: it writes "
             "every file, records the part with no stages and settings.checks: "
             "skip in the build record, which certification refuses. A check "
             "a build may relax for a reviewed diagnostic run is waived only by "
@@ -20502,7 +20503,8 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
 
     A build has no tier: certification chooses it. The certified tier, the
     default, places the build in the national release and refuses a build
-    that recorded release-gate failures or holds the #568 weight evidence.
+    made with a ``--checks`` other than ``enforce``, one that recorded
+    release-gate failures and one that holds the #568 weight evidence.
     ``--evidence-release`` places it in the evidence release under its
     evidence ID, and needs an owner for every failure, at least one failure,
     and a build that is not exact-k. Certification runs at the commit the
@@ -20588,6 +20590,23 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         owner_patterns = (*per_run, *US_EVIDENCE_FAILURE_OWNERS)
         _refuse_an_unowned_evidence_certification(failures, owner_patterns)
     else:
+        # A build made with --checks report may stand on a base built with
+        # --checks report, which carries no mark of its failed checks, so a
+        # build that recorded no failure of its own is no proof its checks
+        # passed (review of #2293).
+        checks = record.settings["checks"]
+        if checks != "enforce":
+            raise SystemExit(
+                f"Build {record.build} ran with --checks {checks}, so its checks, "
+                "or its base's, may have failed without stopping it, and the "
+                "certified tier certifies only a build made with --checks "
+                "enforce. Build it again with --checks enforce"
+                + (
+                    ", or certify it at the evidence tier with --evidence-release."
+                    if checks == "report"
+                    else "."
+                )
+            )
         if failures:
             raise SystemExit(
                 f"Build {record.build} failed {len(failures)} release gate(s) "

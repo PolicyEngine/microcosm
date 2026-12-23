@@ -116,12 +116,17 @@ fi
 # runs every check and records the failures without stopping on them; skip
 # runs none. The release-dry-run stage runs only at enforce, the
 # preflight-base and preflight-release stages also accept their failure (exit
-# 1) at report and do not run at skip, and a build whose checks were skipped
-# is never certified.
+# 1) at report and do not run at skip. A build whose checks were skipped is
+# never certified, and one whose checks were reported is certified only at the
+# evidence tier.
 : "${ROUTE_A_CHECKS:=enforce}"
 case "$ROUTE_A_CHECKS" in enforce|report|skip) ;; *) echo "ROUTE_A_CHECKS must be enforce, report or skip" >&2; exit 64 ;; esac
 if [ "$ROUTE_A_CHECKS" = skip ] && [ "$ROUTE_A_CERTIFY" = 1 ]; then
   echo "--certify (ROUTE_A_CERTIFY=1) does not certify a build with ROUTE_A_CHECKS=skip, which runs none of its checks: set ROUTE_A_CHECKS to enforce or report" >&2
+  exit 64
+fi
+if [ "$ROUTE_A_CHECKS" = report ] && [ "$ROUTE_A_CERTIFY" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" = certified ]; then
+  echo "--certify (ROUTE_A_CERTIFY=1) does not certify a build with ROUTE_A_CHECKS=report at the certified tier: its checks, or its base's, may have failed without stopping it. Set ROUTE_A_CERTIFY_TIER=evidence, or ROUTE_A_CHECKS=enforce" >&2
   exit 64
 fi
 # The base command's --checks, empty at enforce.
