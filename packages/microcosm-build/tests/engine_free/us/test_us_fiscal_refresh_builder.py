@@ -26732,6 +26732,56 @@ def _part_outcomes(results_file: Path) -> dict[str, dict]:
     }
 
 
+@pytest.mark.parametrize("crash", ["in_the_check", "reading_the_register"])
+def test_a_crashed_qrf_tail_check_under_earlier_failures_adds_only_its_own_line(
+    tmp_path: Path, monkeypatch, crash: str
+) -> None:
+    """A QRF tail check that crashes under earlier failures adds one line under
+    the standing "QRF tail concentration failed:" prefix, as before 2.1 · 5,
+    which the standing evidence owners cover. The register's entry is decided
+    without evidence there, so the end of the build adds no line for
+    us_national_qrf_tail_register_current that no owner covers."""
+
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_dispersed_values())
+    register = _qrf_tail_register(tmp_path, {})
+
+    def crash_here(*_arguments, **_keywords):
+        raise ValueError("the QRF tail check crashed")
+
+    monkeypatch.setattr(
+        builder,
+        "_qrf_tail_concentration_gate"
+        if crash == "in_the_check"
+        else "_load_qrf_tail_concentration_exclusions",
+        crash_here,
+    )
+    failures = ["an earlier failure"]
+    with open_national_check_run(builder, tmp_path / "out") as check_run:
+        register_lines = builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            exclusions_path=register,
+            allow_concentration=False,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
+        )
+        absent = check_run.absent_evidence_lines(builder.US_NATIONAL_END_STAGE)
+        register_outcome = check_run.outcome("us_national_qrf_tail_register_current")
+
+    assert register_lines == []
+    earlier, crashed = failures
+    assert earlier == "an earlier failure"
+    assert crashed.startswith(
+        "QRF tail concentration failed: evaluation error under earlier gate failures:"
+    )
+    assert "the QRF tail check crashed" in crashed
+    assert not [line for line in absent if "us_national_qrf_tail_register" in line]
+    assert register_outcome is not None
+    assert register_outcome.status.value == "evidence_absent"
+
+
 @pytest.mark.parametrize(
     "sample",
     [None, {"households": 3000, "fraction": 0.05}],

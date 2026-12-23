@@ -26,7 +26,7 @@ from microcosm.calibrate.target_loss_rules import (
     target_loss_caps,
 )
 from test_support.microcosm_build.stored_build_fixtures import (
-    US_LOCAL_CHECK_RESULTS_FILENAME,
+    US_CHECK_RESULTS_FILENAME,
     us_local_check_results,
 )
 from test_support.paths import paths_for
@@ -278,7 +278,7 @@ def _write_build(
     if ess:
         # The local part's district ESS outcome records the sizes at the design
         # and the calibrated weights; the comparison reads the calibrated ones.
-        (folder / US_LOCAL_CHECK_RESULTS_FILENAME).write_text(
+        (folder / US_CHECK_RESULTS_FILENAME).write_text(
             json.dumps(us_local_check_results({"design": _ess(1.0), "calibrated": ess}))
         )
     return folder, diagnostics_sha256
@@ -728,7 +728,7 @@ def test_area_reports_use_zero_padded_codes_and_the_paired_summary(builds):
 
     for side in ("candidate", "reference"):
         source = payload["effective_sample_size"][side]["source"]
-        assert US_LOCAL_CHECK_RESULTS_FILENAME in source
+        assert US_CHECK_RESULTS_FILENAME in source
         assert "us_local_district_ess_collapse" in source
     ess = payload["effective_sample_size"]["comparison"]
     assert ess["comparable"] is True

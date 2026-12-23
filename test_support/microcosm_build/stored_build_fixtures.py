@@ -28,8 +28,10 @@ US_LOCAL_AREA_RELEASE = "microcosm-us-2024-local"
 US_NATIONAL_RELEASE = "microcosm-us-2024-national"
 UK_NATIONAL_RELEASE = "microcosm-uk-2024-25-national"
 UK_LOCAL_AREA_RELEASE = "microcosm-uk-2024-25-dense"
-#: The local part's results file in a US local-area build's folder.
-US_LOCAL_CHECK_RESULTS_FILENAME = "local.check_results.json"
+#: The check results file a US local-area build's folder holds, under the
+#: name the local-area tool writes it (``check_results.json``); its ``local``
+#: part holds the district ESS outcome.
+US_CHECK_RESULTS_FILENAME = "check_results.json"
 US_PERIOD = 2024
 UK_PERIOD = 2025
 _US_STATES = {"01": ("al", "Alabama"), "02": ("ak", "Alaska")}
@@ -329,7 +331,7 @@ def write_us_local_area_build(
         effective_sample_size: The ``effective_sample_size`` detail of the
             district ESS outcome (``us_effective_sample_sizes``), or ``None``
             for an outcome whose details hold no such key.
-        local_check_results: Whether to write ``local.check_results.json``;
+        local_check_results: Whether to write ``check_results.json``;
             ``False`` gives the folder of a build published before the local
             part's results were stored in it.
         release: The release both manifests name.
@@ -362,7 +364,7 @@ def write_us_local_area_build(
         {"release": release, "build": build, "built_at": "2026-12-01T00:00:00Z"},
     )
     if local_check_results:
-        (folder / US_LOCAL_CHECK_RESULTS_FILENAME).write_text(
+        (folder / US_CHECK_RESULTS_FILENAME).write_text(
             json.dumps(us_local_check_results(effective_sample_size))
         )
     return folder

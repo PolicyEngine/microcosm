@@ -25,7 +25,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.gates import GateResult
-from microcosm.build.us_runtime import spm_measurement_gate
+from microcosm.build.us_runtime import spm_measurement_gate, stored_builds
 from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
     load_reviewed_fill_consumer_register,
     reviewed_fill_register_failures,
@@ -37,6 +37,10 @@ from microcosm.build.us_runtime.org_wages import (
 from microcosm.data import stored_inputs
 from microcosm.data.build_folder_manifests import publication_commands
 from test_support.microcosm_build.prepared_engine_views import EngineViewPreparations
+from test_support.microcosm_build.stored_build_fixtures import (
+    us_local_area_rows,
+    write_us_local_area_build,
+)
 from test_support.microcosm_build.us_acs_local_release_tool import (
     load_staging_builder_module,
     load_tool_module,
@@ -8812,6 +8816,35 @@ def test_finalize_records_a_collapsed_district_without_blocking_by_default(
     assert entry["calibration_blocker"] is False
     assert "report-only" in entry["reason"]
     assert summary["reviewed_limitations"] == report["reviewed_limitations"]
+
+
+def test_the_comparison_reads_the_sizes_from_the_file_the_tool_writes(
+    tmp_path, monkeypatch
+) -> None:
+    """The local-area reader of stored builds reads the district ESS entry's
+    sizes from the check results file this tool writes, under the name the
+    tool writes it: a build folder that holds the file gives the comparison
+    the calibrated sizes by state and by district."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _with_calibration_summary(args, weight_origin=_ess_origin(_HEALTHY_DISTRICT_ESS))
+    _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
+    written = module._local_check_results_path(args)
+    folder = write_us_local_area_build(
+        tmp_path / "builds",
+        "candidate",
+        us_local_area_rows(),
+        local_check_results=False,
+    )
+    (folder / written.name).write_bytes(written.read_bytes())
+
+    sizes, reason = stored_builds.read_area_effective_sample_size(
+        stored_builds.load_build(folder, release=stored_builds.RELEASE)
+    )
+
+    assert reason is None
+    assert sizes.by_level["congressional_district"] == _HEALTHY_DISTRICT_ESS[1]
 
 
 def test_the_district_ess_entry_records_the_effective_sample_sizes(

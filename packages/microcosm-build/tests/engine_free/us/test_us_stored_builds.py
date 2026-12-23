@@ -21,7 +21,7 @@ from microcosm.build.us_runtime import target_loss_weights as weighting
 from microcosm.build.us_runtime.target_sets import us_target_set_declaration
 from microcosm.calibrate import TargetSpec
 from test_support.microcosm_build.stored_build_fixtures import (
-    US_LOCAL_CHECK_RESULTS_FILENAME,
+    US_CHECK_RESULTS_FILENAME,
     us_effective_sample_sizes,
     us_local_area_rows,
     us_national_rows,
@@ -203,7 +203,7 @@ def test_local_area_reader_reads_effective_sample_sizes_from_the_local_part(
         "state": calibrated["effective_sample_size_by_state"],
         "congressional_district": calibrated["effective_sample_size_by_district"],
     }
-    assert US_LOCAL_CHECK_RESULTS_FILENAME in sizes.source
+    assert US_CHECK_RESULTS_FILENAME in sizes.source
     assert "us_local_district_ess_collapse" in sizes.source
     assert inputs.reference.effective_sample_size.by_level["state"] == {
         "01": 60.0,
@@ -212,10 +212,48 @@ def test_local_area_reader_reads_effective_sample_sizes_from_the_local_part(
     assert not any("effective sample size" in limit for limit in inputs.limits)
 
 
+@pytest.mark.parametrize("beside_the_local_part", [True, False])
+def test_local_area_reader_takes_the_local_part_of_a_results_file(
+    tmp_path, beside_the_local_part
+):
+    """A build's check results file may hold several parts, as the one file a
+    release will ship with every part does; the reader takes the district ESS
+    outcome of the ``local`` part, and says why there is none when the file
+    holds no ``local`` part."""
+
+    candidate = write_us_local_area_build(
+        tmp_path,
+        CANDIDATE,
+        us_local_area_rows(0.01),
+        effective_sample_size=us_effective_sample_sizes(2.0),
+    )
+    current = write_us_local_area_build(tmp_path, CURRENT, us_local_area_rows(0.02))
+    results_file = candidate / US_CHECK_RESULTS_FILENAME
+    document = json.loads(results_file.read_text())
+    (local_part,) = document["parts"]
+    other_part = {**local_part, "part": "national_release", "stages": []}
+    document["parts"] = (
+        [other_part, local_part] if beside_the_local_part else [other_part]
+    )
+    results_file.write_text(json.dumps(document))
+
+    inputs = stored_builds.us_local_area_comparison_inputs(candidate, current)
+
+    sizes = inputs.candidate.effective_sample_size
+    if beside_the_local_part:
+        assert sizes is not None
+        calibrated = us_effective_sample_sizes(2.0)["calibrated"]
+        assert sizes.by_level["state"] == calibrated["effective_sample_size_by_state"]
+    else:
+        assert sizes is None
+        said = [limit for limit in inputs.limits if "effective sample size" in limit]
+        assert any("no 'local' part" in limit for limit in said), said
+
+
 @pytest.mark.parametrize(
     ("options", "reason"),
     [
-        ({"local_check_results": False}, US_LOCAL_CHECK_RESULTS_FILENAME),
+        ({"local_check_results": False}, US_CHECK_RESULTS_FILENAME),
         ({"effective_sample_size": None}, "effective_sample_size"),
     ],
     ids=["no-local-part-file", "no-sizes-in-the-outcome"],
