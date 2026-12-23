@@ -662,7 +662,8 @@ def test__given_a_fact_key_in_its_field_in_json_text__then_it_is_data(
         pytest.param('{"note": NaN}', "<json>", id="nan"),
         pytest.param('{"note": -Infinity}', "<json>", id="infinity"),
         pytest.param(_nested_text({}, 5), "<json>.text" * 4 + "<json>", id="too_deep"),
-        pytest.param("[" * 200_000 + "]" * 200_000, "<json>", id="recursion"),
+        pytest.param("[" * 200_000 + "]" * 200_000, "<json>", id="too_deep_to_parse"),
+        pytest.param("[" * 2_000 + "]" * 2_000, "<json>", id="too_deep_to_scan"),
         pytest.param(
             '{"n": %s, "loader": 1}' % ("9" * 5_000), "<json>.loader", id="long_integer"
         ),
