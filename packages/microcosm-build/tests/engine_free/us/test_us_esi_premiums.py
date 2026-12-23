@@ -1213,6 +1213,10 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
             "census_acs.acs1_2024.s1501.state_attainment_25_plus.",
         ),
     ),
+    # microcosm#2307: the re-pin to Chronicle 54378082 (chronicle#505, #506)
+    # adds 900 IRS rows from three tables, and moves the record-set hash of
+    # those tables' other rows.
+    (_CHANGES_ROWS, "experiments/us-feed-54378082/anchor_rows.json", None),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.
