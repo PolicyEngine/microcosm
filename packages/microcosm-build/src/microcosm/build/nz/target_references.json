@@ -70431,7 +70431,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70485,7 +70485,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70539,7 +70539,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70593,7 +70593,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70647,7 +70647,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70694,7 +70694,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70741,7 +70741,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70789,7 +70789,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70837,7 +70837,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70885,7 +70885,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -70941,7 +70941,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71012,7 +71012,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71083,7 +71083,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71154,7 +71154,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71225,7 +71225,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71290,7 +71290,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71355,7 +71355,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71420,7 +71420,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71485,7 +71485,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71550,7 +71550,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71615,7 +71615,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71680,7 +71680,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71745,7 +71745,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71810,7 +71810,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71875,7 +71875,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -71940,7 +71940,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72005,7 +72005,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72070,7 +72070,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72135,7 +72135,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72200,7 +72200,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72265,7 +72265,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72332,7 +72332,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72399,7 +72399,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72466,7 +72466,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72533,7 +72533,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72604,7 +72604,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72675,7 +72675,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72746,7 +72746,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72817,7 +72817,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72894,7 +72894,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -72971,7 +72971,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -73048,7 +73048,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {
@@ -73125,7 +73125,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "parking_reason": "G8-w3b: all 43 IRD TY2024 WFF recipient and child-count rows remain parked as diagnostic comparators: between TY2024 and TY2027 the FTC abatement threshold ($42,700->$44,900, +5.2% vs +11.85% wage growth) and rate (27%->27.5%), IWTC rate, and Budget 2025 first-year Best Start targeting shifted eligibility across bands, and IRD claims reflect ~87% take-up rather than full entitlement. Wave 4 activates the three major FY2026/27 Treasury Vote Revenue Main Estimates paid-credit targets (FTC, IWTC, Best Start = 99.77% of WFF) from PolicyEngine/chronicle#500.",
-        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with calculated positive TY2027 entitlement assuming full take-up. Counts retain their source levels."
+        "measurement_basis": "IRD TY2024 claims with non-zero final entitlement, compared with families whose take-up-adjusted TY2027 payment is positive. Counts retain their source levels."
       },
       "hierarchy": {
         "provider": {

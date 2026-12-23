@@ -27,8 +27,9 @@ Only explicit extension artifact edges may change a terminal skeleton package
 receipt.
 Every other skeleton predecessor set stays fixed. Scenarios branch below the
 shared AS FILTER; calibration variants branch from the pre-calibration FILTER
-and declare their own target/problem/calibration chain. AS inputs, AS engine
-references and hold-out sources remain outside every calibration ancestor set.
+and declare their own target/problem/calibration chain. AS inputs and AS engine
+references may enter a calibration ancestor set only through stages declared in
+`precalibration_stages.json`, as New Zealand's do. Hold-out sources never may.
 
 Parameters accept the ordinary resource selectors and two additional selectors:
 
@@ -174,9 +175,9 @@ still requires approved bridge data, legal review and checks with real inputs.
 The packaged NZ transport graph evaluates Working for Families (WFF) before
 calibration. It uses the Family rules for family credits and a Child view of
 the person table for Best Start, then sums Best Start by family. The
-[calibration targets](nz-calibration-targets.md) compare positive model
-entitlements with IRD recipient counts. This assumes full take-up and leaves
-the statutory interpretation uncertified. The graph also
+[calibration targets](nz-calibration-targets.md) compare take-up-adjusted
+payments with projected Treasury appropriations. IRD recipient counts are
+diagnostics only. The statutory interpretation is uncertified. The graph also
 evaluates Accommodation Supplement entitlement before calibration, and the
 targets include its recipients and expenditure. No family is held out. The toy
 graph still exercises a separate, synthetic family-credit comparison.

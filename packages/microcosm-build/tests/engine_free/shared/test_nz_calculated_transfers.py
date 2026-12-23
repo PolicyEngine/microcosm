@@ -384,7 +384,10 @@ AS_WORKING_WEEKLY_INCOME = {
     10: 906.00,
     11: 950.00,
     12: 1065.00,
-    13: 1200.00,
+    13: 1066.00,
+    14: 1200.00,
+    15: 1117.50,
+    16: 1200.00,
 }
 
 # Payments worked by hand from the pinned rule at $350 rent in Area 1. Payment
@@ -392,9 +395,11 @@ AS_WORKING_WEEKLY_INCOME = {
 #   single       min(165, 0.7 x (350 -  93.1375)) = 165
 #   sole parent  min(235, 0.7 x (350 - 168.4617)) = 127.0768
 #   couple       min(235, 0.7 x (350 - 158.4850)) = 134.0605
-# Then less 0.25 x (income - limit), rounded up to a whole dollar. The pinned rule
-# counts part-dollars and uses exact limits ($692.2143, $905.0286, $1,065.6286).
-# Household 7 is where that shows: whole dollars over $693 would give 165.
+#   with a child min(235, 0.7 x (350 - 205.4317)) = 101.1978
+# Then less 0.25 x any income over the limit, rounded up to a whole dollar. The
+# pinned rule counts part-dollars and uses exact limits ($692.2143, $905.0286,
+# $1,065.6286 and $1,116.2857). Whole dollars over the next whole-dollar limit
+# would give households 7, 13 and 15 a dollar more.
 AS_WORKING_WEEKLY_PAYMENT = {
     5: 165,  # under the limit
     6: 165,  # 165 - 0.2489 = 164.7511
@@ -404,7 +409,10 @@ AS_WORKING_WEEKLY_PAYMENT = {
     10: 127,  # 127.0768 - 0.2429 = 126.8339
     11: 116,  # 127.0768 - 11.2429 = 115.8339
     12: 135,  # under the limit
-    13: 101,  # 134.0605 - 33.5929 = 100.4676
+    13: 134,  # 134.0605 - 0.0929 = 133.9676
+    14: 101,  # 134.0605 - 33.5929 = 100.4676
+    15: 101,  # 101.1978 - 0.3036 = 100.8942
+    16: 81,  # 101.1978 - 20.9286 = 80.2692
 }
 
 
@@ -417,7 +425,8 @@ def _as_families(rule, schema):
     # 4: Single renter with liquid assets $25,000 (> $8,100 limit) -> ineligible ($0)
     # 5-8: Working single, weekly income around the $692.21 income limit
     # 9-11: Working sole parent with one child, around the $905.03 income limit
-    # 12-13: Working couple without children, around the $1,065.63 income limit
+    # 12-14: Working couple without children, around the $1,065.63 income limit
+    # 15-16: Working couple with one child, over the $1,116.29 income limit
     person = pd.DataFrame(
         [
             # hh, age, wages, hours, taxable_income, assets, seed, js, nzs
@@ -430,7 +439,8 @@ def _as_families(rule, schema):
                 for hh, weekly in AS_WORKING_WEEKLY_INCOME.items()
             ),
             *((hh, 5, 0.0, 0.0, 0.0, 0.0, 0.40, False, False) for hh in (9, 10, 11)),
-            *((hh, 35, 0.0, 0.0, 0.0, 0.0, 0.40, False, False) for hh in (12, 13)),
+            *((hh, 35, 0.0, 0.0, 0.0, 0.0, 0.40, False, False) for hh in range(12, 17)),
+            *((hh, 5, 0.0, 0.0, 0.0, 0.0, 0.40, False, False) for hh in (15, 16)),
         ],
         columns=[
             "person_household_id",
@@ -446,8 +456,9 @@ def _as_families(rule, schema):
     )
     ids = np.arange(1, len(person) + 1)
     # Each household's first person has the household's number as their own id.
-    # The children (9-11) and the partners (12-13) follow as ids 14 to 18.
-    children, partners = {14: 9, 15: 10, 16: 11}, {17: 12, 18: 13}
+    # Then come the sole parents' children, the partners and the couples' children.
+    children = {17: 9, 18: 10, 19: 11, 25: 15, 26: 16}
+    partners = {20: 12, 21: 13, 22: 14, 23: 15, 24: 16}
     couples = {**partners, **{b: a for a, b in partners.items()}}
     person = person.assign(
         person_id=ids,
@@ -580,7 +591,7 @@ def test_accommodation_supplement_precal_statutory_entitlement_with_dense_axiom(
     assert families.loc[1, "accommodation_supplement_entitled_precal_weekly"] == 165
     assert families.loc[2, "accommodation_supplement_entitled_precal_weekly"] == 165
 
-    # 5-13: exact payments on both sides of each income limit.
+    # 5-16: exact payments on both sides of each income limit.
     working = families.loc[list(AS_WORKING_WEEKLY_PAYMENT)]
     assert (
         working.accommodation_supplement_entitled_precal_weekly.to_dict()
@@ -589,3 +600,5 @@ def test_accommodation_supplement_precal_statutory_entitlement_with_dense_axiom(
     limits = working.as_precal_cutout_weekly_amount
     assert limits.loc[5:8].to_list() == pytest.approx([9691 / 14] * 4)
     assert limits.loc[9:11].to_list() == pytest.approx([31676 / 35] * 3)
+    assert limits.loc[12:14].to_list() == pytest.approx([37297 / 35] * 3)
+    assert limits.loc[15:16].to_list() == pytest.approx([7814 / 7] * 2)

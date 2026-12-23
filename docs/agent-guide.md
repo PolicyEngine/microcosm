@@ -991,8 +991,8 @@ copies of the two pinned files, then regenerate the case. For calibration change
 regenerate the [NZ target inventory](nz-calibration-targets.md) with
 `python tools/generate_nz_target_references.py --artifact <pinned Chronicle NZ artifact>`,
 then run `python tools/build_nz_transport_graph.py` and
-`python tools/build_nz_entitlement_graph.py`. Working for Families counts use
-calculated positive entitlement. Accommodation Supplement recipients and
+`python tools/build_nz_entitlement_graph.py`. Working for Families targets and
+diagnostic counts use take-up-adjusted payments. Accommodation Supplement recipients and
 expenditure are calibration targets, so no New Zealand program is held out. The
 sensitivity scenarios compare with `entitlement_comparators.json`. The golden
 case covers the AS bridge and provides no certification of the WFF calculations.

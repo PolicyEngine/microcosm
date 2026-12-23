@@ -2962,7 +2962,7 @@ def _wff_rows(inventory):
         )
         row["metadata"]["measurement_basis"] = (
             "IRD TY2024 claims with non-zero final entitlement, compared with "
-            "calculated positive TY2027 entitlement assuming full take-up. "
+            "families whose take-up-adjusted TY2027 payment is positive. "
             "Counts retain their source levels."
         )
         row["metadata"]["criticality"] = "diagnostic"

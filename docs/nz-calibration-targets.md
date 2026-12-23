@@ -140,7 +140,7 @@ calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
   parked TY2024 IRD WFF count rows in the fit — Family Tax Credit (`$2,585M`),
   In-Work Tax Credit (`$844M`), and Best Start Tax Credit (`$286M`), covering
   `$3,715M` (`99.77%` of WFF spending). Because Vote Revenue appropriations
-  measure actual paid credits rather than full-entitlement 100% take-up, `nz.wff.flags`
+  project the credits to be paid, not full entitlement, `nz.wff.flags`
   applies an explicit deterministic take-up layer keyed to the family head's
   `take_up_seed` (nested: every family claiming core WFF at `< 0.80` also claims
   Best Start at `< 0.97`): 100% take-up for MSD main-benefit families (`family_has_main_benefit`),
@@ -273,11 +273,14 @@ NZIER):
     `accommodation_supplement_entitled_precal_annual`), reserving Pack 7 [M6]
     beneficiary-stratified take-up rates for future NZ HES / boarder-enriched
     builds where the full eligible pool exceeds paid caseload.
-  - **Known limit: part-dollars of income.** For families not on a main benefit,
-    the pinned rule reduces the supplement by 25 cents for each dollar over an
-    income limit, and counts part-dollars. It also uses the exact income at which
-    Jobseeker Support reaches zero (`$692.21` a week for a single person,
-    `$905.03` for a sole parent). Regulation 18 says "25 cents for every $1", and
+  - **Known limit: part-dollars of income.** Where no one in the family gets a
+    main benefit or NZ Super, the pinned rule reduces the supplement by 25 cents
+    for each dollar over an income limit, and counts part-dollars. The limit is
+    the exact income at which Jobseeker Support would reach zero: `$692.21` a week
+    for a single person, `$905.03` for a sole parent, `$1,065.63` for a couple and
+    `$1,116.29` for a couple with children. For a sole parent, regulation 18(3)(b)
+    works it out as if Income Test 3 applied, not the Income Test 1 that sole
+    parents normally have. Regulation 18(2) says "25 cents for every $1", and
     MSD publishes whole-dollar limits (`$906` for a sole parent). Counting only
     complete dollars above those limits would change a payment by at most `$1` a
     week. Which reading is right is open. Any change belongs in rulespec-nz, not
@@ -290,8 +293,8 @@ NZIER):
     sensitivity bands (`S0–S5`, `V1–VPT`, `nz.as.bands`,
     `nz.as.bands.cell_diagnostics`, and `measurement_prefit` evidence
     `scenario_vsi`/`scenario_vex`/`scenario_vpt`) move to
-    `entitlement_comparators.json` so all 13 sensitivity scenarios continue to
-    compose and run cleanly without pretending AS is held out.
+    `entitlement_comparators.json` so all 13 sensitivity scenarios keep
+    their comparison figures without pretending AS is held out.
   - `checks.json` adds `accommodation_supplement` as the 12th required family
     in `calibration_per_family_fit`, `national_and_region_admin_aggregates`,
     and `target_profile_coverage`. All 89 Wave 4 parked infeasible/vintage

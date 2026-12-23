@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "64f260e5c8080a6623dcadfb9f899d06bb5d8941aecf4ca472fc2d407090317f",
+  "fingerprint": "5283df4cb22b4a3cf411d69a03f05f0a99b0804669cfb5a8066880d445d2c2d6",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -92,7 +92,7 @@
     "spec/sources.yaml": "bf9d84e233fbb3ebd84c2104f07510f370ea560645fd360fc759de95fcb1303a",
     "spec/spine.yaml": "b3e6a2832ff7671777cae113b7fc45f5e3492bb519526f229118d0851083533e",
     "spec/vintages.yaml": "1ecc1a3f952bd25b834c394314e8c933ddb5b095fd64ba492dddb03e3cdd803e",
-    "target_references.json": "7fbdfc75a91add74689af2004da4e2ef248a82aa03e0bed3ff39d92245a06055",
+    "target_references.json": "35f44753006580dae3a883557533271534be92a09faa1d51ceda478bf44004c1",
     "transport_atomic_geography_support.json": "53465827f67c87aaf5a06c305c082cbf1e6cdf28f3843e853d1e012635517d10",
     "transport_graph.json": "40db7cfe6f2c0a5eeedd2850d422cea720f6df4eff0cea39fcc875edba15699a",
     "transport_inputs.json": "c34185f8dcdf8e75088bacf7c763b05f8de7dbff414602576fd707b67d9dfa16"
