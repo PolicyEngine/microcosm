@@ -574,7 +574,7 @@
     "acs_base_self_employment_policy"
    ],
    "properties": {
-    "version": {"const": 2},
+    "version": {"const": 3},
     "operation": {"const": "shared_all_or_nothing_identity_reconciliation"},
     "execution_scope": {"const": "whole_pool"},
     "declared_person_columns": {
