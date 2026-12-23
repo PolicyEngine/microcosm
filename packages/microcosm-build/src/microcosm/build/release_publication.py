@@ -899,10 +899,13 @@ def _current_build(repository: str, release: str) -> str | None:
 def _previous_current_build(repository: str, release: str, build: str) -> str | None:
     """The release's current build before a promotion of ``build``.
 
+    A promotion of a verified build reads it again after the downloads and
+    the simulation, just before the hand-over.
+
     Raises:
         ValueError: If ``releases.json`` does not list the build or lists it
-            as withdrawn, which the emitter would refuse, so nothing is
-            downloaded for it.
+            as withdrawn, which the emitter would refuse; on the first read,
+            before anything is downloaded for it.
     """
     record = _releases_record(repository)
     entry = None if record is None else record.releases.get(release)
@@ -1311,10 +1314,18 @@ def _current_build_changed(
 ) -> str | None:
     """Why a verified build may not become current because the release's
     current build is no longer the one its report compared it with, or
-    None."""
+    None. A promotion of the build that is current already is refused too
+    (upload keeps such a build current before it asks), with a message that
+    says so."""
     if compared == current:
         return None
     compared_text = "no current build" if compared is None else compared
+    if current == build:
+        return (
+            f"build {build} is already the current build of {release}, but its "
+            f"verification report compared it with {compared_text}; give "
+            "--forced-reason to promote it again"
+        )
     current_text = (
         f"{release} now has no current build"
         if current is None
@@ -1334,44 +1345,90 @@ def _forced_promotion_command(repository: str, release: str, build: str) -> str:
     )
 
 
+@dataclass(frozen=True)
+class _UploadDecision:
+    """Whether an upload of a verified build makes it current.
+
+    ``previous_current`` is the release's current build that
+    ``releases.json`` named before the hand-over (None when it names none or
+    could not be read). ``not_current_reason`` says why the upload does not
+    make the build current, for the outcome; ``make_current_refusal`` says
+    why ``--make-current`` is refused and what to do instead. Both are None
+    when the upload makes the build current, or when the build is current
+    already.
+    """
+
+    previous_current: str | None
+    make_current: bool
+    not_current_reason: str | None = None
+    make_current_refusal: str | None = None
+
+
 def _upload_current_decision(
     verification: VerifiedBuild, prepared: BuildFolderRelease
-) -> tuple[str | None, str | None]:
-    """The release's current build before an upload of a verified build, and
-    why the upload does not make the build current (None when it does).
+) -> _UploadDecision:
+    """Decide whether an upload of a verified build makes it current.
 
     ``releases.json`` is read last before the hand-over. One that cannot be
     read keeps the build from becoming current: the release's current build
     is then not known to be the one the report compared it with. A build
     that is current already (an upload run again after one that was pending
-    or expired landed) stays current.
+    or expired landed, or after a forced promotion) stays current: the
+    upload asks to make it current only when its report allows it, and
+    gives no reason it isn't current.
     """
     command = _forced_promotion_command(
         prepared.repository, prepared.release, prepared.build
     )
+    upload_first = (
+        "Nothing was uploaded; upload the build without --make-current, then "
+        f"make it current with {command}"
+    )
     kept = verification.promotion_refusal()
-    if kept is not None:
-        return None, f"{kept}; make it current only with {command}"
     try:
         record = _releases_record(prepared.repository)
     except ValueError as error:
-        return None, (
+        if kept is not None:
+            return _UploadDecision(
+                None,
+                False,
+                f"{kept}; make it current only with {command}",
+                f"{kept}. {upload_first}",
+            )
+        unknown = (
             f"{RELEASES_RECORD_PATH} could not be read ({error}), so the "
             "release's current build is not known to be the one its "
-            "verification report compared it with; make it current with "
+            "verification report compared it with"
+        )
+        return _UploadDecision(
+            None,
+            False,
+            f"{unknown}; once it can be read, make the build current with "
             f"microcosm-promote-release-build {prepared.repository} "
-            f"{prepared.release} {prepared.build}"
+            f"{prepared.release} {prepared.build}",
+            f"{unknown}. Nothing was uploaded; run the command again once "
+            f"{RELEASES_RECORD_PATH} can be read",
         )
     entry = None if record is None else record.releases.get(prepared.release)
     current = None if entry is None else entry.current
     if current == prepared.build:
-        return current, None
-    return current, _current_build_changed(
+        return _UploadDecision(current, kept is None)
+    if kept is not None:
+        return _UploadDecision(
+            current,
+            False,
+            f"{kept}; make it current only with {command}",
+            f"{kept}. {upload_first}",
+        )
+    changed = _current_build_changed(
         build=prepared.build,
         release=prepared.release,
         compared=verification.compared_current_build,
         current=current,
     )
+    if changed is not None:
+        return _UploadDecision(current, False, changed, f"{changed}. {upload_first}")
+    return _UploadDecision(current, True)
 
 
 def _refuse_promotion(
@@ -1760,17 +1817,14 @@ def publish_release_build(
             else None
         )
     else:
-        previous, not_current_reason = _upload_current_decision(verification, prepared)
-        if make_current and not_current_reason is not None:
-            command = _forced_promotion_command(
-                prepared.repository, prepared.release, prepared.build
-            )
+        decision = _upload_current_decision(verification, prepared)
+        if make_current and decision.make_current_refusal is not None:
             raise ValueError(
-                f"--make-current is refused: {not_current_reason}. Nothing was "
-                "uploaded; upload the build without --make-current, then make "
-                f"it current with {command}"
+                f"--make-current is refused: {decision.make_current_refusal}"
             )
-        wanted = not_current_reason is None
+        previous = decision.previous_current
+        not_current_reason = decision.not_current_reason
+        wanted = decision.make_current
     outcome = _hand_over(
         publication_request(prepared, make_current=wanted),
         client=client,
@@ -2053,9 +2107,11 @@ def _promote_parser() -> argparse.ArgumentParser:
             "does not allow it: it has no report, its promotion checks failed "
             "or were skipped, it lists a waived outcome, or the release's "
             "current build changed since it was verified. One line, at most "
-            "500 characters, sent with the promotion. Never passes failed or "
-            "skipped build checks, or a comparison with a pinned build "
-            "(--reference-build)."
+            "500 characters, sent with the promotion: the emitter writes it "
+            "into the description of the release commit on the Hugging Face "
+            "Hub, which anyone who can read the repository sees. Never passes "
+            "failed or skipped build checks, or a comparison with a pinned "
+            "build (--reference-build)."
         ),
     )
     return parser
@@ -2189,7 +2245,8 @@ def _parser() -> argparse.ArgumentParser:
         help=(
             "With --promote only: why the build is made current although its "
             "verification report does not allow it, as "
-            "microcosm-promote-release-build --forced-reason takes it."
+            "microcosm-promote-release-build --forced-reason takes it; it is "
+            "written into the release commit's description on the Hub."
         ),
     )
     action.add_argument(
