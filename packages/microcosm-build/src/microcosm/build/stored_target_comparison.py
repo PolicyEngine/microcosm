@@ -49,11 +49,10 @@ The rules, in order:
    ``max(|target|, 1)`` scale, and their statistics and shares leave out
    zero-target rows as in rule 3.
 
-What this cannot show (each scorecard lists it under ``limits``): the rows are
-the builds' own calibration targets, so the comparison is in-sample for both;
-each build's estimates come from its own run, engine and target compilation,
-not from one register scored by one engine; and rows only one build has are
-not compared at all.
+Training rows are in-sample for both builds. The scorecard reports rows
+with zero weight separately. Each build's estimates come from its own run,
+engine and target compilation. The comparison leaves out rows that appear
+in only one build.
 """
 
 from __future__ import annotations
@@ -93,7 +92,7 @@ __all__ = [
     "signed_relative_error",
 ]
 
-STORED_TARGET_COMPARISON_SCHEMA_VERSION = 1
+STORED_TARGET_COMPARISON_SCHEMA_VERSION = 2
 #: The relative margins on the reference's total loss that the candidate
 #: rules record: the candidate's loss at most ``(1 + margin)`` times it.
 DEFAULT_LOSS_MARGINS = (0.01, 0.02, 0.05, 0.10)
@@ -447,7 +446,7 @@ def _group_measures(
     candidate_sum = float((weights * candidate_capped).sum())
     reference_sum = float((weights * reference_capped).sum())
     fit = _fit_by_weight(compared, idx, lower, candidate_errors, reference_errors)
-    relative = _relative_rows(compared.targets, idx)
+    relative = _relative_rows(compared.targets, idx[weights > 0])
     m = len(relative)
     candidate_abs = np.abs(candidate_errors[relative])
     reference_abs = np.abs(reference_errors[relative])
@@ -455,7 +454,7 @@ def _group_measures(
     reference_loss = reference_sum / group_weight if group_weight else None
     return {
         "target_count": n,
-        "zero_target_count": n - m,
+        "zero_target_count": int(np.count_nonzero(compared.targets[idx] == 0)),
         "weight_share": group_weight / total_weight if total_weight else 0.0,
         "candidate_loss": candidate_loss,
         "reference_loss": reference_loss,
@@ -474,10 +473,10 @@ def _group_measures(
         **fit,
         "candidate_median_absolute_relative_error": float(np.median(candidate_abs))
         if m
-        else math.nan,
+        else None,
         "reference_median_absolute_relative_error": float(np.median(reference_abs))
         if m
-        else math.nan,
+        else None,
         "candidate_loss_higher": bool(group_weight and candidate_loss > reference_loss),
     }
 
@@ -1257,7 +1256,8 @@ def compare_stored_builds(
         )
 
     module_limits = [
-        "Training rows measure fit. Rows with zero weight are reported separately.",
+        "Training rows are in-sample for both builds. Rows with zero weight "
+        "are reported separately.",
         "Each build's estimates come from its own run, engine and target "
         "compilation; the two are not one register scored by one engine and "
         "one scorer.",
@@ -1713,7 +1713,9 @@ def render_markdown(
             level = key.split("|", 1)[0]
             counter = per_level.setdefault(level, Counter())
             counter["areas"] += 1
-            if value["candidate_loss"] < value["reference_loss"]:
+            if value["candidate_loss"] is None or value["reference_loss"] is None:
+                counter["no_loss"] += 1
+            elif value["candidate_loss"] < value["reference_loss"]:
                 counter["candidate_lower"] += 1
             elif value["candidate_loss"] > value["reference_loss"]:
                 counter["reference_lower"] += 1
@@ -1721,9 +1723,10 @@ def render_markdown(
                 counter["equal"] += 1
         for level, counter in sorted(per_level.items()):
             lines.append(
-                f"- {level}: {counter['areas']:,} areas; candidate's loss lower in "
+                f"- {level}: {counter['areas']:,} areas. Candidate's loss lower in "
                 f"{counter['candidate_lower']:,}, reference's in "
-                f"{counter['reference_lower']:,}, equal in {counter['equal']:,}."
+                f"{counter['reference_lower']:,}, equal in {counter['equal']:,}, "
+                f"no loss in {counter['no_loss']:,}."
             )
     held_out = payload["held_out"]
     lines += ["", "## Held-out rows (report only)", ""]

@@ -44,7 +44,7 @@ solver:
         scored_only:
           family: jct
           role: scored_only
-          weight: 0
+          weight: 0.0
           exclude_before_normalization: true
         target_value_basis:
           count_when:

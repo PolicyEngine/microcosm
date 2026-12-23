@@ -191,6 +191,17 @@
    ],
    "properties": {
     "id": {"$ref": "defs.schema.json#/$defs/identifier"},
+    "scored_only": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["family", "role", "weight", "exclude_before_normalization"],
+     "properties": {
+      "family": {"const": "jct"},
+      "role": {"const": "scored_only"},
+      "weight": {"const": 0},
+      "exclude_before_normalization": {"const": true}
+     }
+    },
     "target_value_basis": {
      "type": "object",
      "additionalProperties": false,
@@ -219,6 +230,7 @@
      "additionalProperties": false,
      "required": ["group_budget", "allocation", "metadata_exclusions"],
      "properties": {
+      "itemized_agi_parent": {"const": "share_budget_and_total_multiplier_with_named_total"},
       "group_budget": {"$ref": "defs.schema.json#/$defs/identifier"},
       "allocation": {"$ref": "defs.schema.json#/$defs/identifier"},
       "metadata_exclusions": {

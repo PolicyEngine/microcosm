@@ -7086,7 +7086,7 @@ def release_target_loss_weights(args, train_specs) -> tuple[np.ndarray, dict]:
     except ValueError as error:
         raise SystemExit(f"Target loss weights: {error}") from error
     stamp = {
-        "weighting": loss_weighting.US_FISCAL_TARGET_LOSS_WEIGHTING,
+        "weighting": loss_weighting.US_ACS_LOCAL_TARGET_LOSS_WEIGHTING,
         "row_mapping": county_surface.loss_row_mapping(train_specs).mapping_id,
         "family_multipliers": {
             family: float(multiplier)

@@ -84,6 +84,34 @@ def test_normalized_calibration_is_closed_and_has_no_summary_aliases(
     assert not CALIBRATION_SUMMARY_ALIASES.intersection(solver)
 
 
+def test_loss_weighting_extensions_are_optional_and_closed(calibration) -> None:
+    registry = load_schema_registry()
+    document = copy.deepcopy(calibration)
+    rule = document["solver"]["loss"]["params"]["weighting"]
+    scored = rule.pop("scored_only")
+    budget = rule["concept_budget"]
+    parent = budget.pop("itemized_agi_parent")
+    registry.validate(document, "calibration.schema.json")
+
+    budget["itemized_agi_parent"] = "independent"
+    with pytest.raises(SpecValidationError, match="itemized_agi_parent"):
+        registry.validate(document, "calibration.schema.json")
+    budget["itemized_agi_parent"] = parent
+    for change in (
+        {"family": "other"},
+        {"role": "train"},
+        {"weight": 1},
+        {"exclude_before_normalization": False},
+        {"extra": True},
+    ):
+        rule["scored_only"] = {**scored, **change}
+        with pytest.raises(SpecValidationError, match="scored_only"):
+            registry.validate(document, "calibration.schema.json")
+    rule["scored_only"] = {}
+    with pytest.raises(SpecValidationError, match="scored_only"):
+        registry.validate(document, "calibration.schema.json")
+
+
 def test_normalized_contract_has_the_canonical_legacy_projection(
     calibration: dict[str, object],
 ) -> None:

@@ -520,8 +520,9 @@ def comparison_summary(payload: Mapping[str, Any]) -> dict[str, Any]:
         "decision": comparison["decision"],
         "no_threshold_applied": comparison["no_threshold_applied"],
         "fiscal_weighted_loss": dict(comparison["fiscal_weighted_loss"]),
-        "target_count": len(errors["targets"]),
+        "target_count": errors["target_count"],
         "candidate_lower_count": errors["candidate_lower_count"],
         "equal_count": errors["equal_count"],
         "incumbent_lower_count": errors["incumbent_lower_count"],
+        "zero_weight": dict(errors["zero_weight"]),
     }

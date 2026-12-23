@@ -38,8 +38,8 @@ _RERUN_GUARD = (
 )
 
 
-def _function(name: str) -> str:
-    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+def _function(name: str, script: str = "route_a.sh") -> str:
+    source = (ROUTE_A_TOOLS / script).read_text(encoding="utf-8")
     match = re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}", source)
     assert match is not None, f"driver has no {name} function"
     return match.group(0)
@@ -3477,6 +3477,34 @@ _DENSE_DIAGNOSTICS = {
 }
 
 
+def test_the_sparse_cut_refuses_a_scored_only_multiplier(tmp_path: Path) -> None:
+    build = tmp_path / "release-out" / "dense" / "build"
+    build.mkdir(parents=True)
+    rows = [
+        {"name": "a@2024"},
+        {"name": "b@2024", "metadata": {"role": "scored_only"}},
+    ]
+    (build / "calibration_diagnostics.json").write_text(json.dumps({"targets": rows}))
+    check = _function("check_target_weights", "sparse_cut.sh")
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'{check}\ncheck_target_weights "$@"',
+            "check",
+            str(tmp_path),
+            "a@2024=2",
+            "b@2024=4",
+        ],
+        env={**os.environ, "PYTHON_BIN": sys.executable},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode != 0
+    assert "b@2024 is scored_only and has zero loss weight" in result.stderr
+
+
 def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     tmp_path: Path,
 ) -> None:
@@ -3614,4 +3642,8 @@ def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:
     readme = " ".join((ROUTE_A_TOOLS / "README.md").read_text(encoding="utf-8").split())
     assert "## Building on another run's base" in readme
     assert "tools/route_a/sparse_cut.sh" in readme
+    assert (
+        "A multiplier on an itemized deduction total also scales its income bands."
+        in readme
+    )
     assert "BASE_FROM_RUN" in readme

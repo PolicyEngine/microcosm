@@ -35,6 +35,10 @@ from microcosm.build.spec_engine.typed_closure import take_up_scope_registry_wir
 from microcosm.build.us_runtime.stacked_battery_contract import (
     build_live_stacked_battery_contract,
 )
+from microcosm.build.us_runtime.target_loss_weights import (
+    US_FISCAL_ITEMIZED_AGI_PARENT_RULE,
+    US_FISCAL_SCORED_ONLY,
+)
 
 __all__ = [
     "build_battery",
@@ -1117,6 +1121,7 @@ def build_battery() -> dict[str, object]:
 def _calibration_loss_weighting(release: Any) -> dict[str, object]:
     return {
         "id": release.US_FISCAL_TARGET_LOSS_WEIGHTING,
+        "scored_only": dict(US_FISCAL_SCORED_ONLY),
         "target_value_basis": {
             "count_when": [
                 "measure_mode in {indicator_sum, less_than_indicator_sum}",
@@ -1131,6 +1136,7 @@ def _calibration_loss_weighting(release: Any) -> dict[str, object]:
         },
         "within_basis_normalization": "divide_by_basis_mean",
         "concept_budget": {
+            "itemized_agi_parent": US_FISCAL_ITEMIZED_AGI_PARENT_RULE,
             "group_budget": "maximum_member_raw_weight",
             "allocation": "proportional_member_weights_sum_to_group_budget",
             "metadata_exclusions": sorted(

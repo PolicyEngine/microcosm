@@ -178,9 +178,9 @@ multiplier on a total scales its bands with it.
 The national release measures all eleven tax expenditure reforms.
 Four rows have the `scored_only` role and zero loss weight. JCT includes
 account growth for self-employed pensions and traditional IRAs. Its child
-care figure includes the employer exclusion. Its health savings account
-figure for fiscal 2024 is $12.2 billion, about twice the whole deduction
-on 2023 returns ($6.3 billion, SOI Table 1.4), so it covers more than the
+care figure includes the employer exclusion. JCT's $12.2 billion revenue loss
+for health savings accounts in fiscal 2024 is about twice the whole deduction
+on 2023 returns ($6.3 billion, SOI Table 1.4). It covers more than the
 deduction the reform removes. The IRA reform removes
 `traditional_ira_deduction` so contributions still enter the saver's
 credit. Each comparison keeps the estimate, JCT figure and scope note

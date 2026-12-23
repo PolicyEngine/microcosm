@@ -1,13 +1,12 @@
 """National itemized amounts and counts use the income shares of filing units."""
 
 from dataclasses import replace
-from importlib.resources import files
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import yaml
 
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.us_runtime import fiscal_targets as fiscal
 from microcosm.build.us_runtime import target_nesting
 from microcosm.build.us_runtime.ledger_filter_rules import soi_materializer_semantics
@@ -29,6 +28,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _soi_congressional_district_fact,
     packaged_reference_facts,
 )
+from tools.us_bundle_generation.contracts import _calibration_loss_weighting
 
 _HT2 = "irs_soi.ty2023.historic_table_2.us"
 _TABLE_12 = "irs_soi.ty2023.table_1_2.all_returns"
@@ -404,6 +404,8 @@ def test_scored_only_notes_describe_the_reform_and_keep_the_references():
     specs = load_default_reform_specs(period=2024)
     notes = {s.neutralized_variable: s.description for s in specs if s.scored_only}
     savings = notes.pop("health_savings_account_ald")
+    assert "JCT's $12.2 billion revenue loss" in savings
+    assert "$6.3 billion" in savings
     assert "SOI Table 1.4" in savings and "employer" not in savings
     assert "JCX-48-24 footnote 11" in notes["cdcc"]
     assert all("ledger#118" in note for note in notes.values())
@@ -508,9 +510,11 @@ def test_zero_support_still_signals_a_missing_input(role):
 
 
 def test_declared_weighting_matches_the_release():
-    path = files("microcosm.build.us").joinpath("spec/calibration.yaml")
-    loss = yaml.safe_load(path.read_text())["solver"]["loss"]
+    resolved = load_country_spec("us").resolved_spec
+    assert resolved is not None
+    loss = resolved.domain("calibration").to_wire()["solver"]["loss"]
     rule = loss["params"]["weighting"]
+    assert rule == _calibration_loss_weighting(load_builder_module())
     assert loss["formula_id"] == rule["id"] == US_FISCAL_TARGET_LOSS_WEIGHTING
     assert "budget_v2" in rule["id"]
     assert rule["scored_only"] == {

@@ -72,6 +72,7 @@ import json
 import math
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -94,6 +95,17 @@ from .target_sets import us_target_level
 #: The loss formula's identifier, recorded in release diagnostics.
 US_FISCAL_TARGET_LOSS_WEIGHTING = "sqrt_value_concept_budget_v2_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
 US_FISCAL_TARGET_VALUE_WEIGHT_POWER = 0.5
+US_FISCAL_SCORED_ONLY = MappingProxyType(
+    {
+        "family": "jct",
+        "role": ROLE_SCORED_ONLY,
+        "weight": 0.0,
+        "exclude_before_normalization": True,
+    }
+)
+US_FISCAL_ITEMIZED_AGI_PARENT_RULE = (
+    "share_budget_and_total_multiplier_with_named_total"
+)
 #: The US releases' declaration of the formula above: the shared rule
 #: (:mod:`microcosm.calibrate.target_loss_rules`) and its parameters. The row
 #: mapping says what each row is; the arithmetic is the shared rule's
@@ -101,6 +113,10 @@ US_FISCAL_TARGET_VALUE_WEIGHT_POWER = 0.5
 US_FISCAL_TARGET_WEIGHT_RULE = TargetWeightRule(
     "sqrt_value_concept_budget",
     {"value_power": US_FISCAL_TARGET_VALUE_WEIGHT_POWER},
+)
+# Local weights did not change when the national release added income bands.
+US_ACS_LOCAL_TARGET_LOSS_WEIGHTING = (
+    "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
 )
 #: The weight rules the ACS local-area release may run under, by name. The
 #: first is its default and the only one any build has used. The second is
@@ -651,7 +667,10 @@ US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING = TargetLossRowMapping(
 def is_scored_only_jct(spec) -> bool:
     """Keep the reform delta in diagnostics even when JCT scores more items."""
 
-    return spec.family == "jct" and spec.metadata.get("role") == ROLE_SCORED_ONLY
+    return (
+        spec.family == US_FISCAL_SCORED_ONLY["family"]
+        and spec.metadata.get("role") == ROLE_SCORED_ONLY
+    )
 
 
 def target_loss_weights(
@@ -711,7 +730,7 @@ def target_loss_weights(
     )
     if len(train) == len(all_specs):
         return weights
-    aligned = np.zeros(len(all_specs), dtype=np.float64)
+    aligned = np.full(len(all_specs), US_FISCAL_SCORED_ONLY["weight"], dtype=np.float64)
     aligned[train] = weights
     return aligned
 

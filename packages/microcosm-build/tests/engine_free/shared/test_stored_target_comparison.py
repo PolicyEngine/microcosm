@@ -193,6 +193,8 @@ def test_comparison_counts_zero_weight_rows_apart():
     candidate = [_row("a", 100, 105), _row("b", 100, 140), _row("c", 0, 4)]
     reference = [_row("a", 100, 120), _row("b", 100, 100), _row("c", 0, 4)]
     payload = _compare(candidate, reference, weigh=lambda rows: np.array([1, 0, 1]))
+    assert payload["schema_version"] == 2
+    assert "Training rows are in-sample for both builds" in render_markdown(payload)
     comparison = payload["comparison"]
     totals = comparison["entire_compared_surface"]
     assert totals["within_tolerance_share"]["candidate"] == 1
@@ -200,6 +202,9 @@ def test_comparison_counts_zero_weight_rows_apart():
     assert totals["weighted_loss"]["candidate"] == pytest.approx(0.525)
     family = comparison["by_family"]["soi"]
     assert family["candidate_within_tolerance_share"] == 1
+    assert family["zero_target_count"] == 1
+    assert family["candidate_median_absolute_relative_error"] == pytest.approx(0.05)
+    assert family["reference_median_absolute_relative_error"] == pytest.approx(0.2)
     for scope in (totals, comparison["blocking_subset"]["totals"], family):
         assert scope["training_target_count"] == 2
         assert scope["within_tolerance_target_count"] == 1
@@ -223,7 +228,10 @@ def test_comparison_counts_zero_weight_rows_apart():
 
 
 def test_a_zero_weight_subset_reports_fit_without_a_loss_or_verdict():
-    rows = [_row("a", 100, 100, clause=None), _row("b", 100, 100, family="jct")]
+    rows = [
+        _row("a", 100, 100, clause=None),
+        _row("b", 100, 100, family="jct", area="02", parent="02"),
+    ]
     payload = _compare(
         rows, rows, weigh=lambda rows: np.array([1, 0]), sensitivity_caps=(2,)
     )
@@ -232,8 +240,13 @@ def test_a_zero_weight_subset_reports_fit_without_a_loss_or_verdict():
     assert totals["weighted_loss"]["candidate"] is None
     assert totals["zero_weight"]["equal_count"] == 1
     assert comparison["candidate_rules"]["blocking_subset"] == []
-    assert comparison["by_family"]["jct"]["candidate_loss"] is None
-    assert "No training rows" in render_markdown(payload)
+    group = comparison["by_family"]["jct"]
+    assert group["candidate_loss"] is None
+    assert group["candidate_median_absolute_relative_error"] is None
+    assert group["reference_median_absolute_relative_error"] is None
+    markdown = render_markdown(payload)
+    assert "No training rows" in markdown
+    assert "equal in 1, no loss in 1" in markdown
 
 
 def test_weighting_description_may_be_read_after_the_weights():

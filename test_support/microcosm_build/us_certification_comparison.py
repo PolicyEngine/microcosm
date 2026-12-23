@@ -167,10 +167,23 @@ def scorecard(**changes: Any) -> dict[str, Any]:
                 "candidate_minus_incumbent": -0.05,
             },
             "per_target_absolute_relative_error": {
+                "target_count": 4,
                 "candidate_lower_count": 2,
                 "equal_count": 1,
                 "incumbent_lower_count": 1,
-                "targets": [{}, {}, {}, {}],
+                "zero_weight": {
+                    "target_count": 1,
+                    "candidate_lower_count": 0,
+                    "equal_count": 0,
+                    "incumbent_lower_count": 1,
+                },
+                "targets": [
+                    {"target_loss_weight": 1.0},
+                    {"target_loss_weight": 1.0},
+                    {"target_loss_weight": 1.0},
+                    {"target_loss_weight": 1.0},
+                    {"target_loss_weight": 0.0},
+                ],
             },
             "terminal_battery": {},
         },
@@ -202,4 +215,10 @@ SCORECARD_SUMMARY = {
     "candidate_lower_count": 2,
     "equal_count": 1,
     "incumbent_lower_count": 1,
+    "zero_weight": {
+        "target_count": 1,
+        "candidate_lower_count": 0,
+        "equal_count": 0,
+        "incumbent_lower_count": 1,
+    },
 }
