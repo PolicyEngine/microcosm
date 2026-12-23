@@ -1108,11 +1108,10 @@ The seven waves have sizes `(1, 1, 16, 12, 5, 1, 2)`.
 Registry schema version 18 and execution-receipt contract version 4 bind the
 canonical input declarations, outputs, edges, waves, exact kind-specific
 virtual-resource bindings, content-hashed execution-row schema, and immutable
-transition authority version 2. Before retirement used the service transfer,
-the recorded schedule SHA-256 was
-`840e8a0e1c170f764eab31b81be47d64888dea86494f4a9bcd1c178e1ee962af`.
-The recorded payload SHA-256 was
-`19878515611fd3c3ebe5418391e600a72119955e389b6b8ab0a9c5233b9be22a`.
+transition authority version 2. The schedule SHA-256 is
+`399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8`.
+The payload SHA-256 is
+`d9b78500a7e866f671276ee016f8c5f974c23d1d953c8f13f6fe9020034a8750`.
 Reversing registry iteration leaves each digest unchanged.
 
 The virtual-resource payload ledger is independently versioned: ACS-universe

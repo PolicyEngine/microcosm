@@ -142,13 +142,14 @@
         {
           "kind": "fit_weighted_qrf",
           "predictors": [
-            "employment_income",
-            "self_employment_income",
-            "taxable_interest_income",
-            "qualified_dividend_income",
-            "non_qualified_dividend_income",
-            "capital_gains",
-            "filing_status"
+            "puf_predictor_filing_status_code",
+            "puf_predictor_tax_unit_person_count",
+            "puf_predictor_head_age",
+            "puf_predictor_spouse_age",
+            "puf_predictor_head_is_female",
+            "puf_predictor_dependent_count",
+            "puf_predictor_income_rank_share",
+            "puf_predictor_has_earnings"
           ]
         },
         {

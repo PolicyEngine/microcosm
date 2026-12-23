@@ -2180,7 +2180,7 @@ def _assert_invariants(
         len(compiled_schedule["edges"]),
         len(compiled_schedule["waves"]),
         len(graph["ownership_matrix"]),
-    ) != (38, 71, 6, 60):
+    ) != (38, 72, 7, 60):
         raise RuntimeError("US producer graph count invariant changed.")
     input_count = sum(len(node["inputs"]) for node in graph["nodes"])
     authored_output_count = sum(len(node["outputs"]) for node in graph["nodes"])
@@ -2230,7 +2230,9 @@ def _assert_invariants(
     # primary fit writes all seven facts, and the late education step reads
     # what it must keep (+24 inputs, +9 authored outputs, +11 compiled outputs,
     # -1 optional-absence receipt).
-    expected_graph_counts = (2784, 103, 242, 43, 0, 215)
+    # The retirement step reads both business-income columns, so it also waits
+    # for the transfer that fills the service column (+2 inputs).
+    expected_graph_counts = (2786, 103, 242, 43, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

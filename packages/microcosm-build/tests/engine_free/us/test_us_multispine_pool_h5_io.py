@@ -2131,9 +2131,15 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
             "@effective:spm_unit_tenure_type"
         },
         "source:with_us_retirement_contribution_inputs": {
-            f"{prefix}{column}"
-            for column in late_producer_registry_module.US_LATE_RETIREMENT_PUF_TARGETS
-            for prefix in ("", "@effective:")
+            *(
+                f"{prefix}{column}"
+                for column in (
+                    late_producer_registry_module.US_LATE_RETIREMENT_PUF_TARGETS
+                )
+                for prefix in ("", "@effective:")
+            ),
+            "sstb_self_employment_income_before_lsr",
+            "@effective:sstb_earned_income",
         },
         "source:with_us_education_inputs": {
             f"{prefix}{column}"

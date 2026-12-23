@@ -6,6 +6,7 @@ from collections import Counter
 
 import pytest
 
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.spec_engine.typed_closure import compile_producer_outputs
 from microcosm.build.us_runtime.acs_transfer import (
     ACS_GROUP_TRANSFER_PREDICTORS,
@@ -74,6 +75,12 @@ def test_predictor_blocks_match_constants_era_oracle(spec: dict[str, object]) ->
     assert blocks["puf_tax_detail"]["columns"] == list(
         PUF_TAX_DETAIL_DEFAULT_PREDICTORS
     )
+
+
+def test_stage_file_lists_the_predictors_the_tax_detail_model_uses() -> None:
+    stage = load_country_spec("us").sources.stage_map()["puf_tax_detail"]
+    fit = next(op for op in stage.operations if op.kind == "fit_weighted_qrf")
+    assert tuple(fit.parameters["predictors"]) == PUF_TAX_DETAIL_DEFAULT_PREDICTORS
 
 
 def test_model_and_split_attributes_match_constants_era_oracle(
