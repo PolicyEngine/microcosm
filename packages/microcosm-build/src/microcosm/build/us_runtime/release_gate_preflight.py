@@ -6,7 +6,7 @@ values, the frozen selection, and the target/coverage registry — and needed no
 weight solve to see. This module recovers those signals in minutes so a release
 launch is not the first place a knowable defect is caught.
 
-Five checks, each mirroring a live release gate but evaluated pre-solve:
+Six checks, each mirroring a live release gate but evaluated pre-solve:
 
 1. **Selection carryover** — does the frozen selection-source manifest map
    cleanly onto the base pool? (Reuses
@@ -60,6 +60,16 @@ Five checks, each mirroring a live release gate but evaluated pre-solve:
    (``adult = (age >= 18) | ((age >= 15) & role)``) over frame columns and names
    the offending units and the remedy in seconds.
 
+6. **Filer-only inputs on dependents** — does any ``DEPENDENT`` carry a
+   filer-only input (mortgage interest, real estate taxes, charitable gifts and
+   the other return-level expenses in
+   :data:`~microcosm.build.us_runtime.filer_only_inputs.US_FILER_ONLY_PERSON_INPUTS`)
+   without a reviewed source? The PUF tax-detail allocator once sent a tax
+   unit's whole amount to its first CPS row, so a child or a dependent CPS
+   reference person carried it, and a model rule that counts only the head's
+   and spouse's payments dropped it. The release tool refuses the same frame in
+   its batched pre-export report; this finds it on the pool, in seconds.
+
 **New lineage** (``run_preflight(new_lineage=True)``, CLI ``--new-lineage``). A
 release built on a fresh base with no selection source is a new lineage
 (``docs/us-release-build-rule.md`` section 3): the release tool reduces the base
@@ -70,7 +80,7 @@ run, and nothing else about it is dropped: the one refusal inside check 1 that
 is a property of the base rather than of a selection — the base must carry the
 materialized PUF capital-gains own-tail, which the release tool requires on
 every arm right after the base loads — runs as its own check,
-``capital_gains_tail_presence``. Checks 2-5 run unchanged, graded on the whole
+``capital_gains_tail_presence``. Checks 2-6 run unchanged, graded on the whole
 base (the population a no-selection release calibrates) instead of a frozen
 subset. The mode is opt-in and mutually exclusive with a selection-source
 manifest; without it a manifest is required, as before.
@@ -94,6 +104,9 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import input_mass_parity_gate
+from microcosm.build.us_runtime.filer_only_inputs import (
+    check_filer_only_dependent_carriers,
+)
 from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
@@ -133,6 +146,7 @@ __all__ = [
     "PreflightReport",
     "check_capital_gains_tail_presence",
     "check_export_mass_parity_risk",
+    "check_filer_only_dependent_carriers",
     "check_selection_carryover",
     "check_smoke_probe_support",
     "check_spm_composition",
@@ -1149,6 +1163,34 @@ def run_preflight(
                     "the classification rule cannot be evaluated"
                 ),
                 details={"reason": "composition_inputs_unavailable", "error": str(exc)},
+            )
+        )
+
+    # Check 6: filer-only inputs on dependents (no engine, no solve). Graded on
+    # the population the release exports: the selected pool when the selection
+    # mapped, the whole base for a new lineage, else the base pool.
+    filer_only_frame = (
+        base_frame if new_lineage or selected_frame is None else selected_frame
+    )
+    filer_only_scope = (
+        "base pool" if filer_only_frame is base_frame else "selected pool"
+    )
+    try:
+        checks.append(
+            check_filer_only_dependent_carriers(
+                filer_only_frame, scope=filer_only_scope
+            )
+        )
+    except ValueError as exc:
+        checks.append(
+            CheckResult(
+                name="filer_only_dependent_carriers",
+                status="SKIPPED",
+                summary=(
+                    "the pool's tax-unit roles cannot be read, so dependents "
+                    "carrying filer-only inputs cannot be graded"
+                ),
+                details={"reason": "tax_unit_roles_unavailable", "error": str(exc)},
             )
         )
 

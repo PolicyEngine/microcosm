@@ -27,6 +27,10 @@ from microcosm.build.us_runtime.acs_income_universe import (
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
+from microcosm.build.us_runtime.filer_only_inputs import (
+    US_FILER_ONLY_PERSON_INPUTS,
+    decoded_tax_unit_roles,
+)
 from microcosm.build.us_runtime.puf_e01000_reconciliation import (
     PUF_SCHEDULE_D_JOINT_COLUMNS,
     puf_capital_gains_joint_metrics,
@@ -496,7 +500,7 @@ _PERSON_OUTPUT_TAX_UNIT_GRAIN_SOURCES: Mapping[str, str] = {
 }
 # Distribution basis for person outputs the ASEC channel carries no values
 # for: the imputed tax-unit total is split by these person columns' shares
-# (falling back to the unit's first person when the basis is empty).
+# (falling back to the unit's head when the basis is empty).
 # Contributions require compensation, so an earnings basis keeps per-person
 # contribution limits binding the way they do on the donor records.
 _PERSON_OUTPUT_DISTRIBUTION_BASIS: Mapping[str, tuple[str, ...]] = {
@@ -1668,8 +1672,10 @@ def impute_us_puf_tax_detail_support(
     Baseline ASEC support rows are left untouched. PUF support rows receive
     tax-unit predictions from the PUF donor; person-grain predicted tax-unit
     totals are distributed over the cloned people using their copied ASEC
-    within-tax-unit shares, falling back to the first person in the unit when
-    the copied support has no mass for a variable. Boolean QBI targets are
+    within-tax-unit shares, falling back to the unit's head when the copied
+    support has no mass for a variable. Filer-only return amounts
+    (``US_FILER_ONLY_PERSON_INPUTS``) go only to the head or spouse. Boolean
+    QBI targets are
     modeled as tax-unit person counts, snapped to observed integer counts, and
     placed on source-aligned people instead of collapsing every positive count
     onto one person.
@@ -3727,12 +3733,15 @@ def _write_person_tax_unit_boolean_counts(
     a count as an amount would put (say) ``2`` on one person and ``0`` on the
     spouse; a later boolean cast would silently turn two true people into one.
     This placement preserves the snapped count and ranks people by the source
-    columns the flag qualifies, with stable first-person fallback for ties.
+    columns the flag qualifies. Ties go to the head, then the spouse, then
+    dependents, and within a role to the earlier row. A frame without tax-unit
+    roles breaks ties by row alone.
     """
 
     row_ids = person.loc[mask, "person_tax_unit_id"]
     if row_ids.empty:
         return
+    priority = _placement_role_priority(person, mask, column=column, required=False)
     score = np.zeros(len(row_ids), dtype=np.float64)
     for basis_column in fallback_basis_columns:
         if basis_column not in person.columns:
@@ -3747,12 +3756,17 @@ def _write_person_tax_unit_boolean_counts(
         {
             "tax_unit_id": row_ids.to_numpy(),
             "score": score,
+            "role_priority": (
+                priority
+                if priority is not None
+                else np.zeros(len(row_ids), dtype=np.int64)
+            ),
             "source_position": np.arange(len(row_ids), dtype=np.int64),
         },
         index=row_ids.index,
     ).sort_values(
-        ["tax_unit_id", "score", "source_position"],
-        ascending=[True, False, True],
+        ["tax_unit_id", "score", "role_priority", "source_position"],
+        ascending=[True, False, True, True],
         kind="mergesort",
     )
     placement["rank"] = placement.groupby("tax_unit_id", sort=False).cumcount()
@@ -3779,6 +3793,50 @@ def _write_person_tax_unit_boolean_counts(
     person.loc[mask, column] = selected_values
 
 
+_PLACEMENT_ROLE_PRIORITY: Mapping[str, int] = {
+    "HEAD": 0,
+    "SPOUSE": 1,
+    "DEPENDENT": 2,
+}
+#: A person whose role the preserve-nulls doctrine left missing ranks after
+#: dependents and is never a filer.
+_MISSING_ROLE_PRIORITY = 3
+
+
+def _placement_role_priority(
+    person: pd.DataFrame,
+    mask: pd.Series,
+    *,
+    column: str,
+    required: bool,
+) -> np.ndarray | None:
+    """Return each masked row's placement priority: head, spouse, dependent.
+
+    ``None`` when the frame stores no tax-unit roles and ``required`` is false.
+    A filer-only output requires roles: without them nothing can tell its
+    filers from its dependents, so the placement fails closed. A missing role
+    ranks after dependents; an unrecognized one fails closed.
+    """
+
+    if _TAX_UNIT_ROLE_COLUMN not in person.columns:
+        if required:
+            raise ValueError(
+                f"PUF output {column!r} is a filer-only return amount; placing "
+                f"it requires person.{_TAX_UNIT_ROLE_COLUMN}."
+            )
+        return None
+    raw = person.loc[mask, _TAX_UNIT_ROLE_COLUMN]
+    present = raw.notna().to_numpy()
+    priority = np.full(len(raw), _MISSING_ROLE_PRIORITY, dtype=np.int64)
+    if present.any():
+        roles = decoded_tax_unit_roles(
+            raw.to_numpy()[present],
+            context=f"PUF output {column!r} placement",
+        )
+        priority[present] = [_PLACEMENT_ROLE_PRIORITY[role] for role in roles]
+    return priority
+
+
 def _write_person_tax_unit_totals(
     person: pd.DataFrame,
     *,
@@ -3789,12 +3847,38 @@ def _write_person_tax_unit_totals(
     allow_legacy_numeric_boolean_basis: bool = False,
     fallback_basis_columns: tuple[str, ...] = (),
 ) -> None:
+    """Distribute each tax unit's ``totals`` over its people in ``mask``.
+
+    A unit's total is split in proportion to its people's current ``column``
+    values, else to ``fallback_basis_columns``. When neither gives the unit a
+    basis, the whole total goes to the head, or to the spouse when the head is
+    outside ``mask``. Only a frame without tax-unit roles falls back to the
+    unit's first row.
+
+    A filer-only output (``US_FILER_ONLY_PERSON_INPUTS``) is a return-level
+    amount that only the head or spouse paid. It is split over those two alone,
+    and every ``DEPENDENT`` row, or row without a role, gets zero. A unit with a
+    nonzero total and no head or spouse in ``mask`` fails closed.
+    """
+
     row_ids = person.loc[mask, "person_tax_unit_id"]
+    filer_only = column in US_FILER_ONLY_PERSON_INPUTS
+    priority = _placement_role_priority(
+        person,
+        mask,
+        column=column,
+        required=filer_only,
+    )
+    if filer_only:
+        assert priority is not None
+        eligible = priority < _PLACEMENT_ROLE_PRIORITY["DEPENDENT"]
+    else:
+        eligible = np.ones(len(row_ids), dtype=bool)
     current = pd.to_numeric(person.loc[mask, column], errors="coerce").fillna(0.0)
     basis = current.clip(lower=0.0) if nonnegative else current
+    basis = basis.where(eligible, 0.0)
     basis_sum = basis.groupby(row_ids, sort=False).transform("sum")
     target = row_ids.map(totals).fillna(0.0).to_numpy(dtype=np.float64)
-    first = row_ids.groupby(row_ids, sort=False).cumcount() == 0
 
     allocation = np.zeros(len(row_ids), dtype=np.float64)
     has_basis = basis_sum.to_numpy(dtype=np.float64) != 0.0
@@ -3815,6 +3899,7 @@ def _write_person_tax_unit_totals(
                 basis_column=basis_column,
                 allow_legacy_numeric_boolean=allow_legacy_numeric_boolean_basis,
             )
+        fallback[~eligible] = 0.0
         fallback_sum = (
             pd.Series(fallback, index=row_ids.index)
             .groupby(row_ids, sort=False)
@@ -3826,8 +3911,58 @@ def _write_person_tax_unit_totals(
             target[use_fallback] * fallback[use_fallback] / fallback_sum[use_fallback]
         )
         unallocated &= ~use_fallback
-    allocation[unallocated & first.to_numpy()] = target[unallocated & first.to_numpy()]
+    recipient = _fallback_recipients(row_ids, priority=priority, eligible=eligible)
+    stranded = unallocated & (target != 0.0)
+    stranded_units = pd.unique(row_ids.to_numpy()[stranded]) if stranded.any() else []
+    if len(stranded_units):
+        units_with_recipient = pd.unique(row_ids.to_numpy()[recipient])
+        missing = pd.Index(stranded_units).difference(units_with_recipient)
+        if len(missing):
+            raise ValueError(
+                f"PUF output {column!r} has a nonzero total in {len(missing)} "
+                "tax unit(s) with no eligible person to carry it (a filer-only "
+                "amount needs a head or spouse): "
+                f"{missing[:5].tolist()}{' and more' if len(missing) > 5 else ''}."
+            )
+    allocation[unallocated & recipient] = target[unallocated & recipient]
     person.loc[mask, column] = allocation
+
+
+def _fallback_recipients(
+    row_ids: pd.Series,
+    *,
+    priority: np.ndarray | None,
+    eligible: np.ndarray,
+) -> np.ndarray:
+    """Mark the one row per tax unit that takes a total with no basis.
+
+    The row is the unit's highest-priority eligible person (head, then
+    spouse, then dependent), and the earliest row within that role. Without
+    roles it is the unit's first row. A unit with no eligible row gets none.
+    """
+
+    placement = pd.DataFrame(
+        {
+            "tax_unit_id": row_ids.to_numpy(),
+            "role_priority": (
+                priority
+                if priority is not None
+                else np.zeros(len(row_ids), dtype=np.int64)
+            ),
+            "source_position": np.arange(len(row_ids), dtype=np.int64),
+        }
+    ).loc[eligible]
+    chosen = (
+        placement.sort_values(
+            ["tax_unit_id", "role_priority", "source_position"],
+            kind="mergesort",
+        )
+        .drop_duplicates("tax_unit_id", keep="first")["source_position"]
+        .to_numpy(dtype=np.int64)
+    )
+    recipient = np.zeros(len(row_ids), dtype=bool)
+    recipient[chosen] = True
+    return recipient
 
 
 def _weighted_positive_rate(values: pd.Series, weights: pd.Series) -> float:

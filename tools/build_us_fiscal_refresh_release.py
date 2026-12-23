@@ -7086,6 +7086,56 @@ def _spm_composition_gate_failures(
     )
 
 
+def _filer_only_dependent_gate_failures(
+    frame: Frame, *, stage: str
+) -> tuple[list[str], dict[str, object]]:
+    """Filer-only inputs on dependents, as one more batched pre-export gate.
+
+    A PUF return's mortgage interest, real estate taxes, charitable gifts and
+    other return-level expenses were paid by its filers. The PUF tax-detail
+    allocator once sent a tax unit's whole amount to the unit's first CPS row,
+    so ``populace-us-2024-spm-20260909`` put mortgage interest on a DEPENDENT
+    in 141 tax units. A model that counts only the head's and spouse's
+    interest (IRS Pub. 936) then drops it. This refuses, by input, every
+    filer-only input (``US_FILER_ONLY_PERSON_INPUTS``) that a DEPENDENT
+    carries without a reviewed source in
+    ``US_FILER_ONLY_DEPENDENT_SOURCE_SUPPORT``.
+
+    Returns the gate's failure lines and the detail keys its telemetry stage
+    records. A frame whose roles cannot be read is itself a failure line, so
+    the run dies in the batched report rather than with a traceback.
+    """
+
+    from microcosm.build.us_runtime.filer_only_inputs import (
+        check_filer_only_dependent_carriers,
+    )
+
+    try:
+        report = check_filer_only_dependent_carriers(frame, scope=stage)
+    except (KeyError, ValueError) as error:
+        return (
+            [
+                f"Filer-only inputs failed ({stage}): the export frame's "
+                "tax-unit roles cannot be read, so dependents carrying "
+                f"filer-only inputs cannot be ruled out: {error}"
+            ],
+            {"evaluated": False, "error": str(error)},
+        )
+    details: dict[str, object] = {
+        "evaluated": True,
+        **report.details,
+        "dependent_carriers": {
+            row["input"]: row["dependent_carriers"] for row in report.rows
+        },
+    }
+    if report.status != "FAIL":
+        return [], details
+    return (
+        [f"Filer-only inputs failed ({stage}): {line}" for line in report.failures],
+        details,
+    )
+
+
 #: The entities whose typed weights the release writer materializes as
 #: ``{entity}_weight`` columns: ``PolicyEngineUSEngine._engine_tables`` passes
 #: ``weighted_entities=("household",)`` to ``engine_tables``.
@@ -15216,6 +15266,37 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             status="failed",
             message="Stored model inputs gate failed.",
             failures=stored_input_failures_,
+            force_upload=True,
+        )
+
+    # Filer-only inputs on dependents, as a batched pre-export gate. A PUF
+    # return's mortgage interest, property tax and other return-level
+    # expenses belong to its head or spouse. A DEPENDENT carrying one ships
+    # an amount a filer-only model rule drops (populace-us-2024-spm-20260909
+    # had mortgage interest on a dependent in 141 tax units). Pure pandas on
+    # the export frame; the verdict joins the one batched raise below.
+    filer_only_failures, export_frame_filer_only_inputs = (
+        _filer_only_dependent_gate_failures(export_frame, stage="export frame")
+    )
+    terminal_gate_failures.extend(filer_only_failures)
+    terminal_batch_telemetry.stage(
+        "export_frame_filer_only_inputs",
+        message=(
+            "Checked that no DEPENDENT carries a filer-only input without a "
+            "reviewed source."
+        ),
+        **{
+            key: value
+            for key, value in export_frame_filer_only_inputs.items()
+            if key in ("evaluated", "error", "graded_inputs", "dependent_carriers")
+        },
+    )
+    if filer_only_failures:
+        terminal_batch_telemetry.stage(
+            "export_frame_filer_only_inputs",
+            status="failed",
+            message="Filer-only inputs gate failed.",
+            failures=filer_only_failures,
             force_upload=True,
         )
 

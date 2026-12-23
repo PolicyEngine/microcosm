@@ -1992,6 +1992,7 @@ def test__run_preflight__new_lineage_skips_only_carryover_and_records_why(
         "export_mass_parity_risk",
         "smoke_probe_support",
         "spm_composition",
+        "filer_only_dependent_carriers",
     ]
     carryover = by_name["selection_carryover"]
     assert carryover.status == "SKIPPED"
@@ -2080,6 +2081,49 @@ def test__run_preflight__new_lineage_keeps_the_base_tail_refusal(
     assert by_name["capital_gains_tail_presence"].status == "FAIL"
     assert "Rebuild the base" in by_name["capital_gains_tail_presence"].failures[0]
     assert report.exit_code == 1
+
+
+def test__run_preflight__dependent_mortgage_interest_fails_check_6(
+    monkeypatch, tmp_path
+) -> None:
+    """A DEPENDENT carrying mortgage interest fails the pool before any solve."""
+
+    def roles_and_interest(person: pd.DataFrame) -> None:
+        person["age"] = np.full(len(person), 40.0)
+        person["tax_unit_role_input"] = ["HEAD", "HEAD", "DEPENDENT", "HEAD"]
+        person["home_mortgage_interest"] = [1_000.0, 0.0, 9_000.0, 0.0]
+
+    frame = _mutate_person_table(_frame(_NEW_LINEAGE_POOL), roles_and_interest)
+    report = _run_synthetic_preflight(
+        monkeypatch, tmp_path, frame=frame, new_lineage=True
+    )
+
+    check = {item.name: item for item in report.checks}["filer_only_dependent_carriers"]
+    assert check.status == "FAIL"
+    assert check.details["graded_scope"] == "base pool"
+    assert "1 DEPENDENT person(s) carry home_mortgage_interest" in check.failures[0]
+    assert "person_id [3]" in check.failures[0]
+    [row] = check.rows
+    assert row["dependent_carriers"] == 1
+    assert row["filer_carriers"] == 1
+    assert row["dependent_amount_weighted"] == 900_000.0
+    assert report.exit_code == 1
+
+
+def test__run_preflight__unreadable_roles_skip_check_6(monkeypatch, tmp_path) -> None:
+    def interest_without_roles(person: pd.DataFrame) -> None:
+        person["age"] = np.full(len(person), 40.0)
+        person["home_mortgage_interest"] = [1_000.0, 0.0, 9_000.0, 0.0]
+
+    frame = _mutate_person_table(_frame(_NEW_LINEAGE_POOL), interest_without_roles)
+    report = _run_synthetic_preflight(
+        monkeypatch, tmp_path, frame=frame, new_lineage=True
+    )
+
+    check = {item.name: item for item in report.checks}["filer_only_dependent_carriers"]
+    assert check.status == "SKIPPED"
+    assert check.details["reason"] == "tax_unit_roles_unavailable"
+    assert "tax_unit_role_input" in check.details["error"]
 
 
 @pytest.mark.parametrize(

@@ -16374,6 +16374,144 @@ def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
     )
 
 
+def _filer_only_frame(**columns: list[object]) -> Frame:
+    """Two tax units whose first person rows are dependents."""
+    from microcosm.frame.units import US_SCHEMA
+
+    person = pd.DataFrame(
+        {
+            "person_id": [1, 2, 3, 4],
+            "person_household_id": [1, 1, 2, 2],
+            "person_tax_unit_id": [1, 1, 2, 2],
+            "person_spm_unit_id": [1, 1, 2, 2],
+            "person_family_id": [1, 1, 2, 2],
+            "person_marital_unit_id": [1, 2, 3, 4],
+            "tax_unit_role_input": ["DEPENDENT", "HEAD", "DEPENDENT", "HEAD"],
+            **columns,
+        }
+    )
+    return Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": [1, 2]}),
+            "tax_unit": pd.DataFrame({"tax_unit_id": [1, 2]}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [1, 2]}),
+            "family": pd.DataFrame({"family_id": [1, 2]}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": [1, 2, 3, 4]}),
+        },
+        US_SCHEMA,
+        {"household": Weights(np.array([100.0, 50.0]), WeightKind.CALIBRATED)},
+    )
+
+
+def test__filer_only_gate__dependent_mortgage_interest__fails_by_input() -> None:
+    """The spm-20260909 defect: mortgage interest on a tax unit's dependent."""
+    builder = _load_builder_module()
+    frame = _filer_only_frame(
+        home_mortgage_interest=[8_000.0, 0.0, 0.0, 5_000.0],
+        real_estate_taxes=[4_000.0, 0.0, 0.0, 2_000.0],
+    )
+
+    failures, details = builder._filer_only_dependent_gate_failures(
+        frame, stage="unit test"
+    )
+
+    assert failures[0].startswith(
+        "Filer-only inputs failed (unit test): 1 DEPENDENT person(s) carry "
+        "home_mortgage_interest in the unit test"
+    )
+    assert failures[1].startswith(
+        "Filer-only inputs failed (unit test): 1 DEPENDENT person(s) carry "
+        "real_estate_taxes"
+    )
+    assert "US_FILER_ONLY_DEPENDENT_SOURCE_SUPPORT" in failures[-1]
+    assert details["evaluated"] is True
+    assert details["dependent_carriers"] == {
+        "home_mortgage_interest": 1,
+        "real_estate_taxes": 1,
+    }
+
+
+def test__filer_only_gate__filer_carriers__contribute_no_failure() -> None:
+    builder = _load_builder_module()
+    frame = _filer_only_frame(home_mortgage_interest=[0.0, 8_000.0, 0.0, 5_000.0])
+
+    failures, details = builder._filer_only_dependent_gate_failures(
+        frame, stage="unit test"
+    )
+
+    assert failures == []
+    assert details["evaluated"] is True
+    assert details["dependent_carriers"] == {"home_mortgage_interest": 0}
+
+
+def test__filer_only_gate__unreadable_roles__is_a_named_gate_failure() -> None:
+    builder = _load_builder_module()
+    frame = _filer_only_frame(home_mortgage_interest=[0.0, 8_000.0, 0.0, 5_000.0])
+    frame.table("person")["tax_unit_role_input"] = ["DEPENDENT", "HEAD", None, "HEAD"]
+
+    failures, details = builder._filer_only_dependent_gate_failures(
+        frame, stage="unit test"
+    )
+
+    assert len(failures) == 1
+    assert failures[0].startswith("Filer-only inputs failed (unit test): ")
+    assert "cannot be read" in failures[0]
+    assert details["evaluated"] is False
+
+
+def test_filer_only_gate_rides_the_batched_pre_export_raise() -> None:
+    """Pin the wiring: one evaluation, joined to the batch, before any write."""
+    import ast
+
+    builder = _load_builder_module()
+    source = inspect.getsource(builder._main)
+    tree = ast.parse(source)
+
+    gate_calls: list[int] = []
+    extends: list[int] = []
+    batched_raises: list[int] = []
+    writes: list[int] = []
+    npz_writes: list[int] = []
+    skipped_lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and "args.skip_reform_validation" in (
+            ast.get_source_segment(source, node.test) or ""
+        ):
+            for branch in (*node.body, *node.orelse):
+                for inner in ast.walk(branch):
+                    if hasattr(inner, "lineno"):
+                        skipped_lines.add(inner.lineno)
+        if isinstance(node, ast.Raise):
+            if "terminal_gate_failures" in (ast.get_source_segment(source, node) or ""):
+                batched_raises.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else getattr(func, "id", None)
+            )
+            if name == "_filer_only_dependent_gate_failures":
+                gate_calls.append(node.lineno)
+            elif name == "write_dataset":
+                writes.append(node.lineno)
+            elif name == "_write_npz":
+                npz_writes.append(node.lineno)
+            elif name == "extend" and "filer_only_failures" in (
+                ast.get_source_segment(source, node) or ""
+            ):
+                extends.append(node.lineno)
+
+    assert len(gate_calls) == 1, gate_calls
+    assert len(extends) == 1, extends
+    assert len(batched_raises) == 1, batched_raises
+    assert gate_calls[0] < extends[0] < batched_raises[0] < writes[0] < npz_writes[0]
+    assert not skipped_lines.intersection(gate_calls), (
+        "--skip-reform-validation must not disable the filer-only gate"
+    )
+
+
 def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None:
     """The check needs no engine and no reform-validation machinery.
 
