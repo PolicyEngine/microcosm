@@ -896,6 +896,7 @@ INPUT_RUN_NAMES = (
     "aca_source_inputs",
     "medicaid_eligibility",
     "snap_eligibility",
+    "se_health_earned_income_limits",
     "other_health_insurance_premiums",
 )
 #: What a national build's target compilation sets aside beside its
@@ -982,6 +983,7 @@ def test_stages_that_plan_when_they_start_are_kept_apart_from_the_others() -> No
         "the ACA source-input run",
         "the Medicaid eligibility run",
         "the SNAP eligibility run",
+        "the self-employed health earned income limit run",
         "the other-health-insurance premium run",
     ]
     assert not POST_EXPORT_SCORING.plans_at_stage_start

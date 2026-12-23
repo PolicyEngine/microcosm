@@ -57,6 +57,7 @@ def _us_frame(**person_extra: object) -> Frame:
             "child_support_received": [3_600.0, 0.0, 1_200.0],
             "child_support_expense": [0.0, 2_400.0, 600.0],
             "disability_benefits": [0.0, 5_000.0, 1_500.0],
+            "months_receiving_social_security_disability": [0, 24, 0],
             "workers_compensation": [0.0, 6_000.0, 1_000.0],
             "takes_up_wic_if_eligible": [True, False, True],
             "educator_expense": [0.0, 300.0, 150.0],
@@ -76,7 +77,8 @@ def _us_frame(**person_extra: object) -> Frame:
             "investment_interest_expense": [0.0, 800.0, 200.0],
             "salt_refund_income": [0.0, 1_200.0, 400.0],
             "long_term_capital_gains_on_collectibles": [0.0, 2_500.0, 1_000.0],
-            "qualified_tuition_expenses": [1_000.0, 0.0, 2_500.0],
+            # The export keeps the last two people. One holds each credit.
+            "qualified_tuition_expenses": [1_000.0, 900.0, 2_500.0],
             "educational_assistance": [0.0, 500.0, 0.0],
             "traditional_401k_contributions_desired": [1_000.0, 0.0, 500.0],
             "roth_401k_contributions_desired": [200.0, 0.0, 100.0],
@@ -129,6 +131,12 @@ def _us_frame(**person_extra: object) -> Frame:
                 False,
                 True,
             ],
+            "has_lifetime_learning_credit_1098_t_or_exception": [False, True, False],
+            "attends_eligible_educational_institution_for_lifetime_learning_credit": [
+                False,
+                True,
+                False,
+            ],
             "cps_race": [1, 2, 4],
             "is_hispanic": [False, True, False],
             "detailed_occupation_recode": [1, 20, 53],
@@ -146,6 +154,7 @@ def _us_frame(**person_extra: object) -> Frame:
             "fsla_overtime_premium": [0.0, 1_000.0, 0.0],
             "takes_up_medicare_if_eligible": [False, True, False],
             "pre_subsidy_rent": [0.0, 12_000.0, 0.0],
+            "real_estate_taxes": [0.0, 1_500.0, 0.0],
             "self_employment_income_last_year": [0.0, 8_000.0, -1_000.0],
             "previous_year_income_available": [False, True, False],
             "meets_ssi_disability_criteria": [False, True, False],
@@ -878,6 +887,22 @@ def test_required_us_release_source_columns_enforces_disability_benefits_signal(
         match="person.disability_benefits: not nonconstant",
     ):
         assert_required_us_release_source_columns(raw_frame)
+
+
+@pytest.mark.parametrize(
+    ("kept", "failure"), [(False, "missing"), (True, "not nonconstant")]
+)
+def test_required_us_release_source_columns_enforces_the_disability_months(
+    kept: bool, failure: str
+) -> None:
+    column = "months_receiving_social_security_disability"
+    frame = _us_frame(**{column: 0})
+    if not kept:
+        person = frame.table("person").drop(columns=column)
+        frame = frame.replace_tables(person=person)
+
+    with pytest.raises(ValueError, match=rf"person\.{column}: {failure}$"):
+        assert_required_us_release_source_columns(frame)
 
 
 def test_required_us_release_source_columns_enforces_ssi_disability_criteria_signal() -> (

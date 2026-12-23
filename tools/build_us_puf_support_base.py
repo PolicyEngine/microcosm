@@ -151,6 +151,7 @@ from microcosm.build.us_runtime import (
     PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_IMMIGRATION_OUTPUT_COLUMNS,
     US_PUF_SUPPORT_FIT_NAME,
@@ -181,6 +182,7 @@ from microcosm.build.us_runtime import (
     load_asec_raw_stage_checkpoint,
     load_congressional_district_vintage_crosswalk,
     load_us_block_ladder,
+    preflight_puf_capital_gains_tail,
     processed_puf_tax_unit_partnership_s_corp_income,
     puf_tax_unit_donor_from_arrays,
     resolve_asec_spm_role_source_paths,
@@ -270,6 +272,9 @@ from microcosm.build.us_runtime.cps_source_geography import (
     household_source_keys,
     load_cps_household_geography,
 )
+from microcosm.build.us_runtime.dependent_drawn_income import (
+    us_dependent_drawn_income_gate,
+)
 from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
     refuse_denied_frame,
@@ -281,6 +286,7 @@ from microcosm.build.us_runtime.puf_donor_aging import (
     resolve_us_puf_donor_aging_plan,
 )
 from microcosm.build.us_runtime.puf_qrf_chain import (
+    NATIONAL_QRF_TARGET_ORDER,
     finalize_primary_puf_qrf_chain,
     initialize_primary_puf_qrf_chain,
     primary_qrf_target_order,
@@ -288,10 +294,15 @@ from microcosm.build.us_runtime.puf_qrf_chain import (
     run_primary_puf_qrf_chain,
 )
 from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
     US_PERSON_REFERENCE_ID_COLUMNS,
+    with_us_survey_rental_on_line_26,
 )
+from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
+from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
@@ -366,7 +377,10 @@ STAGE_BOUNDARIES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("primary_qrf_chain", ("run_primary_puf_qrf_chain[target_subprocesses]",)),
-    ("qrf_finalization", ("finalize_primary_puf_qrf_chain",)),
+    (
+        "qrf_finalization",
+        ("finalize_primary_puf_qrf_chain", "with_us_survey_rental_on_line_26"),
+    ),
     (
         PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
         ("transfer_puf_capital_gains_tail",),
@@ -1717,6 +1731,7 @@ _BATTERY_GATE_FUNCTIONS = (
     us_casualty_loss_signal_gate,
     us_child_support_signal_gate,
     us_childcare_signal_gate,
+    us_dependent_drawn_income_gate,
     us_disability_benefits_signal_gate,
     us_domestic_production_ald_signal_gate,
     us_education_inputs_signal_gate,
@@ -1739,6 +1754,7 @@ _BATTERY_GATE_FUNCTIONS = (
     us_retirement_distributions_signal_gate,
     us_salt_refund_income_signal_gate,
     us_spm_independence_role_signal_gate,
+    us_support_half_levels_gate,
     us_weeks_unemployed_signal_gate,
     us_wic_claim_signal_gate,
     us_workers_compensation_signal_gate,
@@ -2737,6 +2753,23 @@ def _run_all(
         return _run_all_steps(args, boundary_observer=boundary_observer)
 
 
+def _checked_puf_donor(
+    args: argparse.Namespace,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Check the finished donor before fitting any survey or tax model."""
+
+    donor_build_summary: dict[str, object] = {}
+    donor = _puf_tax_unit_donor_from_h5(
+        args.puf_h5,
+        source_puf_csv=getattr(args, "puf_source_year_csv", None),
+        ledger_facts=args.ledger_facts,
+        build_year=args.target_year,
+        donor_build_summary=donor_build_summary,
+    )
+    donor_build_summary["tail_preflight"] = preflight_puf_capital_gains_tail(donor)[1]
+    return donor, donor_build_summary
+
+
 def _run_all_steps(
     args: argparse.Namespace,
     *,
@@ -2747,6 +2780,7 @@ def _run_all_steps(
     output_h5 = out_dir / _dataset_filename(args.target_year)
     summary_path = out_dir / _summary_filename(args.target_year)
 
+    donor, donor_build_summary = _checked_puf_donor(args)
     raw_base, base_source = _load_base_frame_from_args(args)
     _observe_frame_boundary(boundary_observer, "source_construction", raw_base)
     weeks_unemployed_source_path = (
@@ -2890,14 +2924,6 @@ def _run_all_steps(
     )
     _observe_frame_boundary(boundary_observer, "pre_clone_enrichment", base)
     expanded = clone_us_frame_for_puf_support(base)
-    donor_build_summary: dict[str, object] = {}
-    donor = _puf_tax_unit_donor_from_h5(
-        args.puf_h5,
-        source_puf_csv=getattr(args, "puf_source_year_csv", None),
-        ledger_facts=args.ledger_facts,
-        build_year=args.target_year,
-        donor_build_summary=donor_build_summary,
-    )
     e01000_reconciliation_basis = _puf_e01000_reconciliation_basis(
         args,
         donor,
@@ -2905,6 +2931,7 @@ def _run_all_steps(
     )
     _observe_frame_boundary(boundary_observer, "clone_feature_extraction", expanded)
     tail_bound_diagnostics: list[dict[str, object]] = []
+    survey_rental_map: dict[str, object] = {}
     if boundary_observer is None:
         imputed, weights_audit = impute_and_audit_us_puf_support(
             expanded,
@@ -2912,6 +2939,7 @@ def _run_all_steps(
             seed=args.seed,
             n_estimators=args.n_estimators,
             tail_bound_diagnostics=tail_bound_diagnostics,
+            survey_rental_map=survey_rental_map,
         )
     else:
         imputed, weights_audit = impute_and_audit_us_puf_support(
@@ -2923,7 +2951,9 @@ def _run_all_steps(
                 boundary_observer.observe_primary_qrf(expanded, predictions)
             ),
             tail_bound_diagnostics=tail_bound_diagnostics,
+            survey_rental_map=survey_rental_map,
         )
+    imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
     _observe_frame_boundary(boundary_observer, "qrf_finalization", imputed)
     imputed, capital_gains_tail_transfer = _capital_gains_tail_transfer_stage(
         args,
@@ -3046,14 +3076,17 @@ def _run_all_steps(
         imputed,
         seed=args.seed,
         time_period=args.target_year,
-        # This is the one ownership boundary where the copied ASEC leaves must
-        # be replaced on the newly created PUF support. Downstream consumers
+        # This is the one ownership boundary where the head's and spouse's
+        # copied ASEC leaves are replaced on the newly created PUF support. A
+        # copied dependent keeps theirs (microcosm#2105). Downstream consumers
         # preserve this completed draw even after selecting a narrower support.
         force_puf_imputation=True,
     )
     retirement_distributions_gate = _base_check(
         "base.retirement_distributions", imputed
     )
+    support_half_levels_gate = _base_check("base.support_half_levels", imputed)
+    dependent_drawn_income_gate = _base_check("base.dependent_drawn_income", imputed)
     _observe_frame_boundary(
         boundary_observer, "retirement_distributions_post_clone", imputed
     )
@@ -3271,6 +3304,7 @@ def _run_all_steps(
         "puf_e01000_reconciliation": e01000_reconciliation,
         "weights_audit": weights_audit,
         "puf_tax_detail_tail_bounds": tail_bound_diagnostics,
+        "survey_rental_map": survey_rental_map,
         "puf_capital_gains_tail_transfer": capital_gains_tail_transfer,
         "qbi_inputs_signal": {
             "passed": qbi_inputs_gate.passed,
@@ -3397,6 +3431,8 @@ def _run_all_steps(
             "failures": list(retirement_distributions_gate.failures),
             "details": dict(retirement_distributions_gate.details),
         },
+        "support_half_levels": _checked_gate_payload(support_half_levels_gate),
+        "dependent_drawn_income": _checked_gate_payload(dependent_drawn_income_gate),
         "relationship_inputs_signal": {
             "passed": relationship_inputs_gate.passed,
             "failures": list(relationship_inputs_gate.failures),
@@ -4028,6 +4064,9 @@ def _pre_clone_enrichment_stage(
     raw_base: Frame,
     source_metadata: dict[str, object],
 ) -> tuple[Frame, dict[str, object]]:
+    # This process fits survey models. The clone process rebuilds the donor
+    # from the same pinned inputs, so it checks its own copy again.
+    donor_summary = _checked_puf_donor(args)[1]
     weeks_path = Path(str(source_metadata["weeks_unemployed_source_path"]))
     weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
     public_assistance_type_source = load_asec_public_assistance_type_sources(
@@ -4178,6 +4217,7 @@ def _pre_clone_enrichment_stage(
         time_period=args.target_year,
     )
     return base, {
+        "tail_preflight": donor_summary["tail_preflight"],
         "acs_h5": str(args.acs_h5.resolve()) if args.acs_h5 is not None else None,
         "acs_sha256": _sha256(args.acs_h5) if args.acs_h5 is not None else None,
         "acs_rent_donor_rows": (
@@ -4210,14 +4250,7 @@ def _clone_feature_extraction_stage(
     base: Frame,
 ) -> tuple[Frame, dict[str, object]]:
     expanded = clone_us_frame_for_puf_support(base)
-    donor_build_summary: dict[str, object] = {}
-    donor = _puf_tax_unit_donor_from_h5(
-        args.puf_h5,
-        source_puf_csv=args.puf_source_year_csv,
-        ledger_facts=args.ledger_facts,
-        build_year=args.target_year,
-        donor_build_summary=donor_build_summary,
-    )
+    donor, donor_build_summary = _checked_puf_donor(args)
     e01000_reconciliation_basis = _puf_e01000_reconciliation_basis(
         args,
         donor,
@@ -4234,6 +4267,7 @@ def _clone_feature_extraction_stage(
         expanded,
         donor,
         qrf_dir,
+        tax_unit_outputs=PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
         seed=args.seed,
         n_estimators=args.n_estimators,
     )
@@ -4256,12 +4290,20 @@ def _qrf_finalization_stage(
     args: argparse.Namespace,
     expanded: Frame,
 ) -> tuple[Frame, dict[str, object]]:
+    qrf_dir = args.checkpoint_dir / PRIMARY_QRF_DIRECTORY
+    if primary_qrf_target_order(qrf_dir) != NATIONAL_QRF_TARGET_ORDER:
+        raise ValueError(
+            "Rebuild the national PUF chain with the health deduction last."
+        )
     tail_bound_diagnostics: list[dict[str, object]] = []
+    survey_rental_map: dict[str, object] = {}
     imputed, weight_kind = finalize_primary_puf_qrf_chain(
         expanded,
-        args.checkpoint_dir / PRIMARY_QRF_DIRECTORY,
+        qrf_dir,
         tail_bound_diagnostics=tail_bound_diagnostics,
+        survey_rental_map=survey_rental_map,
     )
+    imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
     fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]
     report = _base_check(
         "base.weights_audit",
@@ -4274,6 +4316,7 @@ def _qrf_finalization_stage(
             "details": dict(report.details),
         },
         "puf_tax_detail_tail_bounds": tail_bound_diagnostics,
+        "survey_rental_map": survey_rental_map,
     }
 
 
@@ -4293,6 +4336,10 @@ def _capital_gains_tail_transfer_stage(
             ledger_facts=args.ledger_facts,
             build_year=args.target_year,
         )
+    # The recipient keeps its own draw. A second deduction from the gains
+    # donor would collide with it when the two returns are joined.
+    if PUF_SE_HEALTH_DEDUCTION in tail_donor:
+        tail_donor = tail_donor.drop(columns=PUF_SE_HEALTH_DEDUCTION)
     transferred, manifest = transfer_puf_capital_gains_tail(
         frame,
         tail_donor,
@@ -4341,6 +4388,9 @@ def _capital_gains_tail_transfer_stage(
         "boundary": manifest["boundary"],
         "weight_domain": manifest["weight_domain"],
         "joint_vector_columns": manifest["joint_vector_columns"],
+        "gift_columns": manifest["gift_columns"],
+        "gift_assignment_sha256": manifest["gift_assignment_sha256"],
+        "gifts": manifest["gifts"],
         "joint_vector_policy": manifest["joint_vector_policy"],
         "clone": manifest["clone"],
         "carrier_reconciliation": manifest["carrier_reconciliation"],
@@ -4509,20 +4559,30 @@ def _capital_gain_distributions_stage(
             "not cover every tax unit."
         )
 
+    # policyengine-us defines the memo as part of a person's long-term gain, and
+    # the Vermont renter credit and the Maine fairness credit subtract it from
+    # the same person's gain. So the unit's memo is split by each person's own
+    # positive gain, which also keeps it within that gain. A unit has a memo only
+    # when its gains add up to more than zero, so somebody in it has a gain to
+    # split by.
+    person_entity = frame.schema.person_entity
+    person = frame.table(person_entity)
+    unit_of_person = person[frame.schema.membership_column(stage.grain)]
     # The result shares every other column with ``frame`` and carries its mass
     # log and metadata.
-    result = frame.with_columns(
-        stage.grain,
-        **{output: aligned_output.to_numpy(dtype=np.float64)},
+    return (
+        frame.with_columns(
+            person_entity,
+            **{
+                output: split_by_weights(
+                    unit_of_person,
+                    unit_of_person.map(output_by_id),
+                    pd.to_numeric(person[source_column]).clip(lower=0.0),
+                )
+            },
+        ),
+        {},
     )
-    # policyengine-us defines the memo leg as a person input; the stage
-    # derives it once per tax unit (LTCG x SOCA share), so any within-unit
-    # placement that preserves the unit sum is equivalent for filing-unit
-    # tax outcomes. Deterministic first-person carry does that without
-    # inventing a filer/spouse allocation; the QRF path's basis-share
-    # distribution is for person-consumed outputs and does not apply to a
-    # unit-derived memo.
-    return result.place(output, frame.schema.person_entity, how="head"), {}
 
 
 def _post_qrf_frame_stage(
@@ -4691,6 +4751,12 @@ def _post_qrf_frame_stage(
         )
         signals["retirement_distributions_signal"] = _checked_gate_payload(
             _base_check("base.retirement_distributions", frame)
+        )
+        signals["support_half_levels"] = _checked_gate_payload(
+            _base_check("base.support_half_levels", frame)
+        )
+        signals["dependent_drawn_income"] = _checked_gate_payload(
+            _base_check("base.dependent_drawn_income", frame)
         )
     elif stage == "education_inputs_post_clone":
         education_assistance_source = load_asec_education_assistance_sources(
@@ -4900,6 +4966,8 @@ def _export_staged_result(
         "education_inputs_signal",
         "retirement_contributions_signal",
         "retirement_distributions_signal",
+        "support_half_levels",
+        "dependent_drawn_income",
         "relationship_inputs_signal",
         "medicare_take_up_input_signal",
         "housing_inputs_signal",
@@ -4947,6 +5015,7 @@ def _export_staged_result(
         "puf_e01000_reconciliation": e01000_reconciliation,
         "weights_audit": qrf["weights_audit"],
         "puf_tax_detail_tail_bounds": qrf["puf_tax_detail_tail_bounds"],
+        "survey_rental_map": qrf["survey_rental_map"],
         "puf_capital_gains_tail_transfer": capital_gains_tail,
         **{name: signals[name] for name in required_signals},
         "congressional_district_assignment": congressional,
@@ -4987,9 +5056,10 @@ def impute_and_audit_us_puf_support(
     n_estimators: int,
     predictors: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     person_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
     raw_predictions_callback: Callable[[pd.DataFrame], None] | None = None,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
+    survey_rental_map: dict[str, object] | None = None,
 ) -> tuple[Frame, dict]:
     """Impute the PUF support channel and audit the fit's resolved weight kind.
 
@@ -5022,6 +5092,8 @@ def impute_and_audit_us_puf_support(
             chained draws before finalization.
         tail_bound_diagnostics: Optional output sink for publishable per-target
             tail-bound finalization records.
+        survey_rental_map: Supply the national rental record to thin carriers
+            before pinning the PUF arm.
 
     Returns:
         ``(imputed_frame, weights_audit)`` where ``weights_audit`` is the gate's
@@ -5045,6 +5117,7 @@ def impute_and_audit_us_puf_support(
         fit_records=fit_records,
         raw_predictions_callback=raw_predictions_callback,
         tail_bound_diagnostics=tail_bound_diagnostics,
+        survey_rental_map=survey_rental_map,
     )
     report = _base_check(
         "base.weights_audit",
@@ -5302,10 +5375,9 @@ def _verify_puf_donor_aging_feed(args: argparse.Namespace) -> None:
     """Refuse a missing feed, or one that cannot age the PUF donor, up front.
 
     The donor ages to ``--target-year`` from the feed's SOI rows and the
-    targets' CBO series (``us/puf_donor_aging.json``, microcosm#1248). The
-    donor is built at the clone stage, after hours of source construction, so
-    a ``--stage all`` build resolves the plan first: it reads the feed in
-    about two seconds.
+    targets' CBO series (``us/puf_donor_aging.json``, microcosm#1248).
+    Every donor build needs that plan, and resolving it takes about two
+    seconds, so a ``--stage all`` build does it before any step.
     """
 
     if getattr(args, "ledger_facts", None) is None:
@@ -5469,7 +5541,7 @@ def _channel_weight_totals(frame: Frame) -> dict[str, float]:
 def _channel_output_totals(frame: Frame) -> dict[str, dict[str, float]]:
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
-    person_outputs = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    person_outputs = PUF_TAX_DETAIL_PERSON_OUTPUTS
     tax_unit_outputs = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
     result: dict[str, dict[str, float]] = {
         BASE_ASEC_SUPPORT_CHANNEL: {},

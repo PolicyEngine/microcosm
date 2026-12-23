@@ -369,11 +369,14 @@ US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS = (
     ),
 )
 
-# microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row is
-# within-tolerance-blocking by name pattern, not enumeration. The Build M live
-# default shipped capital-gain-distributions at +634.8% because no exact-name
-# entry covered it. There is no incumbent-improvement escape for this blanket.
-# The rows of US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS have their own bound.
+# microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row whose name
+# ends in `_amount` is within-tolerance-blocking by that pattern, not by
+# enumeration. The Build M live default shipped capital-gain-distributions at
+# +634.8% because no exact-name entry covered it. There is no
+# incumbent-improvement escape for this blanket. The rows of
+# US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS have their own bound. The
+# self-employed pension and health rows end in `_ald`, so they aren't covered.
+# Add them once a build shows how closely they fit.
 US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT = USCriticalTargetFitRequirement(
     requirement_id="soi_table_1_4_national_dollar_rows",
     label="SOI Pub 1304 Table 1.4 national dollar rows",

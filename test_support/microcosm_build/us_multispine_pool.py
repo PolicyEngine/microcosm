@@ -104,6 +104,7 @@ from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
 )
 from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
+from test_support.microcosm_build.us_retirement_contributions import retirement_donor
 
 _FIXTURE_SEED_PERSON_COLUMN = "takes_up_medicaid_if_eligible"
 
@@ -759,6 +760,8 @@ def _producer_dtype_source_frame() -> Frame:
     person["DIS_VAL2"] = 0.0
     person["DIS_SC2"] = 0
     person["WC_VAL"] = [1_200.0, 0.0, 0.0, 0.0]
+    # The ACS transfer reads reported rent for its investment income predictor.
+    person["RNT_VAL"] = [0.0, 0.0, 300.0, 0.0]
     person["LKWEEKS"] = [0, 2, 4, 6]
     person["SPM_CHILDCAREXPNS"] = [1_000.0, 1_000.0, 0.0, 0.0]
     person["SPM_ENGVAL"] = [600.0, 600.0, 0.0, 0.0]
@@ -812,6 +815,9 @@ def _producer_dtype_acs_source_frame() -> Frame:
     person["CIT"] = [1, 5]
     person["POBP"] = [6, 373]
     person["YOEP"] = [np.nan, 2022]
+    # The ACS loader gives every tax unit a filing status, and tuition
+    # placement refuses a unit without one.
+    tables["tax_unit"]["filing_status_input"] = ["SINGLE", "SINGLE"]
     household = tables["household"]
     household["state_fips"] = [6, 36]
     household["tenure_type"] = ["RENTED", "OWNED_WITH_MORTGAGE"]
@@ -854,6 +860,10 @@ def _run_pool_transfer_dtype_producers(
 ) -> Frame:
     """Execute the small production producer path used by the dtype guard."""
 
+    monkeypatch.setattr(
+        "microcosm.build.us_runtime.retirement_contributions.load_scf_retirement_donor",
+        retirement_donor,
+    )
     for module_name in _PRODUCER_DTYPE_QRF_MODULES:
         module = importlib.import_module(f"microcosm.build.us_runtime.{module_name}")
         monkeypatch.setattr(
@@ -1010,7 +1020,7 @@ def _assert_pool_transfer_produced_encodings(
     # (microcosm#982).
     assert primary_predictors == puf_support_module.PUF_TAX_DETAIL_DEFAULT_PREDICTORS
     assert len(primary_predictors) == 8
-    assert len(primary_targets) == 65
+    assert len(primary_targets) == 66
 
     primary_qrf_observations = [
         observation

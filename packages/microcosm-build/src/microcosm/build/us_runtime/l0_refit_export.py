@@ -102,6 +102,7 @@ from microcosm.build.us_runtime.pregnancy import (
 from microcosm.build.us_runtime.prior_year_income import (
     US_PRIOR_YEAR_INCOME_NONCONSTANT_PERSON_COLUMNS,
 )
+from microcosm.build.us_runtime.puf_support import PUF_SE_HEALTH_DEDUCTION
 from microcosm.build.us_runtime.qbi_inputs import (
     US_QBI_NONCONSTANT_PERSON_COLUMNS,
 )
@@ -138,6 +139,9 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 )
 from microcosm.build.us_runtime.spm_independence_role import (
     US_SPM_INDEPENDENCE_ROLE_NONCONSTANT_PERSON_COLUMNS,
+)
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     US_SSI_DISABILITY_CRITERIA_NONCONSTANT_PERSON_COLUMNS,
@@ -189,6 +193,7 @@ US_RELEASE_REQUIRED_PERSON_SOURCE_COLUMNS = (
     *US_CASUALTY_LOSS_NONCONSTANT_PERSON_COLUMNS,
     *US_CHILD_SUPPORT_NONCONSTANT_PERSON_COLUMNS,
     *US_DISABILITY_BENEFITS_NONCONSTANT_PERSON_COLUMNS,
+    *US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
     *US_WORKERS_COMPENSATION_NONCONSTANT_PERSON_COLUMNS,
     *US_WEEKS_UNEMPLOYED_NONCONSTANT_PERSON_COLUMNS,
     *US_WIC_CLAIM_NONCONSTANT_PERSON_COLUMNS,
@@ -594,6 +599,8 @@ def export_us_l0_refit_h5(
         Path(root_attrs_h5) if root_attrs_h5 is not None else Path(base_h5)
     )
     base_frame = load_us_frame(base_h5)
+    if PUF_SE_HEALTH_DEDUCTION in base_frame.table("tax_unit"):
+        raise ValueError("Run self-employed premium placement before release export.")
     solution = load_l0_refit_npz(
         weights_npz,
         expected_candidate_records=base_frame.n("household"),

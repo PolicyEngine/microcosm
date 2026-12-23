@@ -34,7 +34,7 @@ Factor policy (priority order):
    ratio ``projected_amount(series, build) / projected_amount(series,
    source)``. Every row of one concept takes one series: Schedule C and the
    partnership and S corporation rows (the Historic Table 2 total and the
-   Table 1.4 entity legs) take net business income (v1.3).
+   Table 1.4 profit and loss rows) take net business income.
 2. **Chained observed growth (v1.1).** When the CBO series does not cover
    the source year (the published projection detail starts at TY2023), the
    observed span is bridged with national SOI actuals for the same series
@@ -48,13 +48,11 @@ Factor policy (priority order):
 4. **Counts stay raw.** Return/claim counts (``measure_mode ==
    "indicator_sum"``) and population counts are never aged here; a growing
    nominal aggregate does not imply a growing return count.
-5. **Declared stocks stay raw.** A target whose metadata declares
-   ``period_alignment`` as one of :data:`DECLARED_UNAGED_PERIOD_ALIGNMENTS`
-   is a stock the build carries at its source reference date (Federal Student
-   Aid's loan portfolio, microcosm#1074): no income-growth series describes
-   it, so it is neither aged nor a period-contract violation, and the
-   declaration is recorded as its ``aging_factor_source``. Only targets that
-   declare it are affected, so the policy for every other target is unchanged.
+5. **Declared source levels stay raw.** A target can declare a
+   ``period_alignment`` in :data:`DECLARED_UNAGED_PERIOD_ALIGNMENTS`. This
+   keeps the student loan portfolio at its reference date and deductible
+   capital losses at their published level. The period contract accepts
+   the declaration and records it as the row's ``aging_factor_source``.
 
 A target is only aged when both the build-year and the source-year projection
 facts of the chosen series are present in the feed. Otherwise it is left at
@@ -78,6 +76,7 @@ __all__ = [
     "AGING_MODEL_ID",
     "AGING_MODEL_VERSION",
     "DECLARED_UNAGED_PERIOD_ALIGNMENTS",
+    "FIXED_LOSS_LIMIT_ALIGNMENT",
     "PeriodContractError",
     "PeriodContractViolation",
     "ProjectionFactor",
@@ -94,13 +93,14 @@ __all__ = [
 # Bump the version whenever the factor policy changes; no Ledger fact and no
 # consumer-artifact hash changes when it does — only Microcosm build outputs.
 AGING_MODEL_ID = "cbo_growth_factor_aging"
-AGING_MODEL_VERSION = "1.3.0"
+AGING_MODEL_VERSION = "1.4.0"
+
+FIXED_LOSS_LIMIT_ALIGNMENT = "fixed_capital_loss_limit_per_return"
 
 #: ``period_alignment`` declarations that keep a dollar target at its source
-#: reference date by design (factor policy 5). Each names a stock whose level
-#: the build carries as of that date; none is a silent cross-period read.
+#: reference date by design (factor policy 5).
 DECLARED_UNAGED_PERIOD_ALIGNMENTS: frozenset[str] = frozenset(
-    {"stock_at_source_reference_date"}
+    {"stock_at_source_reference_date", FIXED_LOSS_LIMIT_ALIGNMENT}
 )
 
 
@@ -121,7 +121,7 @@ _CBO_INCOME_SOURCE_GROUPBY_DIMENSION = "cbo.income_source"
 # the AGI series. Qualified dividends map to the CBO qualified-dividend series;
 # ordinary/taxable interest and non-qualified dividends have no clean
 # single-series CBO analogue, so they take the AGI default. One concept takes
-# one series: the Table 1.4 partnership and S corporation legs take net
+# one series: the Table 1.4 business, partnership and S corporation legs take net
 # business income, as the Historic Table 2 total of the same income does
 # (v1.3, microcosm#1248 ruling R6), so the donor anchor of an entity leg and
 # every target of that income carry one projection.
@@ -131,6 +131,8 @@ _SOI_MEASURE_TO_CBO_INCOME_SOURCE: dict[str, str] = {
     "net_capital_gains_amount": "net_capital_gain",
     "qualified_dividends_amount": "qualified_dividend_income",
     "schedule_c_income_amount": "net_business_income",
+    "business_net_income_amount": "net_business_income",
+    "business_net_loss_amount": "net_business_income",
     "partnership_scorp_income_amount": "net_business_income",
     "partnership_net_income_amount": "net_business_income",
     "partnership_net_loss_amount": "net_business_income",
@@ -358,10 +360,9 @@ def find_period_contract_violations(
     """Find ageable observation dollar targets consumed at the wrong period.
 
     A spec violates the contract when it is an ageable nominal dollar amount
-    (USD ``sum``, not already period-aligned within-surface), its backing
-    fact is an observation (publisher projections are already statements
-    about other periods), its fact year differs from the build year, and no
-    alignment transformed it (``basis`` is not ``projection``).
+    (USD ``sum`` or ``positive_tax_unit_sum`` without a declared alignment),
+    its backing fact is an observation, its fact year differs from the
+    build year, and no alignment transformed it (``basis`` is not ``projection``).
     """
 
     build_year = _period_year(target_period)
@@ -543,19 +544,16 @@ def _age_spec(
 def _not_ageable_reason(spec: TargetSpec) -> str | None:
     """Why a spec is not an ageable nominal dollar amount, or ``None``.
 
-    Ageable rows are USD ``sum`` measures. Counts (``indicator_sum``) stay
-    raw. Rows rebased within-surface by an uprating pass carry
-    ``uprating_factor`` and are aged FROM their control period (recorded as
-    ``uprating_index_source_period``), never from the original source period
-    — the rebase covered source->control, aging covers control->build, so no
-    link is double-counted and none is dropped (the Build N net-capital-gains
-    cross-vintage defect: the states' chain stopped at the TY2023 control
-    while the national row continued to TY2024). The returned string is the
-    ``aging_factor_source`` diagnostic recorded for the skip.
+    Ageable rows use USD ``sum`` or ``positive_tax_unit_sum``. Counts and
+    declared source levels stay raw. A rebased row carries an
+    ``uprating_factor`` from its source period to its control period.
+    Aging covers only the remaining years from that control period
+    (``uprating_index_source_period``) to the build year. For a skipped
+    row, ``aging_factor_source`` records the reason returned here.
     """
 
     metadata = spec.metadata
-    if metadata.get("measure_mode") != "sum":
+    if metadata.get("measure_mode") not in {"sum", "positive_tax_unit_sum"}:
         return "not_dollar_amount"
     alignment = metadata.get("period_alignment", "")
     if alignment in DECLARED_UNAGED_PERIOD_ALIGNMENTS:

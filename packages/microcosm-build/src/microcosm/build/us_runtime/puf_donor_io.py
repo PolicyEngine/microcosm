@@ -3,7 +3,7 @@
 This module owns only the input boundary: it reads the root arrays from one
 explicit processed PUF HDF5 file, aligns them to E00100 and to Schedule E
 line 32 by entity and its passive subset from one explicit source-year PUF
-CSV, prepares the donor's declared aging to the build year from the consumer
+CSV, joins education amounts during aging, prepares the donor's declared aging to the build year from the consumer
 feed (microcosm#1248), and delegates donor construction to the shared
 runtime.
 It does not acquire data, choose a donor source, or relax the source-year
@@ -26,7 +26,10 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     processed_puf_tax_unit_partnership_s_corp_income,
     source_year_puf_partnership_s_corp_income,
 )
-from microcosm.build.us_runtime.puf_support import puf_tax_unit_donor_from_arrays
+from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
+    puf_tax_unit_donor_from_arrays,
+)
 
 __all__ = ["load_puf_tax_unit_donor"]
 
@@ -45,9 +48,8 @@ def load_puf_tax_unit_donor(
         processed_puf_h5: Explicit processed PUF HDF5 artifact. Every
             root-level dataset is passed unchanged to
             :func:`puf_tax_unit_donor_from_arrays`.
-        source_year_puf_csv: Explicit restricted source-year PUF CSV used only
-            by :func:`source_year_puf_adjusted_gross_income` and
-            :func:`source_year_puf_partnership_s_corp_income`.
+        source_year_puf_csv: Restricted source for AGI, Schedule E, Form
+            8863, the tuition deduction and the other donor aging fields.
         donor_build_summary: Optional mutable receipt populated by shared donor
             construction, including capital-gains and mortgage-quarantine
             diagnostics, and the Schedule E line-32 alignment receipt under
@@ -111,6 +113,9 @@ def load_puf_tax_unit_donor(
     )
     if donor_build_summary is not None:
         donor_build_summary["schedule_e_line_32"] = schedule_e_receipt
+    # Aging checks every output. Only the national base draws this column.
+    if PUF_SE_HEALTH_DEDUCTION in donor:
+        donor.drop(columns=PUF_SE_HEALTH_DEDUCTION, inplace=True)
     return donor
 
 

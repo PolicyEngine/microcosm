@@ -443,6 +443,11 @@ INPUT_RUN_STAGES: Final[Mapping[str, PooledStage]] = {
             "snap_eligibility", "the SNAP eligibility run", "household batch"
         ),
         _stage_planned_when_it_starts(
+            "se_health_earned_income_limits",
+            "the self-employed health earned income limit run",
+            "household batch",
+        ),
+        _stage_planned_when_it_starts(
             "other_health_insurance_premiums",
             "the other-health-insurance premium run",
             "household batch",

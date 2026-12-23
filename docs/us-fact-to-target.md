@@ -138,9 +138,150 @@ exclusion register instead.
 - Universe restrictions (e.g. itemized-only) derive from the record set via
   `_soi_return_universe_from_record_set_id`; check the auto-stamp is right
   for the new record set.
-- An unmapped fact is **inert by design** — shipping facts ahead of their
-  wiring is safe and normal (the keogh ALD facts rode the feed unmapped for
-  weeks).
+- An unmapped fact adds no target.
+
+### National Schedule 1 deductions
+
+For 2024 the national build requires the IRS Table 1.4 amount for
+self-employed pensions on Schedule 1, line 16. The 25% certification
+check doesn't cover this row yet, so read its fit in the diagnostics. The
+target uses
+`irs_soi.ty2023.table_1_4.all.self_employed_pension_contribution_ald`.
+An earlier year or an income band cannot replace this total. The compiler
+ages it by the ratio of 2024 to 2023 CBO projected adjusted gross income.
+This is the default for dollar amounts without a matching CBO series.
+The estimate sums `self_employed_pension_contribution_ald` over filers
+after the engine applies contribution limits.
+
+The self-employed health insurance amount and return count bind too, from
+the same table and tax year. The copies carry the tax records' own
+deductions, so enough records hold one. See
+[self-employed health premiums](us-self-employed-health.md). The estimate sums
+`self_employed_health_insurance_ald` over filers, and the count takes filers
+with a positive deduction. The 25% check doesn't cover this amount either.
+
+For 2024, the traditional IRA amount will bind when the feed carries the 2023
+`ira_deduction_amount` of Table 1.4 for all returns. It will sum
+`traditional_ira_deduction` over filers. A return count waits until a build
+shows how well the survey rows' joint IRA and workplace-plan draw fits.
+[Chronicle #504](https://github.com/PolicyEngine/chronicle/issues/504)
+requests both IRA rows and the national pension return count.
+District rows supply none of these targets.
+
+### National education credits
+
+The 2024 build uses only the all-returns rows in
+`irs_soi.ty2023.historic_table_2.us`. It skips income bands, states and
+districts. The exclusion receipt lists any missing totals under
+`missing_education_credit_totals`. The build continues with the rows it has.
+
+| Historic Table 2 measure | 2023 total | What each filer contributes |
+|---|---:|---|
+| `nonrefundable_education_credit_amount` | $7,517,401,000 | `education_tax_credits` used against tax |
+| `nonrefundable_education_credit_returns` | 7,188,150 | One if the amount used is positive |
+| `refundable_education_credit_amount` | $5,030,108,000 | `refundable_american_opportunity_credit` |
+| `refundable_education_credit_returns` | 5,788,640 | One if the refundable amount is positive |
+
+The engine limits the nonrefundable American Opportunity credit to tax left
+after earlier credits. It then limits the Lifetime Learning credit to the
+balance. The target also caps their sum at `income_tax_before_credits` on
+each return, as the baseline check does. The target applies no tax cap to
+the refundable amount. Each row has its own loss budget. A return can count
+in both rows, so the counts are never added.
+
+The dollar targets grow with CBO projected adjusted gross income from 2023
+to 2024 even though the credits are not indexed. Both counts stay at their
+2023 levels. Publication 1304 Table 3.3 gives slightly higher totals because
+it uses another tabulation, so the build never mixes the two tables.
+
+### National itemized deductions by income
+
+For 2024, the national targets include AGI bands for medical expenses,
+charity, real estate taxes, and limited state and local taxes. Each has
+an amount and a count of returns. For total itemized deductions, only
+return counts bind by income band. National and state dollar totals
+still bind. Table 1.2 supplies the national dollar total. It includes
+gambling losses and other miscellaneous deductions that the data lacks.
+Dollar bands would push other deductions up to fill that gap. The
+materializer applies both the filer and itemizer masks. A filer who
+itemizes can contribute below the state AGI floor.
+
+The build takes the 2023 charity shares from
+`irs_soi.ty2023.table_2_1.itemized_charitable_by_agi`. It groups the
+22 classes for both `charitable_amount` and `charitable_returns`.
+The first class crosses the $1 cut in Historic Table 2. The first two
+classes therefore form one band below $10,000. The next cuts match
+Historic Table 2 at $25,000, $50,000, $75,000, $100,000, $200,000,
+$500,000 and $1 million. Four classes form the band from $1 million to
+under $10 million. The last class stands alone. It accounts for
+$49,940,901,000 of deductions and 25,658 returns.
+
+The classes must cover the full AGI range once. The compiler checks both
+sums against their own Table 2.1 `itemized_all_returns` rows. A gap,
+overlap, missing control or difference over 0.5% leaves both charity
+distributions out. Only a feed without Table 2.1 classes uses Historic
+Table 2 for charity shares. All other measures keep their Historic
+Table 2 bands and checks against that table's US totals.
+
+Each band takes its share of the national target after aging. The
+denominator includes every published band, even a skipped one. This
+absorbs rounding differences. Table 2.1 supplies the number of itemizers
+and the charity, real estate and limited state and local tax totals.
+Historic Table 2 supplies the medical totals. An amount passes at 2% of
+the published national amount. A count can bind only where the amount
+passes. For total itemized deductions only the counts bind by band.
+The medical exclusions still apply from $500,000 up. Each total shares
+one loss budget and any multiplier with its bands.
+
+The national release records the source, member rows, shares, targets
+and reasons for skipping bands or using the fallback in
+`fiscal_target_exclusion_receipt.national_itemized_agi_bands` in
+`us_source_coverage.json`. For the $10 million deduction row,
+`top_charity_support` reports how many contributing household records
+have positive final weight. It also reports their effective count,
+`sum(w) ** 2 / sum(w ** 2)`. The calculation uses weights alone. These
+counts are diagnostic and set no release threshold.
+
+### Cash and noncash gifts
+
+Eight Table 2.1 comparisons have the `scored_only` role and zero loss
+weight. They cover all itemizers and those with AGI of at least
+$10 million. The engine sums `charitable_cash_donations` and
+`charitable_non_cash_donations` separately within each filing tax unit
+that itemizes. A positive sum counts once for that type of gift. The
+dollar comparisons age with projected AGI. Counts stay at source.
+
+These inputs measure the year's gifts before percentage limits and before
+carryovers. Cash and noncash gifts plus carryovers exceeded the deduction
+by 30% in 2023. Never add these rows to compare with the deduction.
+
+The build leaves out a row that is missing, repeated, faulty or covered by
+a reviewed exclusion, and `national_gift_comparisons` in the exclusion
+receipt says why. The zero-support check below covers the rest. So does the
+count of rows past the loss cap.
+
+### JCT comparisons
+
+The national release measures all eleven tax expenditure reforms.
+Four rows have the `scored_only` role and zero loss weight. JCT includes
+account growth for self-employed pensions and traditional IRAs. Its child
+care figure includes the employer exclusion. Taxpayers deducted $6.3 billion
+in all for health savings accounts on 2023 returns (SOI Table 1.4). Repealing
+a deduction can't raise more tax than the amount deducted, and JCT's figure
+for fiscal 2024 is $12.2 billion. So JCT's line counts more than this reform
+removes. The IRA reform removes
+`traditional_ira_deduction` so contributions still enter the saver's
+credit. Each comparison keeps the estimate, JCT figure and scope note
+in the calibration diagnostics.
+
+The zero-support check covers scored-only rows and income bands. A
+positive target with zero estimates before and after calibration can
+signal a missing input and stops release. The fit reports show the share
+within 10% and counts of closer estimates separately for training rows
+and rows with zero weight.
+
+The separate `soi_cdcc` check compares the child care credit used against
+tax with Table 3.3. It has no calibration weight.
 
 ### State AGI bands bind as shares of the state total (microcosm#940)
 
@@ -177,7 +318,8 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   artifacts. Release builds always use filers.
   The state floor and the national size-of-AGI floor
   (microcosm#958) stay in place until we measure a build with the filer mask.
-  The HT2 `us` rows never qualify. Table 1.1 supplies the national AGI shape.
+  The HT2 `us` rows stay outside this state rule. Table 1.1 supplies the
+  national AGI shape. The itemized measures above use their own US bands.
 - **The value.** `control x band / partition`. The partition is the sum of
   the state's published bands of the same vintage, measure and record set
   over the whole AGI line, negative AGI under $1 included; HT2 publishes

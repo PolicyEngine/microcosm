@@ -446,7 +446,7 @@ def test_puf_e19200_split_scales_only_lineage_and_populates_residual() -> None:
     assert puf_support_module._E19200_AGI_BAND_COLUMN not in donor
 
 
-def test_puf_tax_detail_default_person_outputs_are_engine_leaves() -> None:
+def test_puf_tax_detail_draws_and_engine_leaves() -> None:
     assert "qualified_dividend_income" in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
     assert "non_qualified_dividend_income" in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
     assert "dividend_income" not in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
@@ -476,7 +476,10 @@ def test_puf_tax_detail_default_person_outputs_are_engine_leaves() -> None:
     assert "long_term_capital_gains" not in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
     assert "taxable_private_pension_income" in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
     assert "taxable_pension_income" not in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
-    assert "qualified_tuition_expenses" in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    assert "qualified_tuition_expenses" not in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    assert {"puf_aotc_credit_total", "puf_llc_tuition_total"} <= set(
+        PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    )
     assert "educator_expense" in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
     assert "casualty_loss" in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
     assert (
@@ -527,21 +530,21 @@ def test_puf_tax_detail_default_person_outputs_are_engine_leaves() -> None:
     assert "health_savings_account_ald" in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
 
 
-def test_puf_tax_unit_donor_derives_qualified_tuition_from_raw_fields() -> None:
-    donor = puf_tax_unit_donor_from_arrays(
-        {
-            "tax_unit_id": [10, 20],
-            "household_weight": [100.0, 200.0],
-            "filing_status": [b"SINGLE", b"JOINT"],
-            "person_tax_unit_id": [10, 10, 20],
-            "E03230": [500.0, 2_000.0, -10.0],
-            "E87530": [1_000.0, 1_500.0, 4_000.0],
-        },
-        person_outputs=("qualified_tuition_expenses",),
-        tax_unit_outputs=(),
-    )
-
-    assert donor["qualified_tuition_expenses"].tolist() == [3_000.0, 4_000.0]
+def test_processed_tuition_cannot_substitute_for_source_education_fields() -> None:
+    with pytest.raises(ValueError, match="aligned TY2015"):
+        puf_tax_unit_donor_from_arrays(
+            {
+                "tax_unit_id": [10, 20],
+                "household_weight": [100.0, 200.0],
+                "filing_status": [b"SINGLE", b"JOINT"],
+                "person_tax_unit_id": [10, 10, 20],
+                "E03230": [500.0, 2_000.0, 0.0],
+                "E87521": [3_390.0, 0, 0],
+                "E87530": [1_000.0, 1_500.0, 4_000.0],
+            },
+            person_outputs=("puf_aotc_credit_total", "puf_llc_tuition_total"),
+            tax_unit_outputs=(),
+        )
 
 
 def test_puf_tax_unit_donor_carries_person_educator_expense() -> None:
@@ -1267,7 +1270,9 @@ def test_puf_tax_detail_snaps_sparse_taxable_interest_to_observed_zero(
 
     monkeypatch.setattr(puf_support_module, "QRF", TinyPositiveQRF)
     expanded = clone_us_frame_for_puf_support(
-        derive_us_cps_carried_inputs(_raw_asec_predictor_frame())
+        derive_us_cps_carried_inputs(
+            _raw_asec_predictor_frame(with_tax_unit_roles=True)
+        )
     )
     donor = pd.DataFrame(
         {
@@ -1693,12 +1698,14 @@ def test_passive_draw_is_zero_wherever_the_unit_drew_no_line_32(
     )
     before = predictions["passive_partnership_s_corp_income"].copy()
 
-    _zero_passive_partnership_s_corp_without_line_32(predictions)
+    zeroed = _zero_passive_partnership_s_corp_without_line_32(predictions)
 
     total = predictions["partnership_income"] + predictions["s_corp_income"]
     after = predictions["passive_partnership_s_corp_income"]
     assert (after[total == 0.0] == 0.0).all()
     pd.testing.assert_series_equal(after[total != 0.0], before[total != 0.0])
+    # What it zeroed is what it returns, so nothing leaves without a record.
+    np.testing.assert_array_equal(after + zeroed, before)
 
 
 @pytest.mark.parametrize(
@@ -1731,8 +1738,8 @@ def test_finalize_places_passive_with_its_line_32_total(
     """The passive subset lands on the people who carry the line-32 total.
 
     A line-32 loss is placed the same way: the passive amount follows the
-    magnitudes of the people's own totals rather than falling to the unit's
-    first person. Line 32 is split across both entity leaves in any proportion
+    magnitudes of the people's own totals rather than going to the unit's head
+    alone. Line 32 is split across both entity leaves in any proportion
     (microcosm#1258), including wholly S corporation.
     """
 
@@ -1808,13 +1815,21 @@ def test_finalize_places_passive_with_its_line_32_total(
 
 
 def _place_passive(person: pd.DataFrame, totals: dict[int, float]) -> pd.Series:
+    """Place passive totals on units listed as head, spouse, then dependents."""
+
     person = person.copy()
-    person["passive_partnership_s_corp_income"] = 0.0
+    if "passive_partnership_s_corp_income" not in person:
+        person["passive_partnership_s_corp_income"] = 0.0
+    position = person.groupby("person_tax_unit_id").cumcount()
+    person["tax_unit_role_input"] = [
+        ("HEAD", "SPOUSE", "DEPENDENT")[min(place, 2)] for place in position
+    ]
     puf_support_module._write_person_tax_unit_totals(
         person,
-        mask=pd.Series(True, index=person.index),
+        mask=np.ones(len(person), dtype=bool),
         column="passive_partnership_s_corp_income",
         totals=pd.Series(totals),
+        unit_weights=pd.Series(1.0, index=list(totals)),
         nonnegative=False,
         fallback_basis_columns=("partnership_income", "s_corp_income"),
         fallback_basis_is_signed_superset=True,
@@ -1826,7 +1841,7 @@ def test_passive_placement_follows_signed_line_32_magnitudes() -> None:
     """A loss carrier takes the passive amount; a person with no line 32 none.
 
     Clipping the basis at zero (the placement every other fallback output
-    uses) would put unit 1's passive amount on its first person, who has no
+    uses) would put unit 1's passive amount on its head, who has no
     pass-through activity (review of microcosm#1251).
     """
 
@@ -1845,7 +1860,7 @@ def test_passive_placement_follows_signed_line_32_magnitudes() -> None:
     # Unit 2: mixed signs split by magnitude, 50 : 100.
     np.testing.assert_allclose(placed.iloc[2:4], [10.0, 20.0])
     # Unit 3: the one carrier's legs cancel, so no one carries line 32 and the
-    # subset is zero rather than parked on the first person.
+    # subset is zero rather than parked on the head.
     np.testing.assert_allclose(placed.iloc[4:6], [0.0, 0.0])
 
 
@@ -1860,17 +1875,8 @@ def test_passive_placement_ignores_values_the_column_already_holds() -> None:
             "passive_partnership_s_corp_income": [500.0, -200.0],
         }
     )
-    puf_support_module._write_person_tax_unit_totals(
-        person,
-        mask=pd.Series(True, index=person.index),
-        column="passive_partnership_s_corp_income",
-        totals=pd.Series({1: 30.0}),
-        nonnegative=False,
-        fallback_basis_columns=("partnership_income", "s_corp_income"),
-        fallback_basis_is_signed_superset=True,
-    )
 
-    np.testing.assert_allclose(person["passive_partnership_s_corp_income"], [0.0, 30.0])
+    np.testing.assert_allclose(_place_passive(person, {1: 30.0}), [0.0, 30.0])
 
 
 @pytest.mark.parametrize(
@@ -2003,10 +2009,11 @@ def test_passive_placement_property(
 ) -> None:
     """For any signed line-32 layout and any passive totals:
 
-    - a person whose own line 32 is zero carries no passive amount;
+    - a person whose own line 32 is zero carries no passive amount, and
+      neither does a dependent;
     - every share has the unit total's sign (shares are nonnegative);
-    - a unit's people sum to its passive total when anyone carries line 32,
-      and to zero when no one does.
+    - a unit's people sum to its passive total when its head or spouse carries
+      line 32, and to zero when neither does.
     """
 
     person = pd.DataFrame(
@@ -2017,11 +2024,12 @@ def test_passive_placement_property(
     placed = _place_passive(person, totals)
 
     own_line_32 = person["partnership_income"] + person["s_corp_income"]
-    assert (placed[own_line_32 == 0.0] == 0.0).all()
+    filer = person.groupby("person_tax_unit_id").cumcount() < 2
+    assert (placed[(own_line_32 == 0.0) | ~filer] == 0.0).all()
     target = person["person_tax_unit_id"].map(totals)
     assert (placed * target >= 0.0).all()
     by_unit = placed.groupby(person["person_tax_unit_id"]).sum()
-    carried = (own_line_32 != 0.0).groupby(person["person_tax_unit_id"]).any()
+    carried = ((own_line_32 != 0.0) & filer).groupby(person["person_tax_unit_id"]).any()
     for unit, sum_placed in by_unit.items():
         expected = totals[unit] if carried[unit] else 0.0
         assert sum_placed == pytest.approx(expected, rel=1e-12, abs=1e-6)
@@ -2233,7 +2241,8 @@ def test_puf_tax_detail_imputation_reconciles_social_security_components(
         puf_totals.to_numpy(),
         [
             [200.0, 200.0, 0.0, 0.0],
-            [200.0, 200.0, 200.0, 200.0],
+            # Nobody in this unit reported a type; the other unit sets the mix.
+            [400.0, 400.0, 0.0, 0.0],
         ],
     )
     assert "social_security" not in person.columns
@@ -2528,6 +2537,7 @@ def _tenure_puf_frame(
                 [10000, 20000, 30000, 40000], dtype="int64"
             ),
             "age": np.asarray([40, 50, 35, 30], dtype="int64"),
+            "tax_unit_role_input": ["HEAD"] * 4,
             "employment_income_before_lsr": np.asarray(
                 [90_000.0, 80_000.0, 70_000.0, 60_000.0], dtype="float64"
             ),

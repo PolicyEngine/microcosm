@@ -28,11 +28,16 @@ from types import MappingProxyType
 from microcosm.build.us_runtime.acs_income_universe import (
     ACS_PUMS_EARNINGS_SOURCE_COLUMNS,
 )
-from microcosm.build.us_runtime.acs_transfer import TargetFamilies
+from microcosm.build.us_runtime.acs_transfer import (
+    ACS_TRANSFER_SURVEY_COMPONENT_INPUTS,
+    TargetFamilies,
+)
 from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
+    US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from microcosm.build.us_runtime.immigration import (
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
 )
@@ -64,8 +69,12 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_LEAVES,
 )
+from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS,
+)
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_OVERLAP_OWNERSHIP_TARGETS,
+    US_LATE_RETIREMENT_PUF_TARGETS,
     US_LATE_SOURCE_CALLBACK_PASSTHROUGH_OUTPUTS,
     us_late_overlap_ownership_receipt,
 )
@@ -142,7 +151,8 @@ __all__ = [
 # identity and persist the paired constrained-immigration reconciliation and
 # QRF evidence; transition authority v2 encloses that receipt. Receipt v2
 # introduced exact virtual-resource payloads.
-US_LATE_PRODUCER_REGISTRY_SCHEMA_VERSION = 17
+# Version 18 records the two Lifetime Learning facts.
+US_LATE_PRODUCER_REGISTRY_SCHEMA_VERSION = 18
 US_LATE_PRODUCER_RECEIPT_SCHEMA_VERSION = 4
 US_LATE_PRODUCER_TRANSITION_AUTHORITY_VERSION = 2
 US_LATE_PRODUCER_TRANSITION_AUTHORITY_KEY = "us_late_producer_transition_authority"
@@ -201,6 +211,7 @@ _BOOLEAN_LATE_TARGETS = frozenset(
         "attends_eligible_educational_institution_for_american_opportunity_credit",
         "has_american_opportunity_credit_1098_t_or_exception",
         "has_american_opportunity_credit_institution_ein",
+        *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
         "is_enrolled_at_least_half_time_for_american_opportunity_credit",
         "is_pursuing_credential_for_american_opportunity_credit",
         "takes_up_medicare_if_eligible",
@@ -656,6 +667,11 @@ def _inventory(
     return SourceInputInventory(operator, tuple(requirements))
 
 
+_SSTB_EARNINGS_INPUT = _single(
+    "sstb_earned_income", "person", _SSTB_EARNED_INCOME, value_kind="finite_numeric"
+)
+
+
 # These inventories spell out what the wrappers read, including alternate
 # canonical/raw spellings and inputs which are optional only because a pinned
 # sidecar or stable identity fallback exists.  ``@resolved_weight`` denotes a
@@ -872,12 +888,7 @@ _source_input_inventories = {
             "self_employment_income_before_lsr",
             value_kind="finite_numeric",
         ),
-        _single(
-            "sstb_earned_income",
-            "person",
-            _SSTB_EARNED_INCOME,
-            value_kind="finite_numeric",
-        ),
+        _SSTB_EARNINGS_INPUT,
         _single("tax_unit_role", "person", "tax_unit_role_input"),
         _single(
             "person_tax_unit_link",
@@ -938,8 +949,21 @@ _source_input_inventories = {
     ),
     "with_us_retirement_contribution_inputs": _inventory(
         "with_us_retirement_contribution_inputs",
-        *_raw_person_requirements(("RETCB_VAL", "WSAL_VAL", "SEMP_VAL")),
+        # Common inputs include age, person ID and weight. The execution
+        # config binds the SCF file and draw parameters through the stage spec.
+        *_raw_person_requirements(US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS),
         *_COMMON_ROLE_AWARE_INPUTS,
+        _SSTB_EARNINGS_INPUT,
+        *(
+            _single(
+                column,
+                "person",
+                column,
+                value_kind="finite_numeric",
+                required_scope=_PUF_CLONE_SCOPE,
+            )
+            for column in US_LATE_RETIREMENT_PUF_TARGETS
+        ),
     ),
     "with_us_retirement_distribution_inputs": _inventory(
         "with_us_retirement_distribution_inputs",
@@ -1019,6 +1043,11 @@ _source_input_inventories = {
             "person",
             _QUALIFIED_TUITION,
             value_kind="finite_numeric",
+        ),
+        _single("education_student", "person", "is_full_time_college_student"),
+        *(
+            _single(column, "person", column, required_scope=_PUF_CLONE_SCOPE)
+            for column in EDUCATION_FACTS
         ),
         _single("person_id", "person", "person_id"),
         _single("resolved_person_weight", "person", "@resolved_weight"),
@@ -1135,10 +1164,9 @@ US_LATE_PRIMARY_PUF_INPUT_INVENTORY = _inventory(
         for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
     ),
     _single(
-        "qualified_tuition_allocation_fallback",
+        "education_student",
         "person",
         "is_full_time_college_student",
-        optional=True,
         value_kind="finite_numeric",
     ),
     _single(
@@ -1400,7 +1428,7 @@ def _transfer_input_inventory(group: TransferProducerGroup) -> SourceInputInvent
                     "non_qualified_dividend_income",
                     value_kind="finite_numeric",
                 ),
-                _column("person", "rental_income", value_kind="finite_numeric"),
+                _column("person", "RNT_VAL", value_kind="finite_numeric"),
                 _column("person", "estate_income", value_kind="finite_numeric"),
             ),
             (
@@ -1520,26 +1548,26 @@ CANONICAL_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
 )
 if (
     len(CANONICAL_US_LATE_TRANSFER_GROUPS) != 19
-    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 72
+    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 74
 ):
-    # The entry clock adds one target to the 71 remaining after removal
-    # of the second-home mortgage interest leg (policyengine-us#9605).
+    # The two Lifetime Learning facts bring the education group to eight.
+    # It still fits in one batch.
     raise RuntimeError(
         "Canonical US late transfer must contain exactly 19 bounded groups "
-        "and 72 ordered targets."
+        "and 74 ordered targets."
     )
 _canonical_late_targets = {
     target for group in CANONICAL_US_LATE_TRANSFER_GROUPS for target in group.targets
 }
 if (
-    len(_BOOLEAN_LATE_TARGETS) != 17
+    len(_BOOLEAN_LATE_TARGETS) != 19
     or len(_STRING_LATE_TARGETS) != 2
     or not (_BOOLEAN_LATE_TARGETS | _STRING_LATE_TARGETS) <= _canonical_late_targets
     or len(_canonical_late_targets - _BOOLEAN_LATE_TARGETS - _STRING_LATE_TARGETS) != 53
 ):
     raise RuntimeError(
-        "Canonical US late target kinds must partition 72 targets into "
-        "53 numeric, 17 boolean, and 2 string inputs."
+        "Canonical US late target kinds must partition 74 targets into "
+        "53 numeric, 19 boolean, and 2 string inputs."
     )
 US_LATE_TRANSFER_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] = (
     MappingProxyType(
@@ -1626,6 +1654,7 @@ def _assert_exhaustive_late_overlap_ownership() -> None:
     }
     recipient_owned = {
         *(("person", column) for column in PUF_TAX_DETAIL_PERSON_LEAVES),
+        *(("person", column) for column in EDUCATION_FACTS),
         *(("tax_unit", column) for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
@@ -1725,7 +1754,9 @@ def _build_registry(
     primary_puf_input_inventory: SourceInputInventory = US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
     excluded_primary_puf_outputs: frozenset[tuple[str, str]] = frozenset(),
     excluded_late_outputs: frozenset[tuple[str, str]] = frozenset(),
-    transfer_groups: Sequence[TransferProducerGroup] = CANONICAL_US_LATE_TRANSFER_GROUPS,
+    transfer_groups: Sequence[
+        TransferProducerGroup
+    ] = CANONICAL_US_LATE_TRANSFER_GROUPS,
     source_input_inventories: Mapping[
         str, SourceInputInventory
     ] = US_LATE_SOURCE_INPUT_INVENTORIES,
@@ -1735,7 +1766,10 @@ def _build_registry(
 ) -> dict[str, ProducerContract]:
     late_surface = pool_post_puf_transfer_target_families()
     late_keys = _target_key_rows(late_surface) - excluded_late_outputs
-    puf_keys = _target_key_rows(pool_post_puf_puf_producer_target_families())
+    puf_keys = (
+        _target_key_rows(pool_post_puf_puf_producer_target_families())
+        - excluded_primary_puf_outputs
+    )
     declared_primary_outputs = tuple(
         ProducerOutput(entity, column, _PUF_CLONE_SCOPE)
         for entity, columns in PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES[
@@ -1884,23 +1918,23 @@ def _build_registry(
             ),
         )
     )
-    source_dependencies["with_us_adult_care_inputs"].extend(
-        (
-            ProducerInput(
-                "spm_unit",
-                _CHILDCARE_OUTPUT,
-                _ASEC_SOURCE_SCOPE,
-                source_producer_name("with_us_childcare_inputs"),
-                alternatives=(
-                    (
-                        ProducerInputColumn(
-                            "spm_unit",
-                            _CHILDCARE_OUTPUT,
-                            "finite_numeric",
-                        ),
-                    ),
-                ),
+    source_dependencies["with_us_adult_care_inputs"].append(
+        ProducerInput(
+            "spm_unit",
+            _CHILDCARE_OUTPUT,
+            _ASEC_SOURCE_SCOPE,
+            source_producer_name("with_us_childcare_inputs"),
+            alternatives=(
+                (ProducerInputColumn("spm_unit", _CHILDCARE_OUTPUT, "finite_numeric"),),
             ),
+        )
+    )
+    # Original survey rows receive their service amounts in the transfer.
+    # Historical retirement contracts read only the main column.
+    for operator, inventory in source_input_inventories.items():
+        if _SSTB_EARNINGS_INPUT not in inventory.requirements:
+            continue
+        source_dependencies[operator].append(
             ProducerInput(
                 "person",
                 _SSTB_EARNED_INCOME,
@@ -1915,9 +1949,8 @@ def _build_registry(
                         ),
                     ),
                 ),
-            ),
+            )
         )
-    )
     source_dependencies["with_us_education_inputs"].append(
         ProducerInput(
             "person",
@@ -2153,9 +2186,13 @@ CANONICAL_US_LATE_PRODUCER_SCHEDULE: ProducerSchedule = derive_producer_schedule
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     external_stages=US_LATE_EXTERNAL_STAGES,
 )
-# Schema 16 sealed only the two immigration labels on both producer surfaces.
+# Schema 16 predates the entry clock and Lifetime Learning facts.
 _LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS = frozenset(
-    {("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}
+    ("person", column)
+    for column in (
+        US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+        *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+    )
 )
 LEGACY_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
     {
@@ -2181,6 +2218,7 @@ _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS = frozenset(
 )
 _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_OUTPUTS = frozenset(
     {
+        *(("person", column) for column in EDUCATION_FACTS),
         ("person", "taxable_public_pension_income"),
         ("person", "taxable_federal_pension_income"),
     }
@@ -2194,8 +2232,14 @@ _LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS = frozenset(
 _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
     MappingProxyType(
         {
+            "with_us_education_inputs": frozenset(
+                (*EDUCATION_FACTS, "education_student")
+            ),
             "impute_us_housing_assistance_to_puf_support": frozenset(
                 {"spm_unit_tenure_type"}
+            ),
+            "with_us_retirement_contribution_inputs": frozenset(
+                (*US_LATE_RETIREMENT_PUF_TARGETS, _SSTB_EARNINGS_INPUT.label)
             ),
         }
     )
@@ -2205,11 +2249,14 @@ _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
 def _strip_legacy_transfer_inventory(
     inventory: SourceInputInventory,
 ) -> SourceInputInventory:
+    # Schema 16 declared the model input where today's transfer reads the
+    # survey report.
+    inputs = ACS_TRANSFER_SURVEY_COMPONENT_INPUTS
     stripped_requirements: list[EffectiveInputRequirement] = []
     for requirement in inventory.requirements:
         kept_alternatives = tuple(
             tuple(
-                item
+                replace(item, column=inputs.get(item.column, item.column))
                 for item in alternative
                 if (item.entity, item.column)
                 not in _LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS
@@ -2257,7 +2304,11 @@ _LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] =
 _LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY = SourceInputInventory(
     operator=US_LATE_PRIMARY_PUF_INPUT_INVENTORY.operator,
     requirements=tuple(
-        requirement
+        replace(
+            requirement, label="qualified_tuition_allocation_fallback", optional=True
+        )
+        if requirement.label == "education_student"
+        else requirement
         for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
         if requirement.label not in _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS
     ),
@@ -2316,6 +2367,7 @@ def _schedule_payload(
     *,
     schema_version: int,
     execution_receipt_contract: Mapping[str, object],
+    overlap_ownership: Mapping[str, object],
     schedule: ProducerSchedule,
     transfer_groups: Sequence[TransferProducerGroup],
     primary_puf_input_inventory: SourceInputInventory,
@@ -2324,7 +2376,7 @@ def _schedule_payload(
 ) -> dict[str, object]:
     return {
         "schema_version": schema_version,
-        "overlap_ownership": dict(us_late_overlap_ownership_receipt()),
+        "overlap_ownership": dict(overlap_ownership),
         "execution_receipt_contract": json.loads(
             json.dumps(dict(execution_receipt_contract))
         ),
@@ -2363,6 +2415,7 @@ def us_late_producer_schedule_payload() -> dict[str, object]:
     return _schedule_payload(
         schema_version=US_LATE_PRODUCER_REGISTRY_SCHEMA_VERSION,
         execution_receipt_contract=_live_execution_receipt_contract(),
+        overlap_ownership=us_late_overlap_ownership_receipt(),
         schedule=CANONICAL_US_LATE_PRODUCER_SCHEDULE,
         transfer_groups=CANONICAL_US_LATE_TRANSFER_GROUPS,
         primary_puf_input_inventory=US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
@@ -2398,10 +2451,9 @@ def us_late_producer_schedule_receipt() -> Mapping[str, object]:
 
 #: Content hash of the schema-16 schedule that attested schema-9 pools sealed.
 #: The schedule is a frozen resource checked against this digest. Attested
-#: legacy scoring takes two things from it: the schema-16 execution receipt
-#: contract, and the input inventories of the two producers microcosm #767
-#: changed (the immigration source stage and its transfer group). Apply these
-#: inventories alongside the historical clock, pension and tenure exclusions.
+#: legacy scoring takes its execution receipt contract, overlap ownership
+#: and input inventories for the immigration source and transfer group.
+#: The legacy contracts omit the two new retirement deduction inputs.
 LEGACY_SCHEMA16_LATE_PRODUCER_SCHEDULE_PAYLOAD_SHA256 = (
     "02e618cc656eb39990ed99dca2b30a52794e01e2b06a3c2df87ca4a7d85ab086"
 )
@@ -2597,6 +2649,7 @@ def _legacy_schedule_receipt_json() -> str:
     payload = _schedule_payload(
         schema_version=frozen["schema_version"],
         execution_receipt_contract=frozen["execution_receipt_contract"],
+        overlap_ownership=frozen["overlap_ownership"],
         schedule=legacy.schedule,
         transfer_groups=LEGACY_US_LATE_TRANSFER_GROUPS,
         primary_puf_input_inventory=_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY,

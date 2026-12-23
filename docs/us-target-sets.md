@@ -124,6 +124,19 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 ## What the declarations select
 
+Both national modes now include [itemized deductions by AGI
+band](us-fact-to-target.md#national-itemized-deductions-by-income).
+Those bands add 65 rows for 2024: 49 from Historic Table 2, and 16 for
+charity from Table 2.1. Eight more Table 2.1 rows compare cash and noncash
+gifts at zero loss weight, as the four JCT rows do. Both modes also bind ten
+more national rows of IRS Table 1.4: the
+[self-employed pension and health deductions](us-fact-to-target.md#national-schedule-1-deductions)
+(health with its return count), the traditional IRA deduction, and the
+deductible net capital loss, business net income and business net loss, each
+with its return count. Four Historic Table 2 rows give the dollars and
+returns of each education credit. The table below counts all of these. The
+paragraphs around it tell how the earlier counts came about.
+
 On the `00151520` feed (10 December 2026, microcosm#1760), with the
 SOI rows of tax year 2023, the national-to-state pass of decision 2 of
 microcosm#1760 (twenty-five pairs, the four of rows 1 and 2, the two of
@@ -159,12 +172,12 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,738 | `bea881165cf3` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,458 | `0e77d160e04c` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `fb4907bb22e7` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `full` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `85ec12b04df8` | 4,635 | 4,584 | 4,380 |
+| `national` | `full` | 34,825 | `83e1771a534a` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,545 | `0a328c34252f` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `db4d55120858` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `full` | 33,017 compiled | `e178b611c68f` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 33,017 compiled | `e178b611c68f` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `460e7d255d5b` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -458,6 +471,17 @@ table moves (`f849da149439`, `cd15957e187c`, `bc678c780e81`,
 `dae3ab86fac4`, `d66615e14fb6` and `4a8f12f3a26a` before), `state_county`
 on the pinned county facts.
 
+Then the 87 national rows above joined (23 December 2026). The national
+counts go from 34,738 and 6,458 to 34,825 and 6,545; no local count moves,
+and no value of an earlier target moves. Every version without population
+rows moves (`bea881165cf3`, `0e77d160e04c`, `fb4907bb22e7`, `5959a2b0411f`
+and `85ec12b04df8` before; with the `age` clause `da86efe7c1e5`,
+`641866f5536d` and `4187cc2c840d`), for two reasons. The aging model goes
+from 1.3.0 to 1.4.0, which every aged row records, and Rhode Island's
+Medicaid row carries its own state's name (microcosm#2253). The two versions
+with population rows are still those of 17 December: they need the ladder,
+and nobody has measured them again.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, each the
@@ -485,10 +509,10 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `da86efe7c1e5` (without population), `d0d5e1db6998` (with population) |
-| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `641866f5536d` |
-| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `641866f5536d` |
-| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `4187cc2c840d` |
+| `state` | 5,502 compiled + 487 population = **5,989** | `2b002b739be8` (without population), `d0d5e1db6998` (with population) |
+| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `d49fce03a1be` |
+| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `d49fce03a1be` |
+| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `2ae0cc957144` |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
@@ -596,7 +620,7 @@ CMS ACA rows in their place, and the local build fits the 51 APTC recipient
 rows of them (4,788 state rows without the `aca` clause). The state populations
 differ: the national build fits the Census Vintage 2024 age rows, and the
 local build the sums of the Vintage 2025 age groups, both for July 1, 2024
-(-0.03% in the US). `national_state` also has 393 country rows (336 of them
+(-0.03% in the US). `national_state` also has 462 country rows (405 of them
 IRS SOI). `local` `state` has none, and it has 436 district population
 rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
@@ -757,7 +781,7 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 3 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 336 | every local mode |
+| `irs_soi` | `country` | 405 | every local mode |
 | `irs_soi` | `congressional_district` | 28,280 | `state` and `state_county` |
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
 | `census_population` | `congressional_district` | 7,848 | `state`, `totals` and `state_county`, with the `age` clause on |

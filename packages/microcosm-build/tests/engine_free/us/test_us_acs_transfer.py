@@ -511,7 +511,8 @@ def _conditioning_frames() -> tuple[Frame, Frame]:
                 200.0,
                 0.0,
             ],
-            "rental_income": [0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 500.0, 0.0],
+            "RNT_VAL": [0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 500.0, 0.0],
+            "rental_income": [-100_000.0] * 8,
             "estate_income": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, np.nan],
         },
     )
@@ -2794,6 +2795,20 @@ def test_pattern_fits_use_observed_native_and_complete_donor_analogs(
         if "__acs_transfer_interest_dividend_rental_income" in call["predictors"]
     ]
     assert investment_calls
+    features = acs_transfer_module._person_optional_features(donor, role="donor")
+    expected = donor.person[
+        [
+            "taxable_interest_income",
+            "tax_exempt_interest_income",
+            "qualified_dividend_income",
+            "non_qualified_dividend_income",
+            "RNT_VAL",
+            "estate_income",
+        ]
+    ].sum(axis=1, skipna=False)
+    np.testing.assert_allclose(
+        features["__acs_transfer_interest_dividend_rental_income"], expected
+    )
     assert all(len(call["features"]) < len(donor.person) for call in investment_calls)
     for column, before in native_columns.items():
         pd.testing.assert_series_equal(result.frame.person[column], before)
@@ -3168,22 +3183,17 @@ def test_all_missing_donor_target_is_refused_without_zero_fill() -> None:
         )
 
 
+@pytest.mark.parametrize("sign", [1, -1])
 def test_schedule_d_post_transfer_fills_only_newly_imputed_rows(
     monkeypatch: pytest.MonkeyPatch,
+    sign: int,
 ) -> None:
     donor = _with_columns(
         _donor_frame(),
         "person",
         {
             "long_term_capital_gains_before_response": [
-                100.0,
-                200.0,
-                300.0,
-                400.0,
-                500.0,
-                600.0,
-                700.0,
-                800.0,
+                sign * 100.0 * i for i in range(1, 9)
             ],
             "non_sch_d_capital_gains": [0.0] * 8,
         },
@@ -3239,7 +3249,14 @@ def test_schedule_d_post_transfer_fills_only_newly_imputed_rows(
     cgd = result.frame.person["schedule_d_capital_gain_distributions"]
     measured = cgd_before.notna()
     pd.testing.assert_series_equal(cgd.loc[measured], cgd_before.loc[measured])
-    assert cgd.iloc[[1, 5]].gt(0.0).all()
+    # A negative draw survives. The observed memo on row 3 stays, while
+    # a loss gives no positive base for either missing memo.
+    drawn = result.frame.person["long_term_capital_gains_before_response"]
+    assert (sign * drawn.iloc[[1, 3, 5]] > 0).all()
+    if sign > 0:
+        assert cgd.iloc[[1, 5]].gt(0.0).all()
+    else:
+        assert cgd.iloc[[1, 5]].eq(0.0).all()
     derived = next(
         item
         for item in result.imputed_inputs
@@ -3622,15 +3639,17 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: The schema-3 contract binds humanitarian reconciliation and the discrete
 #: numeric targets, which gain years_since_us_entry, and the
 #: post_transfer_structure entry immigration_clock_age_bound (enabled
-#: only when the clock is a target).
+#: only when the clock is a target). Since microcosm#2105 it also names the
+#: under_15_income rule, which is always enabled, so all three moved.
+#: All three also bind RNT_VAL in the donor investment predictor.
 _DEFAULT_CONTRACT_SHA256 = (
-    "9efdcfed4f5a1d0c2caa47100208aa75794a210b58d4f7749e708c17870e166d"
+    "754049c30c36742bf7b80cbee2e130c6d895241044e8d4df9bab01a346305636"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "fbb0abe0a94b216afac99045286b0225978180609e1ed62e8c8866a46ff2b8ca"
+    "5283024bbcda66e5b46b0528e41d5c959963776feebea0039060985e3ebd6616"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "8bf39d740db714932cc53648afd570f0f620fbf0639cdb85ae352c9aac9b07ee"
+    "e5429d6fecfaeeaff59ba5d885682091907d5a71cd632c327f8ae95dcab021be"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {

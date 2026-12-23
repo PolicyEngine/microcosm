@@ -100,6 +100,10 @@ from microcosm.build.us_runtime.acs_transfer import (
     TargetFamilies,
     transfer_acs_inputs,
 )
+from microcosm.build.us_runtime.education_tuition import (
+    EDUCATION_FACTS,
+    US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.immigration import (
     _HUMANITARIAN_TARGET_RELATIVE_BAND,
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
@@ -148,14 +152,18 @@ from microcosm.build.us_runtime.puf_aggregate_records import (
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN,
+    PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_DONOR_AGI_BAND_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN,
     PUF_CAPITAL_GAINS_TAIL_DONOR_SYNTHETIC_COLUMN,
+    PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_SUPPORT_CHANNEL,
     PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS,
     PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN,
+    assert_tail_gifts_preserved,
+    preflight_puf_capital_gains_tail,
     puf_capital_gains_tail_execution_inputs_identity,
     puf_capital_gains_tail_spec_identity,
     puf_capital_gains_tail_support_contract_identity,
@@ -183,6 +191,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_LEAVES,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_PUF_SUPPORT_FIT_NAME,
     bind_puf_clone_attachment_tail_descendant,
@@ -192,6 +201,10 @@ from microcosm.build.us_runtime.puf_support import (
     puf_tax_detail_recipient_share_bound_identity,
     puf_tax_detail_tail_bound_quantiles_identity,
     validate_puf_clone_attachment,
+)
+from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
+    clear_retirement_draws_for_ira,
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from microcosm.build.us_runtime.support_provenance import (
@@ -203,6 +216,10 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
     validate_assembly_provenance,
+)
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    tax_unit_filer_mask,
 )
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     us_late_overlap_ownership_receipt,
@@ -265,6 +282,7 @@ __all__ = [
     "assemble_stacked_spine",
     "assert_stacked_tail_cells_preserved",
     "by_origin_battery",
+    "finalize_pool_retirement_transfers",
     "gap_fill_stacked_spine",
     "run_stacked_puf_pass",
     "run_stacked_late_producer_dag",
@@ -299,8 +317,60 @@ DEFAULT_STACKED_HOUSEHOLD_MASS_SHARES: Mapping[str, float] = {
 
 STACKED_SPINE_MANIFEST_KEY = "us_stacked_spine_manifest"
 _LEGACY_STACKED_SPINE_MANIFEST_VERSION = 1
-_LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
-    "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8"
+#: What each late source step declared when attested schema-9 pools were sealed,
+#: hashed whole at 118fc86d13. A pool states its declarations in full, so the
+#: reader needs only these hashes, and later edits to a step can't reach it.
+_LEGACY_SCHEMA_9_SOURCE_DECLARATION_SHA256: Mapping[str, str] = MappingProxyType(
+    {
+        "source:impute_us_housing_assistance_to_puf_support": (
+            "0f5faf187c2339daaba8c512e876afb76c9467ac447d92fa9dbf1cbd92852f37"
+        ),
+        "source:with_us_adult_care_inputs": (
+            "a8752fa8d354d13d054e410534a1d08f170ba565d6ded94beef0c0ec428376bc"
+        ),
+        "source:with_us_child_support_inputs": (
+            "dc42a909433eaaef29ca61ec526cc0e28490c4e9a79f72a4c20910b83f965e27"
+        ),
+        "source:with_us_childcare_inputs": (
+            "b64bf37ef623fb51481bcfa5304db1e636e021a17745e47d8964b08a08b1848f"
+        ),
+        "source:with_us_disability_benefits": (
+            "248c1a79b5e96dbe7fe58a96602fe1cf205c72eae9a1135894eaf4fb535193bd"
+        ),
+        "source:with_us_education_inputs": (
+            "9090a05634d8f94292a624dfafafb2cc8e68d4f682e7f52637ac94bc3cba5c90"
+        ),
+        "source:with_us_energy_subsidy_input": (
+            "52957a3614cb9dd5a532bc8a6bdd8e0338c4f7bafcaad1e8454923f0053636eb"
+        ),
+        "source:with_us_immigration_inputs": (
+            "8c09e11450dc951f353a76354c0e37122c960dc34472201535d4a82b105a769a"
+        ),
+        "source:with_us_medicare_take_up_input": (
+            "84d13325e04db33d196ea31359d18a828e9234b97610926bff4de1964ba9f4e7"
+        ),
+        "source:with_us_pregnancy_inputs": (
+            "fd81736b5daa2f47c5d2601a4a900184e7fc61c278b7c1c8eedf1d6be483b96b"
+        ),
+        "source:with_us_prior_year_income_inputs": (
+            "b8adc6f66fb46e3573092db5c28e9dd3eabfb8b07b8ad8ba179f18130807baf8"
+        ),
+        "source:with_us_retirement_contribution_inputs": (
+            "f7770b54447813796a40176119d7918ecb8a579e49362a56fef222a12fb1e0c5"
+        ),
+        "source:with_us_retirement_distribution_inputs": (
+            "f05c155a1da45f3b3d3f5c53de9538130c172b57dfcf46dfc9f8327f3a243500"
+        ),
+        "source:with_us_weeks_unemployed": (
+            "2cd87710d876248508728cd2619b3c9485370213259a5450cd0f52ab6c869146"
+        ),
+        "source:with_us_wic_claim_input": (
+            "efc6711ef7303856b1305f457d7c3c1734994b88c851c574f218aaaa1a4bac96"
+        ),
+        "source:with_us_workers_compensation": (
+            "3a97aaa1936e0787c52eb7a9b31bb1b8a40fafde208b9911fb7b3ff2f2cba61b"
+        ),
+    }
 )
 _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
     {
@@ -311,12 +381,15 @@ _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
 )
 _LEGACY_SCHEMA_9_PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS: tuple[str, ...] = tuple(
     column
-    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    for column in PUF_TAX_DETAIL_PERSON_OUTPUTS
     if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
 )
 _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER: tuple[str, ...] = tuple(
     column
-    for column in PRIMARY_QRF_TARGET_ORDER
+    for column in (
+        *PUF_TAX_DETAIL_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    )
     if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
 )
 _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256 = (
@@ -2956,12 +3029,22 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             (
                 "person",
                 "source_operator_education_inputs",
+                "attends_eligible_educational_institution_for_lifetime_learning_credit",
+            ),
+            (
+                "person",
+                "source_operator_education_inputs",
                 "has_american_opportunity_credit_1098_t_or_exception",
             ),
             (
                 "person",
                 "source_operator_education_inputs",
                 "has_american_opportunity_credit_institution_ein",
+            ),
+            (
+                "person",
+                "source_operator_education_inputs",
+                "has_lifetime_learning_credit_1098_t_or_exception",
             ),
             (
                 "person",
@@ -3623,9 +3706,11 @@ def _legacy_late_transfer_execution_contract_identity(
         )
     )
     contract.pop("sha256", None)
+    # Schema 9 summed the model input where today's donor reads the survey report.
+    inputs = acs_transfer_runtime.ACS_TRANSFER_SURVEY_COMPONENT_INPUTS
     combined = {
         feature: [
-            column
+            inputs.get(column, column)
             for column in columns
             if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
         ]
@@ -3639,11 +3724,64 @@ def _legacy_late_transfer_execution_contract_identity(
     del contract["post_transfer_structure"]["humanitarian_immigration"]
     contract["discrete_numeric_targets"].remove(US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)
     del contract["post_transfer_structure"]["immigration_clock_age_bound"]
-    # It also predates the federal pension share policy (microcosm#2173),
-    # which every current contract carries, enabled or not.
+    # It also predates the federal pension share policy (microcosm#2173) and
+    # the under-15 income rule (microcosm#2105), which every current contract
+    # carries.
     del contract["structural_target_policies"]["taxable_federal_pension_income"]
+    del contract["post_transfer_structure"]["under_15_income"]
     contract["sha256"] = _canonical_sha256(contract)
     return contract
+
+
+#: The tail controls sealed in attested schema-9 pools, version 2. They used the
+#: percentile alone and named no loss limits. Written out in full, because those
+#: pools don't change when today's controls gain a key or a column.
+_LEGACY_SCHEMA_9_TAIL_CONTROLS: Mapping[str, object] = {
+    "schema_version": 2,
+    "selection_quantile": 0.995,
+    "selection_comparison": "strictly_greater_than",
+    "reference_quantile": 0.999,
+    "recipient_capital_gains_topcode": 1_999_998.0,
+    "positive_mass_five_x_target": 1_270_900_000_000.0,
+    "worsening_share_tolerance": 1e-9,
+    "ordered_recipient_agi_proxy_columns": [
+        "employment_income_before_lsr",
+        "self_employment_income_before_lsr",
+        "taxable_interest_income",
+        "qualified_dividend_income",
+        "non_qualified_dividend_income",
+        "short_term_capital_gains",
+        "long_term_capital_gains_before_response",
+    ],
+    "ordered_joint_vector_columns": [
+        "short_term_capital_gains",
+        "long_term_capital_gains_before_response",
+        "long_term_capital_gains_on_collectibles",
+        "non_sch_d_capital_gains",
+        "unrecaptured_section_1250_gain",
+    ],
+    "recipient_owned_candidate_overlap": [
+        "domestic_production_ald",
+        "first_home_mortgage_balance",
+        "first_home_mortgage_origination_year",
+        "health_savings_account_ald",
+        "second_home_mortgage_balance",
+        "second_home_mortgage_origination_year",
+    ],
+    "top_k": 100,
+    "max_top_share": 0.75,
+    "min_nonzero_records": 500,
+    "reviewed_exclusions": {},
+}
+
+
+def _legacy_tail_support_contract() -> dict[str, object]:
+    """Keep the minimum label sealed in attested schema-9 pools."""
+
+    return {
+        **puf_capital_gains_tail_support_contract_identity(),
+        "required_minimum": "selected_q99_5_tail_donor_count_in_filing_status",
+    }
 
 
 def _legacy_stacked_authority_receipt() -> dict[str, object]:
@@ -3653,6 +3791,7 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         ("person", column)
         for column in (
             *_LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS,
+            *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
             US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
         )
     )
@@ -3679,8 +3818,9 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         post_puf_transfer_surface=_without_target_columns(
             _CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE_ANCHOR, excluded_targets
         ),
-        post_puf_puf_producer_surface=(
-            _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR
+        post_puf_puf_producer_surface=_without_target_columns(
+            _CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE_ANCHOR,
+            frozenset(("person", column) for column in EDUCATION_FACTS),
         ),
         post_puf_source_producer_surface=_without_target_columns(
             _CANONICAL_STACKED_POST_PUF_SOURCE_PRODUCER_SURFACE_ANCHOR, excluded_targets
@@ -3689,6 +3829,7 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         metric_registry=legacy_metric_registry,
         joint_metric_registry=_CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY_ANCHOR,
         support_profile=_CANONICAL_ORIGIN_BATTERY_SUPPORT_PROFILE_ANCHOR,
+        puf_capital_gains_tail_support_contract=_legacy_tail_support_contract(),
         late_producer_schedule=legacy_us_late_producer_schedule_receipt(),
         declared_form=_CANONICAL_AUTHORITY_FORM,
     )
@@ -4246,6 +4387,21 @@ def _validate_post_transfer_live_output_context(
             raise ValueError(
                 f"{boundary}: live positive weeks-unemployed carriers lack "
                 "positive unemployment compensation."
+            )
+    constraint = owner_receipt.get("constraint")
+    if (
+        isinstance(constraint, Mapping)
+        and "income_universe_minimum_age" in constraint
+        and _calibrates_income_asked_from_15(spec)
+    ):
+        positive_income = recipient_rows & pd.to_numeric(
+            table[target],
+            errors="raise",
+        ).gt(0.0).to_numpy(dtype=bool)
+        if (positive_income & ~_income_universe_rows(table).to_numpy(bool)).any():
+            raise ValueError(
+                f"{boundary}: live {target} holders include people too young "
+                "for the income questions."
             )
 
 
@@ -5238,7 +5394,9 @@ def validate_stacked_gap_fill_receipt(
                     f"{boundary}: gap-fill calibration row counts are misbound "
                     f"for {key!r}."
                 )
-            if owner_receipt.get("constraint") != {"constraint": "none"}:
+            if owner_receipt.get("constraint") != _expected_unconstrained_receipt(
+                spec, scope
+            ):
                 raise ValueError(
                     f"{boundary}: gap-fill calibration constraint is misbound "
                     f"for {key!r}."
@@ -5288,7 +5446,13 @@ def validate_stacked_post_puf_transfer_receipt(
         transfer_groups = LEGACY_US_LATE_TRANSFER_GROUPS
         transfer_surface = _without_target_columns(
             CANONICAL_STACKED_POST_PUF_TRANSFER_SURFACE,
-            frozenset({("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}),
+            frozenset(
+                ("person", column)
+                for column in (
+                    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+                    *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+                )
+            ),
         )
     expected_policy_sha256 = str(
         _CANONICAL_STACKED_AUTHORITY.post_transfer_calibration["sha256"]
@@ -5325,6 +5489,19 @@ def validate_stacked_post_puf_transfer_receipt(
             "match the derived late-producer schedule; production manifest "
             "emission is forbidden."
         )
+    if legacy_worker_authentication is None:
+        removals = receipt.get("acs_retirement_removals")
+        if not isinstance(removals, Mapping) or set(removals) != {
+            "people",
+            "weighted_dollars",
+            "roth_ira_returns",
+            "roth_ira_weighted_dollars",
+        }:
+            raise ValueError(
+                f"{boundary}: stacked post-PUF transfer receipt does not count "
+                "the retirement draws cleared on ACS records; production "
+                "manifest emission is forbidden."
+            )
     expected_groups = {group.name: group for group in transfer_groups}
     groups = receipt.get("groups")
     if not isinstance(groups, Mapping) or set(groups) != set(expected_groups):
@@ -5546,6 +5723,16 @@ def validate_stacked_post_puf_transfer_receipt(
                     f"{boundary}: post-transfer calibration constraint is "
                     f"misbound for {target_key!r}."
                 )
+            if (
+                spec.special_constraint == "none"
+                and legacy_worker_authentication is None
+                and dict(constraint)
+                != _expected_unconstrained_receipt(spec, calibration_scope)
+            ):
+                raise ValueError(
+                    f"{boundary}: post-transfer calibration age evidence is "
+                    f"invalid for {target_key!r}."
+                )
             if spec.special_constraint == ("adult_care_qualifying_one_per_tax_unit"):
                 if (
                     constraint.get("qualifying_mutable_rows")
@@ -5636,7 +5823,7 @@ def validate_stacked_post_puf_transfer_receipt(
         )
     # The counts come from the canonical partition and surface checked above.
     # Their sizes are pinned once, at import: 19 groups in
-    # us_late_producer_registry and 72 targets in this module's surface check.
+    # us_late_producer_registry and 74 targets in this module's surface check.
     completion = receipt.get("completion")
     if completion != {
         "status": "complete",
@@ -5942,9 +6129,21 @@ def _late_virtual_resource_kind(column: str) -> str:
 
 #: The primary PUF execution config's payload schema. Schema 6 adds the
 #: recipient-share bound (#1259), and schema 7 the donor-level pin
-#: (microcosm#1248). The builder, the late-resource validator, stacked
-#: publication and the pool loader all read this one value.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 7
+#: (microcosm#1248). Schema 8 gives a tax unit's drawn totals to its head and
+#: spouse, and types, prunes and pins them from the same people, and leaves an
+#: ACS person under 15 without drawn income (microcosm#2105). The columns and
+#: settings read as they did under schema 7, so the version is what keeps a bank
+#: or a checkpoint made under the earlier rule from being finished under this
+#: one. The builder, the late-resource validator, stacked publication and the
+#: pool loader all read this one value.
+#: Two branches each used schema 9: one keeps signed long-term capital gains
+#: through finalization, the other draws two education totals in the tuition
+#: slot. Schema 10 is the first with both.
+#: Schema 11 also keeps Schedule C losses and uses them to place business
+#: inputs.
+#: Schema 12 places service draws with their flags and splits retirement
+#: deductions using both business columns.
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 12
 
 
 def _late_resource_binding_schema_version(
@@ -6077,7 +6276,11 @@ def _validate_late_resource_binding(
         )
         expected = {
             "mode": "identity_bound_checkpoint",
-            "checkpoint_schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
+            "checkpoint_schema_version": (
+                6
+                if legacy_worker_authentication is not None
+                else PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION
+            ),
             "manifest_filename": PRIMARY_QRF_MANIFEST_FILENAME,
             "target_order": list(expected_target_order),
             "target_order_sha256": expected_target_order_sha256,
@@ -6269,6 +6472,12 @@ def _validate_late_resource_binding(
         }:
             raise ValueError(f"{boundary}: late primary-PUF audit sinks changed.")
         tail_inputs = puf_capital_gains_tail_execution_inputs_identity()
+        support_contract = puf_capital_gains_tail_support_contract_identity()
+        if legacy_worker_authentication is not None:
+            # Only attested schema-9 scoring reads the version 2 controls.
+            # Checkpoint resume always checks the current ones.
+            support_contract = _legacy_tail_support_contract()
+            tail_inputs["concentration_gate"] = _LEGACY_SCHEMA_9_TAIL_CONTROLS
         expected_tail_keys = {
             "enabled",
             "seed",
@@ -6282,8 +6491,7 @@ def _validate_late_resource_binding(
             or set(tail) != expected_tail_keys
             or tail.get("enabled") is not True
             or tail.get("seed") != qrf.get("seed")
-            or tail.get("support_contract")
-            != puf_capital_gains_tail_support_contract_identity()
+            or tail.get("support_contract") != support_contract
             or tail.get("spec") != puf_capital_gains_tail_spec_identity()
             or tail.get("soi_e19200_agi_bands") != tail_inputs["soi_e19200_agi_bands"]
             or tail.get("concentration_gate") != tail_inputs["concentration_gate"]
@@ -6313,11 +6521,16 @@ def _validate_late_resource_binding(
             or binding.get("operator") != expected_operator
         ):
             raise ValueError(f"{boundary}: late source execution owner changed.")
-        expected = (
-            _legacy_late_source_execution_config_binding(producer)
-            if legacy_worker_authentication is not None
-            else _late_source_execution_config_binding(producer, live_runtime=False)
-        )
+        if legacy_worker_authentication is not None:
+            if _canonical_sha256(_json_ready(binding)) != (
+                _LEGACY_SCHEMA_9_SOURCE_DECLARATION_SHA256.get(producer)
+            ):
+                raise ValueError(
+                    f"{boundary}: late source declaration is not the one sealed in "
+                    "attested schema-9 pools."
+                )
+            return
+        expected = _late_source_execution_config_binding(producer, live_runtime=False)
         require_keys(set(expected))
         if _json_ready(binding) != _json_ready(expected):
             raise ValueError(f"{boundary}: late source execution config changed.")
@@ -7312,68 +7525,6 @@ def _late_source_execution_config_binding(
         ),
         "source_stage_spec": _late_source_stage_spec_binding(operator),
     }
-
-
-def _legacy_late_source_execution_config_binding(producer_name: str) -> dict[str, object]:
-    """Reconstruct the source declaration sealed by schema 9."""
-
-    binding = _late_source_execution_config_binding(producer_name, live_runtime=False)
-    stage = binding["source_stage_spec"]
-    if isinstance(stage, dict):
-        stage["asset_sha256"] = _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
-        if stage["stage_name"] == "immigration_status":
-            # Restore the schema-9 source declaration before either the
-            # entry clock or the humanitarian stocks and updated Pew pair.
-            clock = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
-            binding["declared_output_family"]["person"].remove(clock)
-            spec = stage["resolved_stage_spec"]
-            spec["outputs"].remove(clock)
-            spec["source"] = (
-                "https://www.pewresearch.org/short-reads/2024/07/22/"
-                "what-we-know-about-unauthorized-immigrants-living-in-the-us/"
-            )
-            spec["artifacts"][0]["locator"] = (
-                "Census CPS ASEC person file citizenship (PRCITSHP), entry year "
-                "(PEINUSYR), nativity (PENATVTY), and program-participation fields"
-            )
-            spec["artifacts"][1]["locator"] = (
-                "Pew Research Center unauthorized-immigrant population and worker "
-                "estimates; Higher Ed Immigration Portal undocumented-student "
-                "estimates"
-            )
-            parameters = spec["operations"][1]["parameters"]
-            del parameters["humanitarian_status_stocks"]
-            parameters["undocumented_workers"] = {
-                "target": 8_300_000,
-                "source": spec["source"],
-            }
-            parameters["undocumented_population_anchor"] = {
-                "value": 11_000_000,
-                "source": spec["source"],
-            }
-            spec["notes"] = (
-                "Citizenship is measured (PRCITSHP), not imputed. Non-citizens with "
-                "any ASEC-UA legal-status indicator (Van Hook et al., SSRN 4662801) "
-                "become OTHER_NON_CITIZEN. The CPS carries no work-authorization "
-                "variable, so among residual non-citizens, workers and students spill "
-                "to NON_CITIZEN_VALID_EAD in deterministic seeded order until the "
-                "remaining undocumented worker count matches Pew's 8.3M and the "
-                "undocumented student count matches the Higher Ed Immigration "
-                "Portal's ~408k — the only forced margins. The total undocumented "
-                "population is emergent (≈13M on the 2024 ASEC, within the range of "
-                "published 2023-24 estimates) and is gated against Pew's 11.0M 2022 "
-                "anchor with a coarse plausibility band rather than forced; "
-                "reconciling the level is the calibration lane's job. "
-                "Immigration-status tags carry only statutory tests the data "
-                "supports: DACA (arrival cohort among EAD holders) and "
-                "CUBAN_HAITIAN_ENTRANT (nativity plus post-1980 arrival); other "
-                "documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal "
-                "true status — blanket REFUGEE/TPS labels are deliberately not "
-                "fabricated because they would mislabel millions and over-grant "
-                "refugee-class benefit exemptions."
-            )
-            stage["resolved_stage_spec_sha256"] = _canonical_sha256(spec)
-    return binding
 
 
 def _late_source_resource_receipts(
@@ -9652,20 +9803,20 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 144
-    or len(set(_canonical_surface_keys)) != 144
+    len(_canonical_surface_keys) != 146
+    or len(set(_canonical_surface_keys)) != 146
     or len(_canonical_early_transfer_keys) != 51
-    or len(_canonical_late_transfer_keys) != 72
-    or len(_canonical_late_puf_producer_keys) != 44
-    or len(_canonical_late_source_producer_keys) != 30
+    or len(_canonical_late_transfer_keys) != 74
+    or len(_canonical_late_puf_producer_keys) != 51
+    or len(_canonical_late_source_producer_keys) != 32
     or len(_canonical_late_puf_producer_keys & _canonical_late_source_producer_keys)
-    != 2
+    != 9
     or _canonical_late_puf_producer_keys | _canonical_late_source_producer_keys
     != _canonical_late_transfer_keys
     or _canonical_early_transfer_keys & _canonical_late_transfer_keys
     or _canonical_early_transfer_keys | _canonical_late_transfer_keys
     != _canonical_full_transfer_keys
-    or len(_canonical_full_transfer_keys) != 123
+    or len(_canonical_full_transfer_keys) != 125
     or set(_plan_target_keys(_CANONICAL_STACKED_GAP_FILL_PLAN_ANCHOR))
     != _canonical_early_transfer_keys
     or not _canonical_full_transfer_keys.issubset(_canonical_surface_keys)
@@ -9685,11 +9836,11 @@ if (
     )
 ):
     raise RuntimeError(
-        "Canonical stacked authority must partition the exact 123-target "
-        "transfer surface into 51 early gap-fill and 72 post-PUF targets "
-        "inside an exact 144-target terminal surface and metric registry; "
-        "the late surface must be exactly covered by 44 PUF-clone and 30 "
-        "ASEC-source producer targets with their declared two-target overlap."
+        "Canonical stacked authority must partition the exact 125-target "
+        "transfer surface into 51 early gap-fill and 74 post-PUF targets "
+        "inside an exact 146-target terminal surface and metric registry; "
+        "the late surface must be exactly covered by 51 PUF-clone and 32 "
+        "ASEC-source producer targets with their declared nine-target overlap."
     )
 
 
@@ -9914,6 +10065,56 @@ def _stacked_post_transfer_calibration_specs(
     )
 
 
+def _calibrates_income_asked_from_15(spec: PostTransferCalibrationSpec) -> bool:
+    """Whether a calibrated column is one the transfer clears under 15."""
+
+    return (
+        spec.entity == "person"
+        and spec.target in acs_transfer_runtime.ACS_INCOME_UNIVERSE_INPUTS
+    )
+
+
+def _income_universe_rows(person: pd.DataFrame) -> pd.Series:
+    """Return the people old enough to be asked about income."""
+
+    if "age" not in person:
+        raise ValueError(
+            "An income calibration needs person 'age' to leave out the people "
+            "too young for the income questions."
+        )
+    age = pd.to_numeric(person["age"], errors="raise")
+    return age.ge(acs_transfer_runtime.ACS_INCOME_UNIVERSE_MIN_AGE).fillna(False)
+
+
+def _income_universe_constraint(*, rows: object) -> dict[str, object]:
+    """Return the evidence that a calibration left the under-15s at zero."""
+
+    return {
+        "income_universe_minimum_age": (
+            acs_transfer_runtime.ACS_INCOME_UNIVERSE_MIN_AGE
+        ),
+        "income_universe_mutable_rows": rows,
+    }
+
+
+def _expected_unconstrained_receipt(
+    spec: PostTransferCalibrationSpec,
+    scope: Mapping[str, object],
+) -> dict[str, object]:
+    """Return the constraint receipt of a calibration with no special one.
+
+    A column the transfer clears under 15 also names the age and counts the
+    rows old enough, which are the only rows its calibration may use.
+    """
+
+    expected: dict[str, object] = {"constraint": "none"}
+    if _calibrates_income_asked_from_15(spec):
+        expected.update(
+            _income_universe_constraint(rows=scope.get("allowed_carrier_rows"))
+        )
+    return expected
+
+
 def _apply_stacked_post_transfer_calibrations(
     before: Frame,
     after: Frame,
@@ -9984,6 +10185,14 @@ def _apply_stacked_post_transfer_calibrations(
             addition_rows = allowed_rows.copy()
             constraint_receipt["positive_unemployment_mutable_rows"] = int(
                 allowed_rows.sum()
+            )
+        elif _calibrates_income_asked_from_15(spec):
+            # The transfer cleared these rows, and matching the reference's
+            # share of holders can add holders again.
+            allowed_rows = mutable_rows & _income_universe_rows(table)
+            addition_rows = allowed_rows.copy()
+            constraint_receipt.update(
+                _income_universe_constraint(rows=int(allowed_rows.sum()))
             )
 
         reference_mask = reference_rows.to_numpy(dtype=bool)
@@ -10851,6 +11060,8 @@ def _verify_gap_fill_outcome(
                     target_receipt["qrf_pattern_evidence"] = (
                         _acs_imputed_pattern_evidence(record)
                     )
+                if record is not None and record.under_15_income is not None:
+                    target_receipt["under_15_income"] = dict(record.under_15_income)
                 rule = absence_rules.get((entity, target))
                 if rule is not None:
                     expected_absence, absence_receipt = _gap_fill_absence_rule_mask(
@@ -11042,6 +11253,38 @@ def _transfer_stacked_post_puf_inputs_with_test_authority(
     )
 
 
+def finalize_pool_retirement_transfers(
+    before: Frame, after: Frame
+) -> tuple[Frame, dict[str, int | float]]:
+    """Protect IRA deductions after all retirement transfer groups have run.
+
+    The transfer fills workplace and Roth IRA draws on every ACS record. An
+    original record's IRA deduction comes from the transfer too. A copy's comes
+    from its tax record, so it was there before the transfer.
+    """
+
+    person = after.table("person")
+    columns = list(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
+    if not set(columns).issubset(person):
+        return after, {}
+    acs = person[support_channel_column("person")].eq(ACS_STACKED_SUPPORT_CHANNEL)
+    copies = pd.to_numeric(person[support_clone_index_column("person")]).gt(0)
+    # The source callback only writes ASEC rows. A missing column before
+    # that callback also counts as missing on each ACS record.
+    original = before.table("person")
+    if not original["person_id"].equals(person["person_id"]):
+        raise ValueError("Retirement transfer changed person order or identity.")
+    filled = original.reindex(columns=columns).isna() & person[columns].notna()
+    filled["traditional_ira_contributions_desired"] |= copies
+    receipt = clear_retirement_draws_for_ira(
+        person,
+        rows=acs.to_numpy(dtype=bool),
+        weights=after.resolve_weights("person").values,
+        filled=filled,
+    )
+    return after.replace_tables(person=person), receipt
+
+
 def _transfer_stacked_post_puf_inputs_evaluate(
     frame: Frame,
     *,
@@ -11158,6 +11401,12 @@ def _transfer_stacked_post_puf_inputs_evaluate(
             stage="late_transfer",
         )
         transfer = replace(transfer, frame=calibrated)
+    # A bounded group may carry just the IRA or just the three draws.
+    # The grouped path reconciles them in its aggregate receipt below.
+    removals = {}
+    if target_families is None:
+        finalized, removals = finalize_pool_retirement_transfers(frame, transfer.frame)
+        transfer = replace(transfer, frame=finalized)
     target_receipts = _verify_post_puf_transfer_outcome(
         transfer.frame,
         target_families=surface,
@@ -11186,6 +11435,7 @@ def _transfer_stacked_post_puf_inputs_evaluate(
                 "target_specific_complement_of_declared_producer_rows"
             ),
             "resolved_donor_channel": transfer.resolved_donor_channel,
+            **({"acs_retirement_removals": removals} if removals else {}),
             "targets": target_receipts,
             "post_transfer_calibration": {
                 "policy_sha256": authority.post_transfer_calibration["sha256"],
@@ -11490,6 +11740,8 @@ def _verify_post_puf_transfer_outcome(
                     target_receipt["structural_policy"] = dict(
                         record.structural_receipt
                     )
+                if record is not None and record.under_15_income is not None:
+                    target_receipt["under_15_income"] = dict(record.under_15_income)
                 target_receipts[target_receipt_key] = target_receipt
     if set(immigration_reconciliations) not in (
         set(),
@@ -11827,6 +12079,7 @@ def _materialize_stacked_acs_earnings_universe(
 def _aggregate_late_transfer_result(
     frame: Frame,
     *,
+    before_transfer: Frame,
     group_results: Mapping[
         str,
         tuple[
@@ -11839,7 +12092,7 @@ def _aggregate_late_transfer_result(
     ],
     execution_order: Sequence[str],
 ) -> StackedPostPufTransferResult:
-    """Bind all bounded group outcomes into the canonical 72-target receipt."""
+    """Bind all bounded group outcomes into the canonical 74-target receipt."""
 
     expected_groups = tuple(group.name for group in CANONICAL_US_LATE_TRANSFER_GROUPS)
     if set(group_results) != set(expected_groups):
@@ -11914,6 +12167,7 @@ def _aggregate_late_transfer_result(
             "US late-transfer groups disagree on resolved donor channel: "
             f"{sorted(map(str, resolved_channels))}."
         )
+    frame, removals = finalize_pool_retirement_transfers(before_transfer, frame)
     aggregate = AcsTransferResult(
         frame=frame,
         imputed_inputs=tuple(imputed_inputs),
@@ -11930,6 +12184,7 @@ def _aggregate_late_transfer_result(
         "donor_clone_index": PUF_TAX_DETAIL_CLONE_INDEX,
         "recipient_selection": ("target_specific_complement_of_declared_producer_rows"),
         "resolved_donor_channel": aggregate.resolved_donor_channel,
+        "acs_retirement_removals": removals,
         "groups": group_receipts,
         "targets": aggregate_targets,
         "fit_records": [
@@ -12308,6 +12563,7 @@ def run_stacked_late_producer_dag(
         raise AssertionError("US late-producer DAG did not execute primary PUF.")
     aggregate = _aggregate_late_transfer_result(
         current,
+        before_transfer=primary_puf_result.frame,
         group_results=group_results,
         execution_order=execution_order,
     )
@@ -12526,6 +12782,14 @@ def _run_stacked_puf_pass_evaluate(
         kwargs["person_outputs"] = tuple(person_outputs)
     if tax_unit_outputs is not None:
         kwargs["tax_unit_outputs"] = tuple(tax_unit_outputs)
+
+    def check_donor() -> dict[str, object] | None:
+        if not apply_capital_gains_tail:
+            return None
+        return preflight_puf_capital_gains_tail(
+            donor_tax_units, spec=tail_spec, agi_bands=tail_agi_bands
+        )[1]
+
     primary_resource_receipts_sha256: str | None = None
     if primary_qrf_checkpoint_dir is None:
         if primary_qrf_input_binding is not None:
@@ -12533,6 +12797,7 @@ def _run_stacked_puf_pass_evaluate(
                 "Stacked monolithic primary QRF cannot carry a checkpoint-input "
                 "binding without a checkpoint directory."
             )
+        tail_preflight = check_donor()
         predictor_universe_receipts: list[dict[str, object]] = []
         imputed = impute_us_puf_tax_detail_support(
             cloned,
@@ -12638,6 +12903,7 @@ def _run_stacked_puf_pass_evaluate(
                     "the live late-producer donor/config resources; refusing "
                     "stale predictions."
                 )
+            tail_preflight = check_donor()
             resume_status = "resumed"
             # The sidecar's bytes are retained on resume, so the receipt must
             # carry the sidecar's own authenticated self-digest: the live
@@ -12651,6 +12917,7 @@ def _run_stacked_puf_pass_evaluate(
                     "Stacked primary QRF checkpoint directory is nonempty but "
                     f"has no manifest: {checkpoint_dir}."
                 )
+            tail_preflight = check_donor()
             initialize_primary_puf_qrf_chain(
                 cloned,
                 donor_tax_units,
@@ -12770,6 +13037,7 @@ def _run_stacked_puf_pass_evaluate(
         "primary_puf_qrf": primary_qrf_receipt,
         "puf_capital_gains_tail_transfer": tail_receipt,
         "tail_status": tail_status,
+        "tail_preflight": tail_preflight,
         "recipient_person_rows_by_origin": recipients_by_origin,
     }
     if primary_resource_receipts_sha256 is not None:
@@ -12977,7 +13245,13 @@ def assert_stacked_tail_cells_preserved(
         index=tax_unit["tax_unit_id"].to_numpy(dtype=np.int64),
     )
 
+    # Clone parentage is the assembly-unique pre-clone support ID, as in the
+    # recipient-owned comparison below.
+    person_source_column = support_source_id_column("person")
+    primary_people = person.loc[person_clone.eq(1)].set_index(person_source_column)
+
     observed_state: list[dict[str, object]] = []
+    gift_heads = assert_tail_gifts_preserved(frame, tail_manifest)
     tail_owned_cell_count = 0
 
     def assert_float_exact(
@@ -13194,7 +13468,8 @@ def assert_stacked_tail_cells_preserved(
             raise ValueError(
                 f"Stacked tail carrier person_id={tail_person_id} is not unique."
             )
-        for _, row in tail_people.iterrows():
+        filers = tax_unit_filer_mask(tail_people[TAX_UNIT_ROLE_COLUMN])
+        for (_, row), filer in zip(tail_people.iterrows(), filers, strict=True):
             person_id = int(row["person_id"])
             carrier = person_id == tail_person_id
             for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
@@ -13202,9 +13477,29 @@ def assert_stacked_tail_cells_preserved(
                     raise ValueError(
                         f"Stacked tail-owned column person.{column} is absent."
                     )
+                if carrier and column in PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+                    # The digest above checks every head together. The manifest
+                    # contains no individual gift amounts.
+                    expected_cell = gift_heads.at[record["donor_source_id"], column]
+                elif carrier:
+                    expected_cell = joint_vector[column]
+                elif not filer and (
+                    column in PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS
+                ):
+                    # A dependent keeps their own survey amount, which their
+                    # clone-1 parent holds too (microcosm#2105).
+                    source = row[person_source_column]
+                    if source not in primary_people.index:
+                        raise ValueError(
+                            f"Stacked tail person_id={person_id} has no clone-1 parent."
+                        )
+                    parent_value = primary_people.at[source, column]
+                    expected_cell = 0.0 if pd.isna(parent_value) else parent_value
+                else:
+                    expected_cell = 0.0
                 actual = assert_float_exact(
                     row[column],
-                    joint_vector[column] if carrier else 0.0,
+                    expected_cell,
                     label=f"cell person.{column} for person_id={person_id}",
                 )
                 observed_state.append(
@@ -13344,6 +13639,7 @@ def _terminal_tail_support_gate_receipt(
         )
 
     validate_puf_capital_gains_tail_manifest(tail_manifest)
+    assert_tail_gifts_preserved(frame, tail_manifest)
     terminal_receipt = puf_capital_gains_tail_terminal_support_receipt(tail_manifest)
     validate_puf_capital_gains_tail_terminal_support_receipt(terminal_receipt)
 

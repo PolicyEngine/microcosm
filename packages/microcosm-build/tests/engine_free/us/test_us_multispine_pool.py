@@ -1,36 +1,43 @@
 """Tests split from packages/microcosm-build/tests/test_us_multispine_pool.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.us_runtime.education_tuition import EDUCATION_FACTS
 from test_support.microcosm_build.us_multispine_pool import *
 
 
-def test_source_overlap_finalizer_mirrors_retirement_tail_bytes() -> None:
+@pytest.mark.parametrize("tail_index", [2, 3])
+def test_source_overlap_finalizer_checks_retirement_copies(tail_index) -> None:
     before = _overlap_person_table()
-    after = before.copy(deep=True)
-
-    finalized, receipt = multispine_pool_module._finalize_source_overlap_output(
-        before,
-        after,
-        operator_name="with_us_retirement_contribution_inputs",
-    )
-
-    clone_index = finalized["person_support_clone_index"]
-    for target in (
+    targets = [
         "traditional_ira_contributions_desired",
         "self_employed_pension_contributions_desired",
-    ):
-        parent = finalized.loc[clone_index.eq(1)].set_index("person_source_id")[target]
-        tail = finalized.loc[clone_index.eq(2)].set_index("person_source_id")[target]
-        expected = parent.loc[tail.index].to_numpy()
-        actual = tail.to_numpy()
-        assert actual.dtype == expected.dtype
-        assert actual.tobytes() == expected.tobytes()
-        assert receipt["targets"][f"person.{target}"]["action"] == (
-            "byte_exact_clone_1_mirror"
+    ]
+    before.loc[2, "person_support_clone_index"] = tail_index
+    before.loc[2, targets] = before.loc[1, targets]
+    after = before.copy()
+    after.loc[0, targets] = 42.0
+    operator = "with_us_retirement_contribution_inputs"
+    finalize = multispine_pool_module._finalize_source_overlap_output
+    finalized, receipt = finalize(before, after, operator_name=operator)
+    pd.testing.assert_frame_equal(finalized, after, check_exact=True)
+    assert receipt["passed"]
+    for target in targets:
+        assert (
+            finalized.loc[[2], target].to_numpy().tobytes()
+            == before.loc[[1], target].to_numpy().tobytes()
         )
-        assert receipt["targets"][f"person.{target}"]["mirrored_clone_2_rows"] == 1
-    assert finalized.loc[clone_index.eq(1)].equals(after.loc[clone_index.eq(1)])
-    assert receipt["passed"] is True
+        detail = receipt["targets"][f"person.{target}"]
+        assert detail["action"] == "consume_only_byte_exact_noop"
+        assert detail["verified_rows"] == 3
+        for index in (1, 2):
+            changed = after.copy()
+            changed.loc[index, target] += 1
+            with pytest.raises(ValueError, match=f"{target}.*byte identity"):
+                finalize(before, changed, operator_name=operator)
+        broken = before.copy()
+        broken.loc[2, target] += 1
+        with pytest.raises(ValueError, match=f"{target}.*clone-1 inheritance"):
+            finalize(broken, broken, operator_name=operator)
 
 
 @pytest.mark.parametrize("mutation", ["value", "dtype"])
@@ -54,6 +61,40 @@ def test_source_overlap_finalizer_rejects_education_tuition_write(
         )
 
 
+def test_source_overlap_finalizer_keeps_education_facts_on_copies() -> None:
+    before = _overlap_person_table()
+    copies = before["person_support_clone_index"].to_numpy() > 0
+    assert copies.any() and not copies.all()
+    for fact in EDUCATION_FACTS:
+        before[fact] = pd.array([None] * len(before), dtype="boolean")
+        before.loc[copies, fact] = np.arange(copies.sum()) % 2 == 0
+    after = before.copy()
+    for fact in EDUCATION_FACTS:
+        after[fact] = after[fact].fillna(True).to_numpy(dtype=bool)
+    operator = "with_us_education_inputs"
+    finalize = multispine_pool_module._finalize_source_overlap_output
+    _, receipt = finalize(before, after, operator_name=operator)
+    row = before.index[copies][0]
+    for fact in EDUCATION_FACTS:
+        assert receipt["targets"][f"person.{fact}"] == {
+            "action": "keep_placed_values_on_copies",
+            "verified_rows": int(copies.sum()),
+        }
+        changed = after.copy()
+        changed.loc[row, fact] = not changed.loc[row, fact]
+        for broken in (changed, after.drop(columns=fact)):
+            with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+                finalize(before, broken, operator_name=operator)
+        # Text and numbers are not facts, even where they read as true.
+        for wrong in ("True", 1):
+            changed = after.astype({fact: object})
+            changed.loc[row, fact] = wrong
+            with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+                finalize(before, changed, operator_name=operator)
+        with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+            finalize(before.drop(columns=fact), after, operator_name=operator)
+
+
 def test_postclone_chain_receipts_education_tuition_passthrough_noop() -> None:
     asec = _source_frame()
     asec_tables = {entity: asec.table(entity).copy() for entity in asec.entities}
@@ -73,6 +114,12 @@ def test_postclone_chain_receipts_education_tuition_passthrough_noop() -> None:
         household_mass_shares={"asec": 0.5, "acs": 0.5},
     )
     cloned = clone_us_frame_for_puf_support(assembled)
+    # The primary draw sets every fact on the copies before this step.
+    people = cloned.table("person")
+    copies = people["person_support_clone_index"] > 0
+    cloned = _replace_person(
+        cloned, people.assign(**dict.fromkeys(EDUCATION_FACTS, copies))
+    )
 
     def education(available: Frame) -> Frame:
         person = available.table("person").copy()
@@ -603,10 +650,10 @@ def test_pool_transfer_plan_extends_legacy_except_receipted_asset_deferrals() ->
     assert "has_marketplace_health_coverage" not in owners
 
     target_names = sorted(owners)
-    assert len(target_names) == 123
+    assert len(target_names) == 125
     assert (
         hashlib.sha256(("\n".join(target_names) + "\n").encode()).hexdigest()
-        == "949f8bd5e4c6cbf421bf38c26586ad4ef575e70ff9a151ca16b3769dfc48776f"
+        == "4bd97c3f8c794abaded5ed8bfbfe390a2d2e8d65e877ae1398c91c59ed381bb8"
     )
 
 
@@ -626,12 +673,12 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     source_producers = keys(pool_post_puf_source_producer_target_families())
 
     assert len(early) == 51
-    assert len(late) == 72
+    assert len(late) == 74
     assert early.isdisjoint(late)
     assert early | late == full
-    assert len(puf_producers) == 44
-    assert len(source_producers) == 30
-    assert len(puf_producers & source_producers) == 2
+    assert len(puf_producers) == 51
+    assert len(source_producers) == 32
+    assert len(puf_producers & source_producers) == 9
     assert puf_producers | source_producers == late
     assert ("person", "source_operator_cps_carried", "strike_benefits") in early
     assert ("person", "puf_tax_itemization", "taxable_federal_pension_income") in early
@@ -658,17 +705,30 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     ) not in source_producers
 
 
+def test_pool_input_surface_contains_only_placed_education_inputs() -> None:
+    from microcosm.build.us_runtime.education_tuition import (
+        EDUCATION_FACTS,
+        EDUCATION_TOTALS,
+        TUITION,
+    )
+
+    surface = {entry.variable: entry.entity for entry in pool_input_surface()}
+    assert set(EDUCATION_TOTALS).isdisjoint(surface)
+    for name in (TUITION, *EDUCATION_FACTS):
+        assert surface[name] == "person"
+
+
 def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 150
+    assert len(surface) == len(by_name) == 152
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
     ) == Counter(
         {
-            "pool_transfer_target_families": 123,
+            "pool_transfer_target_families": 125,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
             "load_take_up_contract": 22,
@@ -763,8 +823,8 @@ def test_pool_input_surface_rejects_primary_qrf_target_without_entity(
 ) -> None:
     monkeypatch.setattr(
         multispine_pool_module,
-        "PRIMARY_QRF_TARGET_ORDER",
-        (*multispine_pool_module.PRIMARY_QRF_TARGET_ORDER, "orphan_qrf_target"),
+        "PUF_TAX_DETAIL_PERSON_OUTPUTS",
+        (*multispine_pool_module.PUF_TAX_DETAIL_PERSON_OUTPUTS, "orphan_qrf_target"),
     )
 
     with pytest.raises(
@@ -1149,7 +1209,7 @@ def test_every_pool_transfer_target_is_an_installed_engine_input_leaf() -> None:
         for columns in families.values()
         for target in columns
     }
-    assert len(targets) == 123
+    assert len(targets) == 125
     acs_transfer_module.assert_acs_transfer_targets_are_input_leaves(
         targets,
         require_known=True,
@@ -1174,11 +1234,11 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
         )
     )
 
-    assert len(targets) == 123
+    assert len(targets) == 125
     assert len(predictors) == 32 + len(
         acs_transfer_module._IMMIGRATION_REQUIRED_FEATURES
     )
-    assert len(primary_predictor_sets) == 65
+    assert len(primary_predictor_sets) == 66
     primary_targets = tuple(
         (
             *puf_support_module.PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
@@ -1191,9 +1251,9 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
         for position, target in enumerate(primary_targets)
     )
     assert len(primary_predictor_sets[0][1]) == 8
-    assert len(primary_predictor_sets[-1][1]) == 72
+    assert len(primary_predictor_sets[-1][1]) == 73
     assert len(POOL_DEFERRED_TRANSFER_INPUTS) == 3
-    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 126
+    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 128
     assert set(POOL_SOURCE_OPERATOR_ORDER) <= set(calls)
     assert all(calls[name] > 0 for name in POOL_SOURCE_OPERATOR_ORDER)
     assert calls["with_us_prior_year_income_inputs"] == 2
@@ -1821,6 +1881,7 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     person = pd.DataFrame(
         {
             "person_tax_unit_id": [10, 10, 20, 20],
+            "tax_unit_role_input": ["HEAD", "DEPENDENT", "HEAD", "DEPENDENT"],
             "qualified_tuition_expenses": [np.nan, np.nan, np.nan, np.nan],
             "is_full_time_college_student": pd.Series(
                 [False, True, pd.NA, False],
@@ -1831,10 +1892,12 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     student_basis = person["is_full_time_college_student"].copy()
     puf_support_module._write_person_tax_unit_totals(
         person,
-        mask=pd.Series(True, index=person.index),
+        mask=np.ones(len(person), dtype=bool),
         column="qualified_tuition_expenses",
         totals=pd.Series({10: 100.0, 20: 50.0}),
+        unit_weights=pd.Series({10: 1.0, 20: 1.0}),
         nonnegative=True,
+        all_members=True,
         fallback_basis_columns=("is_full_time_college_student",),
     )
     np.testing.assert_array_equal(
@@ -1849,6 +1912,7 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     qbi_person = pd.DataFrame(
         {
             "person_tax_unit_id": [30, 30],
+            "tax_unit_role_input": ["HEAD", "SPOUSE"],
             "sstb_w2_wages_from_qualified_business": [np.nan, np.nan],
             "business_is_sstb": pd.Series([False, True], dtype="boolean"),
         }
@@ -1856,9 +1920,10 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     qbi_basis = qbi_person["business_is_sstb"].copy()
     puf_support_module._write_person_tax_unit_totals(
         qbi_person,
-        mask=pd.Series(True, index=qbi_person.index),
+        mask=np.ones(len(qbi_person), dtype=bool),
         column="sstb_w2_wages_from_qualified_business",
         totals=pd.Series({30: 60.0}),
+        unit_weights=pd.Series({30: 1.0}),
         nonnegative=True,
         fallback_basis_columns=("business_is_sstb",),
     )
@@ -2290,6 +2355,43 @@ def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts
     assert len(calls) == 3
 
 
+@pytest.mark.parametrize("tax", [5_600.0, 0.0])
+def test_pool_property_tax_draw_preserves_native_taxamt_and_blanks(
+    monkeypatch: pytest.MonkeyPatch, tax: float
+) -> None:
+    from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
+    from test_support.microcosm_build.us_housing_inputs import _RentQRF
+
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RentQRF)
+    asec = _real_pre_clone_source_frame().with_columns("household", H_TENURE=[1, 2])
+    acs = (
+        _source_frame()
+        .with_columns("person", RELSHIPP=[20, 20])
+        .with_columns(
+            "household", TEN=[1, 3], TAXAMT=[tax, np.nan], ADJHSG=[1_100_000, 1_100_000]
+        )
+    )
+    assembled = assemble_spines(
+        {"asec": asec, "acs": map_acs_native_inputs(acs).frame},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    before = assembled.table("person")
+    native = before.PERIDNUM.isna()
+    expected = before.loc[native, "real_estate_taxes"].copy()
+    assert expected.iloc[0] == pytest.approx(tax * 1.1)
+    assert pd.isna(expected.iloc[1])
+    prepared = prepare_multispine_source_inputs_for_clone(
+        assembled, acs_rent_donor=_rent_donor()
+    )
+    taxes = prepared.frame.table("person").real_estate_taxes
+    pd.testing.assert_series_equal(taxes[native], expected)
+    assert taxes[~native].tolist() == [4_000.0, 0.0, 0.0, 0.0]
+    assert all(
+        "real_estate_taxes" not in columns
+        for columns in pool_transfer_target_families()["person"].values()
+    )
+
+
 def test_pool_without_bedroom_donor_keeps_original_housing_callback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2337,7 +2439,7 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
         calls.append("housing_gate")
         return GateResult("fixture_housing", True)
 
-    def unexpected_rent(*args, **kwargs):
+    def unexpected_draw(*args, **kwargs):
         raise AssertionError("the existing housing gate already passes")
 
     def bedrooms(frame, donor, **kwargs):
@@ -2356,9 +2458,8 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
     monkeypatch.setattr(
         housing_inputs_module, "us_housing_inputs_signal_gate", passed_gate
     )
-    monkeypatch.setattr(
-        housing_inputs_module, "impute_us_pre_subsidy_rent", unexpected_rent
-    )
+    # Rent and property tax are both drawn here.
+    monkeypatch.setattr(housing_inputs_module, "_draw_acs_head_amount", unexpected_draw)
     monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
     result = prepare_multispine_source_inputs_for_clone(
         prepared.frame,
@@ -2950,6 +3051,68 @@ def test_schedule_d_derivation_preserves_existing_values_and_receipt() -> None:
     assert completed.metadata == frame.metadata
     assert receipt["preserved_nonnull_rows"] == 1
     assert receipt["filled_rows"] == len(person) - 1
+
+
+def test_schedule_d_derivation_follows_each_persons_own_gain() -> None:
+    from microcosm.build.us_runtime.capital_gain_distributions import (
+        load_capital_gain_distribution_shares,
+    )
+
+    # Two people per tax unit: gains, amounts reported outside Schedule D, any
+    # memo already there, and the gain each person's memo is a share of.
+    units = [
+        # The person listed first has no gain (microcosm#2105).
+        ([0.0, 10_000.0], 0.0, [np.nan, np.nan], [0.0, 10_000.0]),
+        ([6_000.0, 4_000.0], 0.0, [np.nan, np.nan], [6_000.0, 4_000.0]),
+        # The unit's memo comes from its net gain, 3,000.
+        ([-2_000.0, 5_000.0], 0.0, [np.nan, np.nan], [0.0, 3_000.0]),
+        # A net loss, and gains reported outside Schedule D, have no memo.
+        ([1_000.0, -5_000.0], 0.0, [np.nan, np.nan], [0.0, 0.0]),
+        ([8_000.0, 1_000.0], 3_000.0, [np.nan, np.nan], [0.0, 0.0]),
+    ]
+    unit_ids = np.arange(1, len(units) + 2, dtype=np.int64)
+    person_units = np.repeat(unit_ids, 2)
+    # The last unit keeps an observed memo even alongside a long-term loss.
+    gains = np.asarray([*(unit[0] for unit in units), [1_000.0, -9_000.0]]).ravel()
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, len(gains) + 1, dtype=np.int64),
+            **{
+                f"person_{entity}_id": person_units
+                for entity in US_SCHEMA.group_entities
+            },
+            "long_term_capital_gains_before_response": gains,
+            "non_sch_d_capital_gains": np.asarray(
+                [*([unit[1], 0.0] for unit in units), [0.0, 0.0]]
+            ).ravel(),
+            "schedule_d_capital_gain_distributions": np.asarray(
+                [*(unit[2] for unit in units), [np.nan, 7.0]]
+            ).ravel(),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            **{
+                entity: pd.DataFrame({f"{entity}_id": unit_ids})
+                for entity in US_SCHEMA.group_entities
+            },
+        },
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(unit_ids)), WeightKind.DESIGN)},
+    )
+
+    result = _complete_schedule_d_input(frame)
+
+    share = load_capital_gain_distribution_shares().schedule_d_cgd_share_of_lt_net_gains
+    memo = result.frame.table("person")["schedule_d_capital_gain_distributions"]
+    np.testing.assert_allclose(
+        memo, [*(share * np.asarray([unit[3] for unit in units]).ravel()), 0.0, 7.0]
+    )
+    # Only the estimated memos are bounded by positive gains.
+    assert (memo.iloc[:-2] <= np.clip(gains[:-2], 0.0, None)).all()
+    assert result.receipt["derived_tax_units"] == len(units)
+    assert result.receipt["partially_observed_tax_units_filled_with_zero"] == 1
 
 
 def test_pool_asset_deferrals_are_typed_null_receipted_and_fail_when_stale() -> None:

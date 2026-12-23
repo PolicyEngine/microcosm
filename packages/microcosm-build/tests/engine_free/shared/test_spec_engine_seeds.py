@@ -106,6 +106,10 @@ EXPECTED_HUMANITARIAN_LABELS = (
     "tps:other_designated",
 )
 EXPECTED_LEGACY_V1_1_ADDITIONS = {
+    "retirement_contributions_cps_joint_draw",
+    "puf_rental_carriers",
+    "survey_rental_line_26",
+    "puf_se_health_deduction",
     "immigration_arrival_year_draw",
     *(
         f"immigration_humanitarian_{label.replace(':', '_')}_{phase}"
@@ -122,6 +126,9 @@ AUDITED_SOURCE_BY_SITE = {
         "packages/microcosm-build/src/microcosm/build/frame_sampling.py",
     ),
     "puf_clone_attachment": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
+    "puf_rental_carriers": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
+    "puf_se_health_deduction": "packages/microcosm-build/src/microcosm/build/us_runtime/se_health_placement.py",
+    "survey_rental_line_26": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_archived_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_source_agi.py",
     "puf_live_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_aggregate_records.py",
     **dict.fromkeys(
@@ -192,6 +199,7 @@ AUDITED_SOURCE_BY_SITE = {
     "exact_k_pcg64_selection": "packages/microcosm-calibrate/src/microcosm/calibrate/exact_k.py",
     "prior_year_income_training_cap": "packages/microcosm-build/src/microcosm/build/us_runtime/prior_year_income.py",
     "childcare_training_cap": "packages/microcosm-build/src/microcosm/build/us_runtime/childcare.py",
+    "retirement_contributions_cps_joint_draw": "packages/microcosm-build/src/microcosm/build/us_runtime/joint_retirement.py",
     "retirement_contributions_training_cap": "packages/microcosm-build/src/microcosm/build/us_runtime/retirement_contributions.py",
     "disability_benefits_training_cap": "packages/microcosm-build/src/microcosm/build/us_runtime/disability_benefits.py",
     "housing_inputs_training_cap": "packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py",
@@ -286,6 +294,21 @@ def test_protocol_digest_covers_every_draw_site_field() -> None:
 def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
     assert "geography_block_draw" not in LEGACY_V1_PROTOCOL.streams
     assert all("block" not in site.id for site in LEGACY_V1_PROTOCOL.sites)
+
+
+def test_health_receiver_draw_uses_the_tax_unit_key_only_in_the_current_protocol():
+    site = LEGACY_V1_1_PROTOCOL.site("puf_se_health_deduction")
+    assert site.seed_material == (
+        "build_model_seed",
+        "literal_salt=puf_se_health_deduction",
+        "tax_unit_id",
+    )
+    assert site.id not in {draw.id for draw in LEGACY_V1_PROTOCOL.sites}
+    for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL):
+        kernel = next(k for k in protocol.kernels if k.id == site.kernel)
+        assert (
+            "microcosm.build.us_runtime.se_health_placement" in kernel.source_modules
+        ) == (protocol is LEGACY_V1_1_PROTOCOL)
 
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
@@ -596,7 +619,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 85
     child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
@@ -642,7 +665,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Anthony accepted on 2026-12-22.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "6adc39ef13d70cc41cbc532b193bd1cf758d6dcc71bea1ca7f5462544b060021"
+        == '1610bf02a802cf86ab0e9b959da7cd5f968a6a44faf7546becbd8c6c663e25dc'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

@@ -16,8 +16,8 @@ measures, and how `fiscal_targets.py` binds them now.
 
 The amount nets losses against income. The count is every return with an
 entry on the line, net income or net loss. Table 1.4 splits each line into a
-"net income" column and a "net loss" column, and the HT2 columns are their
-union. Publication 1304 prints this convention for its own "(less loss)"
+"net income" column and a "net loss" column. The HT2 concept covers both.
+The published totals can differ. Publication 1304 uses this convention for its own "(less loss)"
 lines: in the TY2021 report's summary table, TY2020 business "net income
 (less loss)" returns are 27,727 thousand = 19,977 net income + 7,750 net
 loss, and partnership and S corporation returns are 9,002 = 5,902 + 3,100.
@@ -109,24 +109,38 @@ lineage:
   income less net loss). Line 26 is after the passive-loss limitation; that
   these PUF fields are too is not verified here. The re-solve lands the
   line-26 net at $98.4B against $95.9B, so the levels are compatible.
+  In the national base, a nonzero sum of the head's and spouse's CPS
+  `RNT_VAL` identifies survey tax units with rent. Within income groups,
+  reported amounts rank those units for assignment from the tax-file
+  distribution of line 26, including losses. The build matches weighted
+  dollars per carrier separately for gains and losses. Dependents keep
+  their own survey reports on both halves. The raw `RNT_VAL` stays on the
+  frame for uses such as matching reported investment income to the ACS.
+  A tax-file copy's line 26 amount isn't drawn from its `RNT_VAL`, so on that
+  half the match pairs one household's report with another return's amount.
+  SNAP, SSI and TANF still read the shared `rental_income` input and so
+  see the taxable amounts for filers on both halves.
 
 - The six measure ids bind these concepts.
 - Only HT2 and the district file are reviewed to publish them
   (`_SOI_NET_INCOME_LESS_LOSS_FAMILIES`). The same id from any other family
   raises `UnregisteredSoiNetIncomeLessLossFamilyError`, because Table 1.4
   publishes these lines as one-sided columns.
-- The one-sided concepts (`business_net_profits` / `business_net_losses`,
-  `partnership_and_s_corp_income` / `_losses`, `rent_and_royalty_net_income` /
-  `_losses`) are reserved for Table 1.4's split columns. No pinned fact uses
-  them. Two of them changed so a future leg binds correctly:
-  - the business legs now read `total_self_employment_income`;
-  - `rent_and_royalty_net_income` is now a positive part, like every other
-    income leg. It keeps farm rental, as Table 1.4's total does.
+- Table 1.4's national all-returns rows bind `business_net_profits`
+  and `business_net_losses` when present. Both read the filing unit's
+  `total_self_employment_income`. A profit counts above zero. A loss
+  counts below zero and contributes its size in dollars. No income band
+  binds. The other one-sided concepts remain available for matching rows.
 
-  PolicyEngine/chronicle#346 asks Chronicle for those legs.
+As soon as the feed supplies `business_net_income_amount` and
+`business_net_loss_amount`, the release checks each against the 25% error
+limit for Table 1.4 national dollar rows
+(`US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT`). Check both fits on
+the first sample build.
 
-On the pinned feed (`consumer_facts_us_51aa40f`, compile at 2024 with aging,
-the packaged district crosswalk and Medicaid substitution) the change:
+The original comparison used `consumer_facts_us_51aa40f` at 2024 with
+aging, the packaged district crosswalk and Medicaid substitution.
+On that feed, the change
 
 - rebinds 3,294 specs. 312 are the Historic Table 2 rows on
   `national_state` (6 ids × 51 states + the US row). The other 2,982 sit on
@@ -146,14 +160,15 @@ the packaged district crosswalk and Medicaid substitution) the change:
   - a less-loss amount equals the net-income leg's amount minus the net-loss
     leg's amount.
 
-  For business this is the published identity in every year (N00900 =
-  Table 1.4 NI + NL returns, A00900 = NI − NL), and for partnership and S
-  corporation in TY2020's combined columns. Table 1.4's rental legs report a
-  different line (Schedule E lines 26 + 39 + 40, which is why the model's
-  rental legs add farm rent), and its TY2021+ partnership and S-corp legs are
-  per entity type. For those two the property checks the model's own
-  decomposition of one signed column, not a published identity. Hypothesis
-  property: `test_net_income_less_loss_rows_are_the_sum_of_their_table_1_4_legs`.
+  This identity holds within the model. Published tables can differ.
+  In 2023 Historic Table 2's business net exceeds Table 1.4's profit
+  less loss by about 3.34%. A common growth factor preserves that gap
+  in percentage terms. Scaling both legs by the ratio of the two nets
+  would reconcile the dollars but change both published levels.
+  Table 1.4's rental legs include farm rent. Its partnership and S
+  corporation legs are separate from 2021 onward.
+  `test_net_income_less_loss_rows_are_the_sum_of_their_table_1_4_legs`
+  checks the model identity.
 - **End to end.** `test_net_income_less_loss_rows_materialize_signed_totals_and_nonzero_counts`
   materializes the six concepts through the SOI slice on a fake engine: a
   unit whose members net to a loss, an SSTB-only unit and a farm-rent-only
@@ -167,11 +182,12 @@ the packaged district crosswalk and Medicaid substitution) the change:
   `test_net_income_less_loss_binding_depends_only_on_the_family`.
 - **Pinned feed.** `test_pinned_feed_net_income_less_loss_rows_bind_signed_concepts`
   checks:
-  - every business, partnership and rental row binds its line's concept;
-  - only those rows bind a signed concept;
-  - no row binds a one-sided leg;
-  - `national_state` carries 312 of them;
-  - each family's 51 state rows sum to at most the US row. This is a data
+  - Each signed business, partnership and rental row binds its line's concept.
+  - Only those rows bind a signed concept.
+  - Only the national Table 1.4 all-returns rows for business profit and
+    loss may bind one-sided legs of these concepts, in dollars and returns.
+  - `national_state` carries 312 signed rows.
+  - Each family's 51 state rows sum to at most the US row. This is a data
     pin, not a law: the US row includes territories and other areas, which
     could be net negative for a signed amount.
 
@@ -193,18 +209,11 @@ drops the Schedule C counts:
 3. **Drop** the rows whose concept differs. That is all but the rental
    amount: 260 on `national_state`.
 
-**The frame limits option 1.** The `puf_tax_detail` stage lists
-`self_employment_income_before_lsr` under `nonnegative_outputs`
-(`us/spec/sources.yaml`), although the donor's `self_employment_income` is
-the signed E00900. As a result:
-
-- the Route A frame carries 0.39M weighted Schedule C loss units before
-  calibration (0.65M after), against 8.39M loss returns in Table 1.4
-  TY2022;
-- a nonzero Schedule C count can still be met only by adding profit
-  carriers until the frame carries losses;
-- partnership and rental (line 26) do carry losses: 1.68M and 3.66M units before
-  calibration.
+The historical comparison below used a draw that clipped ordinary
+Schedule C losses. The current draw preserves both signs in both columns.
+The pin uses their sum. QBI reconciliation keeps each filer's sum.
+A qualified loss stays in the service column when that filer has the
+service flag.
 
 ## Effect on the Route A calibration
 
@@ -224,7 +233,7 @@ the signed E00900. As a result:
 | Kish ESS | | 77,794 | 77,306 | 81,036 | 84,834 |
 
 - The concept-exact binding is right on what the IRS columns measure, and costs nothing elsewhere.
-- Its Schedule C profit units (1.28×) and profits (0.87×) are off because the frame has few Schedule C losses.
+- The historical frame had few Schedule C losses. Its profit count ran high and its profit amount ran low.
 - The rebase gets profits right and the net 1.3× high, for the same reason. It also needs PolicyEngine/chronicle#346 and has no partnership counterpart.
 - Dropping the rows lets Schedule C reach $1.3T.
 

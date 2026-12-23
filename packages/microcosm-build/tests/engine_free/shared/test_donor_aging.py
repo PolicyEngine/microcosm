@@ -319,6 +319,34 @@ def test_disclosure_records_must_be_one_boolean_per_row(mask):
         )
 
 
+def test_withheld_columns_show_no_level_however_many_records_they_have():
+    frame = pd.DataFrame({name: [100.0] * 20 for name in "abc"})
+    plan = _plan(
+        [
+            AgingGroup("a", ("a",), (AnchorLeg(LEG_POSITIVE, 300.0),)),
+            AgingGroup("b", ("b",), (AnchorLeg(LEG_POSITIVE, 300.0),)),
+        ],
+        follows=(FollowRule("c", "a"),),
+    )
+
+    def age(**kwargs):
+        return age_donor(
+            frame, weights=np.ones(20), plan=plan, columns=list("abc"), **kwargs
+        )
+
+    aged, receipt = age(withheld_columns=["a", "c"])
+    full, _ = age()
+    pd.testing.assert_frame_equal(aged, full)
+    hidden, shown = (group["legs"][0] for group in receipt["groups"])
+    for name in ("weighted_carriers", "donor_level_before", "donor_level_after"):
+        assert hidden[name] is None and shown[name] > 0
+    assert hidden["factor"] is None and shown["factor"] == 3
+    assert receipt["follows"][0]["mass_ratio"] is None
+    assert receipt["withheld_columns"] == ["a", "c"]
+    with pytest.raises(DonorAgingError, match="undeclared"):
+        age(withheld_columns=["d"])
+
+
 def test_a_net_anchor_that_triples_both_signs_is_marked():
     values = [300.0] * 12 + [-200.0] * 12
     frame = pd.DataFrame({"a": values})

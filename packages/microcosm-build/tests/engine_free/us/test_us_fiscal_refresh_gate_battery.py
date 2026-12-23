@@ -202,7 +202,7 @@ def test_the_tool_keeps_every_gate_its_bindings_call(release) -> None:
 
 
 def test_every_stage_has_one_entry_but_the_release_checks() -> None:
-    assert len(_STAGES) == 78
+    assert len(_STAGES) == 80
     assert stage_entries(NATIONAL_RELEASE_CHECKS_STAGE) == _RELEASE_CHECKS
     for stage in _STAGES:
         if stage != NATIONAL_RELEASE_CHECKS_STAGE:
@@ -220,7 +220,7 @@ def test_only_the_stages_after_the_solve_wait_for_the_end() -> None:
     # They wait so that a failed build still writes its H5 and record; a
     # stage before the solve stops the build at its place. Two stages before
     # the solve also have a place that waits, for a build with an earlier
-    # failure on record (microcosm#547), and one always waits.
+    # failure on record (microcosm#547), and three always wait.
     places = stage_places_in_call_order(NATIONAL_PART, "_main")
     waiting = {place.stage for place in places if place.waits}
     stopping = {place.stage for place in places if not place.waits}
@@ -230,6 +230,8 @@ def test_only_the_stages_after_the_solve_wait_for_the_end() -> None:
         "national.degenerate_input",
         "national.ecps_parity",
         "national.retirement_distributions",
+        "national.support_half_levels",
+        "national.dependent_drawn_income",
     }
     assert waiting & stopping == {"national.degenerate_input", "national.ecps_parity"}
     assert stopping - before_the_solve == {NATIONAL_END_STAGE}

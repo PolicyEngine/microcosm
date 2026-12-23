@@ -8340,6 +8340,13 @@ def test_us_table_1_4_dollar_rows_have_exactly_one_bound() -> None:
             if requirement.matches(name=name)
         ]
         assert len(holders) == 1, (name, holders)
+    # Not covered until a build shows how closely the two deduction rows fit.
+    for measure in ("pension_contribution", "health_insurance"):
+        deduction = f"irs_soi.ty2023.table_1_4.all.self_employed_{measure}_ald@2024"
+        assert not any(
+            requirement.matches(name=deduction)
+            for requirement in US_CRITICAL_TARGET_FIT_REQUIREMENTS
+        )
     for requirement in US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS:
         assert not requirement.required
         assert not requirement.allow_incumbent_improvement

@@ -20,15 +20,17 @@ Counts are not aged, as for the targets. So a donor column and the targets
 that bind it carry one level and one projection, whatever factor the file
 carried.
 
+Education. Use the aligned 2015 credit without uprating. After the
+deduction check, rebuild tuition from the deduction and Form 8863 line 10.
+
 Index (ruling R4). AGI per return at the build year is Table 1.1's TY2023 AGI
 per return times the targets' AGI factor. A column that carries factor ``c``
 from TY2015 takes ``AGI_pr(build) / (AGI_pr(2015) * c)``.
 
-Gate. Before aging, each index leg's checks compare the donor's regular
-records with their TY2015 field times ``c`` (microcosm#1248's per-record
-test). A share below the declared minimum refuses the donor, so a processed
-file that carries another level cannot take the wrong index. The checks run
-when the donor is built, before the QRF fit.
+Gate. Every index leg and the self-employed health anchor check regular
+records against their TY2015 field times the carried factor. A share below
+the declared minimum refuses the donor before the QRF fit. For an anchor,
+this check verifies the source only. The SOI level sets the new amount.
 
 Rebuild (ruling R7). ``partnership_self_employment_net_earnings`` is the
 archived generator's gross Schedule SE income less Schedule C and Schedule F,
@@ -76,6 +78,10 @@ from microcosm.build.donor_aging import (
     age_donor,
     band_record_count,
 )
+from microcosm.build.us_runtime.education_tuition import (
+    AOTC_TOTAL,
+    LLC_TOTAL,
+)
 from microcosm.build.us_runtime.puf_source_agi import source_year_puf_layout
 from microcosm.build.us_runtime.puf_source_schedule_e import (
     PUF_SOURCE_YEAR_SCHEDULE_E_REQUIRED_COLUMNS,
@@ -84,6 +90,10 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     SCHEDULE_E_PASSIVE_S_CORP_PART,
     processed_puf_tax_unit_partnership_s_corp_income,
     source_year_puf_partnership_s_corp_income,
+)
+from microcosm.build.us_runtime.puf_support import (
+    PUF_PLACED_DRAWS,
+    PUF_SE_HEALTH_DEDUCTION,
 )
 from microcosm.build.us_runtime.target_aging import TargetProjectionFactors
 
@@ -209,15 +219,6 @@ class UsPufDonorAgingDeclaration:
         columns.extend(self.unaged)
         return tuple(columns)
 
-    def replaced_columns(self) -> dict[str, str]:
-        """Return each column a later stage replaces, with that stage."""
-
-        return {
-            column: str(entry["stage"])
-            for column, entry in self.unaged.items()
-            if entry["kind"] == "replaced"
-        }
-
     def index_legs(self) -> tuple[tuple[str, Mapping[str, Any]], ...]:
         """Return (group name, leg) for every index leg."""
 
@@ -226,6 +227,16 @@ class UsPufDonorAgingDeclaration:
             for group in self.groups
             for leg in group["legs"]
             if leg["basis"] == "index"
+        )
+
+    def gated_legs(self) -> tuple[tuple[str, Mapping[str, Any]], ...]:
+        """Return all legs with a per-record check, including anchors."""
+
+        return tuple(
+            (str(group["name"]), leg)
+            for group in self.groups
+            for leg in group["legs"]
+            if "gate" in leg
         )
 
     def anchored_legs(self) -> tuple[tuple[str, Mapping[str, Any]], ...]:
@@ -242,9 +253,11 @@ class UsPufDonorAgingDeclaration:
         """Return the TY2015 fields that the gate and the rebuilds read."""
 
         fields: list[str] = []
-        for _, leg in self.index_legs():
+        for _, leg in self.gated_legs():
             for check in leg["gate"]:
                 fields.append(str(check["field"]))
+        if AOTC_TOTAL in self.unaged:
+            fields.extend(("E87521", "E87530", "E03230"))
         if any(rule.get("rebuild") for rule in self.follows):
             fields.extend(_REBUILD_FIELDS)
         return tuple(dict.fromkeys(fields))
@@ -338,6 +351,15 @@ def _declaration_problems(payload: Mapping[str, Any]) -> list[str]:
                 problems.append(f"group {name!r} names an invalid related measure")
     if len(set(names)) != len(names):
         problems.append("group names must be unique")
+    if not any(
+        group.get("members") == [PUF_SE_HEALTH_DEDUCTION]
+        and any(
+            leg.get("basis") == "anchor" and leg.get("gate")
+            for leg in group.get("legs", [])
+        )
+        for group in payload["groups"]
+    ):
+        problems.append(f"{PUF_SE_HEALTH_DEDUCTION} needs its own checked anchor")
 
     rebuilds = 0
     for rule in payload["follows"]:
@@ -394,15 +416,12 @@ def _leg_problems(
             problems.append(f"{label} needs a pos or neg parent leg")
         if not leg.get("parent_members"):
             problems.append(f"{label} needs parent members")
-    if basis == "index":
+    if basis == "index" or "carried" in leg or "gate" in leg:
         if leg.get("carried") not in carried:
             problems.append(f"{label} names an unknown carried factor")
         checks = leg.get("gate") or []
         if not checks:
-            problems.append(
-                f"{label} has no gate check: an index needs the level its "
-                "column carries, verified record by record"
-            )
+            problems.append(f"{label} has no gate check for its carried factor")
         for check in checks:
             if not check.get("columns") or not check.get("field"):
                 problems.append(f"{label} has a gate check without columns or field")
@@ -816,6 +835,25 @@ class UsPufDonorAging:
                 "The PUF donor does not carry the levels its aging declares: "
                 + "; ".join(_failure_text(check) for check in failures)
             )
+        if AOTC_TOTAL in self.declaration.unaged:
+            # The gate saw the processed deduction alone. Now use the aligned
+            # source amounts. The processed E87521 has been scaled up.
+            regular = self.regular_count
+            fields = self.source_year_fields
+            credit = fields["E87521"]
+            # Section 222(c)(2)(A) rules out both claims for one student.
+            # Treat deduction students as Lifetime Learning students.
+            tuition = fields["E87530"] + fields["E03230"]
+            for name in ("E87521", "E87530", "E03230"):
+                if not np.isfinite(fields[name]).all() or (fields[name] < 0).any():
+                    raise ValueError(f"Invalid source education amounts for {name}.")
+            # Aggregate replacements have no student evidence. Give them
+            # zero. Restore the carried level so the existing index applies.
+            padding = (0, len(frame) - regular)
+            frame[AOTC_TOTAL] = np.pad(credit, padding)
+            frame[LLC_TOTAL] = np.pad(
+                tuition, padding
+            ) * self.declaration.carried_factor("agi_per_return")
         helper_columns = []
         for name, values in self.helper_values.items():
             frame[_helper(name)] = values
@@ -835,6 +873,9 @@ class UsPufDonorAging:
             plan=self.plan,
             columns=columns,
             disclosure_records=np.arange(len(frame)) < self.regular_count,
+            withheld_columns=[
+                column for column in PUF_PLACED_DRAWS if column in columns
+            ],
         )
         aged = aged.drop(columns=helper_columns)
         if donor_build_summary is not None:
@@ -853,7 +894,7 @@ class UsPufDonorAging:
         payload = self.declaration.payload["gate"]
         regular = slice(0, self.regular_count)
         results: list[dict[str, object]] = []
-        for group, leg in self.declaration.index_legs():
+        for group, leg in self.declaration.gated_legs():
             carried = leg["carried"]
             factor = self.declaration.carried_factor(carried)
             for check in leg["gate"]:

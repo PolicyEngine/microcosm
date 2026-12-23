@@ -68,28 +68,56 @@ def test_processed_puf_sstb_alias_is_carried_without_redrawing() -> None:
     assert values.tolist() == [-20.0, 0.0, 300.0]
 
 
-def test_boolean_tax_unit_counts_are_preserved_and_source_aligned() -> None:
+def _place_flags(
+    roles: list[str], self_employment: list[float], units: list[int], drawn: dict
+) -> tuple[list[float], object]:
     person = pd.DataFrame(
         {
-            "person_tax_unit_id": [1, 1, 1, 2, 2],
-            "self_employment_income_before_lsr": [0.0, 50.0, 100.0, 0.0, 25.0],
+            "person_tax_unit_id": units,
+            "tax_unit_role_input": roles,
+            "self_employment_income_before_lsr": self_employment,
             "business_is_sstb": 0.0,
         }
     )
-
-    puf_support_module._write_person_tax_unit_boolean_counts(
+    dropped = puf_support_module._write_person_tax_unit_boolean_counts(
         person,
-        mask=pd.Series(True, index=person.index),
+        # The finalizer lets only the head and spouse hold a flag.
+        mask=person["tax_unit_role_input"].ne("DEPENDENT").to_numpy(),
         column="business_is_sstb",
-        totals=pd.Series({1: 2.0, 2: 1.0}),
+        totals=pd.Series(drawn, dtype="float64"),
+        unit_weights=pd.Series(10.0, index=list(drawn)),
         fallback_basis_columns=("self_employment_income_before_lsr",),
     )
+    return person["business_is_sstb"].tolist(), dropped
 
-    assert person.groupby("person_tax_unit_id")["business_is_sstb"].sum().to_dict() == {
-        1: 2.0,
-        2: 1.0,
-    }
-    assert person["business_is_sstb"].tolist() == [0.0, 1.0, 1.0, 0.0, 1.0]
+
+def test_boolean_tax_unit_counts_are_preserved_and_source_aligned() -> None:
+    flags, dropped = _place_flags(
+        ["DEPENDENT", "SPOUSE", "HEAD", "SPOUSE", "HEAD"],
+        [0.0, 50.0, 100.0, 0.0, 25.0],
+        [1, 1, 1, 2, 2],
+        {1: 2.0, 2: 1.0},
+    )
+    assert flags == [0.0, 1.0, 1.0, 0.0, 1.0]
+    assert dropped.units == 0
+
+
+def test_a_flag_goes_to_a_filer_and_never_to_a_dependent() -> None:
+    # The dependent has the most self-employment income (microcosm#2105).
+    flags, dropped = _place_flags(
+        ["DEPENDENT", "SPOUSE", "HEAD"], [900.0, 50.0, 0.0], [1, 1, 1], {1: 1.0}
+    )
+    assert flags == [0.0, 1.0, 0.0]
+    assert dropped.units == 0
+    # With nothing to choose by, the head has it, wherever the head is listed.
+    flags, _ = _place_flags(
+        ["DEPENDENT", "SPOUSE", "HEAD"], [900.0, 0.0, 0.0], [1, 1, 1], {1: 1.0}
+    )
+    assert flags == [0.0, 0.0, 1.0]
+    # One filer holds one flag. The second has nobody, so it is counted.
+    flags, dropped = _place_flags(["HEAD", "DEPENDENT"], [0.0, 900.0], [1, 1], {1: 2.0})
+    assert flags == [1.0, 0.0]
+    assert (dropped.units, dropped.weighted_total) == (1, 10.0)
 
 
 def test_reconciliation_restores_sstb_routes_total_pools_and_exposure_caps() -> None:
@@ -444,7 +472,42 @@ def test_qbi_seed_receipt_rejects_non_contract_person_output() -> None:
         )
 
 
-def test_sstb_requires_a_positive_qualified_mapped_source() -> None:
+@pytest.mark.parametrize(
+    ("main", "service", "classified", "qualified", "expected"),
+    [
+        (-500, 200, False, True, (-300, 0)),
+        (200, -500, True, True, (0, -300)),
+        (-200, 500, True, True, (0, 300)),
+        (200, -500, True, False, (-300, 0)),
+        (200, -200, True, True, (0, 0)),
+    ],
+)
+def test_mixed_business_draw_keeps_net_and_qualification(
+    main, service, classified, qualified, expected
+):
+    person = _qbi_person()
+    person.loc[100, "business_is_sstb"] = classified
+    person.loc[100, "self_employment_income_before_lsr"] = main
+    person.loc[100, "sstb_self_employment_income_before_lsr"] = service
+    person.loc[100, "self_employment_income_would_be_qualified"] = False
+    person.loc[100, "sstb_self_employment_income_would_be_qualified"] = qualified
+    result = with_us_qbi_input_reconciliation(_frame(person))
+    row = result.person.loc[100]
+    assert (
+        row["self_employment_income_before_lsr"],
+        row["sstb_self_employment_income_before_lsr"],
+    ) == expected
+    assert row["business_is_sstb"] == bool(expected[1])
+    assert row["self_employment_income_would_be_qualified"] == (
+        qualified and not expected[1]
+    )
+    assert row["sstb_self_employment_income_would_be_qualified"] == bool(expected[1])
+    pd.testing.assert_frame_equal(
+        result.person, with_us_qbi_input_reconciliation(result).person
+    )
+
+
+def test_sstb_requires_a_qualified_mapped_source() -> None:
     person = _qbi_person(200)
     row = 100
     person.loc[row, "business_is_sstb"] = True

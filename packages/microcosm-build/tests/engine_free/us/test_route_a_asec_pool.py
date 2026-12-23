@@ -21,8 +21,12 @@ instead of deriving them, so these tests hold them to the registries:
   comment, under another year or outside the registry does not pass.
   ``tools/route_a/check_registry_pins.py`` does the parsing.
 - The default-pool registration differs from the rerun registration only in
-  its pool and its seeded LKWEEKS archive, and its argv builder maps any pool
+  its pool, its seeded LKWEEKS archive, its crosswalk and its facts file check,
+  and its argv builder maps any pool
   year for year (a Hypothesis property).
+- The default-pool registration passes the crosswalk of the pinned facts file's
+  district plan, the template names that facts file, and the runner refuses a
+  plan with a facts file other than the one its commit pins.
 - The template as it stood before d2603 still validates on main, on its own
   2022-2024 pool: the student debt pilot's base (d2606) runs on it.
 """
@@ -50,6 +54,17 @@ from microcosm.build.us_runtime import weeks_unemployed
 from microcosm.build.us_runtime.asec_sources import (
     ASEC_DEFAULT_POOL_INCOME_YEARS,
     ASEC_SOURCE_ARTIFACTS,
+)
+from microcosm.build.us_runtime.congressional_district_geography import (
+    SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
+    congressional_district_distribution_from_ledger_facts,
+)
+from microcosm.build.us_runtime.congressional_district_vintage import (
+    DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN,
+    congressional_district_crosswalk_source_plan,
+    congressional_district_plan_prefix,
+    load_congressional_district_vintage_crosswalk,
+    translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.education_assistance_source import (
     ASEC_EDUCATION_ASSISTANCE_ARCHIVES,
@@ -86,6 +101,7 @@ EDU_PIN_REL = (
     "packages/microcosm-build/src/microcosm/build/us_runtime/"
     "education_assistance_source.py"
 )
+FEED_PIN_REL = "packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json"
 # Where these tests tell route_a.sh its inputs live.
 _INPUT_ROOT = "/route-a"
 _STORAGE = f"{_INPUT_ROOT}/storage"
@@ -296,6 +312,85 @@ def test_every_template_asec_pin_is_its_registry_s() -> None:
     assert PurePosixPath(SEED.path).name == lkweeks[1]
 
 
+def test_the_default_pool_crosswalk_is_on_the_pinned_facts_file_s_plan() -> None:
+    # The base draws districts from the SOI district rows of the pinned facts
+    # file, and the crosswalk refuses rows of another Congress's plan.
+    argv = plan_lib.planned_argv(_template_plan())
+    flag = "--congressional-district-vintage-crosswalk"
+    passed = PurePosixPath(argv[argv.index(flag) + 1])
+    in_tree = passed.relative_to(plan_lib.IMAGE_REPO_ROOT)
+    crosswalk = load_congressional_district_vintage_crosswalk(ROOT / in_tree)
+    assert congressional_district_crosswalk_source_plan(crosswalk) == (
+        DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN
+    )
+    # The file the command passes is the one the registration verifies.
+    (row,) = plan_lib.tree_file_rows(DEFAULT_POOL_TOOL, ROOT)
+    assert (row["path"], row.get("problem")) == (str(in_tree), None)
+
+
+def test_the_default_pool_crosswalk_carries_a_district_row_into_the_draw() -> None:
+    # The base's congressional_district_assignment step, up to the draw, on one
+    # made-up return count of the record set and district plan it reads.
+    crosswalk = load_congressional_district_vintage_crosswalk(
+        ROOT / DEFAULT_POOL_TOOL.tree_files["cd_vintage_crosswalk"].path
+    )
+    plan = DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN
+    returns = {
+        "value": 1000.0,
+        "period": {"type": "tax_year", "value": 2023},
+        "geography": {
+            "level": "congressional_district",
+            "id": f"{congressional_district_plan_prefix(plan)}0101",
+        },
+        "layout": {"record_set_id": SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID},
+        "observed_measure": {"source_measure_id": "return_count", "unit": "count"},
+        "source": {"source_name": "irs_soi"},
+        "source_record_id": "made-up-row",
+    }
+    distribution = congressional_district_distribution_from_ledger_facts(
+        translate_congressional_district_facts_to_current_vintage([returns], crosswalk)
+    )
+    assert set(distribution["state_fips"]) == {"01"}
+    assert distribution["sampling_weight"].sum() == pytest.approx(1000.0)
+
+
+def test_the_template_names_the_facts_file_main_pins() -> None:
+    pinned = json.loads((ROOT / FEED_PIN_REL).read_text())["facts_sha256"]
+    facts = _template_plan().inputs["base_ledger_facts"]
+    assert facts.sha256 == pinned
+    assert facts.uri == (f"volume://{plan_lib.cas_volume_path(pinned, facts.filename)}")
+
+
+def test_the_runner_refuses_a_facts_file_the_commit_does_not_pin(
+    tmp_path: Path,
+) -> None:
+    plan = _template_plan()
+    planned = plan.inputs["base_ledger_facts"].sha256
+    pin = tmp_path / FEED_PIN_REL
+    pin.parent.mkdir(parents=True)
+
+    def problem(text: str | None) -> object:
+        pin.unlink(missing_ok=True)
+        if text is not None:
+            pin.write_text(text)
+        (row,) = plan_lib.tree_pin_rows(plan, tmp_path)
+        assert (row["name"], row["path"]) == ("base_ledger_facts", FEED_PIN_REL)
+        return row.get("problem")
+
+    assert problem(json.dumps({"facts_sha256": planned})) is None
+    # The refusal names the digest the commit needs.
+    assert "a" * 64 in str(problem(json.dumps({"facts_sha256": "a" * 64})))
+    for unreadable in (None, "{", "[]", "{}", json.dumps({"facts_sha256": None})):
+        assert "no readable facts_sha256" in str(problem(unreadable)), unreadable
+
+
+def test_only_the_default_pool_registration_reads_the_commit_s_facts_pin() -> None:
+    # The historical registrations' commits and facts files are fixed, and a
+    # plan of theirs keeps validating.
+    readers = {name for name, tool in plan_lib.TOOLS.items() if tool.tree_pins}
+    assert readers == {DEFAULT_POOL_TOOL.name}
+
+
 def test_the_driver_s_base_command_is_the_default_pool_registration_s(
     tmp_path: Path,
 ) -> None:
@@ -331,7 +426,6 @@ def test_staging_moves_the_verified_path_not_a_file_of_the_same_name(
     ) == ["--asec-h5", f"2025={staged}", "--asec-h5", f"2025={misplaced}"]
 
 
-#: The SOI district draw that block_v1 replaces: two flags with a value, one without.
 #: The legacy rule's district draw, which block_v1 drops. Both rules keep the
 #: feed: the base ages the PUF donor from it (microcosm#1248).
 _DISTRICT_DRAW_FLAGS = {
@@ -363,8 +457,9 @@ def _load_builder():
 
 
 def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
-    # The default stays the published run's command: the differential test
-    # above holds it to the legacy Modal registration flag for flag.
+    # The default stays the published run's command, except for the crosswalk:
+    # the differential test above holds it to the legacy Modal registration
+    # flag for flag.
     legacy = _driver_base_argv(tmp_path)
     assert "--location-rule" not in legacy
     block_v1 = _driver_base_argv(tmp_path, {"LOCATION_RULE": "block_v1"})
@@ -377,16 +472,24 @@ def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
         "0",
     ]
     # Everything else is the legacy command: the same inputs, pool and order,
-    # with the feed that ages the PUF donor, the crosswalk the release checks
-    # and the ladder the draw samples.
-    location = {"--location-rule": 1, "--location-seed": 1}
-    assert _without(block_v1, location) == _without(legacy, _DISTRICT_DRAW_FLAGS)
-    for flag in (
-        "--ledger-facts",
-        "--congressional-district-vintage-crosswalk",
-        "--block-ladder-artifact",
-    ):
+    # with the feed that ages the PUF donor and the ladder both draws sample.
+    # The crosswalks differ: the legacy draw reads the pinned facts file's
+    # district rows, so it takes the crosswalk of their plan. block_v1 reads no
+    # district row, and keeps the 117th's.
+    crosswalk = "--congressional-district-vintage-crosswalk"
+    location = {"--location-rule": 1, "--location-seed": 1, crosswalk: 1}
+    assert _without(block_v1, location) == _without(
+        legacy, {**_DISTRICT_DRAW_FLAGS, crosswalk: 1}
+    )
+    for flag in ("--ledger-facts", "--block-ladder-artifact"):
         assert block_v1[block_v1.index(flag) + 1] == legacy[legacy.index(flag) + 1]
+    assert [
+        PurePosixPath(argv[argv.index(crosswalk) + 1]).name
+        for argv in (legacy, block_v1)
+    ] == [
+        "congressional_district_vintage_crosswalk_118_to_119.csv",
+        "congressional_district_vintage_crosswalk.csv",
+    ]
 
 
 def test_the_base_tool_accepts_the_driver_s_block_v1_command(tmp_path: Path) -> None:
@@ -2118,7 +2221,9 @@ def test_the_registry_checker_refuses_unreadable_sources_and_bad_usage() -> None
     assert (split.returncode, split.stdout) == (3, "PINS[2024] pins z\\nx, not a\n")
 
 
-def test_the_default_pool_registration_changes_only_the_pool_and_its_seed() -> None:
+def test_the_default_pool_registration_changes_only_its_pool_and_district_files() -> (
+    None
+):
     tool = DEFAULT_POOL_TOOL
     rerun = plan_lib.US_PUF_SUPPORT_BASE_RERUN
     assert plan_lib.TOOLS[tool.name] is tool
@@ -2130,6 +2235,8 @@ def test_the_default_pool_registration_changes_only_the_pool_and_its_seed() -> N
             stages=rerun.stages,
             argv_builder=rerun.argv_builder,
             home_seeds=rerun.home_seeds,
+            tree_files=rerun.tree_files,
+            tree_pins=rerun.tree_pins,
         )
         == rerun
     )

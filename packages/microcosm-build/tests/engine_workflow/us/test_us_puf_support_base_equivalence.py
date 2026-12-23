@@ -23,6 +23,7 @@ from microcosm.build.us_runtime import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
 )
+from microcosm.build.us_runtime.puf_qrf_chain import NATIONAL_QRF_TARGET_ORDER
 from microcosm.frame import Frame
 from test_support.paths import paths_for
 
@@ -443,11 +444,8 @@ def _assert_primary_qrf_raw_bits_identical(
     monolith_root: Path,
     staged_root: Path,
 ) -> None:
-    target_order = (
-        *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
-    )
-    assert len(target_order) == 65
+    target_order = NATIONAL_QRF_TARGET_ORDER
+    assert len(target_order) == 67
     manifest = json.loads((staged_root / "manifest.json").read_text())
     assert tuple(manifest["target_order"]) == target_order
     expected_names = [
@@ -546,11 +544,8 @@ def _assert_successful_stage_profiles(
 ) -> None:
     profile = json.loads((checkpoint_dir / "stage_profile.json").read_text())
     records = profile["stages"]
-    target_order = (
-        *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
-    )
-    assert len(target_order) == 65
+    target_order = NATIONAL_QRF_TARGET_ORDER
+    assert len(target_order) == 67
     target_stages = tuple(
         f"primary_qrf_{index:03d}_{target}" for index, target in enumerate(target_order)
     )

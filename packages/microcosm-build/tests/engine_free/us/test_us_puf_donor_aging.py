@@ -8,8 +8,8 @@ that keep that true as columns are added:
    and a donor output it does not name refuses the donor (R5).
 2. One series per concept: a group's anchor line and the related lines that
    bind the same column take one projection series (R6).
-3. Replaced columns: a column left unaged because a later stage replaces it
-   names that stage, and the stage writes it (R17).
+3. The tax copies keep both retirement deductions. Each has its own
+   source check and moves by AGI per return.
 4. Anchors and index: after aging, each anchored leg's weighted level per
    carrier equals its published level times the targets' factor, and each
    index leg moves by AGI per return growth over the factor the column
@@ -39,6 +39,8 @@ from microcosm.build.donor_aging import (
     DONOR_AGING_ATTR,
     LEG_SIGNED,
     DonorAgingError,
+    DonorAgingPlan,
+    age_donor,
     record_leg_masks,
     weighted_leg_level,
 )
@@ -59,12 +61,10 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     source_year_puf_partnership_s_corp_income,
 )
 from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
-)
-from microcosm.build.us_runtime.retirement_contributions import (
-    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
-    US_RETIREMENT_CONTRIBUTION_STAGE_NAME,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
+    puf_tax_unit_donor_from_arrays,
 )
 from microcosm.build.us_runtime.target_aging import (
     TargetProjectionFactors,
@@ -77,7 +77,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
 
 _DEFAULT_OUTPUTS = (
     *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    *PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
 )
 _BUILD_YEAR = 2024
 # Published TY2015 AGI per return (Table 1.1), as the declaration states it.
@@ -101,13 +101,116 @@ def test_declaration_names_every_default_donor_output_once() -> None:
     assert set(declared) == set(_DEFAULT_OUTPUTS)
 
 
-def test_replaced_columns_are_outputs_of_their_stage() -> None:
-    replaced = _declaration().replaced_columns()
+def test_donor_reads_one_health_deduction_per_return_under_the_build_name() -> None:
+    arrays = {
+        "tax_unit_id": [1, 2],
+        "person_tax_unit_id": [1, 1, 2],
+        "household_weight": [2.0, 1.0],
+        "filing_status": ["JOINT", "SINGLE"],
+        "self_employed_health_insurance_ald": [700.0, 0.0],
+    }
+    donor = puf_tax_unit_donor_from_arrays(
+        arrays, person_outputs=(), tax_unit_outputs=(PUF_SE_HEALTH_DEDUCTION,)
+    )
+    assert "self_employed_health_insurance_ald" not in donor
+    assert donor[PUF_SE_HEALTH_DEDUCTION].tolist() == [700.0, 0.0]
+    arrays["self_employed_health_insurance_ald"] = [700.0, 700.0, 0.0]
+    with pytest.raises(ValueError, match=PUF_SE_HEALTH_DEDUCTION):
+        puf_tax_unit_donor_from_arrays(
+            arrays, person_outputs=(), tax_unit_outputs=(PUF_SE_HEALTH_DEDUCTION,)
+        )
 
-    assert replaced
-    for column, stage in replaced.items():
-        assert stage == US_RETIREMENT_CONTRIBUTION_STAGE_NAME
-        assert column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+
+def test_health_anchor_checks_processed_growth_then_ages_per_carrier(synthetic) -> None:
+    declaration, source, _, table, aging = synthetic
+    group = _group(declaration.payload, "self_employed_health_insurance")
+    assert group["members"] == [PUF_SE_HEALTH_DEDUCTION]
+    assert group["legs"] == [
+        {
+            "leg": "pos",
+            "basis": "anchor",
+            "record_set": "table_1_4",
+            "amount": "self_employed_health_insurance_ald",
+            "returns": "self_employed_health_insurance_ald_returns",
+            "carried": "agi_per_return",
+            "gate": [{"columns": [PUF_SE_HEALTH_DEDUCTION], "field": "E03270"}],
+        }
+    ]
+    assert declaration.record_set_id("table_1_4") == "irs_soi.ty2023.table_1_4"
+    before = table[PUF_SE_HEALTH_DEDUCTION]
+    raw = source["E03270"].iloc[:_REGULAR]
+    np.testing.assert_allclose(before.iloc[:_REGULAR], raw * 1.3559989182295513)
+    weights = table.loc[before > 0, "weight"]
+    mean = (before.loc[weights.index] * weights).sum() / weights.sum()
+    # The synthetic all-returns row has 10,000 carriers. The AGI projection
+    # rises from 100 to 108. The processed level enters the denominator once.
+    factor = (
+        (_anchor_value("self_employed_health_insurance_ald") / 10_000)
+        * (108 / 100)
+        / mean
+    )
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    np.testing.assert_allclose(aged[PUF_SE_HEALTH_DEDUCTION], before * factor)
+
+    table.loc[raw.idxmax(), PUF_SE_HEALTH_DEDUCTION] = raw.max()
+    with pytest.raises(ValueError, match="E03270"):
+        aging.apply(table, columns=_DEFAULT_OUTPUTS)
+
+
+@pytest.mark.parametrize(
+    "measure",
+    [
+        "self_employed_health_insurance_ald",
+        "self_employed_health_insurance_ald_returns",
+    ],
+)
+def test_health_anchor_refuses_a_subgroup_in_place_of_all_returns(
+    synthetic, measure
+) -> None:
+    declaration, _, facts, _, _ = synthetic
+    for fact in facts:
+        if fact.get("layout", {}).get("measure_id") == measure:
+            fact["layout"]["groupby_value_id"] = "joint"
+    with pytest.raises(ValueError, match=measure):
+        resolve_us_puf_donor_aging_plan(declaration, facts, build_year=_BUILD_YEAR)
+
+
+@pytest.mark.parametrize(
+    ("group_name", "column", "field"),
+    [
+        ("traditional_ira", "traditional_ira_contributions_desired", "E03150"),
+        (
+            "self_employed_pension",
+            "self_employed_pension_contributions_desired",
+            "E03300",
+        ),
+    ],
+)
+def test_retirement_deduction_ages_from_its_own_source(
+    synthetic, group_name, column, field
+) -> None:
+    declaration, source, _, table, aging = synthetic
+    group = _group(declaration.payload, group_name)
+    assert group["members"] == [column]
+    (leg,) = group["legs"]
+    assert (leg["leg"], leg["basis"], leg["carried"]) == (
+        "signed",
+        "index",
+        "agi_per_return",
+    )
+    assert leg["gate"] == [{"columns": [column], "field": field}]
+    assert column not in declaration.unaged
+
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    growth = (15e12 / 155e6 * 108 / 100) / (_AGI_2015 / _RETURNS_2015)
+    factor = growth / 1.3559989182295513
+    np.testing.assert_allclose(aged[column], table[column] * factor, rtol=1e-12)
+    np.testing.assert_allclose(
+        aged[column].iloc[:_REGULAR], source[field].iloc[:_REGULAR] * growth, rtol=1e-12
+    )
+    table.loc[0, column] += 100
+    with pytest.raises(ValueError, match=column):
+        aging.apply(table, columns=_DEFAULT_OUTPUTS)
 
 
 def test_related_measures_take_the_anchor_series() -> None:
@@ -153,6 +256,16 @@ def _group(payload: dict, name: str) -> dict:
     [
         (lambda p: p.update(schema_version=2), "schema_version must be 1"),
         (
+            lambda p: p["groups"].remove(_group(p, "self_employed_health_insurance")),
+            PUF_SE_HEALTH_DEDUCTION,
+        ),
+        (
+            lambda p: _group(p, "self_employed_health_insurance")["legs"][0].pop(
+                "gate"
+            ),
+            "no gate check",
+        ),
+        (
             lambda p: _group(p, "student_loan_interest")["legs"][0].update(gate=[]),
             "no gate check",
         ),
@@ -163,7 +276,9 @@ def _group(payload: dict, name: str) -> dict:
             "unknown carried factor",
         ),
         (
-            lambda p: p["unaged"]["traditional_ira_contributions_desired"].pop("stage"),
+            lambda p: p["unaged"].update(
+                other={"kind": "replaced", "reason": "A later step replaces it."}
+            ),
             "must name its stage",
         ),
         (
@@ -238,6 +353,8 @@ def _synthetic_source(declaration, rng: np.random.Generator) -> pd.DataFrame:
             row = {field: 0.0 for field in PUF_SCHEDULE_E_PART_II_LEGS}
             row.update(_AGGREGATE_LEGS[index - _REGULAR])
         row[PUF_SCHEDULE_E_LINE_32] = _line_32(row)
+        # Keep the other synthetic source draws independent of these fields.
+        row.update(E87521=2_300.0, E87530=3_000.0)
         for field in declaration.source_fields():
             if field in row:
                 continue
@@ -366,7 +483,7 @@ def _synthetic_table(
     )
     for column, values in aligned.items():
         table[column] = values
-    for _, leg in declaration.index_legs():
+    for _, leg in declaration.gated_legs():
         carried = declaration.carried_factor(leg["carried"])
         for check in leg["gate"]:
             expected = regular[check["field"]].to_numpy(dtype=np.float64) * carried
@@ -426,6 +543,14 @@ def test_aging_reaches_each_anchor_and_moves_each_index_leg(synthetic) -> None:
         after = _member_sum(aged, group["members"])
         for leg in group["legs"]:
             mask = record_leg_masks(raw)[leg["leg"]]
+            if group["name"] == "puf_llc_tuition_total":
+                expected = np.zeros(len(table))
+                expected[:_REGULAR] = (
+                    aging.source_year_fields["E87530"]
+                    + aging.source_year_fields["E03230"]
+                ) * growth
+                np.testing.assert_allclose(after, expected)
+                continue
             if leg["basis"] == "index":
                 factor = growth / declaration.carried_factor(leg["carried"])
                 for member in group["members"]:
@@ -458,6 +583,140 @@ def test_aging_reaches_each_anchor_and_moves_each_index_leg(synthetic) -> None:
     assert receipt["rebuild"]["passed"]
 
 
+@pytest.mark.parametrize("field", ["E87521", "E87530", "E03230"])
+def test_education_source_requires_each_field(synthetic, field) -> None:
+    declaration, source, facts, _, _ = synthetic
+    arrays = _synthetic_arrays(source, np.random.default_rng(1248))
+    with pytest.raises(ValueError, match=field):
+        prepare_us_puf_donor_aging(
+            facts=facts,
+            build_year=_BUILD_YEAR,
+            arrays=arrays,
+            source_year_puf_csv=source.drop(columns=field),
+            declaration=declaration,
+        )
+
+
+def test_education_uses_unscaled_credit_and_checks_only_the_deduction(
+    synthetic,
+) -> None:
+    _, source, _, table, aging = synthetic
+    table["puf_aotc_credit_total"] = 3_390.0
+    summary: dict[str, object] = {}
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS, donor_build_summary=summary)
+    # Placement drops some tuition and premiums later, so their levels stay out
+    # of the receipt.
+    receipt = summary[US_PUF_DONOR_AGING_SUMMARY_KEY]
+    assert receipt["withheld_columns"] == [
+        "puf_aotc_credit_total",
+        "puf_llc_tuition_total",
+        PUF_SE_HEALTH_DEDUCTION,
+    ]
+    legs = {group["group"]: group["legs"][0] for group in receipt["groups"]}
+    for column, group in (
+        ("puf_llc_tuition_total", "puf_llc_tuition_total"),
+        (PUF_SE_HEALTH_DEDUCTION, "self_employed_health_insurance"),
+    ):
+        hidden = legs[group]
+        assert (aged[column][:_REGULAR] > 0).sum() >= 10
+        for name in ("weighted_carriers", "donor_level_before", "donor_level_after"):
+            assert hidden[name] is None
+            assert legs["charitable_cash"][name] > 0
+        assert all(
+            level[name] is None
+            for level in hidden.get("gross", {}).values()
+            for name in ("weighted_carriers", "level_before", "level_after")
+        )
+    assert legs["puf_llc_tuition_total"]["gross"]
+    assert legs["puf_llc_tuition_total"]["factor"] > 0
+    # An anchored factor is the published level over the donors' own.
+    assert legs["self_employed_health_insurance"]["factor"] is None
+    np.testing.assert_array_equal(
+        aged["puf_aotc_credit_total"][:_REGULAR],
+        source["E87521"][:_REGULAR],
+    )
+    assert not aged["puf_aotc_credit_total"][_REGULAR:].any()
+    table["puf_llc_tuition_total"] *= 2
+    with pytest.raises(ValueError, match="puf_llc_tuition_total"):
+        aging.apply(table, columns=_DEFAULT_OUTPUTS)
+
+
+@pytest.mark.parametrize("deduction", ["E03230", "qualified_tuition_expenses"])
+def test_join_ignores_the_processed_credit(synthetic, deduction) -> None:
+    declaration, source, facts, table, _ = synthetic
+    credit = "puf_aotc_credit_total"
+    tuition = "puf_llc_tuition_total"
+    arrays = _synthetic_arrays(source, np.random.default_rng(2))
+    count = len(arrays["tax_unit_id"])
+    arrays["filing_status"] = np.repeat("SINGLE", count)
+    arrays[deduction] = table[tuition].to_numpy()
+    arrays["E87521"] = arrays["american_opportunity_credit"] = np.full(count, 3_390.0)
+    arrays["E87530"] = np.zeros(count)
+    # Isolate the actual education leg and its source join.
+    plan = puf_donor_aging_module.UsPufDonorAgingDeclaration(
+        {
+            **declaration.payload,
+            "groups": [
+                group for group in declaration.groups if group["name"] == tuition
+            ],
+            "unaged": {credit: declaration.unaged[credit]},
+            "follows": [],
+            "helpers": {},
+            "term_sets": {},
+        }
+    )
+    aging = prepare_us_puf_donor_aging(
+        facts=facts,
+        build_year=_BUILD_YEAR,
+        arrays=arrays,
+        source_year_puf_csv=source,
+        declaration=plan,
+    )
+    donor = puf_tax_unit_donor_from_arrays(
+        arrays,
+        person_outputs=(credit, tuition),
+        tax_unit_outputs=(),
+        donor_aging=aging,
+    )
+    assert donor[credit].iloc[0] == 2_300
+    growth = (15e12 / 155e6 * 1.08) / (_AGI_2015 / _RETURNS_2015)
+    assert donor[tuition].iloc[0] == pytest.approx(
+        (3_000 + source["E03230"].iloc[0]) * growth
+    )
+    assert not donor[[credit, tuition]].iloc[_REGULAR:].any().any()
+
+
+def test_schedule_c_ages_both_columns_by_the_sign_of_the_return() -> None:
+    declaration = _declaration()
+    facts = _synthetic_facts(declaration)
+    levels = {
+        "business_net_income_amount": 600,
+        "business_net_income_returns": 3,
+        "business_net_loss_amount": 800,
+        "business_net_loss_returns": 2,
+    }
+    for fact in facts:
+        measure = fact["layout"].get("measure_id")
+        if measure in levels:
+            assert fact["layout"]["record_set_id"] == "irs_soi.ty2023.table_1_4"
+            fact["value"] = levels[measure]
+    plan, _ = resolve_us_puf_donor_aging_plan(declaration, facts, build_year=2024)
+    group = next(group for group in plan.groups if group.name == "schedule_c")
+    main = "self_employment_income_before_lsr"
+    service = "sstb_self_employment_income_before_lsr"
+    table = pd.DataFrame({main: [150.0, 50.0, -25.0], service: [-50.0, -100.0, 25.0]})
+    aged, _ = age_donor(
+        table,
+        weights=[1, 2, 3],
+        plan=DonorAgingPlan(plan.plan_id, 2024, (group,)),
+        columns=(main, service),
+    )
+    # Profit grows from 100 to 600 / 3 * 1.12. Loss grows from 50 to
+    # 800 / 2 * 1.12. Opposite amounts still cancel on the last return.
+    np.testing.assert_allclose(aged[main], [336, 448, -56])
+    np.testing.assert_allclose(aged[service], [-112, -896, 56])
+
+
 def test_business_legs_take_net_business_income(synthetic) -> None:
     declaration, _, _, table, aging = synthetic
     summary: dict[str, object] = {}
@@ -469,10 +728,9 @@ def test_business_legs_take_net_business_income(synthetic) -> None:
         for leg in group["legs"]
         if leg["basis"] == "anchor"
     }
-    for name in ("partnership", "s_corporation"):
+    for name in ("schedule_c", "partnership", "s_corporation"):
         assert sources[(name, "pos")] == "net_business_income"
         assert sources[(name, "neg")] == "net_business_income"
-    assert sources[("schedule_c", LEG_SIGNED)] == "net_business_income"
 
 
 def test_only_regular_records_count_toward_the_receipt_floor(
@@ -570,15 +828,23 @@ def test_aging_refuses_a_table_out_of_processed_order(synthetic) -> None:
         aging.apply(table.iloc[::-1].reset_index(drop=True), columns=_DEFAULT_OUTPUTS)
 
 
-def test_resolution_refuses_a_feed_without_an_anchor_line(synthetic) -> None:
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "partnership_net_loss_amount",
+        "business_net_income_amount",
+        "business_net_income_returns",
+        "business_net_loss_amount",
+        "business_net_loss_returns",
+    ],
+)
+def test_resolution_refuses_a_feed_without_an_anchor_line(synthetic, missing) -> None:
     declaration, _, facts, _, _ = synthetic
     kept = [
-        fact
-        for fact in facts
-        if fact.get("layout", {}).get("measure_id") != "partnership_net_loss_amount"
+        fact for fact in facts if fact.get("layout", {}).get("measure_id") != missing
     ]
 
-    with pytest.raises(ValueError, match="partnership_net_loss_amount"):
+    with pytest.raises(ValueError, match=missing):
         resolve_us_puf_donor_aging_plan(declaration, kept, build_year=_BUILD_YEAR)
 
 
@@ -695,3 +961,51 @@ def test_real_donor_carries_its_declared_levels(pinned_feed_facts) -> None:  # n
     # microcosm#2118: the partnership loss leg at TY2015 levels, now on net
     # business income (step 0 measured x1.991 on the AGI series).
     assert factors[("partnership", "neg")] == pytest.approx(2.062, abs=1e-3)
+
+
+def test_mixed_capital_terms_age_by_the_sign_of_the_net() -> None:
+    declaration = _declaration()
+    rng = np.random.default_rng(1248)
+    source = _synthetic_source(declaration, rng)
+    source[["P22250", "P23250"]] = [2_000.0, -10_000.0]
+    source.loc[0, ["P22250", "P23250"]] = [-2_000.0, 6_000.0]
+    source.loc[2, ["P22250", "P23250"]] = [2_000.0, -2_000.0]
+    arrays = _synthetic_arrays(source, rng)
+    table = _synthetic_table(declaration, source, arrays, rng)
+    short, long = "short_term_capital_gains", "long_term_capital_gains_before_response"
+    # The table's random shares are 1 only up to rounding. Cancel exactly.
+    table.loc[2, long] = -table.loc[2, short]
+    # Give every synthetic record the same net loss as the regular loss rows.
+    table.loc[_REGULAR:, [short, long]] = table.loc[1, [short, long]].to_numpy()
+    facts = _synthetic_facts(declaration)
+    facts.extend(
+        [
+            _cbo_income_source_projection_fact(2023, "net_capital_gain", value=100.0),
+            _cbo_income_source_projection_fact(2024, "net_capital_gain", value=120.0),
+        ]
+    )
+    aging = prepare_us_puf_donor_aging(
+        facts=facts,
+        build_year=_BUILD_YEAR,
+        arrays=arrays,
+        source_year_puf_csv=source,
+        declaration=declaration,
+    )
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    # Only one gain return. Its two terms are -1/2 and 3/2 of the net.
+    gain = _anchor_value("net_capital_gains_amount") / 10_000 * 1.2
+    index = (15e12 / 155e6 * 1.08) / (_AGI_2015 / _RETURNS_2015)
+    np.testing.assert_allclose(aged.loc[0, [short, long]], [-gain / 2, 1.5 * gain])
+    np.testing.assert_allclose(
+        aged.loc[1, [short, long]], [2_000 * index, -10_000 * index]
+    )
+    # Equal and opposite amounts take the gain factor and still cancel.
+    np.testing.assert_allclose(aged.loc[2, [short, long]], [gain / 2, -gain / 2])
+    assert aged.loc[2, short] + aged.loc[2, long] == 0
+    for part in (
+        "long_term_capital_gains_on_collectibles",
+        "unrecaptured_section_1250_gain",
+    ):
+        for row in (0, 1, 2):
+            factor = aged.loc[row, long] / table.loc[row, long]
+            assert aged.loc[row, part] == pytest.approx(table.loc[row, part] * factor)

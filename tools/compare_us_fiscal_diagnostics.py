@@ -12,21 +12,31 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-TARGET_VALUE_WEIGHT_POWER = 0.5
+from microcosm.build.target_holdouts import ROLE_SCORED_ONLY
+from microcosm.build.us_runtime.target_loss_weights import (
+    US_FISCAL_TARGET_LOSS_WEIGHTING,
+    fiscal_target_value_basis,
+    target_loss_weights,
+)
+
 DEFAULT_TARGET_LOSS_CAP = 1.0
 
 
 @dataclass(frozen=True)
 class DiagnosticRow:
     key: str
-    name: str
-    target: float
+    period: int | str | None
+    entity: str
+    filter: str | None
+    value: float
     estimate: float
     relative_error: float
     family: str
-    basis: str
-    source_measure_id: str
     metadata: Mapping[str, Any]
+
+    @property
+    def name(self) -> str:
+        return self.key
 
 
 @dataclass(frozen=True)
@@ -96,18 +106,6 @@ def _family(row: Mapping[str, Any]) -> str:
     return "unknown"
 
 
-def _basis(metadata: Mapping[str, Any]) -> str:
-    measure_mode = str(metadata.get("measure_mode", ""))
-    source_measure_id = str(metadata.get("source_measure_id", ""))
-    if measure_mode in {"indicator_sum", "less_than_indicator_sum"}:
-        return "count"
-    if "enrollment" in source_measure_id or "recipients" in source_measure_id:
-        return "count"
-    if "return" in source_measure_id and "count" in source_measure_id:
-        return "count"
-    return "amount"
-
-
 def _row_by_key(payload: Mapping[str, Any]) -> dict[str, DiagnosticRow]:
     rows: dict[str, DiagnosticRow] = {}
     for raw_row in payload["targets"]:
@@ -119,15 +117,16 @@ def _row_by_key(payload: Mapping[str, Any]) -> dict[str, DiagnosticRow]:
         key = _target_key(raw_row)
         if key in rows:
             raise ValueError(f"Duplicate diagnostic target key {key!r}.")
+        selector = raw_row.get("filter")
         rows[key] = DiagnosticRow(
             key=key,
-            name=str(raw_row.get("name") or key),
-            target=float(raw_row["target"]),
+            period=raw_row.get("period"),
+            entity=str(raw_row.get("entity", "")),
+            filter=selector.get("name") if isinstance(selector, Mapping) else selector,
+            value=float(raw_row["target"]),
             estimate=float(raw_row["final_estimate"]),
             relative_error=float(raw_row["relative_error"]),
             family=_family(raw_row),
-            basis=_basis(metadata),
-            source_measure_id=str(metadata.get("source_measure_id", "")),
             metadata=metadata,
         )
     return rows
@@ -143,13 +142,13 @@ def _assert_matching_shared_targets(
         candidate = candidate_rows[key]
         incumbent = incumbent_rows[key]
         if not math.isclose(
-            candidate.target,
-            incumbent.target,
+            candidate.value,
+            incumbent.value,
             rel_tol=1e-12,
             abs_tol=1e-9,
         ):
             mismatches.append(
-                f"{key}: candidate={candidate.target!r}, incumbent={incumbent.target!r}"
+                f"{key}: candidate={candidate.value!r}, incumbent={incumbent.value!r}"
             )
     if mismatches:
         preview = "; ".join(mismatches[:10])
@@ -166,30 +165,15 @@ def _loss(target: float, estimate: float, *, cap: float) -> float:
 
 
 def _row_weights(rows: Iterable[DiagnosticRow]) -> dict[str, float]:
-    row_list = list(rows)
-    if not row_list:
-        return {}
-    raw_weights = {
-        row.key: max(abs(row.target), 1.0) ** TARGET_VALUE_WEIGHT_POWER
-        for row in row_list
-    }
-    bases = sorted({row.basis for row in row_list})
-    weights = {row.key: 1.0 for row in row_list}
-    for basis in bases:
-        keys = [row.key for row in row_list if row.basis == basis]
-        mean_raw = sum(raw_weights[key] for key in keys) / len(keys)
-        if mean_raw > 0:
-            for key in keys:
-                weights[key] = raw_weights[key] / mean_raw
-    basis_total = len(row_list) / len(bases)
-    for basis in bases:
-        keys = [row.key for row in row_list if row.basis == basis]
-        current_total = sum(weights[key] for key in keys)
-        if current_total > 0:
-            for key in keys:
-                weights[key] *= basis_total / current_total
-    mean_weight = sum(weights.values()) / len(weights)
-    return {key: weight / mean_weight for key, weight in weights.items()}
+    # Use the shared rows as one registry under the candidate's rule.
+    specs = tuple(rows)
+    # Some older diagnostics omit the registry family. The role still
+    # identifies measured rows even when the family is unavailable.
+    training = [row for row in specs if row.metadata.get("role") != ROLE_SCORED_ONLY]
+    weights = target_loss_weights(training)
+    result = dict.fromkeys((row.key for row in specs), 0.0)
+    result.update((row.key, float(w)) for row, w in zip(training, weights, strict=True))
+    return result
 
 
 def _target_loss_cap(payload: Mapping[str, Any], override: float | None) -> float:
@@ -222,16 +206,16 @@ def compare_diagnostics(
     for key in shared_keys:
         candidate = candidate_rows[key]
         incumbent = incumbent_rows[key]
-        candidate_loss = _loss(candidate.target, candidate.estimate, cap=cap)
-        incumbent_loss = _loss(incumbent.target, incumbent.estimate, cap=cap)
+        candidate_loss = _loss(candidate.value, candidate.estimate, cap=cap)
+        incumbent_loss = _loss(incumbent.value, incumbent.estimate, cap=cap)
         weight = weights[key]
         compared.append(
             ComparedRow(
                 key=key,
                 family=candidate.family,
-                basis=candidate.basis,
+                basis=fiscal_target_value_basis(candidate),
                 weight=weight,
-                target=candidate.target,
+                target=candidate.value,
                 candidate_estimate=candidate.estimate,
                 incumbent_estimate=incumbent.estimate,
                 candidate_relative_error=candidate.relative_error,
@@ -244,14 +228,27 @@ def compare_diagnostics(
     total_weight = sum(row.weight for row in compared)
     if total_weight <= 0:
         raise ValueError("No positive shared target weights to compare.")
+    zero_weight = [row for row in compared if row.weight == 0]
     summary = {
+        "training_target_count": len(compared) - len(zero_weight),
+        "zero_weight_target_count": len(zero_weight),
+        "zero_weight_candidate_within_10pct": (
+            sum(abs(row.candidate_relative_error) <= 0.10 for row in zero_weight)
+            / len(zero_weight)
+            if zero_weight
+            else None
+        ),
+        "zero_weight_incumbent_within_10pct": (
+            sum(abs(row.incumbent_relative_error) <= 0.10 for row in zero_weight)
+            / len(zero_weight)
+            if zero_weight
+            else None
+        ),
         "shared_targets": len(shared_keys),
         "candidate_only_targets": len(set(candidate_rows) - set(incumbent_rows)),
         "incumbent_only_targets": len(set(incumbent_rows) - set(candidate_rows)),
         "target_loss_cap": cap,
-        "target_loss_weighting": (
-            "sqrt_value_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
-        ),
+        "target_loss_weighting": US_FISCAL_TARGET_LOSS_WEIGHTING,
         "candidate_weighted_loss": sum(
             row.weight * row.candidate_loss for row in compared
         )
@@ -292,6 +289,8 @@ def compare_diagnostics(
         }
     )
     for row in compared:
+        if not row.weight:
+            continue
         for bucket in (family_buckets[row.family], basis_buckets[row.basis]):
             bucket["target_count"] = int(bucket["target_count"]) + 1
             bucket["weight"] = float(bucket["weight"]) + row.weight
@@ -314,6 +313,9 @@ def compare_diagnostics(
 
     return {
         "summary": summary,
+        "zero_weight_targets": [
+            _row_payload(row, total_weight=total_weight) for row in zero_weight
+        ],
         "families": _summarize_buckets(family_buckets, total_weight=total_weight),
         "bases": _summarize_buckets(basis_buckets, total_weight=total_weight),
         "top_candidate_regressions": [
@@ -421,6 +423,16 @@ def _markdown_report(payload: Mapping[str, Any]) -> str:
         "## Summary",
         "",
         f"- Shared targets: {summary['shared_targets']:,}",
+        f"- Training rows: {summary.get('training_target_count', summary['shared_targets']):,}",
+        *(
+            [
+                f"- Within 10% on {summary['zero_weight_target_count']:,} zero-weight rows: "
+                f"candidate {_format_pct(summary['zero_weight_candidate_within_10pct'])}, "
+                f"incumbent {_format_pct(summary['zero_weight_incumbent_within_10pct'])}"
+            ]
+            if summary.get("zero_weight_target_count")
+            else []
+        ),
         f"- Candidate-only targets: {summary['candidate_only_targets']:,}",
         f"- Incumbent-only targets: {summary['incumbent_only_targets']:,}",
         (

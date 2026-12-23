@@ -4703,6 +4703,30 @@
     {
       "pipeline": "us_fiscal_refresh",
       "run_kind": "release",
+      "stage": "se_health_earned_income_limits",
+      "sample_fraction": 1.0,
+      "survey_years": null,
+      "household_copies": null,
+      "batch_band": "up_to_2000",
+      "pooled": true,
+      "unmeasured": "No pool report yet. Use the interim worker peak for this batch size.",
+      "readings": []
+    },
+    {
+      "pipeline": "us_fiscal_refresh",
+      "run_kind": "release",
+      "stage": "se_health_earned_income_limits",
+      "sample_fraction": 1.0,
+      "survey_years": null,
+      "household_copies": null,
+      "batch_band": "over_2000",
+      "pooled": true,
+      "unmeasured": "No pool report yet. Use the interim worker peak for this batch size.",
+      "readings": []
+    },
+    {
+      "pipeline": "us_fiscal_refresh",
+      "run_kind": "release",
       "stage": "sipp_head_start",
       "sample_fraction": 1.0,
       "survey_years": null,

@@ -7,7 +7,8 @@ miss. This module computes those weights. The national fiscal release
 They differ only in the *row mapping*, which tells the formula what each
 target is.
 
-The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
+Scored-only JCT and SOI comparisons have zero weight. The formula below applies
+to the training rows (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`).
 
 1. **Value basis.** Each target is a ``"count"`` (people, households,
    returns, enrollees, recipients) or an ``"amount"`` (dollars).
@@ -17,7 +18,8 @@ The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
    whose weights are rescaled to sum to the largest member's weight, keeping
    their proportions. The aim is that the congressional-district targets of
    one concept in one state form one group, so adding district geography
-   cannot multiply a concept's weight. Every other target is its own group.
+   cannot multiply a concept's weight. National itemized AGI bands share
+   their total's group. Other targets each have their own group.
 4. **Basis budget.** Each basis present is rescaled to carry an equal share
    of the total weight (half each when both are present).
 5. Normalize to mean 1.
@@ -27,9 +29,9 @@ The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
    error. :func:`parse_target_family_loss_multipliers` admits only positive
    finite multipliers.
 7. **Target multipliers** (optional, ``NAME@PERIOD=MULTIPLIER``). Each named
-   row, by its diagnostic row name (:func:`target_row_name`), is multiplied
-   after the family multipliers, in sorted row-name order, and the result is
-   renormalized to mean 1. A multiplier that names no row is an error.
+   row and its itemized income bands are multiplied after the family
+   multipliers. The result is renormalized to mean 1. A multiplier must
+   name a training row.
    :func:`parse_target_loss_multipliers` admits only positive finite
    multipliers. Without target multipliers the weights are bit for bit those
    of steps 1-6.
@@ -70,12 +72,14 @@ import json
 import math
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 
 from microcosm.build.cross_grain import PARENT_KEY, VALUE_BEFORE_KEY
 from microcosm.build.ledger_cells import ALSO_GIVEN_BY_KEY
+from microcosm.build.target_holdouts import ROLE_SCORED_ONLY
 from microcosm.calibrate.target_loss_rules import (
     TargetLossRows,
     TargetWeightRule,
@@ -89,10 +93,19 @@ from microcosm.calibrate.target_loss_rules import (
 from .target_sets import us_target_level
 
 #: The loss formula's identifier, recorded in release diagnostics.
-US_FISCAL_TARGET_LOSS_WEIGHTING = (
-    "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
-)
+US_FISCAL_TARGET_LOSS_WEIGHTING = "sqrt_value_concept_budget_v2_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
 US_FISCAL_TARGET_VALUE_WEIGHT_POWER = 0.5
+US_FISCAL_SCORED_ONLY = MappingProxyType(
+    {
+        "families": ("jct", "irs_soi"),
+        "role": ROLE_SCORED_ONLY,
+        "weight": 0.0,
+        "exclude_before_normalization": True,
+    }
+)
+US_FISCAL_ITEMIZED_AGI_PARENT_RULE = (
+    "share_budget_and_total_multiplier_with_named_total"
+)
 #: The US releases' declaration of the formula above: the shared rule
 #: (:mod:`microcosm.calibrate.target_loss_rules`) and its parameters. The row
 #: mapping says what each row is; the arithmetic is the shared rule's
@@ -100,6 +113,10 @@ US_FISCAL_TARGET_VALUE_WEIGHT_POWER = 0.5
 US_FISCAL_TARGET_WEIGHT_RULE = TargetWeightRule(
     "sqrt_value_concept_budget",
     {"value_power": US_FISCAL_TARGET_VALUE_WEIGHT_POWER},
+)
+# Local weights did not change when the national release added income bands.
+US_ACS_LOCAL_TARGET_LOSS_WEIGHTING = (
+    "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
 )
 #: The weight rules the ACS local-area release may run under, by name. The
 #: first is its default and the only one any build has used. The second is
@@ -343,7 +360,7 @@ def _ledger_concept_budget_key(
             spec.entity,
             spec.period,
             spec.family,
-            spec.name,
+            metadata.get("itemized_agi_parent", spec.name),
         )
     semantic_metadata = tuple(
         sorted(
@@ -647,6 +664,15 @@ US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING = TargetLossRowMapping(
 # ---------------------------------------------------------------------------
 
 
+def is_fiscal_comparison(spec) -> bool:
+    """Measure these rows without giving them any of the training budget."""
+
+    return (
+        spec.family in US_FISCAL_SCORED_ONLY["families"]
+        and spec.metadata.get("role") == ROLE_SCORED_ONLY
+    )
+
+
 def target_loss_weights(
     specs: Iterable[Any],
     family_multipliers: Mapping[str, float] | None = None,
@@ -664,12 +690,35 @@ def target_loss_weights(
     :func:`target_row_name`, then multiplies the named rows' weights (step 7).
     """
 
-    specs = tuple(specs)
+    all_specs = tuple(specs)
+    # Exclude comparisons before dividing the amount and count budgets.
+    # Restore their positions for the solver and the diagnostics writer.
+    train = [i for i, spec in enumerate(all_specs) if not is_fiscal_comparison(spec)]
+    specs = tuple(all_specs[i] for i in train)
+    if target_multipliers:
+        for spec in all_specs:
+            if (
+                is_fiscal_comparison(spec)
+                and target_row_name(spec) in target_multipliers
+            ):
+                raise ValueError(
+                    f"--target-loss-multiplier target {target_row_name(spec)!r} "
+                    "is measured but carries no weight."
+                )
+        # A total's multiplier applies to its whole budget. An explicit
+        # band multiplier can further scale that band alone.
+        expanded = dict(target_multipliers)
+        for spec in specs:
+            parent = spec.metadata.get("itemized_agi_parent")
+            if parent and (key := f"{parent}@{spec.period}") in target_multipliers:
+                name = target_row_name(spec)
+                expanded[name] = target_multipliers[key] * expanded.get(name, 1.0)
+        target_multipliers = expanded
     bases = [row_mapping.value_basis(spec) for spec in specs]
     keys = [row_mapping.concept_budget_key(spec) for spec in specs]
     if row_mapping.validate is not None:
         row_mapping.validate(specs, bases, keys)
-    return target_loss_weights_from_rows(
+    weights = target_loss_weights_from_rows(
         [spec.value for spec in specs],
         bases,
         keys,
@@ -682,6 +731,11 @@ def target_loss_weights(
         ),
         target_multipliers=target_multipliers,
     )
+    if len(train) == len(all_specs):
+        return weights
+    aligned = np.full(len(all_specs), US_FISCAL_SCORED_ONLY["weight"], dtype=np.float64)
+    aligned[train] = weights
+    return aligned
 
 
 def fiscal_target_loss_weights(

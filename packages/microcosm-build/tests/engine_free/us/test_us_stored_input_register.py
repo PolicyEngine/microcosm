@@ -48,6 +48,7 @@ def test_every_register_entry_is_a_named_producer_column():
     }
     tail = {
         puf_tail.PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN,
+        puf_tail.PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN,
         puf_tail.PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN,
         puf_tail.PUF_CAPITAL_GAINS_TAIL_DONOR_SYNTHETIC_COLUMN,
         puf_tail.PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN,
@@ -74,8 +75,8 @@ def test_every_register_entry_is_a_named_producer_column():
     assert len(_ACS_NATIVE_AMOUNTS) == 6
     # 56 entries before policyengine-us 2.145.3 defined seven of them
     # (the role, the two parent ids, the four student loan inputs), plus
-    # the auxiliary attainment class.
-    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 56 - 7 + 1
+    # the auxiliary attainment class and tail manifest version.
+    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 56 - 7 + 2
 
 
 def test_every_register_reason_names_where_its_column_comes_from():
@@ -133,10 +134,13 @@ def test_the_acs_native_reasons_name_what_the_build_does_with_them():
         assert f"ACS {source_columns[0]} " in reason
         assert f"times {source_columns[1]}" in reason
         if column in by_source:
+            # The donor sums a raw survey column where the ACS row gets the
+            # model input.
+            inputs = acs_transfer.ACS_TRANSFER_SURVEY_COMPONENT_INPUTS
             components = acs_transfer._DONOR_COMBINED_COMPONENTS[by_source[column]]
             (named,) = re.findall(r"several inputs \(([^)]*)\)", reason)
             assert sorted(named.replace(" and ", ", ").split(", ")) == sorted(
-                components
+                inputs.get(component, component) for component in components
             )
         else:
             assert _ACS_NATIVE_INPUT_CONTRACTS[column][0] == "household"

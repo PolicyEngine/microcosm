@@ -451,6 +451,9 @@ US_STORED_NON_VARIABLE_COLUMNS: Mapping[str, str] = MappingProxyType(
             constant="microcosm.frame.units.TAX_UNIT_FILING_STATUS_COLUMN",
             engine="filing_status",
         ),
+        "puf_capital_gains_tail_manifest_version": _PUF_TAIL.format(
+            detail="the tail manifest version on each copy that received a donor"
+        ),
         "puf_capital_gains_tail_transfer_applied": _PUF_TAIL.format(
             detail="whether this tax unit received a tail donor"
         ),

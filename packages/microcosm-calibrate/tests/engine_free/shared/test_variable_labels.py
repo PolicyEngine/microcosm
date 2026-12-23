@@ -81,6 +81,8 @@ irs_soi|refundable_ctc
 irs_soi|rent_and_royalty_net_income
 irs_soi|rent_and_royalty_net_income_less_loss
 irs_soi|salt_deduction
+irs_soi|self_employed_health_insurance_ald
+irs_soi|self_employed_pension_contribution_ald
 irs_soi|tax_exempt_interest_income
 irs_soi|taxable_income
 irs_soi|taxable_interest_income
@@ -88,6 +90,7 @@ irs_soi|taxable_pension_income
 irs_soi|taxable_social_security
 irs_soi|tax_filer_individual_count
 irs_soi|tip_income
+irs_soi|traditional_ira_deduction
 irs_soi|unemployment_compensation
 jct|individual_tax_expenditure_revenue_loss
 ssa|ssa

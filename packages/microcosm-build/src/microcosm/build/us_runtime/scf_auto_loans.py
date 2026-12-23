@@ -62,6 +62,7 @@ __all__ = [
     "fetch_scf_2022_full_extract",
     "impute_us_scf_auto_loans",
     "load_scf_2022_auto_loan_donor",
+    "read_scf_2022_full_extract",
     "qualified_auto_loan_interest_proxy",
     "us_scf_auto_loans_signal_gate",
     "us_scf_auto_loans_stage_spec",
@@ -249,6 +250,42 @@ def fetch_scf_2022_full_extract(
     return _install_scf_member(root, SCF_2022_FULL_EXTRACT_MEMBER, member_bytes)
 
 
+def read_scf_2022_full_extract(
+    full_extract_path: str | Path,
+    full_columns: list[str],
+    *,
+    expected_full_member_sha256: str | None = SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
+) -> pd.DataFrame:
+    """Read selected columns from the same bytes that passed the full file check."""
+
+    payload = None
+    if expected_full_member_sha256 is not None:
+        payload = Path(full_extract_path).read_bytes()
+        digest = _sha256_hexdigest(payload)
+        if digest != expected_full_member_sha256:
+            raise ValueError(
+                f"SCF 2022 full extract {str(full_extract_path)!r} has SHA-256 "
+                f"{digest}, not the pinned {expected_full_member_sha256}."
+            )
+    try:
+        if payload is None:
+            return pd.read_stata(
+                full_extract_path, convert_categoricals=False, columns=full_columns
+            )
+        return _read_stata_payload(
+            payload,
+            full_extract_path,
+            convert_categoricals=False,
+            columns=full_columns,
+        )
+    except ValueError as error:
+        if "not found in the Stata data set" not in str(error):
+            raise
+        raise ValueError(
+            f"SCF 2022 full extract missing required column(s): {error}."
+        ) from error
+
+
 def load_scf_2022_auto_loan_donor(
     summary_extract_path: str | Path,
     full_extract_path: str | Path,
@@ -279,33 +316,11 @@ def load_scf_2022_auto_loan_donor(
         *SCF_AUTO_LOAN_AMOUNT_COLUMNS,
         *SCF_AUTO_LOAN_RATE_COLUMNS,
     ]
-    payload = None
-    if expected_full_member_sha256 is not None:
-        payload = Path(full_extract_path).read_bytes()
-        digest = _sha256_hexdigest(payload)
-        if digest != expected_full_member_sha256:
-            raise ValueError(
-                f"SCF 2022 full extract {str(full_extract_path)!r} has SHA-256 "
-                f"{digest}, not the pinned {expected_full_member_sha256}."
-            )
-    try:
-        if payload is None:
-            full = pd.read_stata(
-                full_extract_path, convert_categoricals=False, columns=full_columns
-            )
-        else:
-            full = _read_stata_payload(
-                payload,
-                full_extract_path,
-                convert_categoricals=False,
-                columns=full_columns,
-            )
-    except ValueError as error:
-        if "not found in the Stata data set" not in str(error):
-            raise
-        raise ValueError(
-            f"SCF 2022 full extract missing required column(s): {error}."
-        ) from error
+    full = read_scf_2022_full_extract(
+        full_extract_path,
+        full_columns,
+        expected_full_member_sha256=expected_full_member_sha256,
+    )
     for label, table, required in (
         (
             "summary",
@@ -384,7 +399,13 @@ def load_scf_2022_auto_loan_donor(
 
 
 def _scf_reference_person_mask(person: pd.DataFrame) -> np.ndarray:
-    """Select one recipient per household using the retired SCF rules."""
+    """Select one recipient per household using the retired SCF rules.
+
+    The rule stands in for the SCF's reference person, whose age, sex and race
+    the donor rows carry, so it does not use the declared household head
+    (``is_household_head``). The auto-loan outputs are household columns: the
+    pick only sets predictors, and no amount lands on a person.
+    """
 
     required = {
         _HOUSEHOLD_ID_COLUMN,

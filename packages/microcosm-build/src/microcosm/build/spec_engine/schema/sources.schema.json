@@ -892,8 +892,17 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
+      "earned_income_limit": {
+       "type": "string"
+      },
       "employer_coverage_source": {
        "type": "string"
+      },
+      "income_band_edges": {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
       },
       "kind": {
        "const": "attribute_self_employed_health_premiums"
@@ -913,26 +922,40 @@
       "output_self_employed_flag": {
        "type": "string"
       },
+      "puf_deduction_source": {
+       "type": "string"
+      },
       "reported_source": {
        "type": "string"
       },
+      "seed_from_build_config": {
+       "type": "boolean"
+      },
       "self_employment_income_sources": {
-       "type": "array",
        "items": {
         "type": "string"
-       }
+       },
+       "type": "array"
+      },
+      "weight": {
+       "type": "string"
       }
      },
      "required": [
+      "earned_income_limit",
       "employer_coverage_source",
+      "income_band_edges",
       "kind",
       "medicare_age_source",
       "medicare_age_threshold",
       "medicare_ssdi_source",
       "output_premiums",
       "output_self_employed_flag",
+      "puf_deduction_source",
       "reported_source",
-      "self_employment_income_sources"
+      "seed_from_build_config",
+      "self_employment_income_sources",
+      "weight"
      ]
     },
     {
@@ -2517,13 +2540,13 @@
       "qualified_dividend_source": {
        "type": "string"
       },
-      "qualified_tuition_optional_source": {
+      "llc_tuition_source": {
        "type": "string"
       },
-      "qualified_tuition_output": {
+      "tuition_deduction_source": {
        "type": "string"
       },
-      "qualified_tuition_primary_source": {
+      "aotc_credit_source": {
        "type": "string"
       },
       "salt_refund_income_output": {
@@ -2569,9 +2592,9 @@
       "ordinary_dividend_source",
       "qualified_dividend_output",
       "qualified_dividend_source",
-      "qualified_tuition_optional_source",
-      "qualified_tuition_output",
-      "qualified_tuition_primary_source",
+      "llc_tuition_source",
+      "tuition_deduction_source",
+      "aotc_credit_source",
       "salt_refund_income_output",
       "salt_refund_income_source",
       "unrecaptured_section_1250_gain_output",
@@ -2598,6 +2621,18 @@
      "properties": {
       "kind": {
        "const": "derive_spm_independence_role"
+      }
+     },
+     "required": [
+      "kind"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "derive_ssdi_medicare_months"
       }
      },
      "required": [
@@ -2965,28 +3000,34 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
-      "dc_share_of_remainder": {
-       "type": "number"
+      "age_breaks": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 1
+      },
+      "donor_table": {
+       "const": "scf_retirement"
       },
       "kind": {
        "const": "derive_retirement_contributions"
       },
       "roth_dc_share": {
-       "type": "number"
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
       },
-      "se_pension_share": {
-       "type": "number"
-      },
-      "traditional_ira_share": {
-       "type": "number"
+      "seed_from_build_config": {
+       "const": true
       }
      },
      "required": [
-      "dc_share_of_remainder",
+      "age_breaks",
+      "donor_table",
       "kind",
       "roth_dc_share",
-      "se_pension_share",
-      "traditional_ira_share"
+      "seed_from_build_config"
      ]
     },
     {
@@ -3454,6 +3495,69 @@
        "type": "string"
       },
       "kind": {
+       "const": "fit_weighted_acs_property_tax_qrf"
+      },
+      "max_train_samples": {
+       "type": "number"
+      },
+      "model_seed": {
+       "type": "string"
+      },
+      "n_estimators": {
+       "type": "number"
+      },
+      "predictors": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "seed_from_build_config": {
+       "type": "boolean"
+      },
+      "target": {
+       "type": "string"
+      },
+      "tenure_filter": {
+       "type": "string"
+      },
+      "training_seed_name": {
+       "type": "string"
+      },
+      "training_seed_salt": {
+       "type": "string"
+      },
+      "weight": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "allocation_flag",
+      "head_carry_output",
+      "kind",
+      "max_train_samples",
+      "model_seed",
+      "n_estimators",
+      "predictors",
+      "seed_from_build_config",
+      "target",
+      "tenure_filter",
+      "training_seed_name",
+      "training_seed_salt",
+      "weight"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "allocation_flag": {
+       "type": "string"
+      },
+      "head_carry_output": {
+       "type": "string"
+      },
+      "kind": {
        "const": "fit_weighted_acs_rent_qrf"
       },
       "max_train_samples": {
@@ -3480,6 +3584,9 @@
       "training_seed_name": {
        "type": "string"
       },
+      "training_seed_salt": {
+       "type": "string"
+      },
       "weight": {
        "type": "string"
       }
@@ -3495,6 +3602,7 @@
       "target",
       "tenure_filter",
       "training_seed_name",
+      "training_seed_salt",
       "weight"
      ]
     },
@@ -4624,6 +4732,12 @@
         "type": "string"
        }
       },
+      "puf_owned_columns": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
       "seed_from_build_config": {
        "type": "boolean"
       },
@@ -4636,6 +4750,7 @@
       "max_train_samples",
       "n_estimators",
       "predictors",
+      "puf_owned_columns",
       "seed_from_build_config",
       "weight"
      ]
@@ -5541,6 +5656,12 @@
       "kind": {
        "const": "read_acs_rent_donor"
       },
+      "property_tax_allocation_flag": {
+       "type": "string"
+      },
+      "property_tax_target": {
+       "type": "string"
+      },
       "source_already_annualized": {
        "type": "boolean"
       },
@@ -5558,6 +5679,8 @@
       "allocation_flag",
       "household_head_only",
       "kind",
+      "property_tax_allocation_flag",
+      "property_tax_target",
       "source_already_annualized",
       "source_unit",
       "table",

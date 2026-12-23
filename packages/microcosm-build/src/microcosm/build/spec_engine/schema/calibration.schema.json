@@ -191,6 +191,17 @@
    ],
    "properties": {
     "id": {"$ref": "defs.schema.json#/$defs/identifier"},
+    "scored_only": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["families", "role", "weight", "exclude_before_normalization"],
+     "properties": {
+      "families": {"const": ["jct", "irs_soi"]},
+      "role": {"const": "scored_only"},
+      "weight": {"const": 0},
+      "exclude_before_normalization": {"const": true}
+     }
+    },
     "target_value_basis": {
      "type": "object",
      "additionalProperties": false,
@@ -219,6 +230,7 @@
      "additionalProperties": false,
      "required": ["group_budget", "allocation", "metadata_exclusions"],
      "properties": {
+      "itemized_agi_parent": {"const": "share_budget_and_total_multiplier_with_named_total"},
       "group_budget": {"$ref": "defs.schema.json#/$defs/identifier"},
       "allocation": {"$ref": "defs.schema.json#/$defs/identifier"},
       "metadata_exclusions": {
@@ -791,22 +803,29 @@
    "required": [
     "max_top_share",
     "min_nonzero_records",
+    "ordered_gift_columns",
     "ordered_joint_vector_columns",
     "ordered_recipient_agi_proxy_columns",
     "positive_mass_five_x_target",
     "recipient_capital_gains_topcode",
+    "recipient_net_capital_loss_limit",
     "recipient_owned_candidate_overlap",
+    "recipient_separate_net_capital_loss_limit",
     "reference_quantile",
     "reviewed_exclusions",
     "schema_version",
     "selection_comparison",
     "selection_quantile",
+    "selection_rule",
     "top_k",
     "worsening_share_tolerance"
    ],
    "properties": {
     "max_top_share": {"type": "number", "minimum": 0, "maximum": 1},
     "min_nonzero_records": {"type": "integer", "minimum": 1},
+    "ordered_gift_columns": {
+     "const": ["charitable_cash_donations", "charitable_non_cash_donations"]
+    },
     "ordered_joint_vector_columns": {
      "type": "array",
      "minItems": 1,
@@ -821,20 +840,23 @@
     },
     "positive_mass_five_x_target": {"type": "number", "exclusiveMinimum": 0},
     "recipient_capital_gains_topcode": {"type": "number", "exclusiveMinimum": 0},
+    "recipient_net_capital_loss_limit": {"type": "integer", "minimum": 0},
     "recipient_owned_candidate_overlap": {
      "type": "array",
      "uniqueItems": true,
      "items": {"$ref": "defs.schema.json#/$defs/identifier"}
     },
+    "recipient_separate_net_capital_loss_limit": {"type": "integer", "minimum": 0},
     "reference_quantile": {"type": "number", "minimum": 0, "maximum": 1},
     "reviewed_exclusions": {
      "type": "object",
      "additionalProperties": false,
      "maxProperties": 0
     },
-    "schema_version": {"type": "integer", "minimum": 1},
+    "schema_version": {"const": 5},
     "selection_comparison": {"$ref": "defs.schema.json#/$defs/identifier"},
     "selection_quantile": {"type": "number", "minimum": 0, "maximum": 1},
+    "selection_rule": {"const": "min_of_quantile_and_recipient_topcode"},
     "top_k": {"type": "integer", "minimum": 1},
     "worsening_share_tolerance": {"type": "number", "minimum": 0}
    }

@@ -495,6 +495,11 @@
           "variable": "interest_deduction"
         },
         {
+          "measure_id": "ira_deduction_amount",
+          "variable": "traditional_ira_deduction",
+          "note": "Only the national Table 1.4 amount can bind when the feed supplies it."
+        },
+        {
           "measure_id": "itemized_deductions_amount",
           "variable": "itemized_taxable_income_deductions"
         },
@@ -509,6 +514,15 @@
         {
           "measure_id": "net_capital_gains_amount",
           "variable": "capital_gains_gross"
+        },
+        {
+          "measure_id": "net_capital_loss_amount",
+          "variable": "limited_capital_loss"
+        },
+        {
+          "measure_id": "nonrefundable_education_credit_amount",
+          "variable": "education_tax_credits",
+          "note": "Historic Table 2 reports the credit used against tax on filed returns."
         },
         {
           "measure_id": "ordinary_dividends_amount",
@@ -545,12 +559,24 @@
           "variable": "real_estate_taxes"
         },
         {
+          "measure_id": "refundable_education_credit_amount",
+          "variable": "refundable_american_opportunity_credit"
+        },
+        {
           "measure_id": "rental_royalty_income_amount",
           "variable": "rent_and_royalty_net_income_less_loss"
         },
         {
           "measure_id": "schedule_c_income_amount",
           "variable": "business_net_income_less_loss"
+        },
+        {
+          "measure_id": "business_net_income_amount",
+          "variable": "business_net_profits"
+        },
+        {
+          "measure_id": "business_net_loss_amount",
+          "variable": "business_net_losses"
         },
         {
           "measure_id": "tax_exempt_interest_amount",
@@ -563,6 +589,15 @@
         {
           "measure_id": "taxable_income_amount",
           "variable": "taxable_income"
+        },
+        {
+          "measure_id": "self_employed_health_insurance_ald",
+          "variable": "self_employed_health_insurance_ald"
+        },
+        {
+          "measure_id": "self_employed_pension_contribution_ald",
+          "variable": "self_employed_pension_contribution_ald",
+          "note": "Schedule 1 line 16 measures the allowed deduction after limits."
         },
         {
           "measure_id": "taxable_interest_amount",
@@ -599,6 +634,14 @@
         {
           "measure_id": "charitable_amount",
           "variable": "charitable_deduction"
+        },
+        {
+          "measure_id": "charitable_cash_amount",
+          "variable": "charitable_cash_donations"
+        },
+        {
+          "measure_id": "charitable_noncash_amount",
+          "variable": "charitable_non_cash_donations"
         },
         {
           "measure_id": "estate_trust_net_income_amount",
@@ -776,6 +819,14 @@
           "variable": "capital_gains_gross"
         },
         {
+          "measure_id": "net_capital_loss_returns",
+          "variable": "limited_capital_loss"
+        },
+        {
+          "measure_id": "nonrefundable_education_credit_returns",
+          "variable": "education_tax_credits"
+        },
+        {
           "measure_id": "ordinary_dividends_returns",
           "variable": "ordinary_dividends"
         },
@@ -810,6 +861,10 @@
           "variable": "real_estate_taxes"
         },
         {
+          "measure_id": "refundable_education_credit_returns",
+          "variable": "refundable_american_opportunity_credit"
+        },
+        {
           "measure_id": "rental_royalty_income_returns",
           "variable": "rent_and_royalty_net_income_less_loss"
         },
@@ -822,12 +877,24 @@
           "variable": "business_net_income_less_loss"
         },
         {
+          "measure_id": "business_net_income_returns",
+          "variable": "business_net_profits"
+        },
+        {
+          "measure_id": "business_net_loss_returns",
+          "variable": "business_net_losses"
+        },
+        {
           "measure_id": "tax_exempt_interest_returns",
           "variable": "tax_exempt_interest_income"
         },
         {
           "measure_id": "taxable_income_returns",
           "variable": "taxable_income"
+        },
+        {
+          "measure_id": "self_employed_health_insurance_ald_returns",
+          "variable": "self_employed_health_insurance_ald"
         },
         {
           "measure_id": "taxable_interest_returns",
@@ -860,6 +927,14 @@
         {
           "measure_id": "charitable_returns",
           "variable": "charitable_deduction"
+        },
+        {
+          "measure_id": "charitable_cash_returns",
+          "variable": "charitable_cash_donations"
+        },
+        {
+          "measure_id": "charitable_noncash_returns",
+          "variable": "charitable_non_cash_donations"
         },
         {
           "measure_id": "estate_trust_net_income_returns",
@@ -983,12 +1058,32 @@
           "variable": "capital_losses"
         },
         {
+          "soi_variable": "limited_capital_loss",
+          "variable": "limited_capital_loss",
+          "note": [
+            "Table 1.4 reports the tax unit's deductible net loss as a positive amount.",
+            "The engine nets gains and distributions and applies the filing status limit."
+          ]
+        },
+        {
           "soi_variable": "charitable_deduction",
           "variable": "charitable_deduction"
         },
         {
+          "soi_variable": "charitable_cash_donations",
+          "variable": "charitable_cash_donations"
+        },
+        {
+          "soi_variable": "charitable_non_cash_donations",
+          "variable": "charitable_non_cash_donations"
+        },
+        {
           "soi_variable": "ctc",
           "variable": "ctc"
+        },
+        {
+          "soi_variable": "education_tax_credits",
+          "variable": "education_tax_credits"
         },
         {
           "soi_variable": "employment_income",
@@ -1135,6 +1230,10 @@
           ]
         },
         {
+          "soi_variable": "refundable_american_opportunity_credit",
+          "variable": "refundable_american_opportunity_credit"
+        },
+        {
           "soi_variable": "refundable_ctc",
           "variable": "refundable_ctc"
         },
@@ -1145,6 +1244,18 @@
         {
           "soi_variable": "tax_exempt_interest_income",
           "variable": "tax_exempt_interest_income"
+        },
+        {
+          "soi_variable": "self_employed_health_insurance_ald",
+          "variable": "self_employed_health_insurance_ald"
+        },
+        {
+          "soi_variable": "self_employed_pension_contribution_ald",
+          "variable": "self_employed_pension_contribution_ald"
+        },
+        {
+          "soi_variable": "traditional_ira_deduction",
+          "variable": "traditional_ira_deduction"
         },
         {
           "soi_variable": "taxable_income",
@@ -1196,6 +1307,13 @@
           "base_variables": [
             "ctc",
             "ctc_limiting_tax_liability"
+          ]
+        },
+        {
+          "soi_variable": "education_tax_credits",
+          "base_variables": [
+            "education_tax_credits",
+            "income_tax_before_credits"
           ]
         },
         {
@@ -1343,8 +1461,15 @@
           "variable": "capital_gains",
           "family": "cbo",
           "metadata": {
-            "target_role": "cbo_net_capital_gain"
-          }
+            "target_role": "cbo_net_capital_gain",
+            "measure_mode": "positive_tax_unit_sum"
+          },
+          "note": [
+            "CBO counts positive net gains for every tax unit, including non-filers.",
+            "The IRS gain rows cover filers only. Both measures include dependents' own gains in the unit total.",
+            "The loss deduction leaves dependents' amounts out.",
+            "Subtracting full losses would understate the gains CBO projects."
+          ]
         },
         {
           "source": "cbo",

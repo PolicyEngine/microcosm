@@ -38,8 +38,8 @@ _RERUN_GUARD = (
 )
 
 
-def _function(name: str) -> str:
-    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+def _function(name: str, script: str = "route_a.sh") -> str:
+    source = (ROUTE_A_TOOLS / script).read_text(encoding="utf-8")
     match = re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}", source)
     assert match is not None, f"driver has no {name} function"
     return match.group(0)
@@ -359,10 +359,12 @@ def _tiny_main(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
 
 
 _FEED_PIN_REL = "packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json"
-_CROSSWALK_REL = (
-    "packages/microcosm-build/src/microcosm/build/us_runtime/data/"
-    "congressional_district_vintage_crosswalk.csv"
-)
+_CROSSWALK_DATA = "packages/microcosm-build/src/microcosm/build/us_runtime/data"
+#: The packaged crosswalk each location rule's base command passes.
+_CROSSWALK_RELS = {
+    "legacy": f"{_CROSSWALK_DATA}/congressional_district_vintage_crosswalk_118_to_119.csv",
+    "block_v1": f"{_CROSSWALK_DATA}/congressional_district_vintage_crosswalk.csv",
+}
 _EMITTER_FLOOR_REL = (
     "packages/microcosm-build/src/microcosm/build/minimum_emitter_version.json"
 )
@@ -378,8 +380,9 @@ for x in ${COMMIT_BLOCKERS[@]+"${COMMIT_BLOCKERS[@]}"}; do printf 'BLOCKER %s\\n
     )
 
 
+@pytest.mark.parametrize("location_rule", sorted(_CROSSWALK_RELS))
 def test_stale_feed_and_crosswalk_blockers_name_the_commits_pins(
-    tmp_path: Path,
+    tmp_path: Path, location_rule: str
 ) -> None:
     """The driver keeps the published run's pins by default; a commit that
     moved them gets blockers naming the commit's own values, so a rerun's
@@ -390,12 +393,17 @@ def test_stale_feed_and_crosswalk_blockers_name_the_commits_pins(
         tmp_path,
         {
             _FEED_PIN_REL: json.dumps({"facts_sha256": "c" * 64}, indent=2) + "\n",
-            _CROSSWALK_REL: crosswalk,
+            _CROSSWALK_RELS[location_rule]: crosswalk,
         },
     )
     result = run_driver_settings(
         tmp_path,
-        {"MAIN": str(main), "FEED_SHA": "a" * 64, "CROSSWALK_SHA": "b" * 64},
+        {
+            "MAIN": str(main),
+            "FEED_SHA": "a" * 64,
+            "CROSSWALK_SHA": "b" * 64,
+            "LOCATION_RULE": location_rule,
+        },
         _report_lines(f"\ncheck_commit {sha} {sha}\n"),
     )
     assert result.returncode == 0, result.stderr.decode()
@@ -416,26 +424,31 @@ def test_stale_feed_and_crosswalk_blockers_name_the_commits_pins(
     assert f"NOTE no {_EMITTER_FLOOR_REL} at {sha}; emitter not checked" in lines
 
 
-def test_a_missing_crosswalk_blocks_without_naming_a_digest(tmp_path: Path) -> None:
+@pytest.mark.parametrize("location_rule", sorted(_CROSSWALK_RELS))
+def test_a_missing_crosswalk_blocks_without_naming_a_digest(
+    tmp_path: Path, location_rule: str
+) -> None:
     main, sha = _tiny_main(
         tmp_path,
         {_FEED_PIN_REL: json.dumps({"facts_sha256": "c" * 64}) + "\n"},
     )
     result = run_driver_settings(
         tmp_path,
-        {"MAIN": str(main), "FEED_SHA": "c" * 64},
+        {"MAIN": str(main), "FEED_SHA": "c" * 64, "LOCATION_RULE": location_rule},
         _report_lines(f"\ncheck_commit {sha} {sha}\n"),
     )
     assert result.returncode == 0, result.stderr.decode()
     lines = result.stdout.decode().splitlines()
     assert (
-        f"BLOCKER no packaged CD vintage crosswalk at {sha} ({_CROSSWALK_REL})" in lines
-    )
+        f"BLOCKER no packaged CD vintage crosswalk at {sha} "
+        f"({_CROSSWALK_RELS[location_rule]})"
+    ) in lines
     assert not [line for line in lines if "set CROSSWALK_SHA" in line]
 
 
+@pytest.mark.parametrize("location_rule", sorted(_CROSSWALK_RELS))
 def test_matching_feed_and_crosswalk_pins_are_notes_not_blockers(
-    tmp_path: Path,
+    tmp_path: Path, location_rule: str
 ) -> None:
     crosswalk = "state,district\nCT,1\n"
     digest = hashlib.sha256(crosswalk.encode()).hexdigest()
@@ -443,12 +456,17 @@ def test_matching_feed_and_crosswalk_pins_are_notes_not_blockers(
         tmp_path,
         {
             _FEED_PIN_REL: json.dumps({"facts_sha256": "c" * 64}, indent=2) + "\n",
-            _CROSSWALK_REL: crosswalk,
+            _CROSSWALK_RELS[location_rule]: crosswalk,
         },
     )
     result = run_driver_settings(
         tmp_path,
-        {"MAIN": str(main), "FEED_SHA": "c" * 64, "CROSSWALK_SHA": digest},
+        {
+            "MAIN": str(main),
+            "FEED_SHA": "c" * 64,
+            "CROSSWALK_SHA": digest,
+            "LOCATION_RULE": location_rule,
+        },
         _report_lines(f"\ncheck_commit {sha} {sha}\n"),
     )
     assert result.returncode == 0, result.stderr.decode()
@@ -458,6 +476,52 @@ def test_matching_feed_and_crosswalk_pins_are_notes_not_blockers(
     blockers = [line for line in lines if line.startswith("BLOCKER ")]
     assert not [line for line in blockers if "chronicle_feed.json" in line], blockers
     assert not [line for line in blockers if "CD vintage crosswalk" in line], blockers
+
+
+@pytest.mark.parametrize(
+    ("location_rule", "mode", "builds_a_base"),
+    [
+        ("legacy", "MODE=run CERTIFY_ONLY=0", True),
+        # --resolve checks the commit before it knows whether a build is accepted.
+        ("legacy", "MODE=resolve; unset CERTIFY_ONLY", True),
+        # block_v1 draws no district from the facts file, so it may take another.
+        ("block_v1", "MODE=run CERTIFY_ONLY=0", False),
+        # A sample run draws from a base that is already built.
+        ("legacy", "MODE=sample CERTIFY_ONLY=0", False),
+        ("legacy", "MODE=probe CERTIFY_ONLY=1", False),
+        ("legacy", "MODE=run CERTIFY_ONLY=1", False),
+        ("legacy", "MODE=run CERTIFY_ONLY=1 REBUILD=1", True),
+    ],
+)
+def test_a_legacy_base_refuses_a_facts_file_of_its_own(
+    tmp_path: Path, location_rule: str, mode: str, builds_a_base: bool
+) -> None:
+    """A run that builds a legacy base draws its districts from the facts file."""
+
+    main, sha = _tiny_main(
+        tmp_path,
+        {_FEED_PIN_REL: json.dumps({"facts_sha256": "c" * 64}, indent=2) + "\n"},
+    )
+    settings = {
+        "MAIN": str(main),
+        "FEED_SHA": "c" * 64,
+        "LOCATION_RULE": location_rule,
+    }
+    refused = {}
+    for base_facts in ("a" * 64, "c" * 64):
+        result = run_driver_settings(
+            tmp_path,
+            {**settings, "BASE_LEDGER_FACTS_SHA": base_facts},
+            _report_lines(f"\n{mode}\ncheck_commit {sha} {sha}\n"),
+        )
+        assert result.returncode == 0, result.stderr.decode()
+        refused[base_facts] = [
+            line
+            for line in result.stdout.decode().splitlines()
+            if line.startswith("BLOCKER BASE_LEDGER_FACTS_SHA ")
+        ]
+    assert len(refused["a" * 64]) == int(builds_a_base)
+    assert refused["c" * 64] == []
 
 
 def _emitter_stub(
@@ -3477,6 +3541,34 @@ _DENSE_DIAGNOSTICS = {
 }
 
 
+def test_the_sparse_cut_refuses_a_scored_only_multiplier(tmp_path: Path) -> None:
+    build = tmp_path / "release-out" / "dense" / "build"
+    build.mkdir(parents=True)
+    rows = [
+        {"name": "a@2024"},
+        {"name": "b@2024", "metadata": {"role": "scored_only"}},
+    ]
+    (build / "calibration_diagnostics.json").write_text(json.dumps({"targets": rows}))
+    check = _function("check_target_weights", "sparse_cut.sh")
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'{check}\ncheck_target_weights "$@"',
+            "check",
+            str(tmp_path),
+            "a@2024=2",
+            "b@2024=4",
+        ],
+        env={**os.environ, "PYTHON_BIN": sys.executable},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode != 0
+    assert "b@2024 is scored_only and has zero loss weight" in result.stderr
+
+
 def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     tmp_path: Path,
 ) -> None:
@@ -3614,4 +3706,8 @@ def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:
     readme = " ".join((ROUTE_A_TOOLS / "README.md").read_text(encoding="utf-8").split())
     assert "## Building on another run's base" in readme
     assert "tools/route_a/sparse_cut.sh" in readme
+    assert (
+        "A multiplier on an itemized deduction total also scales its income bands."
+        in readme
+    )
     assert "BASE_FROM_RUN" in readme

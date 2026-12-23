@@ -409,7 +409,7 @@ def test_every_calibrate_output_records_the_weights(calibrate_run) -> None:
     )
     summary = json.loads((calibrate_run.path / "calibration_summary.json").read_text())
     stamp = {
-        "weighting": lw.US_FISCAL_TARGET_LOSS_WEIGHTING,
+        "weighting": lw.US_ACS_LOCAL_TARGET_LOSS_WEIGHTING,
         "row_mapping": "us_acs_local.v1",
         "family_multipliers": {},
         "n_targets": len(train),
@@ -451,7 +451,7 @@ def test_every_calibrate_output_records_the_weights(calibrate_run) -> None:
         (calibrate_run.path / "calibration_diagnostics.json").read_text()
     )
     build = diagnostics["build"]
-    assert build["target_loss_weighting"] == lw.US_FISCAL_TARGET_LOSS_WEIGHTING
+    assert build["target_loss_weighting"] == lw.US_ACS_LOCAL_TARGET_LOSS_WEIGHTING
     assert build["target_loss_family_multipliers"] is None
     assert build["target_loss_cap"] == 1.0
     assert build["target_loss_row_mapping"] == "us_acs_local.v1"
@@ -528,6 +528,20 @@ def test_an_ssa_multiplier_reaches_calibrate_on_the_same_checkpoint(
     assert summary["solver_settings"]["target_loss"]["family_multipliers"] == {
         "ssa": 3.0
     }
+
+
+def test_resume_keeps_the_local_weights_from_before_income_bands(calibrate_run) -> None:
+    assert len(calibrate_run.run(epochs=3)) == 1
+    checkpoint = calibrate_run.path / "weights_latest.npz"
+    saved = dict(np.load(checkpoint))
+    settings = json.loads(str(saved["solver_settings"]))
+    settings["target_loss"]["weighting"] = (
+        "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct"
+    )
+    saved["solver_settings"] = np.str_(json.dumps(settings, sort_keys=True))
+    np.savez(checkpoint, **saved)
+    # Only the second batch of three epochs remains.
+    assert len(calibrate_run.run(resume=True, epochs=6)) == 1
 
 
 def test_resume_refuses_weights_from_another_loss_weighting(calibrate_run) -> None:
@@ -640,7 +654,7 @@ def test_a_weighted_solve_does_not_claim_the_reviewed_concentration() -> None:
         {
             **base,
             "target_loss": {
-                "weighting": lw.US_FISCAL_TARGET_LOSS_WEIGHTING,
+                "weighting": lw.US_ACS_LOCAL_TARGET_LOSS_WEIGHTING,
                 "row_mapping": "us_acs_local.v1",
                 "family_multipliers": {"usda_snap": 2.0},
             },

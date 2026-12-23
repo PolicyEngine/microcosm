@@ -1,5 +1,5 @@
 {
-  "_comment": "Out-of-sample baseline-level backtest: simulated baseline totals compared to published IRS SOI actuals for tax items that are NOT calibration targets (verified against the release target set \u2014 the calibrated national SOI concepts are income lines, EITC, and itemized components). Unlike the reform rows, these need no counterfactual: the microcosm value is the plain baseline weighted total of the variable at the dataset period, so all lines share one simulation. Benchmarks are tax-year actuals from the SOI Individual Complete Report (Publication 1304); the dataset period is 2024, so a one-year vintage gap (TY2023 actuals) plus population/income growth applies \u2014 microcosm should run slightly above the actuals.",
+  "_comment": "Baseline-level backtest: simulated baseline totals compared to published IRS SOI actuals. A row marked in_sample is also a calibration target, so a close match there is no independent evidence. The other rows are out of sample. Unlike the reform rows, these need no counterfactual: the microcosm value is the plain baseline weighted total of the variable at the dataset period, so all lines share one simulation. Benchmarks are tax-year actuals from the SOI Individual Complete Report (Publication 1304); the dataset period is 2024, so a one-year vintage gap (TY2023 actuals) plus population/income growth applies \u2014 microcosm should run slightly above the actuals.",
   "schema_version": 1,
   "source": {
     "publication": "IRS Statistics of Income, Individual Complete Report (Publication 1304), Tax Year 2023 (rev. March 2026)",
@@ -49,6 +49,7 @@
     },
     {
       "id": "soi_education_credits",
+      "in_sample": true,
       "name": "Education credits (nonrefundable)",
       "variable": "education_tax_credits",
       "period": 2024,
@@ -77,6 +78,7 @@
     },
     {
       "id": "soi_ctc_nonrefundable",
+      "in_sample": true,
       "name": "Child tax credit + ODC (nonrefundable)",
       "variable": "non_refundable_ctc",
       "period": 2024,
@@ -91,6 +93,7 @@
     },
     {
       "id": "soi_ctc_refundable",
+      "in_sample": true,
       "name": "Additional child tax credit (refundable)",
       "variable": "refundable_ctc",
       "period": 2024,

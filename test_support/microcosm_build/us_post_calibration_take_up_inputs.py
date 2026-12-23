@@ -30,7 +30,7 @@ import pandas as pd
 from microcosm.build.us_runtime.medicaid_take_up import US_MEDICAID_TAKE_UP_VARIABLE
 from microcosm.build.us_runtime.org_wages import US_ORG_WAGES_OUTPUT_COLUMNS
 from microcosm.build.us_runtime.other_health_insurance import (
-    US_OTHER_HEALTH_INSURANCE_STAGE_OUTPUT_COLUMNS,
+    US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.scf_auto_loans import US_SCF_AUTO_LOAN_OUTPUT_COLUMNS
 from microcosm.build.us_runtime.scf_education_debt import (
@@ -150,7 +150,8 @@ def stages_between_medicaid_passes() -> tuple[StageOutputs, ...]:
             "other_health_insurance",
             "with_us_other_health_insurance_inputs",
             "person",
-            tuple(US_OTHER_HEALTH_INSURANCE_STAGE_OUTPUT_COLUMNS),
+            # The direct premium and flag are fixed before the first pass.
+            tuple(US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS),
         ),
     )
 

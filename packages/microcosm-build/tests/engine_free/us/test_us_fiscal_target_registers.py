@@ -32,6 +32,9 @@ the new ``soi_difference_concepts`` register declares as tax before credits
 less the nonrefundable credits: the two measure maps take that concept and
 ``income_tax`` leaves the SOI variable map. The new register's digest is that
 of the literal microcosm#1539's draft held in ``fiscal_targets.py``.
+The net capital loss rows of Table 1.4 bind the engine's limited loss, which
+moves the two measure maps and the SOI variable map. CBO's gains row counts
+positive net gains by tax unit, which moves the direct targets.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -61,7 +64,7 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "a1e3fe73a5cca2f090e133d3518b8b788d92656855e897130d23b8056ea6e298"
+        "6a840647f398f48bff1c5b7fc91eaa73d461729c31754f4a1ef4cd68942fe562"
     ),
     # The returns with itemized deductions joined it with microcosm#1731
     # (7f1b84c2... before), beside the signed measures of microcosm#1228, and
@@ -69,20 +72,20 @@ PINNED_REGISTERS = {
     # merge of main with microcosm#2121 (bb0e67fa... before; ba5b252b... on
     # main).
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "45fb24e84c8d9d45d04928af37e9763c57ee74613efbc85e14bf5b0cf26427b3"
+        "84550ef7eda9c388c21232f91af8605930408aeff277eb4537d97fbfb8d09d4d"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "47ccfc5f5112a7443b0edc87e2587fe3254fa30302e07893d7a0f4b1fcecd50e"
+        "79a2a7292625c066137a99efd5ae9244a829229acc93212d0f5cc79a78af4841"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
-        "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
+        "a5a2c8154207b01bcb519d89435868a28e85f18b9318bce532cc92647dc1d808"
     ),
     # The literal of microcosm#1539's draft, declared in the file.
     ("fiscal_targets", "SOI_DIFFERENCE_CONCEPTS"): (
         "2eebf3b3be9806126eaaadf03687614a2cfab11157e2997ebe202410e35dc0e3"
     ),
     ("fiscal_targets", "DIRECT_LEDGER_TARGETS"): (
-        "c991f34caf1e9bde876777a2785f42f736b0331013ce0a72c4e25c627863e9e5"
+        "125bceddb650525cc89ae41552c5facdee67660b876a4e07c5df6aaa3e6766cc"
     ),
     ("fiscal_targets", "INDICATOR_LEDGER_TARGETS"): (
         "7fad4f1eea00c49b3624797bdad437c0861f222a60ce0b87897a4d112b856a75"
@@ -217,24 +220,24 @@ PINNED_REGISTERS = {
 #: set.
 PINNED_COMPILES = {
     "unaged": (
-        34_737,
-        "6e8028c39fbc",
-        "d82c5a79b33ce40d2cd1ac1671a073f23eee4d6ffd875ccae7cdd21064a6ddd3",
+        34_824,
+        "268849de4147",
+        "5ca63c6c1b1c234ef740fc4edb94b1e437bbe41a99e2055e048fc998e6cc865c",
     ),
     "aged": (
-        34_737,
-        "53b06a6265a0",
-        "6e32c5b0942089e6b7fd73229254464ad5f55012b188b61805bb1481f8002a38",
+        34_824,
+        "f20c050d53bb",
+        "5cd67928da8bf83441b5a522c12a3f7d083d81d0969ea46155147881fa18e7ba",
     ),
     "unaged_student_loans": (
-        34_867,
-        "d90cbd748b4a",
-        "db3c8da1c83b8556bb8c89966bc42876f00c5337f4c196e1cf502d36b305c614",
+        34_954,
+        "83516f403d30",
+        "b38f6253ba54993877c0b1dbae85a7d6650cdc222e1ce4c6c54d0cf150f4c04e",
     ),
     "aged_student_loans": (
-        34_867,
-        "8d620b4dcf81",
-        "deed8dacd8e88f0c2d2e04cc851c45ef7e78da0bcf24b994e19837e349e0b19b",
+        34_954,
+        "a905e99ddd3a",
+        "1682b979fada57eafae85af8fd8d37f4fdd6f302b15d36f4cbdba009559ef959",
     ),
 }
 COMPILE_FLAGS = {

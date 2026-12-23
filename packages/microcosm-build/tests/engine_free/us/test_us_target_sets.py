@@ -180,9 +180,13 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: stop binding beside the 2 Table 1.4 rows, and its 102 state rows and, in
 #: ``full``, 858 district rows move by the pair's factor. The age 0
 #: population row (chronicle#464, microcosm#1888) joins both surfaces.
+#: Measured again on 23 December 2026 (34,738 ``bea881165cf3`` and 6,458
+#: ``0e77d160e04c`` before): 87 national rows join both surfaces, and no
+#: earlier value moves. Aging model 1.4.0 changes the metadata of every aged
+#: row.
 PINNED_NATIONAL = {
-    "full": (34_738, "bea881165cf3"),
-    "national_state": (6_458, "0e77d160e04c"),
+    "full": (34_825, "83e1771a534a"),
+    "national_state": (6_545, "0a328c34252f"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -277,10 +281,10 @@ PINNED_NATIONAL = {
 #: rows, so no count moves. ``state_county`` was measured on the pinned
 #: county facts.
 PINNED_LOCAL = {
-    "state": (4_737, "fb4907bb22e7"),
-    "full": (33_017, "5959a2b0411f"),
-    "state_cd": (33_017, "5959a2b0411f"),
-    "state_county": (14_218, "85ec12b04df8"),
+    "state": (4_737, "db4d55120858"),
+    "full": (33_017, "e178b611c68f"),
+    "state_cd": (33_017, "e178b611c68f"),
+    "state_county": (14_218, "460e7d255d5b"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
@@ -313,10 +317,10 @@ STATE_AGE_GROUPS = 765
 #: (``9b3a48d29ce2``, ``13fc5674ed0f`` and ``a2e816eed722`` before). The
 #: clause leaves out the new national age 0 row by level.
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_502, "da86efe7c1e5"),
-    "full": (41_630, "641866f5536d"),
-    "state_cd": (41_630, "641866f5536d"),
-    "state_county": (14_983, "4187cc2c840d"),
+    "state": (5_502, "2b002b739be8"),
+    "full": (41_630, "d49fce03a1be"),
+    "state_cd": (41_630, "d49fce03a1be"),
+    "state_county": (14_983, "2ae0cc957144"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
 #: the ``aca`` clause (microcosm#1994), and of the ACS ACA take-up stage's
@@ -357,7 +361,7 @@ _COUNTRY_ROWS_LEFT_OUT = {
     # ACA rows superseded the two US SOI premium tax credit rows in the local
     # compile too (microcosm#1720), and 335 before the Table 2.1 row of the
     # returns with itemized deductions (microcosm#1731).
-    ("irs_soi", "country"): 336,
+    ("irs_soi", "country"): 423,
     # 2 before the US row of the SNAP persons (microcosm#1850).
     ("usda_snap", "country"): 3,
 }
@@ -432,7 +436,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 336,
+    ("irs_soi", "country"): 423,
     ("irs_soi", "state"): 4_533,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
@@ -491,6 +495,9 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: Measured again for the re-pin to Chronicle b3e7b412 (microcosm#2147;
 #: ``dae3ab86fac4`` and ``f5f852d53b22`` before): the 102 state rows of
 #: tax-exempt interest move by the pair's factor. No count moves.
+#: Not measured since then. Aging model 1.4.0 and Rhode Island's own name on
+#: its Medicaid row move the metadata, so both versions need a run with the
+#: ladder.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )

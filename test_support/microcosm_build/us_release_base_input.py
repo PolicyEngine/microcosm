@@ -40,6 +40,7 @@ from microcosm.build.us_runtime.retirement_contributions import (
     with_us_retirement_contribution_inputs,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_retirement_contributions import retirement_donor
 from test_support.paths import paths_for
 
 TEST_PATHS = paths_for("microcosm-build")
@@ -364,7 +365,10 @@ def base_stage(stage: str) -> Callable[[Frame], Frame]:
     """The stage as the base builder calls it (seed and target year only)."""
 
     function = STAGES[stage][2]
-    return lambda frame: function(frame, seed=SEED, time_period=PERIOD)
+    inputs = (
+        {"donor": retirement_donor()} if stage == "retirement_contributions" else {}
+    )
+    return lambda frame: function(frame, seed=SEED, time_period=PERIOD, **inputs)
 
 
 def release_stage(
@@ -408,7 +412,12 @@ def release_stage(
     if call.on_base_h5_path is False:
         return lambda frame: frame
     keywords = _replay_keywords(call, function.__name__)
+    if stage == "retirement_contributions":
+        keywords["donor"] = retirement_donor()
     return lambda frame: function(frame, **keywords)
+
+
+_FILE_FLAGS = {"scf_full_extract": "args.scf_full_extract"}
 
 
 def _replay_keywords(call: StageCall, name: str) -> dict[str, object]:
@@ -417,7 +426,9 @@ def _replay_keywords(call: StageCall, name: str) -> dict[str, object]:
     The call must read ``x = stage(x, seed=args.seed, time_period=PERIOD, ...)``
     with every other keyword a constant: one positional argument, the frame it
     assigns back to, and the build's seed and period. The module must bind
-    ``PERIOD`` once, to the period the tests replay.
+    ``PERIOD`` once, to the period the tests replay. A keyword in
+    ``_FILE_FLAGS`` may pass its flag, and the replay drops it: the tests
+    supply the table that the flag's file would hold.
     """
 
     statement = ast.parse(call.statement).body[0]
@@ -443,6 +454,10 @@ def _replay_keywords(call: StageCall, name: str) -> dict[str, object]:
                     f"{ast.unparse(keyword.value)}; the tests replay "
                     f"{expected[keyword.arg]}."
                 )
+        elif keyword.arg in _FILE_FLAGS and (
+            ast.unparse(keyword.value) == _FILE_FLAGS[keyword.arg]
+        ):
+            continue
         elif keyword.arg is not None and isinstance(keyword.value, ast.Constant):
             keywords[keyword.arg] = keyword.value.value
         else:

@@ -41,6 +41,7 @@ from microcosm.build.us_runtime.acs_local_snap_asset_predictors import (
 )
 from microcosm.build.us_runtime.acs_multispine import _json_ready_mapping
 from microcosm.build.us_runtime.acs_transfer import (
+    ACS_TRANSFER_SURVEY_COMPONENT_INPUTS,
     AcsTransferResult,
     acs_transfer_execution_contract_identity,
     declared_acs_transfer_target_families,
@@ -258,6 +259,16 @@ def _redrawn() -> snap_assets.AcsLocalSnapAssetTransferResult:
     )
 
 
+def _drawn_components(feature: str) -> list[str]:
+    """The ACS rows' columns behind a donor predictor. They hold the drawn
+    ``rental_income`` and not the raw ``RNT_VAL``."""
+
+    return [
+        ACS_TRANSFER_SURVEY_COMPONENT_INPUTS.get(component, component)
+        for component in _COMPONENTS[feature]
+    ]
+
+
 @cache
 def _with_drawn_components() -> AcsTransferResult:
     """The shared result with every D2 component on the ACS rows, as R1's
@@ -269,7 +280,7 @@ def _with_drawn_components() -> AcsTransferResult:
     columns = {
         component: np.round(rng.uniform(0.0, 2_000.0, len(person)))
         for feature in (_RETIREMENT, _INVESTMENT)
-        for component in _COMPONENTS[feature]
+        for component in _drawn_components(feature)
         if component not in person
     }
     return dataclasses.replace(
@@ -729,7 +740,7 @@ def test_d2_stand_ins_read_the_drawn_sums_blank_where_the_answer_is(
     drawn = shared.frame.table("person")
     for source, feature in _DRAWN.items():
         expected = (
-            drawn.loc[:, list(_COMPONENTS[feature])]
+            drawn.loc[:, _drawn_components(feature)]
             .sum(axis=1)
             .where(drawn[source].notna())
         )

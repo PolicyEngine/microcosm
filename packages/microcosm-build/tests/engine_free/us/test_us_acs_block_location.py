@@ -894,6 +894,7 @@ def _run_block_v1_main(
     )
     monkeypatch.setattr(builder, "_require_local_work_disability", lambda result: {})
     monkeypatch.setattr(builder, "_require_local_income_transfer", lambda result: {})
+    monkeypatch.setattr(builder, "_require_local_dependent_income", lambda result: {})
     monkeypatch.setattr(
         builder, "_require_local_tax_scale_predictors", lambda result, **k: {}
     )
@@ -1015,6 +1016,7 @@ def test__legacy_tool__block_v1_main_records_rule_seed_gate_and_attributes(
         # microcosm#1720: lane A's staged-input stages run on every build.
         "status_inputs": True,
         "income_transfer": True,
+        "dependent_income": True,
         # microcosm#1023: the ACS rows' adult nonrelatives get SPM units of
         # their own on the loader frame.
         "split_adult_nonrelative_spm_units": True,

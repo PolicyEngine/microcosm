@@ -700,11 +700,12 @@ _RECORDED_OUTPUT_SHA256 = {
     "reform_coverage_smoke": (
         "37e0d384b1efe8d100de8832cd56254e60b5d36641b6c14435782d1d392fd939"
     ),
-    # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
-    # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
-    # before), and the stand-in reform's effect is a function of its id.
+    # Every reform row now says whether it is scored only. The four JCT
+    # comparisons also carry their scope notes. The IRS rows for the education
+    # and child tax credits are now marked in sample, because the build
+    # calibrates to them.
     "reform_validation": (
-        "c725f52630ec1815cbc8d33a1957819b736412bfb96d3288e50cfacbf023ed4d"
+        "5e48dff0d33c1e0f8b0b11fb2537eb07039abbff51b73e5665aac383b56ac099"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"

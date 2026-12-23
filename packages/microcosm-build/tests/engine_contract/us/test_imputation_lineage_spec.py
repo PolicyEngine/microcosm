@@ -6,6 +6,7 @@ from collections import Counter
 
 import pytest
 
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.spec_engine.typed_closure import compile_producer_outputs
 from microcosm.build.us_runtime.acs_transfer import (
     ACS_GROUP_TRANSFER_PREDICTORS,
@@ -76,6 +77,12 @@ def test_predictor_blocks_match_constants_era_oracle(spec: dict[str, object]) ->
     )
 
 
+def test_stage_file_lists_the_predictors_the_tax_detail_model_uses() -> None:
+    stage = load_country_spec("us").sources.stage_map()["puf_tax_detail"]
+    fit = next(op for op in stage.operations if op.kind == "fit_weighted_qrf")
+    assert tuple(fit.parameters["predictors"]) == PUF_TAX_DETAIL_DEFAULT_PREDICTORS
+
+
 def test_model_and_split_attributes_match_constants_era_oracle(
     spec: dict[str, object],
 ) -> None:
@@ -134,7 +141,7 @@ def test_complete_bundle_family_inventory(spec: dict[str, object]) -> None:
     assert targets == {
         "gap_fill_stacked_spine": 51,
         "primary_puf_qrf": 65,
-        "late_producer_dag": 72,
+        "late_producer_dag": 74,
     }
     early_id = "early/asec_survey_to_acs/person/puf_tax_itemization"
     early = next(row for row in spec["families"] if row["id"] == early_id)
@@ -152,12 +159,12 @@ def test_dashboard_compiles_the_packaged_bundle_without_a_mirror_spec() -> None:
     payload = emit()
     assert payload["spec_binding"]["spec_sha256"] == payload["spec_sha256"]
     assert payload["counts"] == {
-        "imputed_variables": 188,
+        "imputed_variables": 190,
         "families": 33,
         "computed_producers": 38,
-        "boolean": 45,
+        "boolean": 47,
         "amount": 137,
         "categorical": 5,
-        "value_kinds": {"amount": 137, "category": 5, "count": 1, "flag": 45},
+        "value_kinds": {"amount": 137, "category": 5, "count": 1, "flag": 47},
     }
     assert len(payload["known_gaps"]) == 1

@@ -130,7 +130,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 72,
+            "target_count": 74,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -477,7 +477,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # weights move in their last bits and loss histories by at most
             # 1e-5 of their largest value, which Anthony accepted on
             # 2026-12-22.
-            "spec_sha256": "884dda73bf63f0c4ea8b9d011e8c0711461522a339a7f6b55530ce2304e1574a",
+            "spec_sha256": 'f793b809a0783805c5ca87bb8cea0b924c01594ea4386186b8689a249d842f19',
         },
     }
 
@@ -1066,8 +1066,8 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
         assert set(resource_rows[producer]) == (
             stacked_spine_module._late_contract_available_input_keys(contract)
         )
-    assert pool_code["primary_qrf_checkpoint_schema_version"] == 6
-    assert pool_code["puf_capital_gains_tail_manifest_schema_version"] == 2
+    assert pool_code["primary_qrf_checkpoint_schema_version"] == 7
+    assert pool_code["puf_capital_gains_tail_manifest_schema_version"] == 4
     assert pool_code["puf_capital_gains_tail_support_contract"] == (
         pool_tool.puf_capital_gains_tail_support_contract_identity()
     )
@@ -1296,8 +1296,9 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
 
 
 # 8 predates the PUF donor aging (microcosm#1248) and 9 the ACS humanitarian
-# immigration statuses (microcosm#767); version 10 carries both.
-@pytest.mark.parametrize("older_version", (8, 9))
+# immigration statuses (microcosm#767). Version 10 predates the joint draw,
+# and 11 the placement of service and net business income.
+@pytest.mark.parametrize("older_version", (8, 9, 10, 11))
 def test_pool_envelope_version_preserves_stacked_bank_identity_but_rejects_older(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -1353,7 +1354,7 @@ def test_pool_envelope_version_preserves_stacked_bank_identity_but_rejects_older
         )
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 10
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 12
     assert identity() == current_identity
     current_store = pool_tool._PoolStageCheckpointStore(
         checkpoint_root,

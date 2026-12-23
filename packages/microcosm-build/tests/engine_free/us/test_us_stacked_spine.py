@@ -1169,9 +1169,9 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for target in targets
     }
 
-    assert len(surface_targets) == 144
+    assert len(surface_targets) == 146
     assert Counter(entity for entity, _family, _target, _clone in surface_targets) == {
-        "person": 123,
+        "person": 125,
         "tax_unit": 12,
         "spm_unit": 9,
     }
@@ -1188,7 +1188,7 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
     assert set(registry) == surface_targets
     assert Counter(registry.values()) == {
         "monetary_sign_separated": 84,
-        "boolean_incidence": 56,
+        "boolean_incidence": 58,
         "categorical_tvd": 4,
     }
     assert (
@@ -1228,13 +1228,13 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for target in targets
     }
     assert len(gap_targets) == 51
-    assert len(post_puf_targets) == 72
-    assert len(puf_producer_targets) == 44
-    assert len(source_producer_targets) == 30
-    assert len(puf_producer_targets & source_producer_targets) == 2
+    assert len(post_puf_targets) == 74
+    assert len(puf_producer_targets) == 51
+    assert len(source_producer_targets) == 32
+    assert len(puf_producer_targets & source_producer_targets) == 9
     assert puf_producer_targets | source_producer_targets == post_puf_targets
     assert gap_targets.isdisjoint(post_puf_targets)
-    assert len(gap_targets | post_puf_targets) == 123
+    assert len(gap_targets | post_puf_targets) == 125
     assert gap_targets | post_puf_targets < surface_targets
     assert not {
         "bank_account_assets",
@@ -1259,7 +1259,7 @@ def test_canonical_metric_registry_drives_checkpoint_round_trip(
     nullable_booleans = _transferred_registry_boolean_targets()
     assert Counter(registry.values()) == {
         "monetary_sign_separated": 84,
-        "boolean_incidence": 56,
+        "boolean_incidence": 58,
         "categorical_tvd": 4,
     }
     for (entity, _family, column, _clone_index), metric in registry.items():
@@ -1304,6 +1304,10 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
             "person",
             "attends_eligible_educational_institution_for_american_opportunity_credit",
         ),
+        (
+            "person",
+            "attends_eligible_educational_institution_for_lifetime_learning_credit",
+        ),
         ("person", "business_is_sstb"),
         ("person", "estate_income_would_be_qualified"),
         ("person", "farm_operations_income_would_be_qualified"),
@@ -1313,6 +1317,7 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         ("person", "has_champva_health_coverage_at_interview"),
         ("person", "has_esi"),
         ("person", "has_indian_health_service_coverage_at_interview"),
+        ("person", "has_lifetime_learning_credit_1098_t_or_exception"),
         ("person", "has_marketplace_health_coverage_at_interview"),
         ("person", "has_medicaid_health_coverage_at_interview"),
         ("person", "has_non_marketplace_direct_purchase_health_coverage_at_interview"),
@@ -1343,9 +1348,9 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         ("spm_unit", "receives_snap"),
         ("spm_unit", "takes_up_housing_assistance_if_eligible"),
     }
-    assert len(transferred_registry) == 37
+    assert len(transferred_registry) == 39
     assert transferred == expected
-    assert len(transferred) == 39
+    assert len(transferred) == 41
 
     terminal_registry = {
         (entity, column)
@@ -1417,11 +1422,11 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         for stage, families in boundary_inventory.items()
     } == {
         "assembled": {"boolean": 0, "string": 17},
-        "transferred": {"boolean": 39, "string": 19},
-        "simulated": {"boolean": 39, "string": 19},
+        "transferred": {"boolean": 41, "string": 19},
+        "simulated": {"boolean": 41, "string": 19},
     }
     assert sum(map(len, boundary_inventory["assembled"].values())) == 17
-    assert sum(map(len, boundary_inventory["transferred"].values())) == 58
+    assert sum(map(len, boundary_inventory["transferred"].values())) == 60
     assert boundary_inventory["transferred"] == boundary_inventory["simulated"]
 
 
@@ -1431,7 +1436,7 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for (entity, _family, column, _clone_index), metric in registry.items()
     }
-    assert len(by_column) == len(registry) == 144
+    assert len(by_column) == len(registry) == 146
 
     representative = {
         "monetary_sign_separated": pd.Series([1.0, pd.NA], dtype="Float64"),
@@ -1473,22 +1478,22 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         for output in contract.outputs
         if (key := (output.entity, output.column)) in by_column
     ]
-    assert len(registered_occurrences) == 169
+    assert len(registered_occurrences) == 180
     assert Counter(
         metric for _producer, _entity, _column, metric in registered_occurrences
     ) == {
         "monetary_sign_separated": 126,
-        "boolean_incidence": 37,
+        "boolean_incidence": 48,
         "categorical_tvd": 6,
     }
     unique_late_targets = {
         (entity, column): metric
         for _producer, entity, column, metric in registered_occurrences
     }
-    assert len(unique_late_targets) == 94
+    assert len(unique_late_targets) == 96
     assert Counter(unique_late_targets.values()) == {
         "monetary_sign_separated": 71,
-        "boolean_incidence": 20,
+        "boolean_incidence": 22,
         "categorical_tvd": 3,
     }
 
@@ -2090,6 +2095,49 @@ def test_gap_fill_validator_rejects_stripped_calibration_evidence(
         stacked_spine_module.validate_stacked_gap_fill_receipt(
             forged,
             boundary=f"{mutation} regression",
+        )
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    (
+        "missing_age",
+        "missing_rows",
+        "wrong_age",
+        "wrong_rows",
+    ),
+)
+def test_gap_fill_validator_requires_the_age_evidence_of_an_income(
+    mutation: str,
+) -> None:
+    """An income calibration names the age it stopped at (microcosm#2105)."""
+
+    receipt = _canonical_gap_fill_calibration_receipt()
+    owner = next(
+        target["post_transfer_calibration"]
+        for direction in receipt["directions"].values()
+        for key, target in direction["targets"].items()
+        if key.endswith("/unemployment_compensation")
+    )
+    constraint = owner["constraint"]
+    assert constraint == {
+        "constraint": "none",
+        "income_universe_minimum_age": 15,
+        "income_universe_mutable_rows": owner["mutable_rows"],
+    }
+    if mutation == "missing_age":
+        constraint.pop("income_universe_minimum_age")
+    elif mutation == "missing_rows":
+        constraint.pop("income_universe_mutable_rows")
+    elif mutation == "wrong_age":
+        constraint["income_universe_minimum_age"] = 0
+    else:
+        constraint["income_universe_mutable_rows"] += 1
+
+    with pytest.raises(ValueError, match="gap-fill calibration constraint is misbound"):
+        stacked_spine_module.validate_stacked_gap_fill_receipt(
+            receipt,
+            boundary=f"{mutation} income calibration regression",
         )
 
 
@@ -4210,7 +4258,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    assert execution["schema_version"] == 7
+    # Schema 12 places service draws and deductions on the business owner.
+    assert execution["schema_version"] == 12
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -4228,7 +4277,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     assert execution["qrf"]["recipient_share_bound"]["rule"] == (
         "recipient_share_slice_mass"
     )
-    # microcosm#1248: schema 7 binds the donor-level pin.
+    # microcosm#1248: the config binds the donor-level pin since schema 7.
     assert execution["qrf"]["donor_level_pin"] == (
         stacked_spine_module.puf_tax_detail_donor_level_pin_identity()
     )
@@ -4336,7 +4385,14 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     }
     assert execution["capital_gains_tail"]["soi_e19200_agi_bands"]["asset_sha256"]
     assert execution["capital_gains_tail"]["concentration_gate"] == {
-        "schema_version": 2,
+        "schema_version": 5,
+        "ordered_gift_columns": [
+            "charitable_cash_donations",
+            "charitable_non_cash_donations",
+        ],
+        "recipient_net_capital_loss_limit": 3_000,
+        "recipient_separate_net_capital_loss_limit": 1_500,
+        "selection_rule": "min_of_quantile_and_recipient_topcode",
         "selection_quantile": 0.995,
         "selection_comparison": "strictly_greater_than",
         "reference_quantile": 0.999,
@@ -4398,13 +4454,19 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         ("PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K", 101),
         ("PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MAX_TOP_SHARE", 0.74),
         ("PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS", 501),
+        ("_CAPITAL_LOSS_LIMIT", 2_999.0),
+        ("_SEPARATE_CAPITAL_LOSS_LIMIT", 1_499.0),
         (
             "_RECIPIENT_AGI_PROXY_COLUMNS",
             tuple(reversed(tail_module._RECIPIENT_AGI_PROXY_COLUMNS)),
         ),
         (
-            "_JOINT_VECTOR_COLUMNS",
-            tuple(reversed(tail_module._JOINT_VECTOR_COLUMNS)),
+            "_GAINS_VECTOR_COLUMNS",
+            tuple(reversed(tail_module._GAINS_VECTOR_COLUMNS)),
+        ),
+        (
+            "PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS",
+            tuple(reversed(tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)),
         ),
         ("_RECIPIENT_OWNED_CANDIDATE_OVERLAP", frozenset()),
     ),
@@ -4481,6 +4543,14 @@ def test_stacked_primary_reuses_one_resolved_tail_input_snapshot(
         stacked_spine_module, "transfer_puf_capital_gains_tail", transfer
     )
 
+    def preflight(donor, **kwargs):
+        assert kwargs["spec"] is spec
+        assert kwargs["agi_bands"] is agi_bands
+        return donor, {}
+
+    monkeypatch.setattr(
+        stacked_spine_module, "preflight_puf_capital_gains_tail", preflight
+    )
     with pytest.raises(RuntimeError, match="tail snapshot observed"):
         stacked_spine_module.run_stacked_puf_pass(
             _late_primary_entry(_stacked_gap_fixture()),
@@ -4755,6 +4825,58 @@ raise AssertionError("the first torch import was not recorded")
         == "0"
     )
     assert stacked_spine_module.os.environ["TORCH_DEVICE_BACKEND_AUTOLOAD"] == "1"
+
+
+@pytest.mark.usefixtures("_worker_identity_memo_inputs")
+def test_stacked_checkpoint_refuses_percentile_only_tail_controls(
+    tmp_path: Path,
+) -> None:
+    """Reject old controls even when the sidecar hashes are valid."""
+
+    donor = pd.DataFrame({"fixture_donor": [1.0]})
+    checkpoint = tmp_path / ("a" * 64)
+    resources = stacked_spine_module.stacked_late_primary_resource_receipts(
+        donor,
+        primary_qrf_checkpoint_identity_sha256=checkpoint.name,
+        clone_attachment_fraction=1.0,
+        clone_attachment_seed=578,
+        seed=0,
+        n_estimators=100,
+        fit_records_enabled=True,
+        tail_bound_diagnostics_enabled=True,
+    )
+    live = stacked_spine_module.stacked_late_primary_checkpoint_input_binding(resources)
+    recorded = deepcopy(live)
+    config = recorded["primary_resource_receipts"][
+        "tax_unit.@primary_puf_execution_config"
+    ]
+    controls = config["binding"]["capital_gains_tail"]["concentration_gate"]
+    assert controls["schema_version"] == 5
+    controls.pop("ordered_gift_columns")
+    assert controls.pop("selection_rule") == "min_of_quantile_and_recipient_topcode"
+    assert controls.pop("recipient_net_capital_loss_limit") == 3_000
+    assert controls.pop("recipient_separate_net_capital_loss_limit") == 1_500
+    controls["schema_version"] = 2
+    config["binding_sha256"] = stacked_spine_module._canonical_sha256(config["binding"])
+    recorded.pop("sha256")
+    recorded["sha256"] = stacked_spine_module._canonical_sha256(recorded)
+    checkpoint.mkdir()
+    (checkpoint / stacked_spine_module.PRIMARY_QRF_MANIFEST_FILENAME).write_text("{}")
+    (checkpoint / "late-producer-input-binding.json").write_text(json.dumps(recorded))
+
+    with pytest.raises(
+        ValueError, match="checkpoint resume: late capital-gains-tail config changed"
+    ):
+        stacked_spine_module.run_stacked_puf_pass(
+            _late_primary_entry(_stacked_gap_fixture()),
+            donor,
+            clone_attachment_fraction=1.0,
+            clone_attachment_seed=578,
+            fit_records=[],
+            tail_bound_diagnostics=[],
+            primary_qrf_checkpoint_dir=checkpoint,
+            primary_qrf_input_binding=live,
+        )
 
 
 def test_stacked_primary_qrf_refuses_stale_bound_checkpoint(
@@ -5528,6 +5650,9 @@ def test_real_late_executor_follows_canonical_order_and_finalizes_sources_once(
     )
     assert events.index("transfer:person/puf_tax_itemization__batch_5") < events.index(
         "source:with_us_adult_care_inputs"
+    )
+    assert events.index("transfer:person/puf_tax_itemization__batch_5") < events.index(
+        "source:with_us_retirement_contribution_inputs"
     )
     assert (
         result.transition_authority_sha256
@@ -6841,6 +6966,145 @@ def test_late_calibration_owner_mutates_only_acs_clone_zero_transfer_cells() -> 
     assert receipt["calibration"]["invariants"]["immutable_bytes_preserved"]
 
 
+def _income_calibration_with_children(
+    target: str,
+    *,
+    child_amount: float,
+) -> tuple[Frame, dict[str, object], pd.Series, pd.Series]:
+    """Calibrate an income where all but two ACS recipients are nine years old.
+
+    Returns the calibrated frame, the target's receipt, and the masks of the
+    children and of the adults among the recipients. The two adults weigh less
+    than the reference's share of holders, so matching that share without
+    looking at age has to pick children. Every reference holder has the same
+    amount, so two adults are enough to match the reference's quantiles.
+    """
+
+    frame = _post_puf_transfer_fixture()
+    person = frame.table("person").copy(deep=True)
+    clone_index = pd.to_numeric(
+        person[support_clone_index_column("person")], errors="raise"
+    )
+    channel = person[support_channel_column("person")].astype(str)
+    reference = channel.eq("asec") & clone_index.eq(0)
+    recipient = channel.eq("acs") & clone_index.eq(0)
+    adults = recipient & recipient.cumsum().le(2)
+    children = recipient & ~adults
+    person.loc[children, "age"] = 9.0
+    person[target] = 0.0
+    person.loc[reference, target] = np.resize(
+        np.asarray([0.0, 100.0, 100.0]), int(reference.sum())
+    )
+    person.loc[adults, target] = 10.0
+    person.loc[children, target] = child_amount
+    weights = frame.resolve_weights("person").values
+    holders = reference & person[target].gt(0.0)
+    share = weights[holders.to_numpy()].sum() / weights[reference.to_numpy()].sum()
+    assert (
+        weights[adults.to_numpy()].sum() < share * weights[recipient.to_numpy()].sum()
+    )
+    before = person.copy(deep=True)
+    before.loc[recipient, target] = np.nan
+    family = next(
+        spec.family
+        for spec in (
+            post_transfer_calibration_runtime.POST_TRANSFER_CALIBRATION_SPECS.values()
+        )
+        if spec.entity == "person" and spec.target == target
+    )
+
+    calibrated, receipts = (
+        stacked_spine_module._apply_stacked_post_transfer_calibrations(
+            _with_person(frame, before),
+            _with_person(frame, person),
+            target_families={"person": {family: (target,)}},
+            stage="late_transfer",
+        )
+    )
+    return calibrated, receipts[f"person/{family}/{target}"], children, adults
+
+
+@pytest.mark.parametrize("target", ("child_support_received", "workers_compensation"))
+def test_late_income_calibration_adds_no_holder_under_15(target: str) -> None:
+    """The transfer cleared the child's cell; matching holders must not refill it."""
+
+    calibrated, receipt, children, adults = _income_calibration_with_children(
+        target, child_amount=0.0
+    )
+
+    person = calibrated.table("person")
+    assert person.loc[children, target].eq(0.0).all()
+    assert person.loc[adults, target].eq(100.0).all()
+    assert receipt["mutable_rows"] == int((children | adults).sum())
+    assert receipt["constraint"] == {
+        "constraint": "none",
+        "income_universe_minimum_age": 15,
+        "income_universe_mutable_rows": 2,
+    }
+    scope = receipt["calibration"]["scope"]
+    assert scope["allowed_carrier_rows"] == 2
+
+
+def test_live_income_calibration_check_refuses_a_holder_under_15() -> None:
+    """A calibration that keeps its recipients does not hide a child's income."""
+
+    target = "disability_benefits"
+    spec = next(
+        spec
+        for spec in (
+            post_transfer_calibration_runtime.POST_TRANSFER_CALIBRATION_SPECS.values()
+        )
+        if spec.entity == "person" and spec.target == target
+    )
+    clean, clean_receipt, _children, _adults = _income_calibration_with_children(
+        target, child_amount=0.0
+    )
+    stacked_spine_module._validate_post_transfer_live_output_context(
+        clean,
+        owner_receipt=clean_receipt,
+        spec=spec,
+        boundary="cleared children",
+    )
+    held, held_receipt, children, _adults = _income_calibration_with_children(
+        target, child_amount=100.0
+    )
+    assert held.table("person").loc[children, target].eq(100.0).all()
+
+    with pytest.raises(ValueError, match="too young for the income questions"):
+        stacked_spine_module._validate_post_transfer_live_output_context(
+            held,
+            owner_receipt=held_receipt,
+            spec=spec,
+            boundary="children left with income",
+        )
+
+
+@pytest.mark.parametrize(
+    "key", ("income_universe_minimum_age", "income_universe_mutable_rows")
+)
+def test_late_transfer_validator_requires_the_age_evidence_of_an_income(
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    result, _events, _finalizer_calls = _run_real_late_executor_fixture(monkeypatch)
+    transfer = deepcopy(dict(result.receipt["post_puf_transfer"]))
+    surfaces = [group["targets"] for group in transfer["groups"].values()]
+    stripped = 0
+    for targets in (*surfaces, transfer["targets"]):
+        for target_key, target_receipt in targets.items():
+            if target_key.endswith("/child_support_received"):
+                target_receipt["post_transfer_calibration"]["constraint"].pop(key)
+                stripped += 1
+    assert stripped == 2
+
+    with pytest.raises(ValueError, match="calibration age evidence is invalid"):
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            transfer,
+            boundary=f"income calibration without {key}",
+            frame=result.frame,
+        )
+
+
 @pytest.mark.parametrize(
     "clone_index",
     (
@@ -7571,8 +7835,19 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     person["tax_unit_role_input"] = np.where(
         person["person_tax_unit_id"].duplicated(keep="last"), "DEPENDENT", "HEAD"
     )
+    # A recipient is matched by its filers' income (microcosm#2105). The head
+    # holds the unit's wages, so a multi-person unit still ranks high enough.
+    unit_wages = person.groupby("person_tax_unit_id")["employment_income_before_lsr"]
+    person["employment_income_before_lsr"] = np.where(
+        person["tax_unit_role_input"].eq("HEAD"), unit_wages.transform("sum"), 0.0
+    )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         person[column] = 0.0
+    # A dependent's own gains stay theirs on every copy (microcosm#2105).
+    person.loc[
+        person["tax_unit_role_input"].eq("DEPENDENT"),
+        "long_term_capital_gains_before_response",
+    ] = 700.0
     tables["person"] = person
     tax_unit = tables["tax_unit"].copy()
     tax_unit["filing_status_input"] = "SINGLE"
@@ -7616,6 +7891,8 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
                 1_000_000_000.0,
             ],
             "non_sch_d_capital_gains": [0.0, 3_000_000_000.0, 0.0],
+            "charitable_cash_donations": [0.0, 400.0, 0.0],
+            "charitable_non_cash_donations": [0.0, 100.0, 200.0],
             "unrecaptured_section_1250_gain": [
                 0.0,
                 4_000_000_000.0,
@@ -7679,7 +7956,17 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
         tail,
     )
     assert preservation["passed"] is True
-    assert preservation["tail_owned_cell_count"] == 14
+    assert preservation["tail_owned_cell_count"] == 20
+    for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        changed = result.frame.table("person").copy()
+        changed.loc[
+            changed["person_id"].eq(tail["records"][0]["tail_person_id"]), column
+        ] += 1
+        wrong = result.frame.replace_tables(person=changed)
+        with pytest.raises(ValueError, match="tail gifts changed"):
+            stacked_spine_module.assert_stacked_tail_cells_preserved(wrong, tail)
+        with pytest.raises(ValueError, match="tail gifts changed"):
+            stacked_completeness_gate(wrong, tail_manifest=tail)
     assert (
         preservation["overlap_ownership_sha256"]
         == tail["late_overlap_ownership"]["sha256"]
@@ -7743,6 +8030,9 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
         int(multi_person_record["tail_tax_unit_id"])
     ) & ~person["person_id"].eq(int(multi_person_record["tail_person_id"]))
     assert person.loc[noncarrier, "tax_unit_role_input"].eq("DEPENDENT").all()
+    assert (
+        person.loc[noncarrier, "long_term_capital_gains_before_response"].eq(700.0)
+    ).all()
     person.loc[noncarrier, "short_term_capital_gains"] = 123_456_789.0
     noncarrier_tampered = Frame(
         {
@@ -7922,6 +8212,8 @@ def test_tail_preservation_pairs_clones_by_assembly_unique_source_id() -> None:
                 1_000_000_000.0,
             ],
             "non_sch_d_capital_gains": [0.0, 3_000_000_000.0, 0.0],
+            "charitable_cash_donations": [0.0, 400.0, 0.0],
+            "charitable_non_cash_donations": [0.0, 100.0, 200.0],
             "unrecaptured_section_1250_gain": [
                 0.0,
                 4_000_000_000.0,
@@ -8360,7 +8652,7 @@ def test_completeness_receipts_bind_live_authority_per_target() -> None:
     )
     canonical = stacked_completeness_gate(frame)
     assert canonical.passed, canonical.failures
-    assert canonical.details["declared_targets"] == 144
+    assert canonical.details["declared_targets"] == 146
     authority = canonical.details["authority"]
     assert authority["authority_form"] == "CANONICAL"
     assert authority["canonical"] is True
@@ -8848,7 +9140,7 @@ def test_fresh_gate_result_cannot_graft_canonical_authority_onto_test_surface() 
 
     with pytest.raises(
         ValueError,
-        match="must declare exactly 144 targets.*manifest emission is forbidden",
+        match="must declare exactly 146 targets.*manifest emission is forbidden",
     ):
         GateReport((grafted,)).to_manifest()
 
@@ -8983,7 +9275,7 @@ def test_fresh_battery_result_cannot_forge_canonical_coverage_receipts() -> None
 
     with pytest.raises(
         ValueError,
-        match="coverage receipt must bind all 144 targets.*emission is forbidden",
+        match="coverage receipt must bind all 146 targets.*emission is forbidden",
     ):
         GateReport((forged,)).to_manifest()
 
@@ -9397,7 +9689,7 @@ def test_battery_taxable_interest_metric_cannot_be_relabelled_rare_incidence() -
     assert not result.passed
     assert result.details["tested_comparisons"] == 0
     metric_receipt = result.details["authority"]["components"]["metric_registry"]
-    assert metric_receipt["target_count"] == 144
+    assert metric_receipt["target_count"] == 146
     assert any(
         "person/puf_tax_itemization/taxable_interest_income[clone_0]" in failure
         and "authoritative metric 'monetary_sign_separated'" in failure
@@ -9898,3 +10190,81 @@ def test_primary_execution_binding_carries_the_donor_level_pin() -> None:
     missing["qrf"].pop("donor_level_pin")
     with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
         _validate_primary_execution_binding(missing)
+
+
+def _schema_7_execution_binding() -> dict[str, object]:
+    """The config of a pool that placed and pinned over everybody."""
+
+    binding = _primary_execution_binding()
+    binding["schema_version"] = 7
+    pin = binding["qrf"]["donor_level_pin"]
+    pin["schema_version"] = 1
+    del pin["arm_people"], pin["all_member_outputs"]
+    return binding
+
+
+def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
+    # microcosm#2105: a pool pinned over everybody does not pass the check.
+    current = _primary_execution_binding()
+    earlier = _schema_7_execution_binding()
+    assert current["schema_version"] == 12
+
+    _validate_primary_execution_binding(current)
+    with pytest.raises(ValueError, match="donor-level pin changed"):
+        _validate_primary_execution_binding(earlier)
+
+
+@pytest.mark.parametrize("version", [8, 9, 10, 11])
+def test_clipped_losses_in_primary_execution_config_are_refused(version) -> None:
+    resource = {
+        "producer": stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE,
+        "entity": "tax_unit",
+        "column": stacked_spine_module.US_LATE_PRIMARY_EXECUTION_CONFIG_INPUT,
+    }
+    receipt = stacked_spine_module._late_available_input_receipt(
+        **resource, rows=1, binding=_primary_execution_binding()
+    )
+    # A valid digest cannot restore the earlier placement rules.
+    receipt["binding"]["schema_version"] = version
+    receipt["binding_sha256"] = stacked_spine_module._canonical_sha256(
+        receipt["binding"]
+    )
+    with pytest.raises(ValueError, match="malformed semantic binding"):
+        stacked_spine_module._validate_late_available_input_receipt(
+            receipt, **resource, boundary="test boundary"
+        )
+
+
+@pytest.mark.parametrize("mark", ["schema_version", "donor_level_pin"])
+def test_each_mark_of_the_filer_rule_moves_the_saved_work_identity(
+    monkeypatch: pytest.MonkeyPatch, mark: str
+) -> None:
+    # microcosm#2105: the pool names a bank's folder by the identity that holds
+    # this receipt, and its checkpoints carry that identity.
+    arguments = {
+        "clone_attachment_fraction": 1.0,
+        "clone_attachment_seed": 578,
+        "primary_seed": 0,
+        "primary_n_estimators": 100,
+        "transfer_seed": 0,
+        "transfer_n_estimators": 100,
+        "transfer_max_targets_per_fit": (
+            stacked_spine_module.DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT
+        ),
+    }
+    receipt = stacked_spine_module.stacked_late_producer_resource_semantics_receipt
+    current = receipt(**arguments)
+    assert receipt(**arguments)["sha256"] == current["sha256"]
+
+    earlier = _schema_7_execution_binding()
+    if mark == "schema_version":
+        monkeypatch.setattr(
+            stacked_spine_module, "PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION", 7
+        )
+    else:
+        monkeypatch.setattr(
+            stacked_spine_module,
+            "puf_tax_detail_donor_level_pin_identity",
+            lambda: earlier["qrf"]["donor_level_pin"],
+        )
+    assert receipt(**arguments)["sha256"] != current["sha256"]

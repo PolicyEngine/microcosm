@@ -214,3 +214,39 @@ def test_write_comparison_emits_json_csv_and_markdown(tmp_path) -> None:
         "# Microcosm US Target Fit Comparison"
         in (tmp_path / "target_fit_comparison.md").read_text()
     )
+
+
+@pytest.mark.parametrize("with_family", [True, False])
+def test_comparison_uses_one_budget_and_reports_zero_weight_rows_apart(with_family):
+    compare = _load_compare_module()
+    total = _row("total", target=100, final_estimate=100)
+    band = _row("band", target=25, final_estimate=25)
+    band["metadata"]["itemized_agi_parent"] = "total"
+    other = _row("other", target=100, final_estimate=0)
+    measured = _row("measured", target=900, final_estimate=0, family="jct")
+    measured["metadata"]["role"] = "scored_only"
+    if not with_family:
+        del measured["registry"]
+    candidate = {"targets": [total, band, other, measured]}
+    incumbent = {
+        "targets": [
+            total,
+            band,
+            other,
+            _row("measured", target=900, final_estimate=900, family="jct"),
+        ]
+    }
+    result = compare.compare_diagnostics(
+        candidate_payload=candidate, incumbent_payload=incumbent
+    )
+    summary = result["summary"]
+    assert summary["target_loss_weighting"] == compare.US_FISCAL_TARGET_LOSS_WEIGHTING
+    assert summary["training_target_count"] == 3
+    assert summary["zero_weight_target_count"] == 1
+    assert summary["candidate_weighted_loss"] == pytest.approx(0.5)
+    assert summary["incumbent_weighted_loss"] == pytest.approx(0.5)
+    assert summary["candidate_within_10pct"] == pytest.approx(0.5)
+    assert summary["zero_weight_candidate_within_10pct"] == 0
+    assert summary["zero_weight_incumbent_within_10pct"] == 1
+    assert result["zero_weight_targets"][0]["weight"] == 0
+    assert "1 zero-weight" in compare._markdown_report(result)

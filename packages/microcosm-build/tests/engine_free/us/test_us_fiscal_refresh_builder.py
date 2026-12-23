@@ -5543,6 +5543,80 @@ def test_release_gate_failures_include_target_profile_coverage() -> None:
     ]
 
 
+def test_se_health_attribution_runs_before_eligibility_and_only_once() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    main = _builder_function(builder, "_main")
+    [attribute] = _calls_named(main, "with_us_se_health_inputs")
+    runner = next(kw.value for kw in attribute.keywords if kw.arg == "run_batches")
+    assert isinstance(runner, ast.IfExp)
+    assert ast.unparse(runner.orelse) == (
+        "partial(_run_input_batches, run=SE_HEALTH_LIMIT_RUN, "
+        "input_run_workers=first_input_run_request)"
+    )
+    assert (
+        builder._input_run_batch_function(builder.SE_HEALTH_LIMIT_RUN)
+        is builder.us_other_health_insurance.business_limit_batch
+    )
+    for producer in (
+        "with_us_qbi_input_reconciliation",
+        "with_us_retirement_contribution_inputs",
+        "with_us_ssdi_medicare_months",
+    ):
+        [call] = _calls_named(main, producer)
+        assert call.lineno < attribute.lineno
+    for consumer in (
+        "_child_ssi_probe_amounts",
+        "_ssi_person_uncapped_amount",
+        "_with_aca_marketplace_source_outputs",
+        "_with_medicaid_take_up_outputs",
+        "_with_snap_state_take_up_outputs",
+    ):
+        calls = _calls_named(main, consumer)
+        assert calls and all(call.lineno > attribute.lineno for call in calls)
+    [residual] = _calls_named(main, "with_us_other_health_insurance_inputs")
+    arguments = {kw.arg: kw.value for kw in residual.keywords}
+    assert ast.literal_eval(arguments["se_health_already_attributed"]) is True
+    checks = sorted(
+        _calls_named(main, "_check_se_health_columns"), key=lambda c: c.lineno
+    )
+    assert [ast.unparse(call.args[0]) for call in checks] == [
+        "base_frame",
+        "base_frame",
+        "export_frame",
+    ]
+    assert attribute.lineno < checks[0].lineno < residual.lineno < checks[1].lineno
+    assert builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION >= 18
+
+
+def test_se_health_guard_rejects_later_changes_by_person(small_frame) -> None:
+    builder = _load_builder_module()
+    columns = {
+        "has_esi": np.array([True, False, True, False]),
+        "self_employment_income_before_lsr": np.array([0.0, 10.0, 0.0, 5.0]),
+        "sstb_self_employment_income_before_lsr": np.zeros(4),
+        "farm_operations_income": np.zeros(4),
+        "partnership_self_employment_net_earnings": np.zeros(4),
+        "health_insurance_premiums": np.array([0.0, 1.0, 0.0, 2.0]),
+        "is_self_employed": np.array([False, True, False, True]),
+    }
+    frame = small_frame.with_columns("person", **columns)
+    saved = builder._se_health_columns(frame).iloc[::-1].copy()
+    builder._check_se_health_columns(frame, saved)
+    keep = np.array([False, False, True, True])
+    selected = frame.select(keep)
+    with pytest.raises(ValueError, match="person_id"):
+        builder._check_se_health_columns(selected, saved)
+    builder._check_se_health_columns(selected, saved, allow_selection=True)
+    for name, values in columns.items():
+        updated = values[keep].copy()
+        updated[0] = not updated[0] if values.dtype == bool else updated[0] + 1
+        changed = selected.with_columns("person", **{name: updated})
+        with pytest.raises(ValueError, match=name):
+            builder._check_se_health_columns(changed, saved, allow_selection=True)
+
+
 def test_release_gate_failures_include_health_input_signal() -> None:
     builder = _load_builder_module()
     result = SimpleNamespace(
@@ -8449,6 +8523,13 @@ def _run_green_register_release(
         }
 
     artifacts = release_manifest["artifacts"]
+    receipt_path = release_dir / builder.US_SE_HEALTH_RECEIPT_FILENAME
+    assert json.loads(receipt_path.read_text()) == {"synthetic": True}
+    receipt_key = "us_se_health_premiums"
+    assert (
+        artifacts[receipt_key]["sha256"]
+        == (build_record["files"][receipt_key]["sha256"])
+    )
     bound = dict(builder.US_RELEASE_GATE_EVIDENCE_FILES)
     if skipped_smoke:
         bound.pop("reform_coverage_smoke")
@@ -9424,6 +9505,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "compile_us_fiscal_target_registry", fake_compile_registry
     )
+    # This fixture compiles a single payment row without any IRS facts.
+    monkeypatch.setattr(
+        builder, "require_national_pension_deduction", lambda specs: None
+    )
     mark_build_incomplete = builder._mark_build_incomplete
 
     def recorded_mark_build_incomplete(*args, **kwargs):
@@ -9460,6 +9545,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         return FakeFrame()
 
     monkeypatch.setattr(builder, "_load_frame", fake_load_frame)
+
+    def fake_require_se_health_draw(frame, *, pooled_base=False):
+        assert pooled_base == prepared_pool
+
+    monkeypatch.setattr(builder, "require_se_health_draw", fake_require_se_health_draw)
 
     def fake_refuse_base_without_snap_fill_inputs(frame, *, pooled_base):
         captured["source_stage_events"].append("snap_fill_base_check")
@@ -9799,7 +9889,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "with_us_retirement_contribution_inputs",
-        lambda frame, *, seed, time_period: frame,
+        lambda frame, *, seed, time_period, scf_full_extract: frame,
     )
     monkeypatch.setattr(
         builder,
@@ -9914,6 +10004,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "with_us_medicare_take_up_input",
         lambda frame, *, seed, time_period: frame,
+    )
+    monkeypatch.setattr(
+        builder, "with_us_ssdi_medicare_months", lambda frame: (frame, {})
     )
     monkeypatch.setattr(
         builder,
@@ -10070,6 +10163,24 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "us_retirement_distributions_signal_gate",
         fake_retirement_distributions_signal_gate,
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_support_half_levels_gate",
+        lambda frame, **_thresholds: builder.GateResult(
+            name="support_half_levels",
+            passed=True,
+            details={"checked": True},
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_dependent_drawn_income_gate",
+        lambda frame, **_thresholds: builder.GateResult(
+            name="dependent_drawn_income",
+            passed=True,
+            details={"checked": True},
+        ),
     )
     monkeypatch.setattr(
         builder,
@@ -10864,14 +10975,32 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_medicaid_gate,
     )
 
+    def fake_with_se_health_inputs(
+        frame, *, seed, time_period, maximum_microsim_batch_size, run_batches
+    ):
+        if run_batches is not None:
+            assert run_batches.func is builder._run_input_batches
+            assert run_batches.keywords["run"] == builder.SE_HEALTH_LIMIT_RUN
+        captured["health_stage_events"].append("se_health")
+        assert seed == (17 if prepared_pool else 0)
+        assert time_period == builder.PERIOD
+        captured["se_health_batch_size"] = maximum_microsim_batch_size
+        return frame, {"synthetic": True}
+
+    monkeypatch.setattr(builder, "with_us_se_health_inputs", fake_with_se_health_inputs)
+    # The harness uses a household-only frame. The person guard has its own test.
+    monkeypatch.setattr(builder, "_se_health_columns", lambda frame: pd.DataFrame())
+
     def fake_with_other_health_insurance_inputs(
         frame,
         *,
         seed,
         time_period,
         maximum_microsim_batch_size,
+        se_health_already_attributed,
         run_batches=None,
     ):
+        assert se_health_already_attributed
         captured["health_stage_events"].append("other_health")
         captured["other_health_insurance_stage_called"] = True
         captured["other_health_insurance_run_batches"] = run_batches
@@ -12334,9 +12463,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     assert captured["other_health_insurance_period"] == builder.PERIOD
     assert (
         captured["other_health_insurance_batch_size"]
+        == captured["se_health_batch_size"]
         == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
     )
+    assert json.loads((release_dir / "us_se_health_premiums.json").read_text()) == {
+        "synthetic": True
+    }
     assert captured["health_stage_events"] == [
+        "se_health",
         "aca",
         "medicaid",
         "medicaid_gate",
@@ -15957,6 +16091,37 @@ def test_dense_and_l0_solvers_consume_compiled_registry_target_set() -> None:
         assert ast.unparse(calls[0].args[1]) == "registry.to_target_set()"
 
 
+@pytest.mark.parametrize("check", ["support_half_levels", "dependent_drawn_income"])
+def test_main_reports_a_support_failure_as_it_happens(check) -> None:
+    """The check's lines join the terminal batch, and live telemetry shows the
+    failed stage at once. A telemetry crash adds a line and masks nothing."""
+    import ast
+
+    main = _builder_function(_load_builder_module(), "_main")
+    (block,) = [
+        node
+        for node in ast.walk(main)
+        if isinstance(node, ast.If) and ast.unparse(node.test) == f"{check}.blocks"
+    ]
+    joined, guard = block.body
+    assert ast.unparse(joined).startswith("early_terminal_gate_failures.extend(")
+    assert isinstance(guard, ast.Try)
+    (report,) = [
+        node
+        for statement in guard.body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "telemetry.stage"
+    ]
+    keywords = {kw.arg: ast.unparse(kw.value) for kw in report.keywords}
+    assert ast.unparse(report.args[0]) == f"'{check}_gate'"
+    assert keywords["status"] == "'failed'"
+    assert keywords["failures"] == f"list({check}.verdict.failures)"
+    (handler,) = guard.handlers
+    assert ast.unparse(handler.body[0]).startswith(
+        "early_terminal_gate_failures.append("
+    )
+
+
 def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() -> None:
     import ast
 
@@ -18269,6 +18434,17 @@ def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
 
     builder = _load_builder_module()
     main_fn = _builder_function(builder, "_main")
+    health_checks = {
+        ast.unparse(call.args[0]): call.lineno
+        for call in _calls_named(main_fn, "require_se_health_draw")
+    }
+    assert set(health_checks) == {"pool_frame", "base_frame"}
+    assert {
+        ast.unparse(call) for call in _calls_named(main_fn, "require_se_health_draw")
+    } == {
+        "require_se_health_draw(pool_frame, pooled_base=True)",
+        "require_se_health_draw(base_frame)",
+    }
     checks = {
         ast.unparse(call): call.lineno
         for call in _calls_named(main_fn, "_refuse_base_without_snap_fill_inputs")
@@ -18295,8 +18471,9 @@ def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
     [marked] = _calls_named(main_fn, "_mark_build_incomplete")
     [loaded] = _calls_named(main_fn, "_load_frame")
     assert len(pool_loads) == 2
-    assert max(pool_loads) < pooled < min(compiled.lineno, marked.lineno)
-    assert loaded.lineno < legacy
+    assert max(pool_loads) < health_checks["pool_frame"] < pooled
+    assert pooled < min(compiled.lineno, marked.lineno)
+    assert loaded.lineno < health_checks["base_frame"] < legacy
 
 
 def test_a_pool_identified_through_base_h5_gets_the_snap_fill_check_first(
@@ -20581,6 +20758,7 @@ def test_main_runs_cross_register_and_take_up_contract_preflights() -> None:
         "assert_release_input_coverage_manifest_current",
         "assert_take_up_contract_current",
         "assert_take_up_treatments_consistent",
+        "require_national_pension_deduction",
     ):
         assert preflight in called, f"main() no longer calls {preflight}"
     # The register-consistency preflight is a stage (microcosm#1585 item 11):
@@ -21958,6 +22136,7 @@ def _record_qrf_tail(
     register,
     allow,
     failures,
+    base_frame=None,
     sample=None,
     size_dependent_lines=None,
 ):
@@ -21971,7 +22150,7 @@ def _record_qrf_tail(
     ):
         register_failures = builder._record_qrf_tail_concentration_gate(
             frame,
-            base_frame=frame,
+            base_frame=frame if base_frame is None else base_frame,
             exclusions_path=register,
             allow_concentration=allow,
             terminal_gate_failures=failures,
@@ -21982,6 +22161,21 @@ def _record_qrf_tail(
             ),
         )
     return register_failures, recorder
+
+
+def _passing_qrf_tail_evidence(builder, tmp_path, base, export) -> dict:
+    failures: list[str] = []
+    register_failures, _ = _record_qrf_tail(
+        builder,
+        tmp_path,
+        export,
+        base_frame=base,
+        register=None,
+        allow=False,
+        failures=failures,
+    )
+    assert failures == register_failures == []
+    return json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
 
 
 def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
@@ -22002,25 +22196,9 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
             reason="test calibration",
         ),
     )
-    failures: list[str] = []
-    recorder = _RecordingTelemetry()
 
-    with open_national_check_run(builder, tmp_path / "out"):
-        register_failures = builder._record_qrf_tail_concentration_gate(
-            export,
-            base_frame=base,
-            exclusions_path=None,
-            allow_concentration=False,
-            terminal_gate_failures=failures,
-            release_dir=tmp_path,
-            telemetry=builder._TerminalBatchProgress(recorder, failures),
-            size_dependent_lines=[],
-        )
-
-    assert register_failures == []
-    assert failures == []
-    payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
-    assert payload["schema_version"] == 2
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    assert payload["schema_version"] == 3
     assert payload["weight_basis"] == "base"
     assert payload["tail_concentration"]["passed"] is True
     assert payload["tail_concentration"]["details"]["top_share"][
@@ -22033,13 +22211,316 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
     assert report["top_share"]["non_sch_d_capital_gains"] > 0.99
 
 
+def test_qrf_tail_final_weights_measure_dense_and_thin_columns_by_entity(
+    tmp_path,
+) -> None:
+    builder = _load_builder_module()
+    n = 400
+    # The first household's member is the last person. Calibration raises
+    # that record's share of interest from 1/200 to 20/(199 + 20).
+    base = _qrf_person_frame(
+        builder,
+        {
+            "person_household_id": np.arange(n, 0, -1),
+            "taxable_interest_income": np.r_[np.zeros(200), np.ones(200)],
+            "casualty_loss": np.r_[np.ones(20), np.zeros(n - 20)],
+            "estate_income": np.zeros(n),
+            "business_is_sstb": np.zeros(n, dtype=bool),
+        },
+        np.ones(n),
+        household_columns={"auto_loan_balance": np.r_[3, 4, np.zeros(n - 2)]},
+    )
+    weights = np.ones(n)
+    weights[0] = 20
+    export = base.with_weights(
+        "household",
+        Weights(weights, WeightKind.CALIBRATED),
+        mass=builder.MassChange(factor=weights.sum() / n, reason="test calibration"),
+    )
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    assert payload["tail_concentration"]["passed"] is True
+    assert payload["surface"]["dense_columns"] == ["taxable_interest_income"]
+    thin = payload["tail_concentration"]["details"]["thin_columns"]
+    assert thin["auto_loan_balance"] == 2
+    initial = payload["surface"]["single_record_concentration"]["columns"]
+    assert initial["taxable_interest_income"]["top_1_share"] == pytest.approx(1 / 200)
+    report = payload["final_weight_report"]
+    assert report["decides_verdict"] is False
+    assert report["top_share"] == {}
+    block = report["single_record_concentration"]
+    assert set(block) == {"top_k", "columns", "unmeasured"}
+    assert block["top_k"] == 100
+    assert block["unmeasured"] == {}
+    columns = block["columns"]
+    assert columns.keys() == initial.keys()
+    assert columns["taxable_interest_income"] == {
+        "carriers": 200,
+        "top_1_share": pytest.approx(20 / 219),
+        "top_1_weight": 20,
+        "top_k_share": pytest.approx(119 / 219),
+    }
+    assert columns["auto_loan_balance"] == {
+        "carriers": 2,
+        "top_1_share": pytest.approx(60 / 64),
+        "top_1_weight": 20,
+        "top_k_share": 1,
+    }
+    assert columns["casualty_loss"]["top_1_share"] == 1 / 20
+    assert columns["estate_income"]["top_1_share"] is None
+    assert report["single_record_share_flag"] == 0.05
+    assert report["above_single_record_share"] == [
+        "auto_loan_balance",
+        "taxable_interest_income",
+    ]
+
+
+def test_qrf_tail_final_weights_isolate_an_unreadable_column(tmp_path) -> None:
+    builder = _load_builder_module()
+    base = _qrf_person_frame(
+        builder,
+        {
+            "casualty_loss": np.ones(3),
+            "estate_income": np.ones(3),
+            "taxable_interest_income": np.ones(3),
+        },
+        np.ones(3),
+    )
+    export = _qrf_person_frame(
+        builder,
+        {"casualty_loss": np.array([-5, 1, 1]), "taxable_interest_income": np.ones(3)},
+        np.array([1, 2, 1]),
+    )
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    report = payload["final_weight_report"]
+    block = report["single_record_concentration"]
+    assert set(block["unmeasured"]) == {"estate_income"}
+    assert block["unmeasured"]["estate_income"].startswith(
+        "ValueError: Column 'estate_income'"
+    )
+    assert block["columns"]["casualty_loss"]["top_1_share"] == pytest.approx(5 / 8)
+    assert block["columns"]["taxable_interest_income"]["top_1_share"] == 2 / 4
+    assert report["above_single_record_share"] == [
+        "casualty_loss",
+        "taxable_interest_income",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason", "lost"),
+    [
+        (
+            "person weights",
+            "RuntimeError: weight store offline",
+            {"casualty_loss", "estate_income", "taxable_interest_income"},
+        ),
+        ("missing column", "ValueError: Column 'casualty_loss'", {"casualty_loss"}),
+    ],
+)
+def test_qrf_tail_final_weights_outlast_a_top_k_report_that_stops_part_way(
+    tmp_path, fault, reason, lost
+) -> None:
+    """The top-k report loads the household's sparse column, then stops at
+    ``casualty_loss``. Each column it lost gives the error that stopped it,
+    and the single-record block still measures every other column."""
+    builder = _load_builder_module()
+    n = 40
+    person = {
+        "casualty_loss": np.r_[1, np.zeros(n - 1)],
+        "estate_income": np.r_[1, 1, np.zeros(n - 2)],
+        "taxable_interest_income": np.ones(n),
+    }
+    household = {
+        "auto_loan_balance": np.r_[3, 1, np.zeros(n - 2)],
+        "net_worth": np.ones(n),
+    }
+    base = _qrf_person_frame(builder, person, np.ones(n), household_columns=household)
+    if fault == "missing column":
+        del person["casualty_loss"]
+    export = _qrf_person_frame(
+        builder, person, np.r_[2, np.ones(n - 1)], household_columns=household
+    )
+    if fault == "person weights":
+        export = _WeightResolutionSpy(
+            export, "person", error=RuntimeError("weight store offline")
+        )
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    assert payload["surface"]["checked_sparse_columns"] == [
+        "auto_loan_balance",
+        "casualty_loss",
+        "estate_income",
+    ]
+    report = payload["final_weight_report"]
+    assert report["unmeasured"].startswith(reason)
+    assert "top_share" not in report
+    block = report["single_record_concentration"]
+    assert set(block["unmeasured"]) == lost
+    assert all(text.startswith(reason) for text in block["unmeasured"].values())
+    # The first record has weight 2 and every other record weight 1.
+    shares = {
+        "auto_loan_balance": 6 / 7,
+        "estate_income": 2 / 3,
+        "net_worth": 2 / 41,
+        "taxable_interest_income": 2 / 41,
+    }
+    assert {
+        column: measured["top_1_share"] for column, measured in block["columns"].items()
+    } == pytest.approx(
+        {column: share for column, share in shares.items() if column not in lost}
+    )
+    assert report["above_single_record_share"] == sorted(
+        {"auto_loan_balance", "estate_income"} - lost
+    )
+
+
+def test_qrf_tail_final_weights_measure_a_column_the_base_could_not(tmp_path) -> None:
+    """Weighted on two group entities, the base frame has no person weights,
+    so its block cannot measure the dense column. The export's block can."""
+    builder = _load_builder_module()
+    interest = {"taxable_interest_income": np.ones(4)}
+    base = _qrf_person_frame(builder, interest, np.ones(4), tax_unit_weights=np.ones(4))
+    export = _qrf_person_frame(builder, interest, np.array([5, 1, 1, 1]))
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+    initial = payload["surface"]["single_record_concentration"]
+    assert initial["columns"] == {}
+    assert set(initial["unmeasured"]) == {"taxable_interest_income"}
+    report = payload["final_weight_report"]
+    block = report["single_record_concentration"]
+    assert block["unmeasured"] == {}
+    assert block["columns"]["taxable_interest_income"]["top_1_share"] == 5 / 8
+    assert report["above_single_record_share"] == ["taxable_interest_income"]
+
+
+@pytest.mark.parametrize("carriers", [2, 30], ids=["sparse", "dense"])
+def test_qrf_tail_final_weights_do_not_read_text_as_zero(tmp_path, carriers) -> None:
+    """A value that isn't a number leaves its column unmeasured, so the report
+    can't give the readable values a share of a total that omits it."""
+    builder = _load_builder_module()
+    n = 40
+    loss = np.r_[np.ones(carriers), np.zeros(n - carriers)].astype(object)
+    loss[-1] = None
+    readable = {"casualty_loss": loss, "estate_income": np.ones(n)}
+    garbled = {**readable, "casualty_loss": np.r_[["garbled"], loss[1:]]}
+    base = _qrf_person_frame(builder, readable, np.ones(n))
+
+    def report(columns):
+        export = _qrf_person_frame(builder, columns, np.ones(n))
+        payload = _passing_qrf_tail_evidence(builder, tmp_path, base, export)
+        sparse = "casualty_loss" in payload["surface"]["checked_sparse_columns"]
+        assert sparse == (carriers == 2)
+        return payload["final_weight_report"]
+
+    # A missing amount still counts as zero.
+    block = report(readable)["single_record_concentration"]
+    assert block["unmeasured"] == {}
+    assert block["columns"]["casualty_loss"]["carriers"] == carriers
+    final = report(garbled)
+    block = final["single_record_concentration"]
+    assert block["unmeasured"] == {
+        "casualty_loss": "ValueError: 1 value(s) can't be read as numbers."
+    }
+    assert set(block["columns"]) == {"estate_income"}
+    assert "casualty_loss" not in final["above_single_record_share"]
+
+
+@pytest.mark.parametrize("others", [19, 19_000, 190_000])
+@pytest.mark.parametrize(("extra", "flagged"), [(0.0, False), (1e-12, True)])
+def test_a_single_record_flag_ignores_rounding_alone(others, extra, flagged) -> None:
+    """One record holds a twentieth of the column, or a trillionth more."""
+    builder = _load_builder_module()
+    values = np.r_[others / 19 * (1 + extra), np.ones(others)]
+    measured = single_record_concentration(values, np.full(others + 1, 0.7))
+    assert builder._above_single_record_share(measured["top_1_share"]) is flagged
+
+
+def test_qrf_tail_final_weights_leave_a_record_at_the_line_unflagged(tmp_path) -> None:
+    builder = _load_builder_module()
+    frame = _qrf_person_frame(builder, {"casualty_loss": np.ones(20)}, np.full(20, 0.7))
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, frame, frame)
+    report = payload["final_weight_report"]
+    measured = report["single_record_concentration"]["columns"]["casualty_loss"]
+    assert measured["top_1_share"] > 0.05
+    assert report["above_single_record_share"] == []
+
+
+def test_qrf_tail_single_records_keep_dense_arrays_out_of_the_cache() -> None:
+    builder = _load_builder_module()
+    frame = _qrf_person_frame(
+        builder, {"taxable_interest_income": np.ones(4)}, np.ones(4)
+    )
+    sparse_values: dict[str, np.ndarray] = {}
+    sparse_weights: dict[str, np.ndarray] = {}
+
+    columns, unmeasured = builder._qrf_single_record_measurements(
+        frame,
+        ["taxable_interest_income"],
+        sparse_values=sparse_values,
+        sparse_weights=sparse_weights,
+        entity_weights={},
+    )
+
+    assert unmeasured == {}
+    assert columns["taxable_interest_income"]["top_1_share"] == 1 / 4
+    assert sparse_values == sparse_weights == {}
+
+
+@pytest.mark.parametrize(
+    "broken", ["tail_concentration_gate", "_qrf_single_record_measurements"]
+)
+def test_qrf_tail_final_weights_keep_the_other_measurement(
+    tmp_path, monkeypatch, broken
+) -> None:
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_dispersed_values())
+    # Freeze the successful base evaluation so only the final report fails.
+    evaluated = builder._qrf_tail_concentration_gate(frame)
+    monkeypatch.setattr(
+        builder, "_qrf_tail_concentration_gate", lambda *args, **kwargs: evaluated
+    )
+
+    def offline(*args, **kwargs):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(builder, broken, offline)
+
+    payload = _passing_qrf_tail_evidence(builder, tmp_path, frame, frame)
+    report = payload["final_weight_report"]
+    assert report["decides_verdict"] is False
+    block = report["single_record_concentration"]
+    if broken == "tail_concentration_gate":
+        assert report["unmeasured"] == "RuntimeError: offline"
+        assert block["unmeasured"] == {}
+        measured = block["columns"]["non_sch_d_capital_gains"]
+        assert measured["top_1_share"] == pytest.approx(1 / 500)
+        assert measured["top_k_share"] == pytest.approx(100 / 500)
+    else:
+        assert report["top_share"] == {
+            "non_sch_d_capital_gains": pytest.approx(100 / 500)
+        }
+        assert block["columns"] == {}
+        assert block["unmeasured"] == {
+            "non_sch_d_capital_gains": "RuntimeError: offline",
+            "taxable_interest_income": "RuntimeError: offline",
+        }
+        assert report["above_single_record_share"] == []
+
+
 def test_qrf_tail_final_weight_report_never_fails_the_run() -> None:
     builder = _load_builder_module()
 
-    report = builder._qrf_tail_final_weight_report(object(), ["estate_income"])
+    report = builder._qrf_tail_final_weight_report(
+        object(), ["estate_income"], ["estate_income"]
+    )
 
     assert report["weight_basis"] == "calibrated"
     assert report["unmeasured"].startswith("AttributeError")
+    assert report["decides_verdict"] is False
+    assert report["single_record_concentration"]["unmeasured"] == {
+        "estate_income": report["unmeasured"]
+    }
 
 
 def test_qrf_tail_register_mismatch_splits_stale_and_unused_entries() -> None:

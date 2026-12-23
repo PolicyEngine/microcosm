@@ -25,6 +25,7 @@ from microcosm.build.serialization_dtypes import (
     canonicalize_frame_string_dtypes,
 )
 from microcosm.build.us_runtime.puf_qrf_chain import (
+    NATIONAL_QRF_TARGET_ORDER,
     PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
     PRIMARY_QRF_TARGET_ORDER,
     PRIMARY_QRF_TARGET_ORDER_SHA256,
@@ -37,10 +38,13 @@ from microcosm.build.us_runtime.puf_qrf_chain import (
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
     clone_us_frame_for_puf_support,
     finalize_us_puf_tax_detail_predictions,
+    impute_us_puf_tax_detail_support,
     prepare_us_puf_tax_detail_chain_inputs,
 )
 from microcosm.fit import QRF
@@ -66,6 +70,7 @@ def _expanded_frame() -> Frame:
             "person_spm_unit_id": np.asarray([100, 100, 200], dtype=np.int64),
             "person_family_id": np.asarray([1000, 1000, 2000], dtype=np.int64),
             "person_marital_unit_id": np.asarray([10000, 10000, 20000], dtype=np.int64),
+            "tax_unit_role_input": ["HEAD", "SPOUSE", "HEAD"],
         },
         index=pd.Index([101, 103, 107], name="source_person_row"),
     )
@@ -172,13 +177,70 @@ def test_primary_qrf_production_target_order_is_locked() -> None:
     # policyengine-us 2.145.3 retires the tax-unit first/second home mortgage
     # interest legs (policyengine-us#9605), so the chain no longer imputes them;
     # microcosm#1068 adds taxable_public_pension_income after
-    # taxable_private_pension_income.
-    assert len(PRIMARY_QRF_TARGET_ORDER) == 65
+    # taxable_private_pension_income; microcosm#253 draws the tuition behind
+    # each education credit in place of one tuition total.
+    assert len(PRIMARY_QRF_TARGET_ORDER) == 66
     assert "investment_interest_expense" in PRIMARY_QRF_TARGET_ORDER
     digest = hashlib.sha256(
         json.dumps(list(PRIMARY_QRF_TARGET_ORDER), separators=(",", ":")).encode()
     ).hexdigest()
     assert digest == PRIMARY_QRF_TARGET_ORDER_SHA256
+
+
+def test_national_health_draw_leaves_every_earlier_draw_bit_exact(monkeypatch) -> None:
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    assert NATIONAL_QRF_TARGET_ORDER == (
+        *PRIMARY_QRF_TARGET_ORDER,
+        "puf_se_health_deduction",
+    )
+    frame = _expanded_frame()
+    donor = _donor()
+    rng = np.random.default_rng(551)
+    for output in NATIONAL_QRF_TARGET_ORDER:
+        if output not in donor:
+            donor[output] = rng.integers(0, 5, size=len(donor)) * 100.0
+
+    def draw(tax_unit_outputs):
+        inputs = prepare_us_puf_tax_detail_chain_inputs(
+            frame,
+            donor,
+            predictors=_PREDICTORS,
+            tax_unit_outputs=tax_unit_outputs,
+        )
+        fitted = QRF(n_estimators=2, seed=17).fit(
+            inputs.donor_frame,
+            list(_PREDICTORS),
+            list(inputs.target_order),
+            weights="design",
+        )
+        return fitted.predict(inputs.recipient_features)
+
+    before = draw(PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS)
+    after = draw(PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS)
+    assert tuple(after) == NATIONAL_QRF_TARGET_ORDER
+    np.testing.assert_array_equal(
+        before.to_numpy().view(np.uint64),
+        after.drop(columns=PUF_SE_HEALTH_DEDUCTION).to_numpy().view(np.uint64),
+    )
+
+
+def test_only_copies_hold_the_pinned_health_draw() -> None:
+    donor = _donor()
+    donor[PUF_SE_HEALTH_DEDUCTION] = 325.0
+    result = impute_us_puf_tax_detail_support(
+        _expanded_frame(),
+        donor,
+        predictors=_PREDICTORS,
+        person_outputs=(),
+        tax_unit_outputs=(PUF_SE_HEALTH_DEDUCTION,),
+        n_estimators=2,
+        seed=17,
+        tail_bound_diagnostics=[],
+    )
+    np.testing.assert_allclose(
+        result.table("tax_unit")[PUF_SE_HEALTH_DEDUCTION], [0, 0, 325, 325]
+    )
 
 
 def test_primary_qrf_manifest_fsyncs_file_then_parent_directory_after_rename(
@@ -576,6 +638,8 @@ def test_resumed_earnings_chain_keeps_children_out_of_allocation(
     person = frame.table("person")
     source_age = {1: 12.0, 2: 40.0, 3: 10.0}
     person["age"] = person["person_source_id"].map(source_age).astype("float64")
+    source_role = {1: "DEPENDENT", 2: "HEAD", 3: "HEAD"}
+    person["tax_unit_role_input"] = person["person_source_id"].map(source_role)
     frame = frame.replace_tables(person=person)
     donor = _donor()
     donor["employment_income_before_lsr"] = np.linspace(
@@ -638,6 +702,58 @@ def test_resumed_earnings_chain_keeps_children_out_of_allocation(
         .sum()
     )
     assert all_child_totals.loc[100020].eq(0.0).all()
+
+
+def test_resumed_chain_leaves_a_working_dependent_their_own_wages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The dependent is old enough to hold earnings and is the only person in the
+    # unit who reports any. The drawn total is still the head's (microcosm#2105).
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    wages = "employment_income_before_lsr"
+    outputs = (wages, "self_employment_income_before_lsr")
+    frame = _expanded_frame()
+    person = frame.table("person")
+    source = person["person_source_id"]
+    person["age"] = source.map({1: 45.0, 2: 16.0, 3: 40.0})
+    person["tax_unit_role_input"] = source.map({1: "HEAD", 2: "DEPENDENT", 3: "HEAD"})
+    person[wages] = source.map({1: 0.0, 2: 3_000.0, 3: 20_000.0})
+    person[outputs[1]] = 0.0
+    frame = frame.replace_tables(person=person)
+    donor = _donor()
+    donor[wages] = np.linspace(1_000.0, 40_000.0, len(donor))
+    donor[outputs[1]] = np.linspace(100.0, 4_000.0, len(donor))
+    options = {
+        "predictors": _PREDICTORS,
+        "person_outputs": outputs,
+        "tax_unit_outputs": (),
+        "n_estimators": 2,
+        "seed": 19,
+        "require_complete_recipient_predictors": True,
+        "absent_cells": PUF_ABSENT_CELLS_PRESERVE_NULLS,
+    }
+    checkpoint_dir = tmp_path / "resumed"
+    initialize_primary_puf_qrf_chain(frame, donor, checkpoint_dir, **options)
+    run_primary_puf_qrf_target(checkpoint_dir, 0)
+    run_primary_puf_qrf_chain(checkpoint_dir)
+    resumed, _ = finalize_primary_puf_qrf_chain(
+        frame, checkpoint_dir, tail_bound_diagnostics=[]
+    )
+    one_pass = impute_us_puf_tax_detail_support(
+        frame, donor, tail_bound_diagnostics=[], **options
+    )
+
+    columns = ["person_id", *outputs]
+    pd.testing.assert_frame_equal(
+        resumed.table("person")[columns], one_pass.table("person")[columns]
+    )
+    after = resumed.table("person")
+    copied = after.loc[after["person_support_channel"].eq("puf_tax_detail")]
+    copied = copied.set_index("person_source_id")
+    assert copied.loc[2, list(outputs)].tolist() == [3_000.0, 0.0]
+    assert copied.loc[[1, 3], list(outputs)].gt(0.0).all().all()
 
 
 def test_primary_qrf_chain_manifest_binds_stacked_doctrines(
@@ -758,7 +874,7 @@ def test_primary_qrf_chain_legacy_doctrine_defaults_remain_loadable(
         n_estimators=2,
         seed=3,
     )
-    assert manifest["schema_version"] == 6
+    assert manifest["schema_version"] == PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION == 7
     assert "require_complete_recipient_predictors" not in manifest
     assert "absent_cells" not in manifest
     assert "recipient_predictor_universe" not in manifest
@@ -845,7 +961,7 @@ def test_primary_qrf_finalization_rejects_changed_recipient_features(
         finalize_primary_puf_qrf_chain(frame, checkpoint_dir, tail_bound_diagnostics=[])
 
 
-@pytest.mark.parametrize("stale_version", (1, 2, 3, 4, 5))
+@pytest.mark.parametrize("stale_version", (1, 2, 3, 4, 5, 6))
 def test_primary_qrf_rejects_every_stale_schema_version(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -887,12 +1003,18 @@ def test_primary_qrf_rejects_every_stale_schema_version(
     manifest_path.write_text(json.dumps(stale_manifest))
     with pytest.raises(
         ValueError,
-        match=rf"schema version: expected 6, got {stale_version}",
+        match=(
+            rf"schema version: expected {PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION}, "
+            rf"got {stale_version}"
+        ),
     ):
         load_primary_puf_qrf_predictions(checkpoint_dir)
     with pytest.raises(
         ValueError,
-        match=rf"schema version: expected 6, got {stale_version}",
+        match=(
+            rf"schema version: expected {PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION}, "
+            rf"got {stale_version}"
+        ),
     ):
         run_primary_puf_qrf_chain(checkpoint_dir)
     manifest_path.write_text(json.dumps(original_manifest))
@@ -915,7 +1037,10 @@ def test_primary_qrf_rejects_every_stale_schema_version(
         )
     with pytest.raises(
         ValueError,
-        match=rf"invalid schema_version: expected 6, got {stale_version}",
+        match=(
+            rf"invalid schema_version: expected {PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION}, "
+            rf"got {stale_version}"
+        ),
     ):
         load_primary_puf_qrf_predictions(checkpoint_dir)
 

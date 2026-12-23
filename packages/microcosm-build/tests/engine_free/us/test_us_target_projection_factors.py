@@ -29,10 +29,15 @@ _ENTITY_LEGS = (
     "s_corporation_net_income_amount",
     "s_corporation_net_loss_amount",
 )
-_BUSINESS_MEASURES = (
+_PINNED_BUSINESS_MEASURES = (
     *_ENTITY_LEGS,
     "partnership_scorp_income_amount",
     "schedule_c_income_amount",
+)
+_BUSINESS_MEASURES = (
+    *_PINNED_BUSINESS_MEASURES,
+    "business_net_income_amount",
+    "business_net_loss_amount",
 )
 
 
@@ -67,7 +72,7 @@ def _soi_spec(measure: str) -> TargetSpec:
 
 
 def test_one_concept_takes_one_series():
-    assert AGING_MODEL_VERSION == "1.3.0"
+    assert AGING_MODEL_VERSION == "1.4.0"
     for measure in _BUSINESS_MEASURES:
         assert soi_measure_income_source(measure) == "net_business_income"
     assert soi_measure_income_source("taxable_interest_amount") == (
@@ -160,7 +165,7 @@ def test_pinned_feed_targets_and_the_public_factor_agree(
             result.factor, rel=1e-12
         ), spec.name
         checked.add(measure)
-    assert set(_BUSINESS_MEASURES) <= checked
+    assert set(_PINNED_BUSINESS_MEASURES) <= checked
 
     # The fixed example of ruling R6: the Table 1.4 entity legs take the net
     # business income factor that the Historic Table 2 total takes.

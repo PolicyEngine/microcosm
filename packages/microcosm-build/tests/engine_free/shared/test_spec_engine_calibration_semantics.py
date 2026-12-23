@@ -31,7 +31,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 ROOT = _TEST_PATHS.repository
 US_ROOT = ROOT / "packages/microcosm-build/src/microcosm/build/us"
 CANONICAL_LEGACY_PROJECTION_SHA256 = (
-    '1635a06a00f590bb178e30376989746841aaed20514ec6009811c4e834f63a02'
+    'c7d9d64c530737e6be2417b1047a8c9736bfe6a4cf55e708be86018854bec770'
 )
 
 
@@ -82,6 +82,34 @@ def test_normalized_calibration_is_closed_and_has_no_summary_aliases(
     load_schema_registry().validate(calibration, "calibration.schema.json")
     solver = calibration["solver"]
     assert not CALIBRATION_SUMMARY_ALIASES.intersection(solver)
+
+
+def test_loss_weighting_extensions_are_optional_and_closed(calibration) -> None:
+    registry = load_schema_registry()
+    document = copy.deepcopy(calibration)
+    rule = document["solver"]["loss"]["params"]["weighting"]
+    scored = rule.pop("scored_only")
+    budget = rule["concept_budget"]
+    parent = budget.pop("itemized_agi_parent")
+    registry.validate(document, "calibration.schema.json")
+
+    budget["itemized_agi_parent"] = "independent"
+    with pytest.raises(SpecValidationError, match="itemized_agi_parent"):
+        registry.validate(document, "calibration.schema.json")
+    budget["itemized_agi_parent"] = parent
+    for change in (
+        {"families": ["jct"]},
+        {"role": "train"},
+        {"weight": 1},
+        {"exclude_before_normalization": False},
+        {"extra": True},
+    ):
+        rule["scored_only"] = {**scored, **change}
+        with pytest.raises(SpecValidationError, match="scored_only"):
+            registry.validate(document, "calibration.schema.json")
+    rule["scored_only"] = {}
+    with pytest.raises(SpecValidationError, match="scored_only"):
+        registry.validate(document, "calibration.schema.json")
 
 
 def test_normalized_contract_has_the_canonical_legacy_projection(

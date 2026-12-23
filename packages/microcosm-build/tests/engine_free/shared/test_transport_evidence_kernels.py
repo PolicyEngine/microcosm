@@ -133,6 +133,22 @@ LEAF_ADDED_MODULES = frozenset(
 #: both ``microcosm.calibrate.diagnostics`` and ``microcosm.diagnostics``.
 BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
     [
+        # us_runtime.retirement_contributions draws survey contributions
+        # together with these two modules.
+        "microcosm.build.us_runtime.joint_retirement",
+        "microcosm.build.us_runtime.scf_retirement",
+        # us_runtime.education_inputs and multispine_pool read the education
+        # facts and totals from us_runtime.education_tuition.
+        "microcosm.build.us_runtime.education_tuition",
+        # us_runtime.other_health_insurance places self-employed premiums with
+        # us_runtime.se_health_placement. That module reads the household
+        # structure and SNAP asset modules, and through them the SPM unit
+        # source and the Census codes.
+        "microcosm.build.us_runtime.se_health_placement",
+        "microcosm.build.us_runtime.population_structure_holdout",
+        "microcosm.build.us_runtime.snap_fill_asset_propensity",
+        "microcosm.build.us_runtime.spm_universe_source",
+        "microcosm.build.cps_constants",
         "microcosm.calibrate.hierarchy_labels",
         # The microcosm.calibrate package's __init__ imports dropped_matrix,
         # which replaces a calibration result's constraint matrices with
@@ -258,6 +274,12 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1888: the us_runtime package imports the infant-support
         # release signal.
         "microcosm.build.us_runtime.infant_support",
+        # microcosm#2105: us_runtime.puf_support reads tax-unit roles with
+        # us_runtime.unit_placement.
+        "microcosm.build.us_runtime.unit_placement",
+        # microcosm#2245: the us_runtime package imports the disability-months
+        # stage.
+        "microcosm.build.us_runtime.ssdi_medicare_months",
         # microcosm#2133: uk_runtime.weighted_integrity and us_runtime.input_mass
         # import the shared input-mass rule, input_mass_policy, which imports
         # the shared receipts, reviewed_exclusions.

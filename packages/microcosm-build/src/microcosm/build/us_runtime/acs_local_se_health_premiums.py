@@ -10,10 +10,9 @@ This fresh-build stage runs the donor's own rule,
 :func:`~microcosm.build.us_runtime.other_health_insurance.attribute_us_se_health_premiums`,
 unchanged, on the ACS-only frame after the shared transfer:
 
-- **The flag** marks every person with strictly positive combined Schedule C
-  income (``self_employment_income_before_lsr`` +
-  ``sstb_self_employment_income_before_lsr``), the donor's rule. It is not ACS
-  ``COW`` 6 or 7; the receipt records how often the two agree.
+- **The flag** marks positive combined Schedule C income, farm operations
+  income or partnership self-employment earnings. The receipt compares it
+  with ACS COW 6 or 7.
 - **The premium** copies the transferred
   ``health_insurance_premiums_without_medicare_part_b`` for a flagged person
   outside the Medicare proxy (age 65+ or any Social Security disability) and
@@ -29,8 +28,7 @@ unchanged, on the ACS-only frame after the shared transfer:
 - **Null cells only.** A stored ACS value stands; donor rows are never seen.
 
 With this stage the ACS rows' MAGI is final before the release tool assigns
-Medicaid (and any later ACA) take-up. The national build applies the
-attribution in another order (microcosm#1689). The stage records a receipt
+Medicaid (and any later ACA) take-up. The stage records a receipt
 and refuses only inputs the rule cannot read.
 """
 
@@ -74,7 +72,7 @@ ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS: tuple[str, ...] = (
     US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS
 )
 _PREMIUMS, _FLAG = ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS
-_SELF_EMPLOYMENT, _SSTB = US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES
+_SELF_EMPLOYMENT, *_COMPONENTS = US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES
 _REPORTED = "health_insurance_premiums_without_medicare_part_b"
 _AGE = "age"
 _SSDI = "social_security_disability"
@@ -83,7 +81,7 @@ _ESI = "has_esi"
 ACS_LOCAL_SE_HEALTH_PREMIUMS_SOURCE_COLUMNS: tuple[str, ...] = (
     _REPORTED,
     _SELF_EMPLOYMENT,
-    _SSTB,
+    *_COMPONENTS,
     _AGE,
     _SSDI,
     _ESI,
@@ -94,12 +92,10 @@ _CLASS_OF_WORKER = "COW"
 #: ACS COW 6 (self-employed, not incorporated) and 7 (incorporated).
 _SELF_EMPLOYED_COW_CODES = (6, 7)
 _RULE = (
-    "is_self_employed: self_employment_income_before_lsr + "
-    "sstb_self_employment_income_before_lsr > 0; health_insurance_premiums: "
-    "health_insurance_premiums_without_medicare_part_b where flagged, under "
-    f"{US_SE_HEALTH_MEDICARE_AGE_THRESHOLD}, with no Social Security disability "
-    "and no has_esi, else 0 (other_health_insurance."
-    "attribute_us_se_health_premiums, unchanged)"
+    "Flag positive combined Schedule C income, farm operations income or "
+    "partnership self-employment earnings. Copy the transferred non-Part-B "
+    f"premium for flagged people below age {US_SE_HEALTH_MEDICARE_AGE_THRESHOLD} "
+    "with no Social Security disability or employer coverage."
 )
 
 
@@ -153,7 +149,7 @@ def _rule_view(person: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         )
     under_age_blanks = int(self_employment.isna().sum())
     view[_SELF_EMPLOYMENT] = self_employment.fillna(0.0).to_numpy(dtype=np.float64)
-    for column in (_SSTB, _REPORTED, _SSDI):
+    for column in (*_COMPONENTS, _REPORTED, _SSDI):
         values = pd.to_numeric(person[column], errors="coerce")
         if values.isna().any():
             raise ValueError(

@@ -12,6 +12,9 @@ each over the frame the run before it left:
    ``marketplace_net_premium``, ``medicaid_premium``), per tax unit, in
    :mod:`microcosm.build.us_runtime.other_health_insurance`.
 
+Before these runs, the build also batches the earned income limits for
+tax-file copies when at least one return draws a health deduction.
+
 After calibration December SSI and Medicaid eligibility run again on the
 households whose inputs changed; when that reuse is refused or its check
 fails, they run again on the whole export frame.
@@ -70,6 +73,7 @@ __all__ = [
     "INPUT_RUN_PARENT_MARGIN_BYTES",
     "MEDICAID_ELIGIBILITY_RUN",
     "OTHER_HEALTH_INSURANCE_PREMIUM_RUN",
+    "SE_HEALTH_LIMIT_RUN",
     "SNAP_ELIGIBILITY_RUN",
     "InputRunUnit",
     "InputRunUnitResult",
@@ -78,11 +82,12 @@ __all__ = [
 
 _GIB = 2**30
 
-#: The five runs, by the name the release build's records give them.
+#: The input runs, by the name the release build's records give them.
 DECEMBER_SSI_RUN = "december_ssi_amounts"
 ACA_SOURCE_INPUT_RUN = "aca_source_inputs"
 MEDICAID_ELIGIBILITY_RUN = "medicaid_eligibility"
 SNAP_ELIGIBILITY_RUN = "snap_eligibility"
+SE_HEALTH_LIMIT_RUN = "se_health_earned_income_limits"
 OTHER_HEALTH_INSURANCE_PREMIUM_RUN = "other_health_insurance_premiums"
 
 #: How each run names itself in the release tool's lines while its batches
@@ -94,6 +99,7 @@ INPUT_RUN_LABELS: Mapping[str, str] = {
     ACA_SOURCE_INPUT_RUN: "ACA source-input",
     MEDICAID_ELIGIBILITY_RUN: "Medicaid eligibility",
     SNAP_ELIGIBILITY_RUN: "SNAP eligibility",
+    SE_HEALTH_LIMIT_RUN: "Self-employed health earned income limit",
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "Other-health-insurance premium",
 }
 

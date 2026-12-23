@@ -132,10 +132,14 @@ if found:
     rows = payload.get("targets") if isinstance(payload, dict) else None
     if isinstance(rows, list) and rows:
         checked = path
-        known = {row.get("name") for row in rows if isinstance(row, dict)}
+        known = {row.get("name"): row.get("metadata") for row in rows if isinstance(row, dict)}
         missing = [name for name in names if name not in known]
         if missing:
             sys.exit(f"no target of the dense build is named {', '.join(missing)} (its row names are in {path})")
+        for name in names:
+            metadata = known[name]
+            if isinstance(metadata, dict) and metadata.get("role") == "scored_only":
+                sys.exit(f"{name} is scored_only and has zero loss weight, so a multiplier cannot change it")
 print(hashlib.sha256(" ".join(sorted(entries)).encode()).hexdigest()[:8])
 print(checked)
 EOF

@@ -154,7 +154,7 @@ _QBI_UNDECLARED_DRIVER_PERSON_COLUMNS: tuple[str, ...] = (
     "person_support_clone_index",
     "person_source_id",
 )
-_QBI_RECONCILIATION_RECEIPT_VERSION = 2
+_QBI_RECONCILIATION_RECEIPT_VERSION = 3
 _QBI_TRANSITION_AUTHORITY_METADATA_KEY = "us_qbi_reconciliation_transition_authority"
 _QBI_RECONCILIATION_OPERATION = "shared_all_or_nothing_identity_reconciliation"
 _LOWERCASE_SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -1287,15 +1287,17 @@ def with_us_qbi_input_reconciliation(frame: Frame) -> Frame:
         result, "partnership_income"
     ) + _optional_numeric(result, "s_corp_income")
     estate_income = _optional_numeric(result, "estate_income")
-    has_positive_qualified_mapped_source = (
-        ((total_self_employment > 0.0) & base_self_employment_qualified)
+    # The engine applies the SSTB phaseout before it nets qualified losses.
+    # Keep the drawn classification for either sign of a qualified business.
+    has_qualified_mapped_source = (
+        ((total_self_employment != 0.0) & base_self_employment_qualified)
         | (
             (partnership_s_corp_income > 0.0)
             & flags["partnership_s_corp_income_would_be_qualified"]
         )
         | ((estate_income > 0.0) & flags["estate_income_would_be_qualified"])
     )
-    business_is_sstb = flags["business_is_sstb"] & has_positive_qualified_mapped_source
+    business_is_sstb = flags["business_is_sstb"] & has_qualified_mapped_source
     flags["business_is_sstb"] = business_is_sstb
 
     flags["self_employment_income_would_be_qualified"] = (

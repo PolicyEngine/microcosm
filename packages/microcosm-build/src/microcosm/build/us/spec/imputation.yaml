@@ -364,7 +364,7 @@ transfer_execution:
     - tax_exempt_interest_income
     - qualified_dividend_income
     - non_qualified_dividend_income
-    - rental_income
+    - RNT_VAL
     - estate_income
     __acs_transfer_retirement_income:
     - taxable_private_pension_income
@@ -467,6 +467,78 @@ transfer_execution:
     group_required: acs_group_required
     housing_mandatory: acs_person_housing_required
   post_transfer_features:
+    under_15_income:
+      activation:
+        all_targets: []
+      contract:
+        age: age
+        minimum_age: 15
+        amounts:
+        - employment_income_before_lsr
+        - self_employment_income_before_lsr
+        - self_employment_income_last_year
+        - sstb_self_employment_income_before_lsr
+        - farm_income
+        - farm_operations_income
+        - partnership_income
+        - partnership_self_employment_net_earnings
+        - taxable_interest_income
+        - tax_exempt_interest_income
+        - qualified_dividend_income
+        - non_qualified_dividend_income
+        - rental_income
+        - farm_rent_income
+        - estate_income
+        - taxable_private_pension_income
+        - tax_exempt_private_pension_income
+        - taxable_public_pension_income
+        - tax_exempt_public_pension_income
+        - taxable_federal_pension_income
+        - taxable_ira_distributions
+        - tax_exempt_ira_distributions
+        - taxable_401k_distributions
+        - taxable_403b_distributions
+        - taxable_sep_distributions
+        - keogh_distributions
+        - disability_benefits
+        - unemployment_compensation
+        - workers_compensation
+        - strike_benefits
+        - veterans_benefits
+        - alimony_income
+        - child_support_received
+        - educational_assistance
+        - miscellaneous_income
+        - short_term_capital_gains
+        - long_term_capital_gains_before_response
+        - long_term_capital_gains_on_collectibles
+        - non_sch_d_capital_gains
+        - schedule_d_capital_gain_distributions
+        - investment_income_elected_form_4952
+        - salt_refund_income
+        - s_corp_income
+        - passive_partnership_s_corp_income
+        - qualified_bdc_income
+        - qualified_reit_and_ptp_income
+        - w2_wages_from_qualified_business
+        - sstb_w2_wages_from_qualified_business
+        - unadjusted_basis_qualified_property
+        - sstb_unadjusted_basis_qualified_property
+        flags:
+        - estate_income_would_be_qualified
+        - farm_operations_income_would_be_qualified
+        - farm_rent_income_would_be_qualified
+        - partnership_s_corp_income_would_be_qualified
+        - rental_income_would_be_qualified
+        - self_employment_income_would_be_qualified
+        - sstb_self_employment_income_would_be_qualified
+        - business_is_sstb
+        operation: set_amounts_to_zero_and_flags_to_false
+        order: before_every_other_post_transfer_step
+        mutable_rows: newly_imputed_cells_below_the_minimum_age
+        refuse:
+        - age_not_finite_on_a_newly_imputed_cell
+        receipt: cleared_draws_net_and_absolute
     adult_care:
       activation:
         all_targets:
@@ -561,7 +633,11 @@ gap_fill_schedule:
   - name: asec_housing_to_acs
     activation_stage: gap_fill_stacked_spine.activation[asec_housing_to_acs]
 primary_checkpoint:
-  schema_version: 6
+  schema_version: 7
+  draws_by_output:
+    qualified_tuition_expenses:
+    - puf_aotc_credit_total
+    - puf_llc_tuition_total
   target_order_digest_rule: sha256(compact_json_array)
 families:
 - id: early/asec_survey_to_acs/person/puf_tax_itemization
@@ -2492,6 +2568,13 @@ families:
     period: year
     requires_concepts: []
     output_coverage_scope: whole_pool
+  - name: attends_eligible_educational_institution_for_lifetime_learning_credit
+    entity: person
+    value_kind: flag
+    dtype: bool
+    period: year
+    requires_concepts: []
+    output_coverage_scope: whole_pool
   - name: educational_assistance
     entity: person
     value_kind: amount
@@ -2507,6 +2590,13 @@ families:
     requires_concepts: []
     output_coverage_scope: whole_pool
   - name: has_american_opportunity_credit_institution_ein
+    entity: person
+    value_kind: flag
+    dtype: bool
+    period: year
+    requires_concepts: []
+    output_coverage_scope: whole_pool
+  - name: has_lifetime_learning_credit_1098_t_or_exception
     entity: person
     value_kind: flag
     dtype: bool
@@ -2896,7 +2986,7 @@ families:
     output_coverage_scope: whole_pool
 producer_graph:
   graph_schema_version: 2
-  schedule_payload_schema_version: 17
+  schedule_payload_schema_version: 18
   external_stages:
   - post_clone_input_surface
   scope_coverage:
@@ -3354,6 +3444,15 @@ producer_graph:
           entity: tax_unit
           value_kind: finite_numeric
       column: '@effective:dividend_income'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: whole_pool
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: is_full_time_college_student
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:education_student'
       entity: person
       producing_stage: post_clone_input_surface
       required_scope: whole_pool
@@ -3982,16 +4081,6 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:primary_puf_qrf:person_output_allocation_basis:w2_wages_from_qualified_business
     - alternatives:
-      - - column: is_full_time_college_student
-          entity: person
-          value_kind: finite_numeric
-      column: '@effective:qualified_tuition_allocation_fallback'
-      entity: person
-      producing_stage: post_clone_input_surface
-      required_scope: whole_pool
-      tolerated_absence_receipts:
-      - optional_input:primary_puf_qrf:qualified_tuition_allocation_fallback
-    - alternatives:
       - - column: self_employment_income_before_lsr
           entity: person
           value_kind: finite_numeric
@@ -4451,6 +4540,41 @@ producer_graph:
       entity: person
       temporary: false
       validation_only: false
+    - column: attends_eligible_educational_institution_for_american_opportunity_credit
+      coverage_scope: puf_clone
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: attends_eligible_educational_institution_for_lifetime_learning_credit
+      coverage_scope: puf_clone
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: has_american_opportunity_credit_1098_t_or_exception
+      coverage_scope: puf_clone
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: has_american_opportunity_credit_institution_ein
+      coverage_scope: puf_clone
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: has_lifetime_learning_credit_1098_t_or_exception
+      coverage_scope: puf_clone
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: is_enrolled_at_least_half_time_for_american_opportunity_credit
+      coverage_scope: puf_clone
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: is_pursuing_credential_for_american_opportunity_credit
+      coverage_scope: puf_clone
+      entity: person
+      temporary: false
+      validation_only: false
     - column: person_family_id
       coverage_scope: whole_pool
       entity: person
@@ -4552,7 +4676,7 @@ producer_graph:
       resolution: static_exact
       binding:
         resource_kind: primary_puf_execution_config
-        schema_version: 7
+        schema_version: 12
         qrf:
           invocation_mode:
             predictors: canonical_default
@@ -4575,11 +4699,13 @@ producer_graph:
             seam: raw_tax_unit_draws_after_tail_bound_quantiles
           donor_level_pin:
             rule: donor_level_per_carrier
-            schema_version: 1
+            schema_version: 3
             scope: every_amount_output_of_the_invocation
             excluded_output_classes:
             - boolean_person_outputs
             - discrete_tax_unit_outputs
+            excluded_outputs:
+            - puf_aotc_credit_total
             joint_outputs:
               social_security:
               - social_security_retirement
@@ -4593,6 +4719,9 @@ producer_graph:
               - self_employment_income_before_lsr
               - sstb_self_employment_income_before_lsr
             unit: tax_unit
+            arm_people: head_and_spouse
+            all_member_outputs:
+            - qualified_tuition_expenses
             legs: sign_of_the_tax_unit_total
             level: weighted_amount_per_weighted_carrier
             weights:
@@ -5434,7 +5563,8 @@ producer_graph:
                 upper_bound: null
                 home_mortgage_share: 0.0396664121757123
           concentration_gate:
-            schema_version: 2
+            schema_version: 5
+            selection_rule: min_of_quantile_and_recipient_topcode
             selection_quantile: 0.995
             selection_comparison: strictly_greater_than
             reference_quantile: 0.999
@@ -5449,6 +5579,11 @@ producer_graph:
             - non_qualified_dividend_income
             - short_term_capital_gains
             - long_term_capital_gains_before_response
+            recipient_net_capital_loss_limit: 3000
+            recipient_separate_net_capital_loss_limit: 1500
+            ordered_gift_columns:
+            - charitable_cash_donations
+            - charitable_non_cash_donations
             ordered_joint_vector_columns:
             - short_term_capital_gains
             - long_term_capital_gains_before_response
@@ -8632,6 +8767,24 @@ producer_graph:
       required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: attends_eligible_educational_institution_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: '@effective:attends_eligible_educational_institution_for_american_opportunity_credit'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: attends_eligible_educational_institution_for_lifetime_learning_credit
+          entity: person
+          value_kind: non_null
+      column: '@effective:attends_eligible_educational_institution_for_lifetime_learning_credit'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: ED_VAL
           entity: person
           value_kind: finite_numeric
@@ -8639,6 +8792,60 @@ producer_graph:
       entity: person
       producing_stage: post_clone_input_surface
       required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: is_full_time_college_student
+          entity: person
+          value_kind: non_null
+      column: '@effective:education_student'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_american_opportunity_credit_1098_t_or_exception
+          entity: person
+          value_kind: non_null
+      column: '@effective:has_american_opportunity_credit_1098_t_or_exception'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_american_opportunity_credit_institution_ein
+          entity: person
+          value_kind: non_null
+      column: '@effective:has_american_opportunity_credit_institution_ein'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_lifetime_learning_credit_1098_t_or_exception
+          entity: person
+          value_kind: non_null
+      column: '@effective:has_lifetime_learning_credit_1098_t_or_exception'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: is_enrolled_at_least_half_time_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: '@effective:is_enrolled_at_least_half_time_for_american_opportunity_credit'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: is_pursuing_credential_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: '@effective:is_pursuing_credential_for_american_opportunity_credit'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
       - - column: person_id
@@ -8753,6 +8960,69 @@ producer_graph:
           entity: person
           value_kind: non_null
       column: '@resolved_weight'
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: attends_eligible_educational_institution_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: attends_eligible_educational_institution_for_american_opportunity_credit
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: attends_eligible_educational_institution_for_lifetime_learning_credit
+          entity: person
+          value_kind: non_null
+      column: attends_eligible_educational_institution_for_lifetime_learning_credit
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_american_opportunity_credit_1098_t_or_exception
+          entity: person
+          value_kind: non_null
+      column: has_american_opportunity_credit_1098_t_or_exception
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_american_opportunity_credit_institution_ein
+          entity: person
+          value_kind: non_null
+      column: has_american_opportunity_credit_institution_ein
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_lifetime_learning_credit_1098_t_or_exception
+          entity: person
+          value_kind: non_null
+      column: has_lifetime_learning_credit_1098_t_or_exception
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: is_enrolled_at_least_half_time_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: is_enrolled_at_least_half_time_for_american_opportunity_credit
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: is_pursuing_credential_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: is_pursuing_credential_for_american_opportunity_credit
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -8876,6 +9146,11 @@ producer_graph:
       entity: person
       temporary: false
       validation_only: false
+    - column: attends_eligible_educational_institution_for_lifetime_learning_credit
+      coverage_scope: asec_source
+      entity: person
+      temporary: false
+      validation_only: false
     - column: educational_assistance
       coverage_scope: asec_source
       entity: person
@@ -8887,6 +9162,11 @@ producer_graph:
       temporary: false
       validation_only: false
     - column: has_american_opportunity_credit_institution_ein
+      coverage_scope: asec_source
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: has_lifetime_learning_credit_1098_t_or_exception
       coverage_scope: asec_source
       entity: person
       temporary: false
@@ -11779,6 +12059,15 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: self_employed_pension_contributions_desired
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:self_employed_pension_contributions_desired'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: SEMP_VAL
           entity: person
           value_kind: finite_numeric
@@ -11908,6 +12197,15 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: sstb_self_employment_income_before_lsr
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:sstb_earned_income'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: person_support_channel
           entity: person
           value_kind: non_null
@@ -11934,6 +12232,15 @@ producer_graph:
       entity: person
       producing_stage: post_clone_input_surface
       required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: traditional_ira_contributions_desired
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:traditional_ira_contributions_desired'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
       - - column: '@resolved_weight'
@@ -12026,6 +12333,15 @@ producer_graph:
       required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: self_employed_pension_contributions_desired
+          entity: person
+          value_kind: non_null
+      column: self_employed_pension_contributions_desired
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: self_employment_income_before_lsr
           entity: person
           value_kind: non_null
@@ -12066,6 +12382,24 @@ producer_graph:
           entity: person
           value_kind: non_null
       column: social_security_survivors
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: sstb_self_employment_income_before_lsr
+          entity: person
+          value_kind: finite_numeric
+      column: sstb_self_employment_income_before_lsr
+      entity: person
+      producing_stage: transfer:person/puf_tax_itemization__batch_5
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: traditional_ira_contributions_desired
+          entity: person
+          value_kind: non_null
+      column: traditional_ira_contributions_desired
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -12169,7 +12503,7 @@ producer_graph:
           family: retirement_contributions
           phases:
           - post_clone
-          mechanism: role-aware QRF replacement uses remapped structural IDs
+          mechanism: copies keep tax deductions and use remapped units for workplace plans
           execution_scope: cps_source
         formula_owned_outputs_removed: {}
         force_puf_imputation: null
@@ -15196,10 +15530,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/adult_care:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -15208,13 +15542,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -15550,15 +15884,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -16179,10 +16504,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/model_required_boolean:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -16191,13 +16516,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -16524,15 +16849,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -17152,10 +17468,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_1:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -17164,13 +17480,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -17542,15 +17858,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -18186,10 +18493,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_2:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -18198,13 +18505,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -18567,15 +18874,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_tuition_expenses
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -19238,10 +19536,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_3:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -19250,13 +19548,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -19619,15 +19917,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -20281,10 +20570,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_4:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -20293,13 +20582,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -20662,15 +20951,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -21324,10 +21604,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/puf_tax_itemization__batch_5:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -21336,13 +21616,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -21678,15 +21958,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_reit_and_ptp_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -22357,10 +22628,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_child_support:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -22369,13 +22640,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -22711,15 +22982,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -23340,10 +23602,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_disability_benefits:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -23352,13 +23614,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -23685,15 +23947,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -24313,10 +24566,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_education_inputs:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -24325,13 +24578,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -24537,6 +24790,33 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: attends_eligible_educational_institution_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: attends_eligible_educational_institution_for_american_opportunity_credit
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: attends_eligible_educational_institution_for_lifetime_learning_credit
+          entity: person
+          value_kind: non_null
+      column: attends_eligible_educational_institution_for_lifetime_learning_credit
+      entity: person
+      producing_stage: source:with_us_education_inputs
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: attends_eligible_educational_institution_for_lifetime_learning_credit
+          entity: person
+          value_kind: non_null
+      column: attends_eligible_educational_institution_for_lifetime_learning_credit
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: educational_assistance
           entity: person
           value_kind: finite_numeric
@@ -24573,6 +24853,15 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: has_american_opportunity_credit_1098_t_or_exception
+          entity: person
+          value_kind: non_null
+      column: has_american_opportunity_credit_1098_t_or_exception
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: has_american_opportunity_credit_institution_ein
           entity: person
           value_kind: non_null
@@ -24580,6 +24869,33 @@ producer_graph:
       entity: person
       producing_stage: source:with_us_education_inputs
       required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_american_opportunity_credit_institution_ein
+          entity: person
+          value_kind: non_null
+      column: has_american_opportunity_credit_institution_ein
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_lifetime_learning_credit_1098_t_or_exception
+          entity: person
+          value_kind: non_null
+      column: has_lifetime_learning_credit_1098_t_or_exception
+      entity: person
+      producing_stage: source:with_us_education_inputs
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: has_lifetime_learning_credit_1098_t_or_exception
+          entity: person
+          value_kind: non_null
+      column: has_lifetime_learning_credit_1098_t_or_exception
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
       - - column: is_enrolled_at_least_half_time_for_american_opportunity_credit
@@ -24591,6 +24907,15 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: is_enrolled_at_least_half_time_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: is_enrolled_at_least_half_time_for_american_opportunity_credit
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: is_pursuing_credential_for_american_opportunity_credit
           entity: person
           value_kind: non_null
@@ -24598,6 +24923,15 @@ producer_graph:
       entity: person
       producing_stage: source:with_us_education_inputs
       required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: is_pursuing_credential_for_american_opportunity_credit
+          entity: person
+          value_kind: non_null
+      column: is_pursuing_credential_for_american_opportunity_credit
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
       - - column: non_qualified_dividend_income
@@ -24703,15 +25037,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -24939,9 +25264,11 @@ producer_graph:
             family: source_operator_education_inputs
             ordered_targets:
             - attends_eligible_educational_institution_for_american_opportunity_credit
+            - attends_eligible_educational_institution_for_lifetime_learning_credit
             - educational_assistance
             - has_american_opportunity_credit_1098_t_or_exception
             - has_american_opportunity_credit_institution_ein
+            - has_lifetime_learning_credit_1098_t_or_exception
             - is_enrolled_at_least_half_time_for_american_opportunity_credit
             - is_pursuing_credential_for_american_opportunity_credit
   - id: transfer:person/source_operator_immigration
@@ -25414,10 +25741,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_immigration:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -25426,13 +25753,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -25759,15 +26086,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -26407,10 +26725,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_medicare_take_up:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -26419,13 +26737,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -26743,15 +27061,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -27380,10 +27689,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_retirement_contributions:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -27392,13 +27701,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -27716,15 +28025,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -28373,10 +28673,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_retirement_distributions:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -28385,13 +28685,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -28718,15 +29018,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -29386,10 +29677,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_weeks_unemployed:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -29398,13 +29689,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -29722,15 +30013,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -30359,10 +30641,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_wic_claim:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -30371,13 +30653,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -30695,15 +30977,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -31332,10 +31605,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:person/source_operator_workers_compensation:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -31344,13 +31617,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -31668,15 +31941,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -32287,10 +32551,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:spm_unit/source_operator_energy_subsidy:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -32299,13 +32563,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -32614,15 +32878,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -33269,10 +33524,10 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:transfer:tax_unit/puf_tax_itemization:optional_household_head
     - alternatives:
-      - - column: acs_interest_dividend_rental_income
+      - - column: RNT_VAL
           entity: person
           value_kind: finite_numeric
-      - - column: estate_income
+        - column: estate_income
           entity: person
           value_kind: finite_numeric
         - column: non_qualified_dividend_income
@@ -33281,13 +33536,13 @@ producer_graph:
         - column: qualified_dividend_income
           entity: person
           value_kind: finite_numeric
-        - column: rental_income
-          entity: person
-          value_kind: finite_numeric
         - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
         - column: taxable_interest_income
+          entity: person
+          value_kind: finite_numeric
+      - - column: acs_interest_dividend_rental_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_investment_income'
@@ -33596,15 +33851,6 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: qualified_dividend_income
-      entity: person
-      producing_stage: primary_puf_qrf
-      required_scope: puf_clone
-      tolerated_absence_receipts: []
-    - alternatives:
-      - - column: rental_income
-          entity: person
-          value_kind: finite_numeric
-      column: rental_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -33933,8 +34179,8 @@ producer_graph:
     doctrine:
       owner_cardinality: exactly_one_per_target_origin_clone_role
       non_owner_write_policy: masked_or_verified_byte_exact_noop
-      retirement_legacy_order: primary_then_postclone_source_owner_then_late_transfer
-      clone_2_policy: inherit_or_mirror_clone_1_final_owner_bytes
+      retirement_legacy_order: primary_then_asec_clone_0_split_then_late_transfer
+      clone_2_policy: inherit_clone_1_final_owner_bytes
       tail_preservation_guard: unchanged_fail_closed
   ownership_matrix:
   - entity: person
@@ -34053,15 +34299,15 @@ producer_graph:
     target: traditional_ira_contributions_desired
     origin: asec
     clone_index: 1
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: source_owner_last_overwrite
+    final_owner: primary_puf_qrf
+    finalization: primary_write
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_write_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: final_write
+      action: primary_write
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_2
       owns_final: false
       action: producer_masked_byte_exact_noop
@@ -34069,15 +34315,15 @@ producer_graph:
     target: traditional_ira_contributions_desired
     origin: asec
     clone_index: 2
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: byte_exact_clone_1_mirror
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_clone_1_inheritance_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: byte_exact_clone_1_mirror
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_2
       owns_final: false
       action: producer_masked_byte_exact_noop
@@ -34149,15 +34395,15 @@ producer_graph:
     target: self_employed_pension_contributions_desired
     origin: asec
     clone_index: 1
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: source_owner_last_overwrite
+    final_owner: primary_puf_qrf
+    finalization: primary_write
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_write_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: final_write
+      action: primary_write
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_3
       owns_final: false
       action: producer_masked_byte_exact_noop
@@ -34165,15 +34411,15 @@ producer_graph:
     target: self_employed_pension_contributions_desired
     origin: asec
     clone_index: 2
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: byte_exact_clone_1_mirror
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_clone_1_inheritance_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: byte_exact_clone_1_mirror
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_3
       owns_final: false
       action: producer_masked_byte_exact_noop
@@ -34223,6 +34469,678 @@ producer_graph:
       owns_final: false
       action: origin_projection_masked_noop
     - producer: transfer:person/puf_tax_itemization__batch_3
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_pursuing_credential_for_american_opportunity_credit
+    origin: asec
+    clone_index: 0
+    final_owner: source:with_us_education_inputs
+    finalization: source_direct_split
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: true
+      action: final_write
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_pursuing_credential_for_american_opportunity_credit
+    origin: asec
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_pursuing_credential_for_american_opportunity_credit
+    origin: asec
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_pursuing_credential_for_american_opportunity_credit
+    origin: acs
+    clone_index: 0
+    final_owner: transfer:person/source_operator_education_inputs
+    finalization: late_transfer_owner_last
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: true
+      action: final_write
+  - entity: person
+    target: is_pursuing_credential_for_american_opportunity_credit
+    origin: acs
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_pursuing_credential_for_american_opportunity_credit
+    origin: acs
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_american_opportunity_credit
+    origin: asec
+    clone_index: 0
+    final_owner: source:with_us_education_inputs
+    finalization: source_direct_split
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: true
+      action: final_write
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_american_opportunity_credit
+    origin: asec
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_american_opportunity_credit
+    origin: asec
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_american_opportunity_credit
+    origin: acs
+    clone_index: 0
+    final_owner: transfer:person/source_operator_education_inputs
+    finalization: late_transfer_owner_last
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: true
+      action: final_write
+  - entity: person
+    target: attends_eligible_educational_institution_for_american_opportunity_credit
+    origin: acs
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_american_opportunity_credit
+    origin: acs
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_enrolled_at_least_half_time_for_american_opportunity_credit
+    origin: asec
+    clone_index: 0
+    final_owner: source:with_us_education_inputs
+    finalization: source_direct_split
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: true
+      action: final_write
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_enrolled_at_least_half_time_for_american_opportunity_credit
+    origin: asec
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_enrolled_at_least_half_time_for_american_opportunity_credit
+    origin: asec
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_enrolled_at_least_half_time_for_american_opportunity_credit
+    origin: acs
+    clone_index: 0
+    final_owner: transfer:person/source_operator_education_inputs
+    finalization: late_transfer_owner_last
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: true
+      action: final_write
+  - entity: person
+    target: is_enrolled_at_least_half_time_for_american_opportunity_credit
+    origin: acs
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: is_enrolled_at_least_half_time_for_american_opportunity_credit
+    origin: acs
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_1098_t_or_exception
+    origin: asec
+    clone_index: 0
+    final_owner: source:with_us_education_inputs
+    finalization: source_direct_split
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: true
+      action: final_write
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_1098_t_or_exception
+    origin: asec
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_1098_t_or_exception
+    origin: asec
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_1098_t_or_exception
+    origin: acs
+    clone_index: 0
+    final_owner: transfer:person/source_operator_education_inputs
+    finalization: late_transfer_owner_last
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: true
+      action: final_write
+  - entity: person
+    target: has_american_opportunity_credit_1098_t_or_exception
+    origin: acs
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_1098_t_or_exception
+    origin: acs
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_institution_ein
+    origin: asec
+    clone_index: 0
+    final_owner: source:with_us_education_inputs
+    finalization: source_direct_split
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: true
+      action: final_write
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_institution_ein
+    origin: asec
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_institution_ein
+    origin: asec
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_institution_ein
+    origin: acs
+    clone_index: 0
+    final_owner: transfer:person/source_operator_education_inputs
+    finalization: late_transfer_owner_last
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: true
+      action: final_write
+  - entity: person
+    target: has_american_opportunity_credit_institution_ein
+    origin: acs
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_american_opportunity_credit_institution_ein
+    origin: acs
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_lifetime_learning_credit_1098_t_or_exception
+    origin: asec
+    clone_index: 0
+    final_owner: source:with_us_education_inputs
+    finalization: source_direct_split
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: true
+      action: final_write
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_lifetime_learning_credit_1098_t_or_exception
+    origin: asec
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_lifetime_learning_credit_1098_t_or_exception
+    origin: asec
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_lifetime_learning_credit_1098_t_or_exception
+    origin: acs
+    clone_index: 0
+    final_owner: transfer:person/source_operator_education_inputs
+    finalization: late_transfer_owner_last
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: true
+      action: final_write
+  - entity: person
+    target: has_lifetime_learning_credit_1098_t_or_exception
+    origin: acs
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: has_lifetime_learning_credit_1098_t_or_exception
+    origin: acs
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_lifetime_learning_credit
+    origin: asec
+    clone_index: 0
+    final_owner: source:with_us_education_inputs
+    finalization: source_direct_split
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: true
+      action: final_write
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_lifetime_learning_credit
+    origin: asec
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_lifetime_learning_credit
+    origin: asec
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_lifetime_learning_credit
+    origin: acs
+    clone_index: 0
+    final_owner: transfer:person/source_operator_education_inputs
+    finalization: late_transfer_owner_last
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: false
+      action: scope_masked_noop
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: true
+      action: final_write
+  - entity: person
+    target: attends_eligible_educational_institution_for_lifetime_learning_credit
+    origin: acs
+    clone_index: 1
+    final_owner: primary_puf_qrf
+    finalization: primary_write
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: primary_write
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
+      owns_final: false
+      action: producer_masked_byte_exact_noop
+  - entity: person
+    target: attends_eligible_educational_institution_for_lifetime_learning_credit
+    origin: acs
+    clone_index: 2
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
+    producer_actions:
+    - producer: primary_puf_qrf
+      owns_final: true
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_education_inputs
+      owns_final: false
+      action: origin_projection_masked_noop
+    - producer: transfer:person/source_operator_education_inputs
       owns_final: false
       action: producer_masked_byte_exact_noop
   resource_semantics:

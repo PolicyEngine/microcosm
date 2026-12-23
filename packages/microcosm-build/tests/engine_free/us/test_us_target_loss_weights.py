@@ -449,7 +449,12 @@ def test_route_a_weights_and_loss_basis_hash_are_reproduced_bit_for_bit() -> Non
 
     fixture, registry, recorded = _route_a()
     assert len(registry) == 5_694
-    assert fixture["target_loss_weighting"] == lw.US_FISCAL_TARGET_LOSS_WEIGHTING
+    # This recorded surface predates scored-only rows and shared income bands.
+    assert fixture["target_loss_weighting"] == (
+        "sqrt_value_concept_budget_weighted_mape_50_50_amount_count_"
+        "target_scale_cap_100pct"
+    )
+    assert fixture["target_loss_weighting"] != lw.US_FISCAL_TARGET_LOSS_WEIGHTING
     observed = lw.fiscal_target_loss_weights(registry)
     assert np.array_equal(observed, recorded)
     assert np.array_equal(before._fiscal_target_loss_weights(registry), recorded)

@@ -352,7 +352,12 @@ def test_later_stages_refuse_a_state_cd_checkpoint_without_the_pass(
         "staging_sha256": hashlib.sha256(b"staging").hexdigest(),
     }
     (tmp_path / "run_identity.json").write_text(json.dumps(identity))
-    args = SimpleNamespace(checkpoint_dir=tmp_path, staging_h5=staging)
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps({"output": {"sha256": identity["staging_sha256"]}})
+    )
+    args = SimpleNamespace(
+        checkpoint_dir=tmp_path, staging_h5=staging, staging_summary=None
+    )
     with pytest.raises(SystemExit, match="without cd_scored_only"):
         module._verify_run_identity(args)
 

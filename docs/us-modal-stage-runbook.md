@@ -12,7 +12,8 @@ digest and outputs listed with sha256 receipts. Six tools are registered
 `us-puf-support-base-rerun` (same script and stage, with the reviewed current
 district crosswalk; see [the 18 October rerun](us-route-a-rerun-20261018.md)),
 its default-pool registration `us-puf-support-base-income-2023-2025` (the
-rerun's command on income years 2023-2025; see "The default-pool template"),
+rerun's command on income years 2023-2025, with the pinned facts file's
+district crosswalk; see "The default-pool template"),
 the ACS multispine staging builder,
 `tools/build_us_acs_multispine_base.py` (tool `us-acs-multispine-staging`,
 stage `all`; see "ACS multispine staging"), and `runner-smoke` (stage
@@ -1048,8 +1049,9 @@ Max's d2603 (7 November 2026) moves Route A to main's default ASEC pool, income
 years 2023-2025, from the first certified build after November 2026.
 `us-modal-stage-route-a-rerun-base-plan.json` is now the template for that
 build. It names `us-puf-support-base-income-2023-2025`, which runs the rerun
-registration's command, crosswalk pin and resources on the default pool, with
-the years newest first as `route_a.sh` passes them. Its commit,
+registration's command and resources on the default pool, with the years
+newest first as `route_a.sh` passes them. It passes another crosswalk (see
+"The facts file and the crosswalk" below). Its commit,
 `PICK_MAIN_COMMIT_FOR_THE_NEXT_CERTIFIED_BUILD`, refuses validation until an
 operator fills it. Replace `pending` in its run id with the commit's first 12
 characters, as the rerun's launch sequence did.
@@ -1059,6 +1061,20 @@ location flags, and the location flags are runner-owned, so no plan can switch
 the base to `block_v1` (microcosm#1047). A build with Route A's
 `LOCATION_RULE=block_v1` builds its base with `route_a.sh` itself and does not
 hand a Modal base to Route A.
+
+**The facts file and the crosswalk.** The base ages the PUF donor from
+`base_ledger_facts`, and draws each household's congressional district from its
+SOI district return counts. Since microcosm#2014 it reads tax year 2023's district
+rows, which are on the 118th Congress's plan. So:
+
+- The registration passes the packaged 118th-to-119th crosswalk. The 117th
+  plan's crosswalk refuses these rows.
+- `base_ledger_facts` must be the facts file that the plan's commit pins in
+  `us/chronicle_feed.json`. The check and the run compare the two digests, and
+  refuse a difference before they stage anything. The message names the digest
+  the commit pins.
+- [Rebuild the file](us-chronicle-feed-repin.md#rebuild) at the pin's
+  Chronicle commit, or copy one with that digest.
 
 It takes twelve inputs, one more than the rerun:
 
@@ -1070,8 +1086,8 @@ It takes twelve inputs, one more than the rerun:
 
 The pool has no income-2022 education archive to seed the tool's LKWEEKS cache
 from, so the runner seeds it from this input of its own. No flag names it.
-`census_cps_2025.h5` and `asecpub26csv.zip` must reach the inputs volume before
-the check; `upload-commands` hashes them with the rest:
+`census_cps_2025.h5`, `asecpub26csv.zip` and the pinned facts file must reach
+the inputs volume before the check; `upload-commands` hashes them with the rest:
 
 ```bash
 python3 tools/modal_us_stage_plan.py upload-commands "$PLAN" --shell \
@@ -1084,7 +1100,7 @@ python3 tools/modal_us_stage_plan.py upload-commands "$PLAN" --shell \
   "asec_education_2024_zip=$EDU/asecpub25csv.zip" \
   "asec_education_2025_zip=$EDU/asecpub26csv.zip" \
   "asec_weeks_unemployed_zip=$HOME/.cache/microcosm/cps/asec_2023/asecpub23csv.zip" \
-  "base_ledger_facts=$BASE_LEDGER_FACTS" "block_ladder_npz=$LADDER" \
+  "base_ledger_facts=$FEED" "block_ladder_npz=$LADDER" \
   > upload-route-a-base.sh && bash upload-route-a-base.sh
 ```
 
@@ -1618,7 +1634,8 @@ from a QRF (the ACS rent imputation, `impute_us_pre_subsidy_rent`, which
 `with_us_housing_inputs` calls, in `housing_inputs.py` at `4b57d15a2`).
 It is not evidence about the stages after it. Stages 002 onward
 (clone feature extraction, the primary PUF QRF chain, QRF finalization,
-the capital-gains tail, district and block-ladder assignment and the final
+the capital-gains tail with its donors' cash and noncash gifts, district
+and block-ladder assignment and the final
 export) have no Mac reference, so nothing here shows that they match what
 the Mac would produce. The base is then a Linux x86_64 build of this
 lineage, verified against the Mac only through stage 001; say so when it

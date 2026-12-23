@@ -938,7 +938,9 @@ def _materialize_county_fixture(
     )
     for path in (staging, feed, ladder, county_facts_file):
         path.write_bytes(b"fixture")
-    staging.with_suffix(".summary.json").write_text("{}")
+    staging.with_suffix(".summary.json").write_text(
+        json.dumps({"output": {"sha256": hashlib.sha256(b"fixture").hexdigest()}})
+    )
     county_pin = load_us_chronicle_county_facts_pin()
     args = module._parse_args(
         [
@@ -1041,6 +1043,7 @@ def _materialize_county_fixture(
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_a: None)
+    monkeypatch.setattr(module, "_require_local_dependent_income", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
@@ -1330,6 +1333,10 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # Materialize hashed the fixture's placeholder staging bytes; the H5
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
+    summary_path = module._staging_summary_path(run.args)
+    summary = json.loads(summary_path.read_text())
+    summary["output"] = {"sha256": identity["staging_sha256"]}
+    summary_path.write_text(json.dumps(summary))
     run.args.out_h5 = out_h5
     # The calibrate step opens the check run the write's checks go through
     # (microcosm#2172).
@@ -1960,7 +1967,12 @@ def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
         "geographies": "state,county",
         "county_targets_dropped": [],
     }
-    args = SimpleNamespace(checkpoint_dir=tmp_path, staging_h5=staging)
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps({"output": {"sha256": identity["staging_sha256"]}})
+    )
+    args = SimpleNamespace(
+        checkpoint_dir=tmp_path, staging_h5=staging, staging_summary=None
+    )
     row = {
         "target": "county_01003__soi_agi",
         "county_fips": "01003",

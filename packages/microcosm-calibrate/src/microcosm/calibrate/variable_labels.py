@@ -106,11 +106,15 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "assigned_aca_ptc": "Assigned ACA PTC",
             "business_net_income_less_loss": "Business net income (less loss)",
             "business_net_profits": "Business net profits",
+            "business_net_losses": "Business net losses",
             "capital_gains_gross": "Gross capital gains",
+            "charitable_cash_donations": "Cash gifts by itemizers",
             "charitable_deduction": "Charitable deduction",
+            "charitable_non_cash_donations": "Noncash gifts by itemizers",
             "count": "Individual income tax returns",
             "ctc": "CTC",
             "deductible_mortgage_interest": "Deductible mortgage interest",
+            "education_tax_credits": "Nonrefundable education credits",
             "eitc": "EITC",
             "employment_income": "Employment income",
             "estate_income": "Estate income",
@@ -125,6 +129,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "itemized_taxable_income_deductions": (
                 "Itemized taxable income deductions"
             ),
+            "limited_capital_loss": "Deductible net capital loss",
             "medical_expense_deduction": "Medical expense deduction",
             "miscellaneous_income": "Miscellaneous income",
             "miscellaneous_losses": "Miscellaneous losses",
@@ -141,6 +146,9 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
                 "Qualified business income deduction"
             ),
             "real_estate_taxes": "Real estate taxes",
+            "refundable_american_opportunity_credit": (
+                "Refundable American Opportunity credit"
+            ),
             "refundable_ctc": "Refundable CTC",
             "rent_and_royalty_net_income": "Rent and royalty net income",
             "rent_and_royalty_net_income_less_loss": (
@@ -149,6 +157,12 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "s_corp_income": "S corporation income",
             "s_corp_losses": "S corporation losses",
             "salt_deduction": "SALT deduction",
+            "self_employed_health_insurance_ald": (
+                "Self-employed health insurance deduction"
+            ),
+            "self_employed_pension_contribution_ald": (
+                "Self-employed pension deduction"
+            ),
             "tax_exempt_interest_income": "Tax-exempt interest income",
             "taxable_income": "Taxable income",
             "taxable_interest_income": "Taxable interest income",
@@ -156,6 +170,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "taxable_social_security": "Taxable Social Security",
             "tax_filer_individual_count": "Individuals represented by tax returns",
             "tip_income": "Tip income",
+            "traditional_ira_deduction": "Traditional IRA deduction",
             "unemployment_compensation": "Unemployment compensation",
         },
         "jct": {

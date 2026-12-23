@@ -124,10 +124,12 @@ def test_legacy_receipt_restores_schema16_inventories_and_groups() -> None:
         "source_input_inventories",
         "transfer_input_inventories",
         "primary_puf_input_inventory",
+        "overlap_ownership",
         "transfer_groups",
         "transfer_target_count",
         "edges",
         "waves",
+        "order",
     }
     assert {
         "schema_version",
@@ -137,16 +139,28 @@ def test_legacy_receipt_restores_schema16_inventories_and_groups() -> None:
         "source_input_inventories",
         "transfer_input_inventories",
         "primary_puf_input_inventory",
+        "overlap_ownership",
         "transfer_groups",
         "transfer_target_count",
     } <= changed
-    assert legacy["order"] == live["order"]
-    assert legacy["transfer_target_count"] + 1 == live["transfer_target_count"]
+    assert legacy["order"] == _frozen()["order"]
+    assert live["edges"] == sorted(
+        [
+            *legacy["edges"],
+            [
+                "transfer:person/puf_tax_itemization__batch_5",
+                "source:with_us_retirement_contribution_inputs",
+            ],
+        ]
+    )
+    assert legacy["transfer_target_count"] + 3 == live["transfer_target_count"]
     for key, expected in (
         (
             "source_input_inventories",
             {
                 "with_us_immigration_inputs",
+                "with_us_education_inputs",
+                "with_us_retirement_contribution_inputs",
                 "impute_us_housing_assistance_to_puf_support",
             },
         ),
@@ -194,14 +208,17 @@ def test_legacy_contracts_restore_schema16_immigration_pension_and_tenure() -> N
     assert changed == {
         registry.US_LATE_PRIMARY_PUF_STAGE,
         "source:impute_us_housing_assistance_to_puf_support",
+        "source:with_us_education_inputs",
+        "source:with_us_retirement_contribution_inputs",
         IMMIGRATION_SOURCE,
         *(group.name for group in registry.CANONICAL_US_LATE_TRANSFER_GROUPS),
     }
     assert len(legacy[IMMIGRATION_SOURCE].inputs) == 57
     assert len(live[IMMIGRATION_SOURCE].inputs) == 56
     assert len(legacy[IMMIGRATION_TRANSFER].inputs) == 93
-    # Seven evidence requirements, plus clock and public pension inputs.
-    assert len(live[IMMIGRATION_TRANSFER].inputs) == 93 + 7 + 1 + 1
+    # Seven evidence requirements, plus clock and public pension inputs, less
+    # the primary rental_income: the transfer now reads the survey's RNT_VAL.
+    assert len(live[IMMIGRATION_TRANSFER].inputs) == 93 + 7 + 1 + 1 - 1
     for name in (IMMIGRATION_SOURCE, IMMIGRATION_TRANSFER):
         assert legacy[name].outputs == tuple(
             output

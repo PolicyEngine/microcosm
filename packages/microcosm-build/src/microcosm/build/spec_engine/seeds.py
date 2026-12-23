@@ -309,6 +309,7 @@ _DIRECT_KERNEL_MODULES = (
     "microcosm.build.frame_sampling",
     "microcosm.build.source_runtime",
     "microcosm.build.stochastic_assignment",
+    "microcosm.build.us_runtime.acs_income_universe",
     "microcosm.build.us_runtime.acs_transfer",
     "microcosm.build.us_runtime.adult_care",
     "microcosm.build.us_runtime.child_support",
@@ -344,6 +345,7 @@ _DIRECT_KERNEL_MODULES = (
     "microcosm.build.us_runtime.ssi_disability_criteria",
     "microcosm.build.us_runtime.ssi_take_up",
     "microcosm.build.us_runtime.take_up",
+    "microcosm.build.us_runtime.unit_placement",
     "microcosm.build.us_runtime.weeks_unemployed",
     "microcosm.build.us_runtime.wic_claim",
     "microcosm.build.us_runtime.workers_compensation",
@@ -529,6 +531,29 @@ _LEGACY_SITES = (
         ),
         reset_boundary="fresh_generator_per_live_raw_puf_disaggregation",
         derivation="runtime_seed_overrides_library_default_42",
+    ),
+    *(
+        _site(
+            salt,
+            "stable_entity_draw",
+            value_source="literal",
+            default=26,
+            rng_family="hashlib.blake2b stateless uniform",
+            rng_version=_PYTHON_HASHLIB_VERSION,
+            seed_material=(
+                "literal_seed=26",
+                f"literal_salt={salt}",
+                "tax_unit_source_id",
+            ),
+            consumption_order=(universe, "one_stateless_hash_per_row"),
+            reset_boundary="stateless_per_entity",
+            draw_condition="national_puf_support_base",
+            derivation=_BLAKE2B_DRAW,
+        )
+        for salt, universe in (
+            ("puf_rental_carriers", "excess_puf_rental_carriers_by_sign"),
+            ("survey_rental_line_26", "survey_tax_units"),
+        )
     ),
     _site(
         "ssi_weighted_replacement_training",
@@ -757,6 +782,13 @@ _LEGACY_SITES = (
         draw_condition="only_when_declared_draw_column_is_absent",
     ),
     _stable_site(
+        "puf_se_health_deduction",
+        salt="puf_se_health_deduction",
+        key_grammar=("tax_unit_id",),
+        candidate_universe="empty_copy_returns_with_positive_weight_and_limit",
+        draw_condition="only_when_a_positive_weight_return_is_displaced",
+    ),
+    _stable_site(
         "snap_take_up_assignment",
         salt="snap_take_up",
         key_grammar=(
@@ -909,6 +941,21 @@ _LEGACY_SITES = (
         reset_boundary="fresh_generator_per_tail_stage",
     ),
     _site(
+        "retirement_contributions_cps_joint_draw",
+        "build_model",
+        value_source="run_request.build_model_seed",
+        default=0,
+        seed_material=("build_model_seed",),
+        consumption_order=(
+            "sorted_age_wage_self_employment_cells",
+            "sorted_donor_id_and_person_id",
+            "donor_permutation_then_recipient_permutation",
+            "stable_sort_by_total_contributions",
+            "donor_weight_cdf_at_recipient_weighted_midpoints",
+        ),
+        draw_condition="positive_reported_retirement_contributions",
+    ),
+    _site(
         "torch_calibration_reseed",
         "calibration",
         value_source="run_request.build_model_seed",
@@ -997,6 +1044,10 @@ LEGACY_V1_SITES = tuple(
     for site in _LEGACY_SITES
     if site.id
     not in {
+        "puf_rental_carriers",
+        "survey_rental_line_26",
+        "retirement_contributions_cps_joint_draw",
+        "puf_se_health_deduction",
         "child_disability_donor_draw",
         "child_disability_tie_draw",
         "immigration_arrival_year_draw",
@@ -1031,6 +1082,9 @@ _DIRECT_KERNEL_MODULES_V1_1 = tuple(
             "microcosm.build.us_runtime.aca_take_up",
             "microcosm.build.us_runtime.acs_local_immigration",
             "microcosm.build.us_runtime.child_disability_donor",
+            "microcosm.build.us_runtime.joint_retirement",
+            "microcosm.build.us_runtime.scf_retirement",
+            "microcosm.build.us_runtime.se_health_placement",
         )
     )
 )

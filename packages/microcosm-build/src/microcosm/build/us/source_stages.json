@@ -13,7 +13,7 @@
           "kind": "public_microdata",
           "format": "fixed_width_or_csv",
           "vintage": "2015",
-          "locator": "IRS SOI Public Use File, including source-year adjusted gross income E00100, weight S006, total interest paid deduction E19200, state and local tax refunds E00700, educator expense E03220, alimony income E00800, alimony expense E03500, domestic-production deduction E03240, casualty-loss E20500, unreimbursed employee business expense E20400, farm operations E02100, farm rent E27200, Form 4952 elected investment income E58990, collectibles gain E24518, and unrecaptured section 1250 gain E24515"
+          "locator": "IRS SOI Public Use File, including source-year education fields E87521, E87530 and E03230, adjusted gross income E00100, weight S006, total interest paid deduction E19200, state and local tax refunds E00700, educator expense E03220, self-employed health insurance deduction E03270, alimony income E00800, alimony expense E03500, domestic-production deduction E03240, casualty-loss E20500, unreimbursed employee business expense E20400, farm operations E02100, farm rent E27200, Form 4952 elected investment income E58990, collectibles gain E24518, and unrecaptured section 1250 gain E24515"
         },
         {
           "kind": "published_aggregate_table",
@@ -72,9 +72,9 @@
           "qualified_dividend_source": "E00650",
           "qualified_dividend_output": "qualified_dividend_income",
           "non_qualified_dividend_output": "non_qualified_dividend_income",
-          "qualified_tuition_primary_source": "E03230",
-          "qualified_tuition_optional_source": "E87530",
-          "qualified_tuition_output": "qualified_tuition_expenses",
+          "aotc_credit_source": "E87521",
+          "llc_tuition_source": "E87530",
+          "tuition_deduction_source": "E03230",
           "alimony_income_source": "E00800",
           "alimony_income_output": "alimony_income",
           "alimony_expense_source": "E03500",
@@ -142,13 +142,14 @@
         {
           "kind": "fit_weighted_qrf",
           "predictors": [
-            "employment_income",
-            "self_employment_income",
-            "taxable_interest_income",
-            "qualified_dividend_income",
-            "non_qualified_dividend_income",
-            "capital_gains",
-            "filing_status"
+            "puf_predictor_filing_status_code",
+            "puf_predictor_tax_unit_person_count",
+            "puf_predictor_head_age",
+            "puf_predictor_spouse_age",
+            "puf_predictor_head_is_female",
+            "puf_predictor_dependent_count",
+            "puf_predictor_income_rank_share",
+            "puf_predictor_has_earnings"
           ]
         },
         {
@@ -221,16 +222,15 @@
         "sstb_unadjusted_basis_qualified_property",
         "sstb_w2_wages_from_qualified_business",
         "unadjusted_basis_qualified_property",
-        "w2_wages_from_qualified_business"
+        "w2_wages_from_qualified_business",
+        "puf_se_health_deduction"
       ],
       "nonnegative_outputs": [
         "employment_income_before_lsr",
-        "self_employment_income_before_lsr",
         "taxable_interest_income",
         "qualified_dividend_income",
         "non_qualified_dividend_income",
         "tax_exempt_interest_income",
-        "long_term_capital_gains_before_response",
         "long_term_capital_gains_on_collectibles",
         "unrecaptured_section_1250_gain",
         "taxable_private_pension_income",
@@ -267,9 +267,10 @@
         "sstb_unadjusted_basis_qualified_property",
         "sstb_w2_wages_from_qualified_business",
         "unadjusted_basis_qualified_property",
-        "w2_wages_from_qualified_business"
+        "w2_wages_from_qualified_business",
+        "puf_se_health_deduction"
       ],
-      "notes": "PUF detail is a primary-source donor and must stay separate from benchmark comparisons. The pinned PUF lineage (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe) uprates the raw TY2015 rows before replacing the four IRS disclosure aggregate records (datasets/puf/puf.py lines 1378-1398). Its seed-42 disaggregator enables the Forbes backbone for aggregate RECID 999999 (datasets/puf/disaggregate_puf.py lines 55-60 and 85-123), producing the 3,900-record open tail retained by puf_2024.h5. This build consumes that versioned H5 and does not request unsupported Forbes synthesis from the source-stage runtime. That uprating reached TY2021 levels only: its 2021-2024 leg never ran (microcosm#1248). The donor build ages every donor dollar column to the build year by the declared plan in puf_donor_aging.json, from the feed's SOI amount per carrier and the targets' projection, and refuses a column the plan does not declare; finalization then pins the PUF arm's level per carrier to the aged donor's. Qualified tuition reproduces the retired source transform as max(E03230, E87530), falling back to E03230 when the optional field is absent. Educator expense reproduces the retired direct mapping educator_expense = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 636-649, with filer/spouse allocation by earnings share at lines 617-620 and export at lines 804-815; the processed 1.8.0 artifact carries the leaf. Microcosm places this PUF-only detail on its dedicated PUF support channel and sparsifies to the donor positive rate, rather than reproducing the retired both-half override. Form 4952 elected investment income reproduces the archived direct mapping investment_income_elected_form_4952 = E58990 at puf.py line 708, its export at lines 804-850, and its retired QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed 1.8.0 artifact carries nondefault source signal. SALT refund income reproduces the archived direct mapping salt_refund_income = E00700 at puf.py line 707, its export at lines 804-850, and its retired QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed 1.8.0 artifact carries nondefault source signal. The retired processed person array embodies a randomized EARNSPLIT filer/spouse allocation (puf.py lines 477-546 and 1513-1601), but the hermetic ASEC target has no EARNSPLIT. Microcosm aggregates each processed donor person leaf to a tax-unit QRF target and sparsifies only the PUF support channel to the donor positive rate. Predicted person-output totals are redistributed using copied ASEC within-unit shares or leaf-specific allocation bases, with a stable first-person fallback only where the target support has no allocation mass; this preserves person-sensitive caps and eligibility where a defensible allocation basis exists. Alimony reproduces the retired direct PUF mappings alimony_income = E00800 and alimony_expense = E03500 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 640-641, and is re-derived after aggregate-row disaggregation; reported ASEC OI_VAL with OI_OFF = 20 remains on the ASEC half while codes 20 (alimony) and 12 (strike benefits) are excluded from miscellaneous_income per datasets/cps/cps.py lines 1481-1492. Domestic production reproduces the retired direct mapping domestic_production_ald = E03240 at archived puf.py line 646, appears in the exported field list at lines 808-815, and is re-derived after aggregate-row disaggregation; it is the former Section 199 deduction, not Section 199A QBI. The retired weighted-QRF target and override lists include it at calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075. Casualty loss reproduces the retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py lines 636-643, and is re-derived after aggregate-row disaggregation. Unreimbursed employee business expenses reproduce the archived E20400 proxy for all deductible miscellaneous expenses at the same commit, datasets/puf/puf.py lines 663-665, and are likewise re-derived after disaggregation. Signed farm business inputs reproduce farm_operations_income = E02100 and farm_rent_income = E27200 at archived puf.py lines 636-704 and are re-derived after disaggregation without clipping; ASEC farm_operations_income = FRSE_VAL at archived cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income = T27800 is a distinct Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote both clone halves (calibration/puf_impute.py lines 513-672); Microcosm deliberately preserves measured ASEC operations income and replaces only the PUF support channel. Section 199A inputs are carried from the versioned processed PUF artifact rather than redrawn: archived puf.py lines 105-405 define the seeded qualification, investment-income, SSTB, W-2, and UBIA simulations; lines 748-787 enforce the all-or-nothing SSTB split; lines 860-879 export the 15 leaves; qbi_assumptions.yaml lines 1-118 pin the assumptions; calibration/puf_impute.py lines 90-198 and 940-1075 pin the retired QRF targets and fit. Microcosm source-aligns boolean person counts and restores the archived split/exposure identities after its weighted PUF QRF."
+      "notes": "The national draw ends with puf_se_health_deduction. It carries the aged E03270 deduction from self_employed_health_insurance_ald until premium placement consumes it. PUF detail is a primary-source donor and must stay separate from benchmark comparisons. The pinned PUF lineage (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe) uprates the raw TY2015 rows before replacing the four IRS disclosure aggregate records (datasets/puf/puf.py lines 1378-1398). Its seed-42 disaggregator enables the Forbes backbone for aggregate RECID 999999 (datasets/puf/disaggregate_puf.py lines 55-60 and 85-123), producing the 3,900-record open tail retained by puf_2024.h5. This build consumes that versioned H5 and does not request unsupported Forbes synthesis from the source-stage runtime. That uprating reached TY2021 levels only: its 2021-2024 leg never ran (microcosm#1248). The donor build ages indexed dollar columns to the build year by the declared plan in puf_donor_aging.json, from the feed's SOI amount per carrier and the targets' projection, and refuses a column the plan does not declare; finalization then pins the PUF arm's level per carrier to the aged donor's. Before fitting, the build checks donor selection and gains concentration. The capital gains tail copies the selected donor's cash and noncash gifts to the head. Other members of the copy hold zero gifts. The receipt reports gift concentration without applying the gains limits. Both Schedule C columns keep profits and losses. The draw reports weighted returns and dollars by sign of their sum before and after finalization. When only the service column has a draw, both service flags favor the filer whose survey business has the same sign. The larger amount comes first. If either filer has the service flag, only flagged filers share the draw. QBI reconciliation keeps a qualified loss in the service column when its holder has the service flag. Both short-term and long-term capital gains keep their signs. Collectibles and section 1250 gains can coexist with a net long-term loss. The finalization receipt measures each term and their sum by sign on copied returns. For rent and royalties the national base first thins excess PUF carriers by sign, then maps the pinned Schedule E line 26 distribution to survey filers ranked by RNT_VAL within income groups. The processed deduction is checked against source E03230. The credit cap is fixed, so the donor uses source E87521 without aging. Educator expense reproduces the retired direct mapping educator_expense = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 636-649, with filer/spouse allocation by earnings share at lines 617-620 and export at lines 804-815; the processed 1.8.0 artifact carries the leaf. Microcosm places this PUF-only detail on its dedicated PUF support channel and sparsifies to the donor positive rate, rather than reproducing the retired both-half override. Form 4952 elected investment income reproduces the archived direct mapping investment_income_elected_form_4952 = E58990 at puf.py line 708, its export at lines 804-850, and its retired QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed 1.8.0 artifact carries nondefault source signal. SALT refund income reproduces the archived direct mapping salt_refund_income = E00700 at puf.py line 707, its export at lines 804-850, and its retired QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed 1.8.0 artifact carries nondefault source signal. The retired processed person array embodies a randomized EARNSPLIT filer/spouse allocation (puf.py lines 477-546 and 1513-1601), but the hermetic ASEC target has no EARNSPLIT. Microcosm aggregates each processed donor person leaf to a tax-unit QRF target and sparsifies only the PUF support channel to the donor positive rate. A drawn total belongs to the return. The usual split follows the filers' survey amounts, then the basis for that output, then the head or eligible spouse. The pension deduction follows each filer's positive net Schedule C income. The traditional IRA deduction also counts wages. A dependent keeps the copied ASEC amount of the 18 leaves the survey asks each person about and holds zero in every other leaf except tuition. Draw source E87521 at its fixed level and E87530 plus E03230 at the build year level. Place the first on full-time college students, youngest first. Move excess within income and filing groups where possible. Place the second on another student, else the head or spouse. Record unmatched amounts. Only person tuition and facts survive placement. A total that no head or spouse may hold is left out and recorded (microcosm#2105). Alimony reproduces the retired direct PUF mappings alimony_income = E00800 and alimony_expense = E03500 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 640-641, and is re-derived after aggregate-row disaggregation; reported ASEC OI_VAL with OI_OFF = 20 remains on the ASEC half while codes 20 (alimony) and 12 (strike benefits) are excluded from miscellaneous_income per datasets/cps/cps.py lines 1481-1492. Domestic production reproduces the retired direct mapping domestic_production_ald = E03240 at archived puf.py line 646, appears in the exported field list at lines 808-815, and is re-derived after aggregate-row disaggregation; it is the former Section 199 deduction, not Section 199A QBI. The retired weighted-QRF target and override lists include it at calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075. Casualty loss reproduces the retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py lines 636-643, and is re-derived after aggregate-row disaggregation. Unreimbursed employee business expenses reproduce the archived E20400 proxy for all deductible miscellaneous expenses at the same commit, datasets/puf/puf.py lines 663-665, and are likewise re-derived after disaggregation. Signed farm business inputs reproduce farm_operations_income = E02100 and farm_rent_income = E27200 at archived puf.py lines 636-704 and are re-derived after disaggregation without clipping; ASEC farm_operations_income = FRSE_VAL at archived cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income = T27800 is a distinct Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote both clone halves (calibration/puf_impute.py lines 513-672); Microcosm deliberately preserves measured ASEC operations income and replaces only the PUF support channel. Section 199A inputs are carried from the versioned processed PUF artifact rather than redrawn: archived puf.py lines 105-405 define the seeded qualification, investment-income, SSTB, W-2, and UBIA simulations; lines 748-787 enforce the all-or-nothing SSTB split; lines 860-879 export the 15 leaves; qbi_assumptions.yaml lines 1-118 pin the assumptions; calibration/puf_impute.py lines 90-198 and 940-1075 pin the retired QRF targets and fit. Microcosm source-aligns boolean person counts and restores the archived split/exposure identities after its weighted PUF QRF."
     },
     {
       "stage": "education_inputs",
@@ -282,7 +283,7 @@
           "format": "fixed_width_or_csv",
           "vintage": "2015",
           "source": "https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files",
-          "locator": "IRS SOI Public Use File E03230 and optional E87530 tuition fields"
+          "locator": "IRS SOI Public Use File E87521, E87530 and E03230 in the 2015 source"
         },
         {
           "kind": "public_microdata",
@@ -309,18 +310,20 @@
         "attends_eligible_educational_institution_for_american_opportunity_credit",
         "is_enrolled_at_least_half_time_for_american_opportunity_credit",
         "has_american_opportunity_credit_1098_t_or_exception",
-        "has_american_opportunity_credit_institution_ein"
+        "has_american_opportunity_credit_institution_ein",
+        "has_lifetime_learning_credit_1098_t_or_exception",
+        "attends_eligible_educational_institution_for_lifetime_learning_credit"
       ],
       "nonnegative_outputs": [
         "qualified_tuition_expenses",
         "educational_assistance"
       ],
-      "notes": "Retired published-eCPS construction: the PUF publication path drops the reported american_opportunity_credit tax output before AOTC factual-input postprocessing, so archived extended_cps.py takes its positive-qualified-tuition fallback and sets all five affirmative AOTC inputs on that mask (publication candidate 9f8db56e9ed1ca25f0ed16285fcc928343d2e474). educational_assistance carries directly from measured ASEC ED_VAL (archived cps.py at 9a823603e6b5fb916d65ec45d74c9c7eb0043db1). The pinned export independently confirms that the five flags and tuition share one support mask."
+      "notes": "Keep the two credit groups separate on copied returns. Each person with tuition holds exactly one complete set of facts. The survey transfer supplies only person tuition. ASEC ED_VAL gives educational assistance."
     },
     {
       "stage": "retirement_contributions",
-      "survey": "Census CPS ASEC + published retirement-contribution shares",
-      "source": "https://www.census.gov/programs-surveys/cps.html",
+      "survey": "Census CPS ASEC + Federal Reserve SCF 2022",
+      "source": "https://www.federalreserve.gov/econres/scf_2022.htm",
       "grain": "person",
       "artifacts": [
         {
@@ -328,21 +331,24 @@
           "format": "census_asec",
           "vintage": "build_year",
           "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
-          "locator": "Census CPS ASEC person RETCB_VAL, WSAL_VAL, and SEMP_VAL fields"
+          "locator": "CPS ASEC person age, RETCB_VAL, WSAL_VAL and SEMP_VAL"
         },
         {
-          "kind": "administrative_table",
-          "format": "published_estimates",
-          "vintage": "2022-2024",
-          "source": "https://www.irs.gov/statistics/soi-tax-stats-accumulation-and-distribution-of-individual-retirement-arrangements",
-          "locator": "IRS SOI IRA contribution totals and Publication 1304 Table 1.4 Keogh-plan payments"
+          "kind": "public_microdata",
+          "format": "stata_in_zip",
+          "vintage": "2022",
+          "locator": "https://www.federalreserve.gov/econres/files/scf2022s.zip",
+          "member": "p22i6.dta",
+          "expected_rows": 22975,
+          "sha256": "409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb",
+          "member_sha256": "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a"
         },
         {
-          "kind": "administrative_table",
-          "format": "published_time_series",
-          "vintage": "2023",
-          "source": "https://fred.stlouisfed.org/series/Y351RC1A027NBEA",
-          "locator": "BEA/FRED employee and employer defined-contribution pension-plan contribution series Y351RC1A027NBEA and W351RC0A144NBEA"
+          "kind": "research_report",
+          "format": "text",
+          "vintage": "2022",
+          "source": "https://www.federalreserve.gov/econres/files/codebk2022.txt",
+          "locator": "SCF questions X6791 to X6794, account ownership and balances, and employee contributions to current main-job plans"
         },
         {
           "kind": "research_report",
@@ -367,13 +373,21 @@
         },
         {
           "kind": "derive_retirement_contributions",
-          "se_pension_share": 0.046,
-          "dc_share_of_remainder": 0.908,
-          "roth_dc_share": 0.15,
-          "traditional_ira_share": 0.392
+          "donor_table": "scf_retirement",
+          "age_breaks": [
+            35,
+            50,
+            65
+          ],
+          "seed_from_build_config": true,
+          "roth_dc_share": 0.15
         },
         {
           "kind": "impute_retirement_contributions_to_puf_support",
+          "puf_owned_columns": [
+            "traditional_ira_contributions_desired",
+            "self_employed_pension_contributions_desired"
+          ],
           "predictors": [
             "age",
             "is_male",
@@ -404,7 +418,7 @@
         "roth_ira_contributions_desired",
         "self_employed_pension_contributions_desired"
       ],
-      "notes": "Exact port of the retired published-eCPS allocation at 9a823603e6b5fb916d65ec45d74c9c7eb0043db1 (datasets/cps/cps.py lines 1500-1552; imputation_parameters.yaml lines 24-55). Measured ASEC RETCB_VAL is allocated across self-employed pension, defined-contribution, and IRA pools only where ASEC reports the corresponding earned-income source. After PUF support expansion, the retired second-stage treatment (extended_cps.py lines 639-780 and 1014-1073) QRF-imputes all five leaves onto the PUF half from the ASEC rows and PUF-imputed income. PolicyEngine-US applies statutory limits to these five desired-contribution leaves; this source stage does not cap or synthesize the measured total."
+      "notes": "Each positive ASEC total takes one SCF contributor's account mix by age, earnings type and weighted rank. A zero stays zero. SCF IRA amounts cover 2021. Workplace amounts cover 2022 with prior payments for stopped or variable contributions. Only proportions are used, so neither year is aged. IRA balances split accounts held in both tax types. The Roth proxy applies only within workplace contributions. The five-target forest learns from the new survey amounts. Copies keep the tax record's traditional IRA and self-employed pension deductions. The forest supplies both 401(k) amounts and the Roth IRA. A kept IRA clears both filers' workplace draws and the holder's Roth IRA. The engine applies contribution limits."
     },
     {
       "stage": "childcare_inputs",
@@ -671,7 +685,7 @@
         {
           "kind": "public_microdata",
           "format": "census_asec",
-          "vintage": "2022-2024 pooled",
+          "vintage": "hermetic ASEC pool years",
           "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
           "locator": "Census CPS ASEC person annual workers' compensation amount WC_VAL"
         },
@@ -828,7 +842,7 @@
           "vintage": "2015-2023"
         }
       ],
-      "notes": "Splits the Schedule D line 13 route of capital gain distributions out of long-term gains as a memo component. No by-AGI CGD series exists in published SOI data (SOCA Table 2 merges CGD into 'Other asset types'), so the v1 split applies the national Schedule-D share of LT net gains proportionally within eligible records; the two reporting routes are mutually exclusive on a real return, so records with direct-route distributions are excluded. Anchor arithmetic, the by-AGI tables that do exist, and follow-ups live in soca_capital_gain_distribution_shares.json.",
+      "notes": "Estimates the Schedule D line 13 memo from positive net long-term gains. A loss provides no positive base for the share. It does not rule out an observed distribution. No by-AGI CGD series exists in published SOI data (SOCA Table 2 merges CGD into 'Other asset types'), so the v1 split applies the national Schedule-D share of LT net gains proportionally within eligible records; the two reporting routes are mutually exclusive on a real return, so records with direct-route distributions are excluded. Anchor arithmetic, the by-AGI tables that do exist, and follow-ups live in soca_capital_gain_distribution_shares.json.",
       "operations": [
         {
           "kind": "read_table",
@@ -1363,6 +1377,8 @@
             "head_is_ibr_new_borrower",
             "spouse_is_ibr_new_borrower",
             "child_is_ibr_new_borrower",
+            "is_household_head",
+            "is_unmarried_partner_of_household_head",
             "A_SPOUSE",
             "PECOHAB",
             "PEPAR1",
@@ -1418,7 +1434,7 @@
         "federal_parent_plus_loan_balance",
         "federal_student_loan_graduate_share"
       ],
-      "notes": "Microcosm #374 restores the retired 50/50 SIPP/SCF financial-asset blend: a seeded recipient-household draw selects one complete three-leaf vector, and the reference person carries it while all other people receive zero. The SIPP mapping matches archived commit 42ed5d45's final 13-predictor asset QRF, while the explicitly requested immutable pu2023.csv artifact replaces that commit's later pu2024 default. The full SCF joins all five implicates to the summary extract on (y1, yy1). Archived commit 42ed5d45 utils/asset_imputation.py lines 15-19 maps summary-extract networth directly to the scf_net_worth QRF anchor; calibration/source_impute.py lines 1146-1164 add that anchor to the QRF outputs, lines 1227-1240 fit it with these eight predictors (SCF_PREDICTORS, lines 168-177), and calibration/source_impute.py lines 1324-1338 forces its construction-only balance-sheet components to sum back to it before exporting net_worth. Microcosm therefore persists that signed household anchor directly, including indebted households, without manufacturing or exporting the internal scf_* components. Legacy auto_loan_balance preserves the retired pipeline's name for original financed amounts, not remaining principal. Auto outputs and net_worth stay Household-grain; only the three SSI liquid-asset leaves are head-carried to Person. The OBBBA qualifying-interest proxy uses Treasury/IRS's approximately six million qualifying loans issued annually and is bounded by total auto-loan interest. Negative amount/rate codes are floored at the source boundary for the nonnegative auto outputs; signed net_worth is never clipped. Federal education debt (microcosm#1073) reads the 2025 SCF while every other output stays on 2022. For education loans 1-6 the full file records the amount owed, the federal flag (X7879/X7884/X7889/X7894/X7899/X7994 = 1), whose education the loan paid for (X7978/X7883/X7888/X7893/X7898/X7993), the year borrowed (X9332-X9337), the program (X9338-X9343) and the amount borrowed (X7805/X7828/X7851/X7905/X7928/X7951); only federal loans count, and a blank federal flag counts as non-federal. X7179, the total owed on loans beyond the sixth, carries none of these items, so every loan 1-6 is scaled by 1 + X7179 / (balance on loans 1-6): X7179 takes the family's federal share and holder split of loans 1-6. Whose education: code 1 (the reference person) and code 2 (spouse or partner) are each person's own federal_student_loan_balance. Where X8000 = 1 the public file reverses respondent and spouse/partner codes, but not those of loans 4 and 6 (X7893, X7993): completed degree loans consistent with exactly one partner's highest degree (X5931, X6111) match the coded person on loans 1, 2, 3 and 5 and on loans 4 and 6 of unreversed families (25 of 25), but on loans 4 and 6 of reversed families match in none of 54 (all implicates), so codes 1 and 2 of those two loans are swapped back in reversed families. Code 3 (child, with grandchild and other relative folded in by the public file) is a co-resident child's own federal_student_loan_balance when the household listing (X108-X226) has a child aged 18 or over who could have been in school in the year borrowed (16 or older then, at the oldest age of the public file's age band), unless only a parent could have borrowed it: an associate's, bachelor's or professional-certification loan (programs 10-12 and 16) above the aggregate limit on a dependent undergraduate's own loans in its loan year ($31,000 from July 1, 2008, Pub. L. 110-227 and 34 CFR 685.203(e)(1); $23,000 from July 1, 1993, Pub. L. 102-325; $17,250 before; a 2008 or 1993 loan counts as on or after July 1, since most disbursements come in the fall) borrowed while the child could still have been under 24 and so dependent (20 U.S.C. 1087vv(d)(1)). A loan with any other program code is never parents-only. The limit caps the student's own loans in total: when exactly one listed child fits the family's federal undergraduate loans for a child, they are read year by year, oldest first, and a year's loans within the limit on their own are the parent's once the child's total through that year would exceed that year's limit (one year's loans go together, and the parent's loans do not count toward the child's total); with two or more fitting children each loan is compared with the limit alone, which leans toward the child, and the receipt counts those loans. The over-the-limit rule leans toward Parent PLUS: a dependent student whose parent cannot get a PLUS loan may borrow up to $57,500 (34 CFR 685.203(c)(1)(iii) and (e)(2); $46,000 before July 1, 2008), and some students under 24 are independent (20 U.S.C. 1087vv(d)). The SCF also lists Perkins loans among its federal student loans (X7879-X7994), while 34 CFR 685.203(e) caps only Direct, Stafford and SLS loans, so when an only child's loans include a Perkins loan, loans the child could have borrowed under the limit can read as Parent PLUS. Graduate loans and loans borrowed after the child turned 24 are never Parent PLUS, which finances only a dependent undergraduate (34 CFR 685.200(c)(2)(i)); a graduate code-3 loan that no listed child fits is the reference person's own balance. Every other code-3 loan is the reference person's federal_parent_plus_loan_balance: the screener (X7801) leaves out loans of people living elsewhere, so a loan for a child not in the household is the parent's. Codes 6 (multiple people), 7 (unrelated person) and -7 (other) are the reference person's own balance, since none can be a Parent PLUS loan for one dependent student. is_income_based_repayment_new_borrower is true when every federal loan the person holds (for the reference person, Parent PLUS too, as 34 CFR 685.209(b)(13)(ii) looks at any Direct or FFEL balance) was borrowed in 2014 or later (the item records a year only, so 2014 counts as after July 1, 2014); the share is an upper bound, because paid-off pre-2014 loans are not observed and a consolidated loan is dated by its most recent underlying loan. federal_student_loan_graduate_share is the amount-borrowed-weighted share of the person's own federal loans that financed a master's, professional or doctoral program (codes 13-15). One weighted QRF draws the household total from all families; a second, fit on borrower families and conditioning also on the total and the number of adult children, draws the Parent PLUS, adult child's, reference person's and spouse's shares in that order, normalized to sum to one, then the three graduate shares and new-borrower flags. Both condition on the reference person's age, sex and race, a spouse or partner being present (SCF MARRIED counts partners), the children of the reference person or partner (SCF KIDS), and the wages and income less capital gains of the reference person, spouse or partner and their children (the CPS counterpart of the SCF primary economic unit). The shared interest-dividend and Social Security-pension predictors are left out: the CPS host carries tax-record imputations of both, so at reference ages 25-34 42% and 18% of host households report some against 16% and 6% of SCF families, and mapping them to the SCF distribution moves the host's borrower share most of any predictor (experiments/receipts/1073-predictor-shift-diagnosis.json). The reference person is the CPS householder or, with a spouse or partner present, the man of a mixed-sex couple or else the older partner; that person, the member named by its A_SPOUSE (else PECOHAB) pointer, and the youngest child of either aged 18 or over (PEPAR1/PEPAR2) receive the balances. Without a spouse or partner present the spouse's draw goes to the reference person, and a child's draw in a household without an adult child splits by its graduate share: the graduate part joins the reference person's own balance and the rest is the reference person's Parent PLUS loan. Balances are 2025 survey-date dollars; the FSA calibration (microcosm#1074) pins totals. The SCF financial-asset QRF adds one income predictor to the shared eight (microcosm#1712): business_farm_rental_income, SCF bussefarminc (X5704 + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm operations, rent, partnership and S-corp, estate and trust, and farm rent). The net-worth QRF keeps the shared eight."
+      "notes": "Microcosm #374 restores the retired 50/50 SIPP/SCF financial-asset blend: a seeded recipient-household draw selects one complete three-leaf vector, and the person flagged is_household_head carries it (the lowest line number when a household does not have exactly one flagged head) while all other people receive zero. The SIPP mapping matches archived commit 42ed5d45's final 13-predictor asset QRF, while the explicitly requested immutable pu2023.csv artifact replaces that commit's later pu2024 default. The full SCF joins all five implicates to the summary extract on (y1, yy1). Archived commit 42ed5d45 utils/asset_imputation.py lines 15-19 maps summary-extract networth directly to the scf_net_worth QRF anchor; calibration/source_impute.py lines 1146-1164 add that anchor to the QRF outputs, lines 1227-1240 fit it with these eight predictors (SCF_PREDICTORS, lines 168-177), and calibration/source_impute.py lines 1324-1338 forces its construction-only balance-sheet components to sum back to it before exporting net_worth. Microcosm therefore persists that signed household anchor directly, including indebted households, without manufacturing or exporting the internal scf_* components. Legacy auto_loan_balance preserves the retired pipeline's name for original financed amounts, not remaining principal. Auto outputs and net_worth stay Household-grain; only the three SSI liquid-asset leaves are head-carried to Person. The OBBBA qualifying-interest proxy uses Treasury/IRS's approximately six million qualifying loans issued annually and is bounded by total auto-loan interest. Negative amount/rate codes are floored at the source boundary for the nonnegative auto outputs; signed net_worth is never clipped. Federal education debt (microcosm#1073) reads the 2025 SCF while every other output stays on 2022. For education loans 1-6 the full file records the amount owed, the federal flag (X7879/X7884/X7889/X7894/X7899/X7994 = 1), whose education the loan paid for (X7978/X7883/X7888/X7893/X7898/X7993), the year borrowed (X9332-X9337), the program (X9338-X9343) and the amount borrowed (X7805/X7828/X7851/X7905/X7928/X7951); only federal loans count, and a blank federal flag counts as non-federal. X7179, the total owed on loans beyond the sixth, carries none of these items, so every loan 1-6 is scaled by 1 + X7179 / (balance on loans 1-6): X7179 takes the family's federal share and holder split of loans 1-6. Whose education: code 1 (the reference person) and code 2 (spouse or partner) are each person's own federal_student_loan_balance. Where X8000 = 1 the public file reverses respondent and spouse/partner codes, but not those of loans 4 and 6 (X7893, X7993): completed degree loans consistent with exactly one partner's highest degree (X5931, X6111) match the coded person on loans 1, 2, 3 and 5 and on loans 4 and 6 of unreversed families (25 of 25), but on loans 4 and 6 of reversed families match in none of 54 (all implicates), so codes 1 and 2 of those two loans are swapped back in reversed families. Code 3 (child, with grandchild and other relative folded in by the public file) is a co-resident child's own federal_student_loan_balance when the household listing (X108-X226) has a child aged 18 or over who could have been in school in the year borrowed (16 or older then, at the oldest age of the public file's age band), unless only a parent could have borrowed it: an associate's, bachelor's or professional-certification loan (programs 10-12 and 16) above the aggregate limit on a dependent undergraduate's own loans in its loan year ($31,000 from July 1, 2008, Pub. L. 110-227 and 34 CFR 685.203(e)(1); $23,000 from July 1, 1993, Pub. L. 102-325; $17,250 before; a 2008 or 1993 loan counts as on or after July 1, since most disbursements come in the fall) borrowed while the child could still have been under 24 and so dependent (20 U.S.C. 1087vv(d)(1)). A loan with any other program code is never parents-only. The limit caps the student's own loans in total: when exactly one listed child fits the family's federal undergraduate loans for a child, they are read year by year, oldest first, and a year's loans within the limit on their own are the parent's once the child's total through that year would exceed that year's limit (one year's loans go together, and the parent's loans do not count toward the child's total); with two or more fitting children each loan is compared with the limit alone, which leans toward the child, and the receipt counts those loans. The over-the-limit rule leans toward Parent PLUS: a dependent student whose parent cannot get a PLUS loan may borrow up to $57,500 (34 CFR 685.203(c)(1)(iii) and (e)(2); $46,000 before July 1, 2008), and some students under 24 are independent (20 U.S.C. 1087vv(d)). The SCF also lists Perkins loans among its federal student loans (X7879-X7994), while 34 CFR 685.203(e) caps only Direct, Stafford and SLS loans, so when an only child's loans include a Perkins loan, loans the child could have borrowed under the limit can read as Parent PLUS. Graduate loans and loans borrowed after the child turned 24 are never Parent PLUS, which finances only a dependent undergraduate (34 CFR 685.200(c)(2)(i)); a graduate code-3 loan that no listed child fits is the reference person's own balance. Every other code-3 loan is the reference person's federal_parent_plus_loan_balance: the screener (X7801) leaves out loans of people living elsewhere, so a loan for a child not in the household is the parent's. Codes 6 (multiple people), 7 (unrelated person) and -7 (other) are the reference person's own balance, since none can be a Parent PLUS loan for one dependent student. is_income_based_repayment_new_borrower is true when every federal loan the person holds (for the reference person, Parent PLUS too, as 34 CFR 685.209(b)(13)(ii) looks at any Direct or FFEL balance) was borrowed in 2014 or later (the item records a year only, so 2014 counts as after July 1, 2014); the share is an upper bound, because paid-off pre-2014 loans are not observed and a consolidated loan is dated by its most recent underlying loan. federal_student_loan_graduate_share is the amount-borrowed-weighted share of the person's own federal loans that financed a master's, professional or doctoral program (codes 13-15). One weighted QRF draws the household total from all families; a second, fit on borrower families and conditioning also on the total and the number of adult children, draws the Parent PLUS, adult child's, reference person's and spouse's shares in that order, normalized to sum to one, then the three graduate shares and new-borrower flags. Both condition on the reference person's age, sex and race, a spouse or partner being present (SCF MARRIED counts partners), the children of the reference person or partner (SCF KIDS), and the wages and income less capital gains of the reference person, spouse or partner and their children (the CPS counterpart of the SCF primary economic unit). The shared interest-dividend and Social Security-pension predictors are left out: the CPS host carries tax-record imputations of both, so at reference ages 25-34 42% and 18% of host households report some against 16% and 6% of SCF families, and mapping them to the SCF distribution moves the host's borrower share most of any predictor (experiments/receipts/1073-predictor-shift-diagnosis.json). The reference person is the CPS householder (the person flagged is_household_head, with the same fallback to the lowest line number) or, with a spouse or partner present, the man of a mixed-sex couple or else the older partner. The householder's A_SPOUSE or PECOHAB links the couple, as does a unique pointer back to the householder. Without a usable pointer, exactly one declared head and one other member flagged is_unmarried_partner_of_household_head also identify a couple. The reference person, the other partner and the youngest child of either aged 18 or over (PEPAR1/PEPAR2) receive the balances. Without a spouse or partner present the spouse's draw goes to the reference person, and a child's draw in a household without an adult child splits by its graduate share: the graduate part joins the reference person's own balance and the rest is the reference person's Parent PLUS loan. Balances are 2025 survey-date dollars; the FSA calibration (microcosm#1074) pins totals. The SCF financial-asset QRF adds one income predictor to the shared eight (microcosm#1712): business_farm_rental_income, SCF bussefarminc (X5704 + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm operations, rent, partnership and S-corp, estate and trust, and farm rent). The net-worth QRF keeps the shared eight."
     },
     {
       "stage": "ssi_disability_criteria",
@@ -2516,7 +2532,7 @@
         {
           "kind": "public_microdata",
           "format": "census_asec",
-          "vintage": "2022-2024 pooled",
+          "vintage": "hermetic ASEC pool years",
           "locator": "SHA-locked Census CPS ASEC person Medicare coverage last year (MCARE)"
         },
         {
@@ -2550,6 +2566,33 @@
         "takes_up_medicare_if_eligible"
       ],
       "notes": "Exact measured ASEC mapping from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py line 1584: medicare_enrolled <- MCARE == 1. Archived calibration/puf_impute.py lines 608-629 duplicates non-imputed CPS variables onto the PUF support half, and datasets/cps/extended_cps.py lines 1747-1754 renames medicare_enrolled to the leaf takes_up_medicare_if_eligible before export. No take-up rate or stochastic draw is used."
+    },
+    {
+      "stage": "ssdi_medicare_months",
+      "survey": "Census CPS ASEC",
+      "source": "https://www.census.gov/programs-surveys/cps.html",
+      "grain": "person",
+      "artifacts": [
+        {
+          "kind": "public_microdata",
+          "format": "census_asec",
+          "vintage": "hermetic ASEC pool years",
+          "locator": "Census CPS ASEC person Social Security income (SS_VAL) and Medicare coverage last year (MCARE)"
+        }
+      ],
+      "operations": [
+        {
+          "kind": "read_table",
+          "table": "person"
+        },
+        {
+          "kind": "derive_ssdi_medicare_months"
+        }
+      ],
+      "outputs": [
+        "months_receiving_social_security_disability"
+      ],
+      "notes": "The national build uses 24 months as the statutory waiting period for Medicare through disability (42 U.S.C. 426(b)). ASEC does not measure this duration. Each ASEC row and each of its tax-file copies must have age 20 through 64, SS_VAL > 0, social_security_disability > 0 after benefit repair, and MCARE == 1. The age floor is a modeling assumption. All other rows receive zero. People who did not report Medicare may still have coverage."
     },
     {
       "stage": "retirement_distributions",
@@ -2842,7 +2885,7 @@
         {
           "kind": "public_microdata",
           "format": "census_asec_hdf5",
-          "vintage": "2022-2024 pooled",
+          "vintage": "hermetic ASEC pool years",
           "locator": "SHA-locked Census CPS ASEC person and household tables",
           "source_columns": [
             "H_TENURE",
@@ -2859,7 +2902,7 @@
           "sha256": "0b319b496f19a6913066f9c5ea572edfda3d78a187be6f375846617d0b441bd4",
           "official_person_source": "https://www2.census.gov/programs-surveys/acs/data/pums/2022/1-Year/csv_pus.zip",
           "official_household_source": "https://www2.census.gov/programs-surveys/acs/data/pums/2022/1-Year/csv_hus.zip",
-          "integrity_note": "The runtime validates the immutable artifact hash, entity alignment, archived head-only annual-rent construction, tenure collapse, both target-allocation flags, nonnegative weights, and positive total household support. Zero-WGTP group-quarters heads remain in the deterministic archived sample and receive zero mass in Microcosm's weighted fit; the runtime does not import or trust a local generating checkout."
+          "integrity_note": "The runtime validates the immutable artifact hash, entity alignment, archived head-only annual-rent construction, tenure collapse, both target-allocation flags, nonnegative weights, and positive total household support. Only unallocated heads of the relevant tenure enter each deterministic sample. Zero-weight heads have no modeling mass."
         },
         {
           "kind": "archived_derivation_evidence",
@@ -2906,6 +2949,8 @@
           "table": "acs_2022_arrays",
           "target": "rent",
           "allocation_flag": "rent_is_allocated",
+          "property_tax_target": "real_estate_taxes",
+          "property_tax_allocation_flag": "real_estate_taxes_is_allocated",
           "source_unit": "annual_usd",
           "source_already_annualized": true,
           "household_head_only": true
@@ -2930,8 +2975,34 @@
           "max_train_samples": 10000,
           "n_estimators": 100,
           "training_seed_name": "legacy_acs_rent_training_sample",
+          "training_seed_salt": "rent",
           "seed_from_build_config": true,
           "head_carry_output": "pre_subsidy_rent"
+        },
+        {
+          "kind": "fit_weighted_acs_property_tax_qrf",
+          "predictors": [
+            "is_household_head",
+            "age",
+            "is_male",
+            "employment_income",
+            "self_employment_income",
+            "social_security",
+            "pension_income",
+            "state_code_str",
+            "household_size"
+          ],
+          "tenure_filter": "OWNED_WITH_MORTGAGE",
+          "target": "real_estate_taxes",
+          "allocation_flag": "real_estate_taxes_is_allocated",
+          "weight": "household_weight",
+          "max_train_samples": 10000,
+          "n_estimators": 100,
+          "training_seed_name": "legacy_acs_rent_training_sample",
+          "training_seed_salt": "real_estate_taxes",
+          "seed_from_build_config": true,
+          "model_seed": "SeedSequence([build_seed, 2242]).generate_state(1)[0]",
+          "head_carry_output": "real_estate_taxes"
         },
         {
           "kind": "impute_housing_assistance_to_puf_support",
@@ -2958,15 +3029,17 @@
       ],
       "outputs": [
         "pre_subsidy_rent",
+        "real_estate_taxes",
         "receives_housing_assistance",
         "takes_up_housing_assistance_if_eligible",
         "spm_unit_tenure_type",
         "tenure_type"
       ],
       "nonnegative_outputs": [
-        "pre_subsidy_rent"
+        "pre_subsidy_rent",
+        "real_estate_taxes"
       ],
-      "notes": "Exact CPS H_TENURE and SPM carries plus the renter-conditioned 9-predictor ACS rent QRF (non-renters structurally zero). receives_housing_assistance receives the renter-conditioned second-stage CPS-to-PUF QRF (trained and predicted strictly on spm_unit_tenure_type == RENTER, with non-renter PUF SPM units set to False), and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums are cloned unchanged."
+      "notes": "CPS H_TENURE and SPM carries are exact. Separate weighted nine-predictor ACS forests draw annual rent for renter heads and real_estate_taxes for owner heads before cloning. Both owner tenures map to OWNED_WITH_MORTGAGE. Each fit excludes allocations of its own target and retains reported zeros. All other people receive zero for that target. Both amounts stay in 2022 dollars. Neither is aged to the build year. The survey gate requires 90% to 100% of owner households by weight to have positive tax, and an owner mean of $2,000 to $8,000 with zeros counted. The loader checks the share on unallocated owners in the pinned donor. Tax-file clones subsequently receive their own tax-unit amounts, which puf_donor_aging.json ages to the build year, so real_estate_taxes holds two price years. receives_housing_assistance receives the renter-conditioned second-stage CPS-to-PUF QRF (trained and predicted strictly on spm_unit_tenure_type == RENTER, with non-renter PUF SPM units set to False), and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums are cloned unchanged."
     },
     {
       "stage": "vehicle_assets",
@@ -3046,7 +3119,7 @@
         "household_vehicles_owned",
         "household_vehicles_value"
       ],
-      "notes": "Restores the retired household-grain SIPP vehicle family from the immutable full 2023 public-use donor at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe. datasets/sipp/sipp.py lines 430-456 and 953-1059 pin the exact 20 columns, December household transform, target-specific observed-source masks, positive survey weights, and 20,000-row cap; calibration/source_impute.py lines 992-1084 and utils/asset_imputation.py lines 503-603 pin the CPS receiver and output types. Vehicle count is classified first and vehicle value is then drawn conditionally; both are clipped nonnegative, count is rounded int32, and value is float32. The 65.6 MB tip-only slim SIPP file lacks this family. Microcosm deliberately does not execute the old placeholder fold into net_worth: the retired pipeline blended SIPP/SCF vehicle value before reconciling construction-only balance-sheet components, while Microcosm now persists the independently source-backed direct SCF networth anchor. Keeping the vehicle leaves and signed SCF anchor as separate policy inputs avoids inventing a partial component formula."
+      "notes": "Restores the retired household-grain SIPP vehicle family from the immutable full 2023 public-use donor at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe. datasets/sipp/sipp.py lines 430-456 and 953-1059 pin the exact 20 columns, December household transform, target-specific observed-source masks, positive survey weights, and 20,000-row cap; calibration/source_impute.py lines 992-1084 and utils/asset_imputation.py lines 503-603 pin the CPS receiver and output types. The receiver's age, sex and marital status, and its tenure when that is recorded by person or SPM unit, are those of the person flagged is_household_head (the lowest line number when a household does not have exactly one flagged head). Vehicle count is classified first and vehicle value is then drawn conditionally; both are clipped nonnegative, count is rounded int32, and value is float32. The 65.6 MB tip-only slim SIPP file lacks this family. Microcosm deliberately does not execute the old placeholder fold into net_worth: the retired pipeline blended SIPP/SCF vehicle value before reconciling construction-only balance-sheet components, while Microcosm now persists the independently source-backed direct SCF networth anchor. Keeping the vehicle leaves and signed SCF anchor as separate policy inputs avoids inventing a partial component formula."
     },
     {
       "stage": "voluntary_filing_input",
@@ -3349,6 +3422,33 @@
           "weight": "person_weight"
         },
         {
+          "kind": "attribute_self_employed_health_premiums",
+          "reported_source": "health_insurance_premiums_without_medicare_part_b",
+          "self_employment_income_sources": [
+            "self_employment_income_before_lsr",
+            "sstb_self_employment_income_before_lsr",
+            "farm_operations_income",
+            "partnership_self_employment_net_earnings"
+          ],
+          "medicare_age_source": "age",
+          "medicare_age_threshold": 65,
+          "medicare_ssdi_source": "social_security_disability",
+          "employer_coverage_source": "has_esi",
+          "output_premiums": "health_insurance_premiums",
+          "output_self_employed_flag": "is_self_employed",
+          "puf_deduction_source": "puf_se_health_deduction",
+          "earned_income_limit": "self_employed_health_insurance_earned_income_limit",
+          "income_band_edges": [
+            25000,
+            50000,
+            100000,
+            200000,
+            500000
+          ],
+          "seed_from_build_config": true,
+          "weight": "tax_unit_weight"
+        },
+        {
           "kind": "derive_other_health_insurance_premiums",
           "reported_source": "health_insurance_premiums_without_medicare_part_b",
           "chip_premium_source": "chip_premium",
@@ -3372,20 +3472,6 @@
           "n_estimators": 100,
           "seed_from_build_config": true,
           "weight": "person_weight"
-        },
-        {
-          "kind": "attribute_self_employed_health_premiums",
-          "reported_source": "health_insurance_premiums_without_medicare_part_b",
-          "self_employment_income_sources": [
-            "self_employment_income_before_lsr",
-            "sstb_self_employment_income_before_lsr"
-          ],
-          "medicare_age_source": "age",
-          "medicare_age_threshold": 65,
-          "medicare_ssdi_source": "social_security_disability",
-          "employer_coverage_source": "has_esi",
-          "output_premiums": "health_insurance_premiums",
-          "output_self_employed_flag": "is_self_employed"
         }
       ],
       "outputs": [
@@ -3399,7 +3485,7 @@
         "other_health_insurance_premiums",
         "health_insurance_premiums"
       ],
-      "notes": "After ACA and Medicaid take-up inputs are materialized, the retired annual residual is max(PHIP_VAL - chip_premium - marketplace_net_premium - medicaid_premium, 0), with tax-unit modeled premiums assigned to the first person (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 828-944). The archived CPS-only output list and exact eight-predictor, at-most-5,000-person joint QRF are extended_cps.py lines 135-194, 234-248, and 639-745, with only the PUF support half replaced at lines 1014-1076. Because the archive predicted the two PUF leaves jointly without clipping one to the other, PUF-only residual-order exceedances remain diagnostics; measured ASEC rows must preserve the exact residual identity. The archive did not explicitly pin tree count or weights; Microcosm pins 100 trees and typed person weights as reproducibility hardening. The final attribution operation (PolicyEngine/microcosm#451 item 2) is deterministic: it copies the finished reported non-Part-B premium onto the person health_insurance_premiums input exactly where combined Schedule C income (self_employment_income_before_lsr + sstb_self_employment_income_before_lsr) is strictly positive, the person is outside the Medicare proxy (age 65+ or any Social Security disability income), and the person is outside measured employer-sponsored coverage (has_esi - the conservative, incomplete proxy for the 26 USC 162(l)(2)(B) subsidized-employer-plan month exclusion; eligibility through a spouse's or dependent's employer is not measured and remains documented residual overbreadth), and marks is_self_employed for every strictly-positive Schedule C person. PolicyEngine-US 2.2.1 then computes self_employed_health_insurance_premiums (a formula-owned adds-aggregation gated by is_self_employed, so it cannot ship as a column) and the section 162(l) ALD as min(total_self_employment_income, premiums). The Medicare proxy keeps the statutory medical-expense premium concept numerically invariant because the direct input equals the decomposed reported premium whenever the modeled Part B add-on is zero. Beyond the federal ALD, PolicyEngine-US 2.2.1 reads the bare health_insurance_premiums input in five state/local formulas (MO qualified-premium subtraction, MI household resources, OH uninsured unreimbursed medical expenses, CA Orange County general relief countable income, MO child-care-subsidy adjusted income): attribution moves those programs from premiums-invisible toward the measured premium structure for the self-employed slice, outside the federal income_tax probe's scope. External anchor class: IRS SOI Pub 1304 Table 1.4 TY2023 self-employed health insurance deduction, 3,595,764 returns / $31.23B (ledger#105, buildn v9.2 feed)."
+      "notes": "After ACA and Medicaid take-up inputs are materialized, the retired annual residual is max(PHIP_VAL - chip_premium - marketplace_net_premium - medicaid_premium, 0) (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 828-944). The archive assigned tax-unit modeled premiums to the first person. Microcosm departs from that rule: it splits each modeled premium over the unit's members by their reported premiums, with zero where nobody in the unit reported one. Under the first-person rule, when the first person reported less than the modeled premiums, the clip at zero dropped the rest of the subtraction, even if other members reported premiums. With the split, the unit's residual is the larger of zero and its reported premium less its modeled premiums. The archived CPS-only output list and exact eight-predictor, at-most-5,000-person joint QRF are extended_cps.py lines 135-194, 234-248, and 639-745, with only the PUF support half replaced at lines 1014-1076. Because the archive predicted the two PUF leaves jointly without clipping one to the other, PUF-only residual-order exceedances remain diagnostics; measured ASEC rows must preserve the exact residual identity. The archive did not explicitly pin tree count or weights; Microcosm pins 100 trees and typed person weights as reproducibility hardening. Before take-up, flag positive combined Schedule C, farm operations or partnership self-employment earnings. The survey rule copies the reported premium only below age 65 with no SSDI and no employer coverage. Copies use the aged return deduction. Employer coverage on either filer bars both. Use the eligible filer with the higher Form 7206 limit. Keep the draw up to the limit when at least half fits. Match displaced draws by weight, largest first, to empty returns with enough room in seeded order. Start with the same income band and filing type. Widen to neighboring bands and then both filing types before clipping at the largest open limits. Share excess dollars in proportion to premiums placed, up to each limit and the largest displaced draw. Record unplaced weight and dollars. A holder's direct amount sets the medical and Medicaid premium. Itemization excludes premiums deducted here. Survey records and copies with zero direct premium retain the survey medical amount."
     }
   ]
 }

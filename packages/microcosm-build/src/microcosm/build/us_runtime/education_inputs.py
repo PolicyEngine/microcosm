@@ -1,19 +1,7 @@
-"""Education-credit inputs from IRS PUF tuition and CPS ASEC assistance.
+"""Keep each student's tuition and the facts for one education credit.
 
-The retired eCPS build derived person qualified tuition as the larger of IRS
-PUF fields E03230 and E87530 (falling back to E03230) and carried educational
-assistance directly from CPS ASEC ``ED_VAL``.  In the archived publication
-path at ``9f8db56e9ed1ca25f0ed16285fcc928343d2e474``,
-``calibration/puf_impute.py`` drops the reported PUF
-``american_opportunity_credit`` output before
-``datasets/cps/extended_cps.py::_impute_aotc_eligibility_inputs`` runs.  That
-method therefore takes its documented fallback: every positive-tuition person
-gets the five affirmative American Opportunity Tax Credit factual inputs.  The
-pinned reference independently confirms the published result: qualified
-tuition and all five flags have exactly the same support mask.
-
-This stage is intentionally factual-input-only.  It does not persist computed
-education credits or eligibility formulas owned by PolicyEngine-US.
+The tax draw places both kinds on copied returns. The survey transfer
+supplies only tuition. Assistance comes directly from ASEC ED_VAL.
 """
 
 from __future__ import annotations
@@ -38,6 +26,11 @@ from microcosm.build.source_runtime import (
 from microcosm.build.us_runtime.education_assistance_source import (
     fill_asec_education_assistance_source,
 )
+from microcosm.build.us_runtime.education_tuition import (
+    EDUCATION_FACTS,
+    US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS,
+    US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -53,6 +46,7 @@ from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
     "US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS",
+    "US_LLC_ELIGIBILITY_OUTPUT_COLUMNS",
     "US_EDUCATION_INPUTS_NONCONSTANT_PERSON_COLUMNS",
     "US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS",
     "US_EDUCATION_INPUTS_OUTPUT_COLUMNS",
@@ -67,25 +61,17 @@ __all__ = [
 
 US_EDUCATION_INPUTS_STAGE_NAME = "education_inputs"
 
-US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS: tuple[str, ...] = (
-    "is_pursuing_credential_for_american_opportunity_credit",
-    "attends_eligible_educational_institution_for_american_opportunity_credit",
-    "is_enrolled_at_least_half_time_for_american_opportunity_credit",
-    "has_american_opportunity_credit_1098_t_or_exception",
-    "has_american_opportunity_credit_institution_ein",
-)
-
 US_EDUCATION_INPUTS_OUTPUT_COLUMNS: tuple[str, ...] = (
     "qualified_tuition_expenses",
     "educational_assistance",
-    *US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS,
+    *EDUCATION_FACTS,
 )
 
 # Qualified tuition is produced upstream by the PUF tax-detail operator.  This
 # stage validates and consumes it, but must not claim or rewrite it.
 US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS: tuple[str, ...] = (
     "educational_assistance",
-    *US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS,
+    *EDUCATION_FACTS,
 )
 
 US_EDUCATION_INPUTS_NONCONSTANT_PERSON_COLUMNS = US_EDUCATION_INPUTS_OUTPUT_COLUMNS
@@ -97,7 +83,7 @@ US_EDUCATION_INPUTS_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
 
 _PERSON_WEIGHT_COLUMN = "person_weight"
 # Qualified tuition is a PUF-owned tax-detail input. The late producer DAG
-# completes its recipient rows before this stage derives the five AOTC facts,
+# completes its recipient rows before this stage checks the credit facts,
 # so the terminal surface is intentionally no longer channel-sparse.
 _TUITION_SHARE_BAND = (0.001, 0.05)
 _ASSISTANCE_SHARE_BAND = (0.005, 0.08)
@@ -130,7 +116,12 @@ def derive_us_education_inputs_from_manifest(
     operation: SourceOperationSpec,
     _context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """Derive assistance and AOTC flags while preserving upstream tuition."""
+    """Classify survey tuition and preserve the facts on copies.
+
+    American Opportunity stops earning credit at $4,000 of tuition.
+    Its inverse on a copied full-time student cannot exceed that amount.
+    Treat larger transfers and other holders as Lifetime Learning.
+    """
 
     if operation.kind != "derive_education_inputs":
         raise SourceRuntimeError(
@@ -180,10 +171,37 @@ def derive_us_education_inputs_from_manifest(
     tuition = _strict_nonnegative("qualified_tuition_expenses")
     assistance = _strict_nonnegative("ED_VAL")
     result = copy_for_pandas_writes(frame)
-    aotc_student = tuition > 0.0
     result["educational_assistance"] = assistance
-    for column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS:
-        result[column] = aotc_student
+    _check_education_provenance(frame)
+    student = (
+        frame["is_full_time_college_student"]
+        .eq(True)
+        .fillna(False)
+        .to_numpy(dtype=bool)
+        if "is_full_time_college_student" in frame
+        else np.zeros(len(frame), dtype=bool)
+    )
+    opportunity = student & (tuition > 0) & (tuition <= 4_000)
+    lifetime = (tuition > 0) & ~opportunity
+    placed = np.zeros(len(frame), dtype=bool)
+    if has_support_role_metadata(frame, entity="person"):
+        placed = (
+            support_role_series(frame, entity="person")
+            .eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+            .to_numpy()
+        )
+    missing_facts = set(EDUCATION_FACTS).difference(frame.columns)
+    if placed.any() and missing_facts:
+        raise SourceRuntimeError(
+            f"Copied education facts missing: {sorted(missing_facts)}."
+        )
+    for column in EDUCATION_FACTS:
+        values = (
+            opportunity if column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS else lifetime
+        ).copy()
+        if placed.any():
+            values[placed] = frame.loc[placed, column].to_numpy(dtype=bool)
+        result[column] = values
     return result
 
 
@@ -205,10 +223,11 @@ def with_us_education_inputs(
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US education inputs require the US schema.")
+    person = frame.table("person")
+    _check_education_provenance(person)
     if _education_surface_carries_signal(frame):
         return frame
 
-    person = frame.table("person")
     stage_person = copy_for_pandas_writes(person)
     if "ED_VAL" not in stage_person.columns:
         if asec_education_source is None:
@@ -240,7 +259,7 @@ def with_us_education_inputs(
 
     output_columns: dict[str, np.ndarray] = {}
     for column in US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS:
-        if column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS:
+        if column in EDUCATION_FACTS:
             output_columns[column] = aligned[column].to_numpy(dtype=bool)
         else:
             output_columns[column] = aligned[column].to_numpy(dtype=np.float64)
@@ -265,11 +284,31 @@ def us_education_inputs_summary(frame: Frame) -> dict[str, object]:
     def _share(mask: np.ndarray) -> float:
         return float(weights[mask].sum()) / total_weight if total_weight > 0 else 0.0
 
-    incoherent: dict[str, int] = {}
-    for column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS:
-        values = person[column].fillna(False).astype(bool).to_numpy()
-        incoherent[column] = int(np.count_nonzero(values != tuition_positive))
-    channels: dict[str, dict[str, float | int]] = {}
+    def _facts(columns: tuple[str, ...]) -> tuple[np.ndarray, np.ndarray]:
+        facts = person[list(columns)]
+        return (
+            facts.eq(True).fillna(False).all(axis=1).to_numpy(dtype=bool),
+            facts.eq(False).fillna(False).all(axis=1).to_numpy(dtype=bool),
+        )
+
+    aotc, no_aotc = _facts(US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS)
+    llc, no_llc = _facts(US_LLC_ELIGIBILITY_OUTPUT_COLUMNS)
+    kinds = {"aotc": aotc & no_llc, "llc": llc & no_aotc}
+    coherent = np.where(
+        tuition_positive, kinds["aotc"] | kinds["llc"], no_aotc & no_llc
+    )
+
+    def _by_kind(mask: np.ndarray) -> dict[str, dict[str, float]]:
+        result = {}
+        for kind, flags in kinds.items():
+            holders = mask & tuition_positive & flags
+            result[kind] = {
+                "weighted_students": float(weights[holders].sum()),
+                "weighted_tuition": float(weights[holders] @ tuition[holders]),
+            }
+        return result
+
+    channels: dict[str, dict[str, object]] = {}
     if has_support_role_metadata(person, entity="person"):
         channel = support_role_series(person, entity="person").to_numpy()
         for name in (
@@ -280,6 +319,7 @@ def us_education_inputs_summary(frame: Frame) -> dict[str, object]:
             channel_weight = float(weights[mask].sum())
             channels[name] = {
                 "rows": int(np.count_nonzero(mask)),
+                "by_kind": _by_kind(mask),
                 "tuition_positive_rows": int(np.count_nonzero(mask & tuition_positive)),
                 "tuition_positive_share": (
                     float(weights[mask & tuition_positive].sum()) / channel_weight
@@ -304,7 +344,8 @@ def us_education_inputs_summary(frame: Frame) -> dict[str, object]:
         "nonfinite_assistance": int(np.count_nonzero(~np.isfinite(assistance))),
         "negative_tuition": int(np.count_nonzero(tuition < 0.0)),
         "negative_assistance": int(np.count_nonzero(assistance < 0.0)),
-        "incoherent_aotc_flags": incoherent,
+        "by_kind": _by_kind(tuition_positive),
+        "incoherent_credit_facts": int(np.count_nonzero(~coherent)),
     }
 
 
@@ -356,11 +397,8 @@ def us_education_inputs_signal_gate(frame: Frame) -> GateResult:
                 f"{label} {share:.3f} outside plausibility band [{low}, {high}]."
             )
 
-    for column, count in summary["incoherent_aotc_flags"].items():
-        if count:
-            failures.append(
-                f"{column}: {count} rows disagree with positive qualified tuition."
-            )
+    if count := summary["incoherent_credit_facts"]:
+        failures.append(f"{count} rows have incoherent tuition and credit facts.")
 
     return GateResult(
         name="education_inputs_signal",
@@ -368,6 +406,33 @@ def us_education_inputs_signal_gate(frame: Frame) -> GateResult:
         failures=tuple(failures),
         details=summary,
     )
+
+
+def _check_education_provenance(person: pd.DataFrame) -> None:
+    """Refuse ambiguous placements before restoring assistance or deriving facts."""
+    has_roles = has_support_role_metadata(person, entity="person")
+    if not has_roles and any(
+        column in person and person[column].any()
+        for column in US_LLC_ELIGIBILITY_OUTPUT_COLUMNS
+    ):
+        raise SourceRuntimeError("Lifetime Learning facts require support metadata.")
+    missing = set(US_LLC_ELIGIBILITY_OUTPUT_COLUMNS).difference(person.columns)
+    if not missing:
+        return
+    copies = (
+        has_roles
+        and support_role_series(person, entity="person")
+        .eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+        .any()
+    )
+    previous = set(US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS).issubset(person.columns) and (
+        "ED_VAL" not in person
+        or any(person[c].any() for c in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS)
+    )
+    if copies or previous:
+        raise SourceRuntimeError(
+            "This base predates the Lifetime Learning facts and must be rebuilt."
+        )
 
 
 def _education_surface_carries_signal(frame: Frame) -> bool:

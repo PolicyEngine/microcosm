@@ -3,11 +3,12 @@
 Engine-free tests replace each place where the US release tools run
 policyengine-us on one batch of households with a stand-in here:
 
-- the five per-batch functions of the national release tool's input runs
+- the six per-batch functions of the national release tool's input runs
   (``tools/build_us_fiscal_refresh_release.py``): ``_december_ssi_batch``,
   ``_medicaid_eligibility_batch``, ``_snap_eligibility_batch``,
   ``_aca_source_input_batch`` and, in ``us_runtime.other_health_insurance``,
-  ``modeled_premium_batch``. The local-area tool's SSI, Medicaid and ACA
+  ``business_limit_batch`` and ``modeled_premium_batch``. The local-area tool's
+  SSI, Medicaid and ACA
   take-up steps run the first, second and fourth too, and its SNAP take-up
   step the third, for each SPM unit's share of 2024's months with a benefit
   (microcosm#1712 part B);
@@ -46,7 +47,7 @@ inherit. Each option names the run of a stand-in (:data:`STAND_IN_RUNS`):
   refusal flag, the batch's household IDs and how many of them are ACS
   households, every column's dtype by ``<table>.<column>``, the SSI take-up
   cells (``None`` where the batch has no such column) and what else the
-  stand-in was handed (the period and adapter of a premium batch, the names
+  stand-in was handed (the period and adapter of a health batch, the names
   of the ACA target tables);
 - :data:`FAILURES`: JSON ``{"<run>": {"<batch>": "<message>"}}``; that batch
   raises ``ValueError(message)``, or, for the message ``"tool error"``, the
@@ -109,6 +110,7 @@ from microcosm.build.us_runtime.input_run_pool import (
     DECEMBER_SSI_RUN,
     MEDICAID_ELIGIBILITY_RUN,
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    SE_HEALTH_LIMIT_RUN,
     SNAP_ELIGIBILITY_RUN,
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
@@ -186,6 +188,7 @@ STAND_IN_RUNS = {
     "_medicaid_eligibility_batch": MEDICAID_ELIGIBILITY_RUN,
     "_snap_eligibility_batch": SNAP_ELIGIBILITY_RUN,
     "_aca_source_input_batch": ACA_SOURCE_INPUT_RUN,
+    "business_limit_batch": SE_HEALTH_LIMIT_RUN,
     "modeled_premium_batch": OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
     "_soi_agi_batch": COUNTY_AGI_RUN,
     "_materialize_target_frame_and_rows": CHUNK_ENGINE_RUN,
@@ -588,6 +591,31 @@ def stand_ins(tool) -> dict[str, Callable]:
             }
         )
 
+    def business_limit_batch(
+        batch_frame, *, period, engine, batch, batches, refuse_population_aggregates
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Each person's limit on the self-employed health deduction: a whole
+        number of dollars from 1 to 40,000."""
+
+        from microcosm.frame.adapters import policyengine_us as adapter_module
+
+        if not isinstance(engine, adapter_module.PolicyEngineUSEngine):
+            raise TypeError(f"stand-in limit batch was handed {engine!r}")
+        batch_frame, digest = _handed(
+            tool,
+            SE_HEALTH_LIMIT_RUN,
+            batch_frame,
+            batch=batch,
+            batches=batches,
+            refusal=refuse_population_aggregates,
+            period=period,
+            engine=id(engine),
+        )
+        person = batch_frame.table("person")
+        draws = _draws(digest, "business limits", len(person))
+        ids = _returned_ids(SE_HEALTH_LIMIT_RUN, person["person_id"].to_numpy(), batch)
+        return ids, 1.0 + np.floor(draws * 40_000.0)
+
     def modeled_premium_batch(
         batch_frame, *, period, engine, batch, batches, refuse_population_aggregates
     ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
@@ -693,6 +721,7 @@ def stand_ins(tool) -> dict[str, Callable]:
         "_medicaid_eligibility_batch": medicaid_eligibility_batch,
         "_snap_eligibility_batch": snap_eligibility_batch,
         "_aca_source_input_batch": aca_source_input_batch,
+        "business_limit_batch": business_limit_batch,
         "modeled_premium_batch": modeled_premium_batch,
         "_materialize_target_frame_and_rows": materialize_target_frame_and_rows,
         "_assert_no_formula_owned_columns": assert_no_formula_owned_columns,
@@ -729,15 +758,19 @@ def soi_agi_batch(
     )
 
 
+#: The per-batch functions that live in ``other_health_insurance``.
+_HEALTH_BATCHES = ("business_limit_batch", "modeled_premium_batch")
+
+
 def install_stand_ins(tool, monkeypatch: pytest.MonkeyPatch) -> None:
     """The stand-ins of the national tool ``tool``, in this process, undone
     when the test ends."""
 
     replacements = stand_ins(tool)
-    premium_batch = replacements.pop("modeled_premium_batch")
+    for name in _HEALTH_BATCHES:
+        monkeypatch.setattr(other_health_insurance, name, replacements.pop(name))
     for name, stand_in in replacements.items():
         monkeypatch.setattr(tool, name, stand_in)
-    monkeypatch.setattr(other_health_insurance, "modeled_premium_batch", premium_batch)
 
 
 def install_stand_ins_in_worker(tool) -> None:
@@ -746,9 +779,8 @@ def install_stand_ins_in_worker(tool) -> None:
     with them."""
 
     replacements = stand_ins(tool)
-    other_health_insurance.modeled_premium_batch = replacements.pop(
-        "modeled_premium_batch"
-    )
+    for name in _HEALTH_BATCHES:
+        setattr(other_health_insurance, name, replacements.pop(name))
     for name, stand_in in replacements.items():
         setattr(tool, name, stand_in)
 
@@ -1314,7 +1346,12 @@ def write_staging(directory: Path, frame: Frame) -> Path:
         )
     ]
     path.with_suffix(".summary.json").write_text(
-        json.dumps({"reviewed_engine_input_nulls": register})
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": register,
+                "output": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+            }
+        )
     )
     for name in ("facts.jsonl", "ladder.npz", "county_facts.jsonl"):
         (directory / name).write_bytes(f"invented {name}".encode())

@@ -121,6 +121,9 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     # The reform-coverage smoke is a diagnostic (microcosm#2088), so this gate
     # is the structural check of every probe's binding inputs.
     "passive_partnership_s_corp_income",
+    # PolicyEngine/microcosm#876: without it nobody under 65 qualifies for
+    # Medicare through disability.
+    "months_receiving_social_security_disability",
 )
 
 # Shared tail of the three #978 reported-receipt notes: why each is a hard
@@ -165,23 +168,17 @@ POST_REFERENCE_COLUMN_NOTES = {
         "until the Build N rebuild carries the split through."
     ),
     "health_insurance_premiums": (
-        "Self-employed premium attribution leaf (PolicyEngine/microcosm#451 "
-        "item 2): the deterministic attribution operation of the "
-        "other_health_insurance_premiums release stage copies the reported "
-        "non-Part-B premium onto this person input for strictly-positive "
-        "Schedule C people outside the Medicare proxy, which is the only "
-        "channel populating the section 162(l) self-employed health ALD "
-        "(SOI Pub 1304 Table 1.4 TY2023: 3,595,764 returns / $31.23B, "
-        "ledger#105). Absent on pre-attribution artifacts by construction; "
-        "any new release produces it."
+        "The survey rule copies the reported non-Part-B premium for "
+        "self-employed people outside the Medicare proxy and without job "
+        "coverage. On tax-file copies, one eligible filer holds the "
+        "assigned deduction as a direct premium. Other people on copies "
+        "hold zero so medical expenses retain the survey fallback."
     ),
     "is_self_employed": (
-        "Gate flag for the self-employed premium attribution "
-        "(PolicyEngine/microcosm#451 item 2): opens the defined_for gate on "
-        "the engine's self_employed_health_insurance_premiums "
-        "adds-aggregation for every strictly-positive Schedule C person. "
-        "Written by the same attribution operation as "
-        "health_insurance_premiums."
+        "Positive combined Schedule C income, farm operations income or "
+        "partnership self-employment earnings set this flag. It gates "
+        "self_employed_health_insurance_premiums and "
+        "self_employed_long_term_care_premiums."
     ),
     "pre_subsidy_care_expenses": (
         "Adult/disabled-dependent care expense leaf of the section 21 CDCC "
@@ -272,6 +269,14 @@ POST_REFERENCE_COLUMN_NOTES = {
         "pensions (PolicyEngine/microcosm#2173). The build uses code 3 in "
         "either ASEC pension slot, reapplies the federal share to tax-detail "
         "support amounts and models that share for ACS recipients."
+    ),
+    "months_receiving_social_security_disability": (
+        "24 for people aged 20 to 64 whose ASEC record reports Social "
+        "Security and Medicare and who have a disability benefit, else 0 "
+        "(PolicyEngine/microcosm#876), written by the ssdi_medicare_months "
+        "release stage. Without it nobody under 65 qualifies for Medicare "
+        "through disability. Required with NO reviewed exclusion; absent on "
+        "artifacts built before the stage."
     ),
     "years_since_us_entry": (
         "Entry clock of the immigration stage (PolicyEngine/microcosm#776): "
@@ -634,27 +639,13 @@ REFORM_COVERAGE_PROBES = [
         "binding_inputs": ["health_insurance_premiums", "is_self_employed"],
         "min_abs_effect": 300_000_000.0,
         "reason": (
-            "PolicyEngine-US computes the section 162(l) self-employed health "
-            "ALD as min(total_self_employment_income, "
-            "self_employed_health_insurance_premiums), where the premium "
-            "aggregation adds the person health_insurance_premiums input under "
-            "the is_self_employed gate — the two leaves the deterministic "
-            "attribution operation of the other_health_insurance_premiums "
-            "release stage populates for strictly-positive Schedule C people "
-            "outside the Medicare proxy and outside measured employer-"
-            "sponsored coverage (the 162(l)(2)(B) subsidized-plan exclusion "
-            "proxy). The Medicare-proxy guard keeps the statutory "
-            "medical-expense premium concept numerically invariant, so this "
-            "neutralization isolates exactly the ALD channel on federal "
-            "income tax. Measured on the certified Build N frame "
-            "(c3e378a-20260722T010408Z, seed 0): $16.37 billion attributed to "
-            "1,402 carrier rows (3.57 million weighted people, against the "
-            "SOI Pub 1304 Table 1.4 TY2023 fact of 3,595,764 returns / "
-            "$31.23 billion, ledger#105, buildn v9.2 feed), baseline ALD "
-            "$11.97 billion, baseline-minus-reform -$1.45 billion; the "
-            "level gap to the banked SOI fact is the calibration solve's to "
-            "close over this support. A structural zero means the attribution "
-            "operation was dropped or the defined_for gate never opened."
+            "The engine limits the self-employed health deduction to "
+            "earnings from the plan business under Form 7206. Setting "
+            "the direct premium to zero can change the deduction and "
+            "restore the survey premium for medical expenses on tax-file "
+            "copies. Schedule A excludes premiums already deducted for "
+            "self-employment. The probe measures the combined effect on "
+            "federal income tax."
         ),
         "issue": "PolicyEngine/microcosm#451",
     },
@@ -1878,7 +1869,9 @@ def build_manifest() -> dict:
             "leaves taxable_public_pension_income and "
             "tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), "
             "the federal subset taxable_federal_pension_income "
-            "(PolicyEngine/microcosm#2173), "
+            "(PolicyEngine/microcosm#2173), the disability months "
+            "months_receiving_social_security_disability "
+            "(PolicyEngine/microcosm#876), "
             "and the engine's declared "
             "dataset source input is_spm_independent_minor_role (the "
             "spm_independence_role base-builder stage; "

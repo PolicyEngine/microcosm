@@ -105,7 +105,8 @@ A US national build and its certification are two steps (microcosm#1585 item
   calibration, but not FSA's student loan targets, which only a
   `--scf-education-debt` build compiles: the scoring tool takes no option that
   adds or removes targets. It reports each build's weighted loss and how many
-  targets each fits more closely.
+  targets each fits more closely. The counts cover training rows.
+  `zero_weight` holds the same counts for rows with no weight.
   - **Where it runs.** On the shared worker pool with the post-export checks'
     worker count, per-worker memory cap and replacement interval. A worker
     holds one household slice at a time, read from a file in the post-export
@@ -155,8 +156,10 @@ A US national build and its certification are two steps (microcosm#1585 item
     (`reference`), and the scorecard (`report`), which is
     `us_certification_comparison.json` in the release directory, with its
     SHA-256. Its US part's `comparison_summary` keeps each build's weighted
-    loss and how many targets each fits more closely, and, under
-    `input_mass`, the build's export input-mass drift table from its own
+    loss and how many targets each fits more closely. The counts cover
+    training rows. `zero_weight` holds the same counts for rows with no weight.
+    Under `input_mass`, the summary keeps the build's export input-mass
+    drift table from its own
     `input_mass_parity.json`: each engine input column's class and drift, as
     ratios, against the national line's current build when the build started
     (microcosm#2088), with `reference_is_comparison_build` saying whether
@@ -570,7 +573,10 @@ on the rebuilt base: 15,228 capital-gains own-tail donors sit in households the
 frozen July identity list does not name (the list names households, and the
 selection mask is household-level, so those donors' tax units are dropped)
 (`assert_puf_capital_gains_tail_survives_selection`,
-`us_runtime/puf_capital_gains_tail.py:465`). The release tool
+`us_runtime/puf_capital_gains_tail.py`). Current bases mark each applied tax
+unit with tail manifest version 3. The check refuses an older base and
+verifies that selection preserves gifts by donor and keeps them on the head.
+The release tool
 (`tools/build_us_fiscal_refresh_release.py`) does not require a selection
 source; when the caller passes one, the tool calls `select_frozen_support`
 (`us_runtime/warm_start_selection.py`), which cuts the base to the source's
@@ -791,11 +797,22 @@ in its own process, as before.
 
 ## Input runs in the worker pool
 
-Before calibration the release build runs policyengine-us over every
-household five times, one run after another, each over the frame the run
-before it left: December SSI candidate amounts (`uncapped_ssi`), the ACA
-source inputs, Medicaid eligibility, SNAP eligibility and the
-other-health-insurance premiums. After calibration it measures December SSI
+After SSDI and before the first SSI calculation, the release build sets
+[self-employed health premiums](us-self-employed-health.md). It uses
+reported premiums on the survey half and tax deductions on the copies.
+When there are positive tax amounts to place, the build runs the engine
+on copies in household batches to get the Form 7206 earned income limits.
+This pass uses the same worker pool settings as the later premium pass. The receipt
+`us_se_health_premiums.json` records the weighted returns and dollars that hold
+a premium in each half.
+
+Five whole-frame input runs follow before calibration. Each starts with
+the previous run's outputs. They cover December SSI candidate amounts
+(`uncapped_ssi`), ACA source inputs, Medicaid eligibility, SNAP eligibility
+and the other health insurance premiums. The last run computes the survey
+residual and predicts the two survey premium columns on the copies. It
+preserves the direct premium and the self-employment flag.
+After calibration the build measures December SSI
 and Medicaid eligibility again, reusing the first runs' values for
 households whose inputs did not change; when that reuse is refused or its
 check fails, the run goes again over the whole export frame. The build runs
@@ -861,7 +878,8 @@ them) run the batches in their own process, as before.
     record adds the holds, the seconds held, the lowest free-memory reading
     and the units sent while held.
 - The build prints each run's plan and sends it to telemetry in the run's
-  stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
+  stage (`se_health_inputs`, `ssi_take_up`, `source_inputs`,
+  `medicaid_take_up`,
   `snap_state_take_up`, `other_health_insurance_inputs`, and
   `take_up_final_diagnostics` and `medicaid_final_diagnostics` for the
   reruns) before any batch runs, and a pooled run's plan and what its pool

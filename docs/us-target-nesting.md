@@ -434,7 +434,9 @@ itemized deductions (microcosm#1731), 34,685 and 6,405; and with the SNAP
 persons rows of microcosm#1850 (see "The invariant check at the end of
 the compile"), 34,737 and 6,457; and since the re-pin to Chronicle
 `b3e7b412` (microcosm#2147), with the tax-exempt interest pair and the age 0
-population row, 34,738 and 6,458. The district file
+population row, 34,738 and 6,458; and with the 87 national rows of 23
+December 2026 ([US target sets](us-target-sets.md)), 34,825 and 6,545. The
+district file
 of tax year 2023 is on the 118th Congress's plan,
 and the compile binds 60 of its measures (no EITC amount; 49 before
 microcosm#1731, and 59 before the returns with itemized deductions).
@@ -731,7 +733,7 @@ rows take a factor (1,734 all-returns state rows of 34 quantities take one,
 1,632 of 32 before); its 2 Historic Table 2 US rows stop binding beside the
 2 Table 1.4 rows; and its 858 district rows nest in the state rows after
 them. With the age 0 population row of chronicle#464, a new national
-target, the compile holds 34,738 targets and `national_state` 6,458.
+target, the compile held 34,738 targets and `national_state` 6,458.
 
 **On the feed of the re-pin to `00151520`** (tax year 2023): 1,275 state
 rows took a factor (25 quantities, 51 states); the 25 Historic Table 2 US
@@ -806,6 +808,17 @@ so their district rows nest in the state rows of the pair, after those took
 the Table 2.1 level, as the other paired measures do. The district rows of
 SALT and real estate taxes compile since microcosm#1731; until then the
 compile deferred them (`deferred_district_measures`).
+
+## National itemized income bands
+
+The 2024 compile also divides four national itemized deductions, their
+counts and the number of itemizers by income. Like the state AGI rule,
+it uses every band to calculate the shares. It takes the national
+control after aging, so no band needs its own growth factor. The
+[itemized band
+rules](us-fact-to-target.md#national-itemized-deductions-by-income) give
+the sources and the checks on each amount and return count. These rows
+leave the state and district targets unchanged.
 
 ## Returns with itemized deductions under Table 2.1 (microcosm#1731)
 

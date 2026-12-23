@@ -20,10 +20,10 @@ shared declared transfer plan, which the pool lane shares.
 - **Donor channel.** The ASEC observation role carries the measured values:
   ``weeks_unemployed`` is ASEC ``LKWEEKS``
   (:mod:`~microcosm.build.us_runtime.weeks_unemployed`), and the deferrals
-  are the measured ``RETCB_VAL`` split by the archived shares
-  (:mod:`~microcosm.build.us_runtime.retirement_contributions`). The PUF
-  clone role carries QRF predictions of both, so fitting on it would transfer
-  a model of a model.
+  use the account mix assigned to each ASEC ``RETCB_VAL``
+  (:mod:`~microcosm.build.us_runtime.retirement_contributions`). Tax-file
+  copies keep the traditional IRA and self-employed pension deductions.
+  Their weeks, workplace plans and Roth IRA amounts come from predictions.
 - **Place.** It runs after the shared transfer, on the ACS-only frame: the
   weeks family reads the transferred ``unemployment_compensation`` as a
   predictor, which the ACS rows carry only from then on. Every earlier fit
@@ -40,7 +40,9 @@ shared declared transfer plan, which the pool lane shares.
   (:func:`~microcosm.build.us_runtime.weeks_unemployed.postprocess_us_weeks_unemployed_predictions`).
   Deferrals are clipped at 0 and the 401(k) deferrals set to 0 without wages
   (:func:`~microcosm.build.us_runtime.retirement_contributions.postprocess_us_retirement_contribution_predictions`).
-  Both are the rules the donor applies to its own PUF clone half.
+  The local pass stops there. It does not clear workplace or Roth IRA
+  draws when the shared transfer supplies a traditional IRA deduction.
+  The pool applies those rules to the cells it fills on original ACS rows.
 - **No double counting.** The shared plan transfers
   ``traditional_ira_contributions_desired`` and
   ``self_employed_pension_contributions_desired`` (from the PUF role's
@@ -70,12 +72,18 @@ from microcosm.build.us_runtime.acs_transfer import (
     AcsImputedInput,
     AcsPersonPredictorExtension,
     TargetFamilies,
+    _complete_predictor_mask,
+    _complete_target_mask,
+    _person_optional_features,
+    _required_person_features,
     required_acs_transfer_inputs,
     resolve_acs_donor_channel,
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
     postprocess_us_retirement_contribution_predictions,
+    retirement_participation,
 )
 from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHANNEL
 from microcosm.build.us_runtime.weeks_unemployed import (
@@ -228,6 +236,59 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
         if float(weights.sum()) > 0
         else 0.0,
     }
+
+
+def _deferral_fit_participation(
+    donor: Frame, imputed: Sequence[AcsImputedInput]
+) -> list[dict[str, Any]] | None:
+    """The accounts of the people each deferral fit learned from.
+
+    One fit covers the columns that the transfer drew together, for one set of
+    predictors, and learns from the rows where all of them are known. Someone
+    with an account the fit doesn't need, and doesn't know, is counted apart.
+    A donor built before the joint retirement draw has nobody with only a
+    workplace plan. This only reports: nothing is refused.
+    """
+
+    donor, _ = resolve_acs_donor_channel(donor, ACS_LOCAL_WEEKS_DEFERRALS_DONOR_CHANNEL)
+    person = donor.table("person")
+    accounts = US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS[:4]
+    if not set(accounts) <= set(person):
+        return None
+    amounts = {column: _amounts(person, column) for column in accounts}
+    known = np.isfinite(np.column_stack(tuple(amounts.values()))).all(axis=1)
+    weights = np.asarray(donor.resolve_weights("person").values, dtype=np.float64)
+    features = pd.concat(
+        [
+            _required_person_features(donor, role="donor"),
+            _person_optional_features(donor, role="donor"),
+        ],
+        axis=1,
+    )
+    drawn = [
+        item for item in imputed if item.column in ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS
+    ]
+    fits = []
+    for family in dict.fromkeys(item.family for item in drawn):
+        together = [item for item in drawn if item.family == family]
+        targets = tuple(item.column for item in together)
+        answered = _complete_target_mask(person, targets=targets)
+        # Columns drawn together share their patterns.
+        for pattern in together[0].patterns:
+            rows = answered & _complete_predictor_mask(
+                features, predictors=pattern.predictors
+            )
+            fits.append(
+                {
+                    "family": family,
+                    "pattern": pattern.name,
+                    "columns": list(targets),
+                    "donor_rows": int(rows.sum()),
+                    "rows_with_an_unknown_account": int((rows & ~known).sum()),
+                    **retirement_participation(amounts, weights * (rows & known)),
+                }
+            )
+    return fits
 
 
 @dataclass(frozen=True)
@@ -417,6 +478,9 @@ def with_acs_local_weeks_deferrals(
         "donor_channel": ACS_LOCAL_WEEKS_DEFERRALS_DONOR_CHANNEL,
         "resolved_donor_channel": transfer.resolved_donor_channel,
         "donor": donor_summary,
+        "deferral_fit_participation": _deferral_fit_participation(
+            donor, transfer.imputed_inputs
+        ),
         "families": {
             family: list(targets)
             for family, targets in ACS_LOCAL_WEEKS_DEFERRALS_FAMILIES.items()

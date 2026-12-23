@@ -8,6 +8,7 @@ import importlib.util
 import json
 import pickle
 import warnings
+from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,6 +18,13 @@ import pytest
 
 import microcosm.build.us_runtime.puf_capital_gains_tail as tail_module
 import microcosm.build.us_runtime.puf_interest_components as interest_module
+from microcosm.build.donor_aging import (
+    LEG_POSITIVE,
+    AgingGroup,
+    AnchorLeg,
+    DonorAgingPlan,
+    age_donor,
+)
 from microcosm.build.us_runtime.capital_gain_distributions import (
     load_capital_gain_distribution_shares,
 )
@@ -51,6 +59,7 @@ from microcosm.build.us_runtime.support_provenance import (
     spine_assembly_manifest,
     spine_source_id_column,
 )
+from microcosm.build.us_runtime.unit_placement import tax_unit_role_rank
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.fragmented_tables import (
     fragmentation_warning_messages,
@@ -91,6 +100,8 @@ def _expanded_recipient_frame(roles: tuple[str, ...] = ("HEAD",)) -> Frame:
             ],
             "long_term_capital_gains_on_collectibles": [1.0, 2.0, 3.0, 4.0],
             "non_sch_d_capital_gains": [5.0, 6.0, 7.0, 8.0],
+            "charitable_cash_donations": 2.0,
+            "charitable_non_cash_donations": 3.0,
         }
     )
     person = pd.concat(
@@ -220,6 +231,8 @@ def _donor() -> pd.DataFrame:
                 1_000_000.0,
             ],
             "non_sch_d_capital_gains": [0.0, 3_000_000.0, 0.0],
+            "charitable_cash_donations": [8.0, 100.0, 0.0],
+            "charitable_non_cash_donations": [9.0, 500.0, 0.0],
             "unrecaptured_section_1250_gain": [
                 0.0,
                 4_000_000.0,
@@ -326,8 +339,19 @@ def _load_support_builder_module():
     return module
 
 
-@pytest.mark.parametrize("roles", [("DEPENDENT", "HEAD"), ("HEAD", "DEPENDENT")])
-def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None:
+@pytest.mark.parametrize(
+    "roles",
+    [
+        ("DEPENDENT", "HEAD"),
+        ("HEAD", "DEPENDENT"),
+        ("DEPENDENT", "SPOUSE", "HEAD"),
+        ("dependent", "head"),
+        (b"HEAD", b"DEPENDENT"),
+    ],
+)
+def test_tail_recipient_head_gets_person_amounts(
+    roles: tuple[str | bytes, ...],
+) -> None:
     donor = _donor()
     transferred, manifest = transfer_puf_capital_gains_tail(
         _expanded_recipient_frame(roles), donor, seed=567
@@ -335,17 +359,182 @@ def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None
     person = transferred.table("person")
     donors = donor.set_index("tax_unit_id")
     assert manifest["record_count"] == 2
+    head, spouse, dependent = 0, 1, 2
     for record in manifest["records"]:
         members = person.loc[
             person["person_tax_unit_id"].eq(record["tail_tax_unit_id"])
         ]
+        originals = person.loc[
+            person["person_tax_unit_id"].eq(record["recipient_tax_unit_id"])
+        ].set_index("person_source_id")
         assert members["tax_unit_role_input"].tolist() == list(roles)
-        head = members.loc[members["tax_unit_role_input"].eq("HEAD")].iloc[0]
-        dependent = members.loc[members["tax_unit_role_input"].eq("DEPENDENT")].iloc[0]
-        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
-            assert head[column] == donors.at[record["donor_source_id"], column]
-            assert dependent[column] == 0.0
-        assert record["tail_person_id"] == head["person_id"]
+        ranks = tax_unit_role_rank(members["tax_unit_role_input"])
+        assert members.loc[ranks == head, "person_id"].tolist() == [
+            record["tail_person_id"]
+        ]
+        for rank, (_, member) in zip(ranks, members.iterrows(), strict=True):
+            for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+                if rank == head:
+                    expected = donors.at[record["donor_source_id"], column]
+                elif rank == dependent and column in {
+                    "short_term_capital_gains",
+                    "long_term_capital_gains_before_response",
+                }:
+                    # The survey recorded these for the dependent, who keeps them.
+                    expected = originals.at[member["person_source_id"], column]
+                    assert expected != 0.0
+                else:
+                    assert rank in {spouse, dependent}
+                    expected = 0.0
+                assert member[column] == expected
+
+
+def test_a_missing_gain_of_a_tail_dependent_reads_as_zero() -> None:
+    frame = _expanded_recipient_frame(("HEAD", "DEPENDENT"))
+    person = frame.table("person").copy()
+    dependents = person["tax_unit_role_input"].eq("DEPENDENT")
+    person.loc[dependents, "short_term_capital_gains"] = np.nan
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        frame.replace_tables(person=person), _donor(), seed=567
+    )
+    tail_units = [record["tail_tax_unit_id"] for record in manifest["records"]]
+    after = transferred.table("person")
+    tail_dependents = after.loc[
+        after["person_tax_unit_id"].isin(tail_units)
+        & after["tax_unit_role_input"].eq("DEPENDENT")
+    ]
+    assert tail_dependents["short_term_capital_gains"].tolist() == [0.0, 0.0]
+
+
+def _candidate_proxies(frame: Frame) -> pd.Series:
+    candidates = tail_module._recipient_candidates(
+        frame, maximum_transfer_weight=1.0, seed=567
+    )
+    return candidates.set_index("recipient_tax_unit_source_id")[
+        ["recipient_agi_proxy", "recipient_agi_band_index"]
+    ]
+
+
+def test_tail_recipient_agi_proxy_adds_up_the_filers() -> None:
+    # Everybody in a unit has the same amounts here, so a dependent who counted
+    # would raise the proxy, and with it the band a donor is matched to.
+    head = _candidate_proxies(_expanded_recipient_frame(("HEAD",)))
+    couple = _candidate_proxies(_expanded_recipient_frame(("HEAD", "SPOUSE")))
+    family = _candidate_proxies(
+        _expanded_recipient_frame(("DEPENDENT", "SPOUSE", "HEAD", "DEPENDENT"))
+    )
+    assert head["recipient_agi_proxy"].tolist() == [51_110.0, 83_820.0, 8_330.0, 13_640]
+    pd.testing.assert_frame_equal(family, couple)
+    assert couple["recipient_agi_proxy"].eq(2.0 * head["recipient_agi_proxy"]).all()
+
+
+def test_tail_host_band_limits_the_net_loss_once_per_return() -> None:
+    frame = _expanded_recipient_frame(("HEAD", "SPOUSE"))
+    people = frame.person.copy()
+    short, long = PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS[:2]
+    people.loc[:, list(tail_module._RECIPIENT_AGI_PROXY_COLUMNS)] = 0.0
+    heads = people["tax_unit_role_input"].eq("HEAD")
+    people.loc[heads, "employment_income_before_lsr"] = 600_000.0
+    people.loc[heads, long] = -500_000.0
+    people.loc[~heads, short] = [0.0, 0.0, 498_000.0, 501_000.0] * 2
+    people.loc[~heads, "tax_unit_role_input"] = [
+        "SPOUSE",
+        "DEPENDENT",
+        "SPOUSE",
+        "SPOUSE",
+    ] * 2
+    units = frame.table("tax_unit").copy()
+    units["filing_status_input"] = ["JOINT", "SEPARATE", "JOINT", "JOINT"] * 2
+    hosts = frame.replace_tables(person=people, tax_unit=units)
+
+    candidates = _candidate_proxies(hosts)
+    expected = np.array([597_000.0, 598_500.0, 598_000.0, 601_000.0])
+    np.testing.assert_array_equal(candidates["recipient_agi_proxy"], expected)
+    np.testing.assert_array_equal(
+        candidates["recipient_agi_band_index"], tail_module._agi_band_indices(expected)
+    )
+    assert hosts.person.loc[heads, long].eq(-500_000.0).all()
+
+
+def _recipients_by_origin(ages: list[float], origins: list[str]) -> Frame:
+    """The four one-person tax units with these ages, from these surveys."""
+
+    native = _assembled_native_recipient_frame()
+    tables = {
+        entity: native.table(entity).assign(**{support_channel_column(entity): origins})
+        for entity in native.entities
+    }
+    tables["person"]["age"] = ages
+    return clone_us_frame_for_puf_support(
+        Frame(
+            tables,
+            native.schema,
+            {"household": native.weights_for("household")},
+            native.strata,
+            metadata=spine_assembly_manifest(tables, channels=("asec", "acs")),
+        )
+    )
+
+
+def test_a_unit_an_acs_child_heads_is_no_tail_recipient() -> None:
+    def candidates(ages: list[float]) -> pd.DataFrame:
+        return tail_module._recipient_candidates(
+            _recipients_by_origin(ages, ["asec", "acs", "acs", "asec"]),
+            maximum_transfer_weight=1.0,
+            seed=567,
+        )
+
+    adults = candidates([40.0, 40.0, 40.0, 40.0])
+    assert sorted(adults["recipient_tax_unit_source_id"]) == [10, 20, 30, 40]
+    # Unit 20 is an ACS 14-year-old's, unit 30 an ACS 15-year-old's and unit 40 a
+    # CPS 14-year-old's. Only the first one leaves, and nobody else's draw moves.
+    pd.testing.assert_frame_equal(
+        candidates([40.0, 14.0, 15.0, 14.0]),
+        adults.loc[adults["recipient_tax_unit_source_id"].ne(20)].reset_index(
+            drop=True
+        ),
+    )
+
+
+def test_the_tail_never_lands_on_an_acs_child() -> None:
+    donor = _donor()
+    origins = ["acs"] * 4
+
+    def single_recipient(ages: list[float]) -> tuple[int, pd.DataFrame]:
+        transferred, manifest = transfer_puf_capital_gains_tail(
+            _recipients_by_origin(ages, origins), donor, seed=567
+        )
+        (record,) = (
+            record
+            for record in manifest["records"]
+            if record["donor_source_id"] == 1_000_001
+        )
+        person = transferred.table("person")
+        holder = person.loc[person["person_id"].eq(record["tail_person_id"])].iloc[0]
+        return int(holder[support_source_id_column("person")]), person
+
+    # Units 20 and 40 are the single filers. Make a child of the one the single
+    # donor lands on, and it lands on the other.
+    first, _person = single_recipient([40.0] * 4)
+    assert first in {2, 4}
+    ages = [40.0] * 4
+    ages[first - 1] = 14.0
+    second, person = single_recipient(ages)
+    assert second == ({2, 4} - {first}).pop()
+    tail_people = person[support_clone_index_column("person")].eq(2)
+    assert person.loc[tail_people, "age"].tolist() == [40.0, 40.0]
+
+
+def test_tail_recipient_agi_proxy_needs_every_role() -> None:
+    frame = _expanded_recipient_frame()
+    person = frame.table("person")
+    for broken in (
+        person.drop(columns="tax_unit_role_input"),
+        person.assign(tax_unit_role_input="PRIMARY"),
+        person.assign(tax_unit_role_input=None),
+    ):
+        with pytest.raises(ValueError, match=r"tax_unit_role_input.*microcosm#2105"):
+            _candidate_proxies(frame.replace_tables(person=broken))
 
 
 @pytest.mark.parametrize("roles", [("DEPENDENT", "SPOUSE"), ("HEAD", "HEAD")])
@@ -435,6 +624,8 @@ def test_tail_selection_consumes_synthetic_eligibility() -> None:
     )
     assert eligible["tax_unit_id"].tolist() == [20, 1_000_001]
     assert receipt["comparison"] == "strictly_greater_than"
+    assert receipt["quantile_boundary"] == 100_000.0
+    assert receipt["boundary_source"] == "quantile"
     assert receipt["realized_boundary"] == 100_000.0
     assert receipt["next_reference_quantile"] == 0.999
     assert receipt["next_reference_boundary"] == 90_000_000.0
@@ -452,6 +643,114 @@ def test_tail_selection_consumes_synthetic_eligibility() -> None:
     assert regular_only["tax_unit_id"].tolist() == [20]
     assert not regular_receipt["synthetic_tail_support_eligible"]
     assert regular_receipt["synthetic_tail_record_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("percentile", "rows"), [(100_000.0, [1, 2]), (1_999_998.0, [1])]
+)
+def test_tail_keeps_exact_donors_when_percentile_sets_cutoff(
+    percentile: float, rows: list[int]
+) -> None:
+    donor = _donor()
+    donor.loc[0, "long_term_capital_gains_before_response"] = percentile
+    # Include a gain below the survey ceiling when the percentile allows it.
+    donor.loc[2, "short_term_capital_gains"] = 0.0
+    donor.loc[2, "long_term_capital_gains_before_response"] = 500_000.0
+    tail, receipt = select_puf_capital_gains_tail_donors(donor)
+
+    assert receipt["quantile_boundary"] == receipt["realized_boundary"] == percentile
+    assert receipt["boundary_source"] == "quantile"
+    pd.testing.assert_frame_equal(
+        tail[donor.columns], donor.iloc[rows].reset_index(drop=True), check_exact=True
+    )
+
+
+def _donor_above_topcode() -> pd.DataFrame:
+    donor = _donor()
+    donor["weight"] = [993.0, 3.0, 3.0]
+    donor.loc[0, "long_term_capital_gains_before_response"] = 1_999_998.0
+    # One gain lies strictly between the topcode and the percentile.
+    gap = donor.iloc[:1].assign(
+        tax_unit_id=30, weight=1.0, long_term_capital_gains_before_response=1_999_999.0
+    )
+    return pd.concat([donor, gap], ignore_index=True)
+
+
+def test_tail_selects_every_eligible_gain_strictly_above_topcode() -> None:
+    donor = _donor_above_topcode()
+    tail, receipt = select_puf_capital_gains_tail_donors(donor)
+
+    assert receipt["quantile_boundary"] == 80_000_000.0
+    assert receipt["realized_boundary"] == 1_999_998.0
+    assert receipt["boundary_source"] == "recipient_topcode"
+    pd.testing.assert_frame_equal(
+        tail[donor.columns],
+        donor.iloc[[1, 3, 2]].reset_index(drop=True),
+        check_exact=True,
+    )
+
+
+def test_tail_caps_the_percentile_after_aging_net_gains() -> None:
+    donor = _donor().assign(
+        short_term_capital_gains=[-100_000.0, 500_000.0, 0.0],
+        long_term_capital_gains_before_response=[1_600_000.0, 2_000_000.0, 2_500_000.0],
+    )
+    gains = ("short_term_capital_gains", "long_term_capital_gains_before_response")
+    group = AgingGroup(
+        "net_capital_gain", gains, (AnchorLeg(LEG_POSITIVE, 3_000_000.0),)
+    )
+    aged, _ = age_donor(
+        donor,
+        weights=donor["weight"],
+        plan=DonorAgingPlan("synthetic", 2024, (group,)),
+        columns=gains,
+    )
+    before, original = select_puf_capital_gains_tail_donors(donor)
+    assert original["realized_boundary"] == 1_500_000.0
+    assert before["tax_unit_id"].tolist() == [20, 1_000_001]
+
+    tail, receipt = select_puf_capital_gains_tail_donors(aged)
+    assert receipt["quantile_boundary"] == aged.loc[0, list(gains)].sum()
+    assert receipt["quantile_boundary"] > receipt["realized_boundary"] == 1_999_998.0
+    assert receipt["boundary_source"] == "recipient_topcode"
+    pd.testing.assert_frame_equal(tail[aged.columns], aged, check_exact=True)
+
+
+@pytest.mark.parametrize("reference", [1_999_997.0, 1_999_998.0])
+def test_tail_refuses_upper_reference_at_or_below_topcode(reference: float) -> None:
+    # The last record exceeds the ceiling but has too little weight to set q99.9.
+    donor = _donor()
+    donor.loc[1, "short_term_capital_gains"] = 0.0
+    donor.loc[1, "long_term_capital_gains_before_response"] = reference
+    with pytest.raises(ValueError, match=r"q0\.999=.*no longer exceeds"):
+        select_puf_capital_gains_tail_donors(donor)
+
+
+def test_tail_transfer_at_topcode_conserves_weights_and_validates_manifest() -> None:
+    frame = _expanded_recipient_frame()
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        frame, _donor_above_topcode(), seed=567
+    )
+    boundary = manifest["boundary"]
+    assert boundary["boundary_source"] == "recipient_topcode"
+    assert boundary["quantile_boundary"] == 80_000_000.0
+    assert boundary["realized_boundary"] == 1_999_998.0
+    assert {row["donor_source_id"] for row in manifest["records"]} == {
+        20,
+        30,
+        1_000_001,
+    }
+    assert sum(row["assigned_weight"] for row in manifest["records"]) == 7.0
+    assert manifest["weight_domain"]["assigned_tail_weight"] == 7.0
+    assert manifest["weight_domain"]["skipped_tail_weight"] == 0.0
+    frame.weights_for("household").assert_mass_conserved(
+        transferred.weights_for("household")
+    )
+    digest = tail_module.validate_puf_capital_gains_tail_manifest(manifest)
+    assert digest == manifest["manifest_sha256"]
+    terminal = tail_module.puf_capital_gains_tail_terminal_support_receipt(manifest)
+    assert terminal["tail_manifest_sha256"] == digest
+    tail_module.validate_puf_capital_gains_tail_terminal_support_receipt(terminal)
 
 
 def test_tail_transfer_splits_weights_and_copies_joint_vectors(
@@ -582,7 +881,7 @@ def test_tail_transfer_splits_weights_and_copies_joint_vectors(
         tail_household_id = record["tail_household_id"]
         tail_people = person.loc[person["person_tax_unit_id"] == tail_tax_unit_id]
         assert len(tail_people) == 1
-        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+        for column in tail_module._GAIN_PERSON_COLUMNS:
             assert tail_people[column].sum() == record["joint_vector"][column]
         tail_tax_unit = tax_unit.loc[tax_unit["tax_unit_id"] == tail_tax_unit_id]
         assert len(tail_tax_unit) == 1
@@ -1198,3 +1497,331 @@ def test_tail_clone_shifts_person_references_on_the_cloned_people(monkeypatch) -
 
     assert len(calls) == 1
     assert calls[0][0] > 0 and calls[0][1] > 0
+
+
+def test_tail_keeps_donors_and_signed_mass_on_loss_hosts() -> None:
+    frame = _expanded_recipient_frame()
+    short, long = PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS[:2]
+    donor = _donor()
+    # Keep the donor's net gain while moving the loss to the long-term leg.
+    donor.loc[1, [short, long]] = [100_000_000.0, -10_000_000.0]
+    _, original = transfer_puf_capital_gains_tail(frame, donor, seed=7)
+    people = frame.person.copy()
+    detail = people[support_clone_index_column("person")].eq(1)
+    people.loc[detail, long] = -100_000.0
+    hosts = frame.replace_tables(person=people)
+    np.testing.assert_array_equal(
+        _candidate_proxies(hosts)["recipient_agi_proxy"], [47_010, 79_020, 2_030, 7_040]
+    )
+    result, receipt = transfer_puf_capital_gains_tail(hosts, donor, seed=7)
+    assert (
+        {row["donor_source_id"] for row in receipt["records"]}
+        == {row["donor_source_id"] for row in original["records"]}
+        == {20, 1_000_001}
+    )
+    frame.weights_for("household").assert_mass_conserved(
+        result.weights_for("household")
+    )
+    clone = result.person[support_clone_index_column("person")]
+    assert result.person.loc[clone.eq(1), long].eq(-100_000).all()
+    tail = clone.eq(2)
+    for column, expected in ((short, 305_000_000), (long, 45_000_000)):
+        observed = np.dot(
+            result.person.loc[tail, column],
+            result.resolve_weights("person").values[tail],
+        )
+        assert observed == pytest.approx(expected)
+        assert receipt["signed_leg_reconciliation"][column]["difference"] == 0
+    loss = result.person.loc[tail & result.person[long].lt(0)]
+    assert loss["long_term_capital_gains_on_collectibles"].tolist() == [2_000_000]
+    assert loss["non_sch_d_capital_gains"].tolist() == [3_000_000]
+    assert result.table("tax_unit").set_index("tax_unit_id").loc[
+        loss["person_tax_unit_id"], "unrecaptured_section_1250_gain"
+    ].tolist() == [4_000_000]
+
+
+def test_gifts_replace_every_members_amount_only_on_the_copy() -> None:
+    frame = _expanded_recipient_frame(("DEPENDENT", "SPOUSE", "HEAD"))
+    donor = _donor()
+    # A normalization of one half makes assigned and donor weights distinct.
+    donor["weight"] *= 2
+    donor.loc[1, "charitable_cash_donations"] = 100.37
+    result, receipt = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    people = result.table("person")
+    originals = frame.table("person")
+    gifts = ["charitable_cash_donations", "charitable_non_cash_donations"]
+    assert receipt["gift_columns"] == gifts
+    pd.testing.assert_frame_equal(
+        people.iloc[: len(originals)][gifts], originals[gifts], check_exact=True
+    )
+    for record, expected in zip(
+        receipt["records"], ([100.37, 500.0], [0.0, 0.0]), strict=True
+    ):
+        members = people.loc[
+            people["person_tax_unit_id"].eq(record["tail_tax_unit_id"])
+        ]
+        assert members[gifts].values.tolist() == [[0.0, 0.0], [0.0, 0.0], expected]
+        for column in gifts:
+            assert column not in json.dumps(record)
+            assert column not in receipt["frame_concentration_receipts"]
+            assert column not in json.dumps(receipt["tail_concentration_gate"])
+            assert column not in json.dumps(
+                receipt["frame_after_stage_concentration_gate"]
+            )
+    # Three people each held 2 cash and 3 noncash. The copies weigh 3 and 1.
+    for column, before, after in zip(gifts, (24, 36), (301.11, 1500), strict=True):
+        assert receipt["gifts"][column] == pytest.approx(
+            {
+                "selected_donor_top_share": 1.0,
+                "giving_donors": 1,
+                "weighted_recipient": before,
+                "weighted_donor": after,
+                "difference": after - before,
+                "giving_copies": 1,
+            }
+        )
+    tail_module.validate_puf_capital_gains_tail_manifest(receipt)
+
+
+def test_gifts_cannot_change_assignments_weights_bands_or_gains() -> None:
+    frame = _expanded_recipient_frame()
+    donor = _donor()
+    baseline, old = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
+        donor[column] = [1e18, 0.0, 1e15]
+    moved, new = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    for key in (
+        "boundary",
+        "weight_domain",
+        "recipient_support",
+        "records",
+        "assignment_sha256",
+        "donor_records_sha256",
+        "signed_leg_reconciliation",
+        "tail_distribution_receipts",
+        "tail_concentration_gate",
+        "frame_concentration_receipts",
+    ):
+        assert old[key] == new[key]
+    assert old["gift_assignment_sha256"] != new["gift_assignment_sha256"]
+    assert old["manifest_sha256"] != new["manifest_sha256"]
+    for column in tail_module._GAINS_VECTOR_COLUMNS:
+        entity = moved.column_entity(column)
+        assert (
+            moved.table(entity)[column].to_numpy().tobytes()
+            == baseline.table(entity)[column].to_numpy().tobytes()
+        )
+    assert (
+        moved.weights_for("household").values.tobytes()
+        == baseline.weights_for("household").values.tobytes()
+    )
+
+
+def test_selected_givers_include_skipped_strata() -> None:
+    donor = _donor()
+    donor.loc[1, "filing_status_code"] = 3
+    _, receipt = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), donor, seed=567
+    )
+    for values in receipt["gifts"].values():
+        assert values["giving_donors"] == 1
+        assert values["selected_donor_top_share"] == 1.0
+        assert values["weighted_donor"] == values["giving_copies"] == 0
+        assert values["difference"] == -values["weighted_recipient"] < 0
+    tail_module.validate_puf_capital_gains_tail_manifest(receipt)
+
+
+def _concentrated_donor(column: str) -> pd.DataFrame:
+    # Keep the gains used for selection identical and above the survey ceiling.
+    donor = _donor().iloc[[1] * 500].reset_index(drop=True)
+    donor["tax_unit_id"] = np.arange(len(donor))
+    if column == "long_term_capital_gains_before_response":
+        donor["short_term_capital_gains"] = 100_000_000.0
+    donor[column] = 1.0
+    donor.loc[0, column] = 1e12
+    return donor
+
+
+@pytest.mark.parametrize("column", tail_module._GAINS_VECTOR_COLUMNS)
+def test_the_early_check_stops_concentration_in_any_gains_column(column: str) -> None:
+    with pytest.raises(ValueError, match=f"{column}: top 100"):
+        tail_module.preflight_puf_capital_gains_tail(_concentrated_donor(column))
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+@pytest.mark.parametrize("gift", [-1.0, np.nan, np.inf])
+def test_the_early_check_refuses_a_bad_gift(column: str, gift: float) -> None:
+    donor = _donor()
+    donor.loc[1, column] = gift
+    with pytest.raises(ValueError, match=f"{column} must be finite and nonnegative"):
+        tail_module.preflight_puf_capital_gains_tail(donor)
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+def test_the_early_check_refuses_a_missing_gift_column(column: str) -> None:
+    with pytest.raises(ValueError, match=f"missing gift column {column}"):
+        tail_module.preflight_puf_capital_gains_tail(_donor().drop(columns=column))
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+def test_gift_concentration_is_measured_without_a_veto(column: str) -> None:
+    donor = _concentrated_donor(column)
+    selected, early = tail_module.preflight_puf_capital_gains_tail(donor)
+    assert early["tail_concentration_gate"]["passed"]
+    assert column not in json.dumps(early["tail_concentration_gate"])
+    # The other donors cannot attach. Check the share on all selected donors.
+    donor.loc[1:, "filing_status_code"] = 3
+    _, receipt = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), donor, seed=567
+    )
+    assert len(selected) == receipt["gifts"][column]["giving_donors"] == 500
+    assert receipt["gifts"][column]["giving_copies"] == 1
+    assert receipt["gifts"][column]["selected_donor_top_share"] == pytest.approx(
+        (1e12 + 99) / (1e12 + 499)
+    )
+
+
+@pytest.mark.parametrize("stage", ["all", "pre_clone", "clone", "transfer"])
+def test_concentrated_gains_stop_before_fitting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stage: str
+) -> None:
+    from tools import build_us_puf_support_base as builder
+
+    donor = _concentrated_donor("non_sch_d_capital_gains")
+    args = SimpleNamespace(
+        out=tmp_path, puf_h5=None, ledger_facts=None, target_year=2024
+    )
+    frame = _expanded_recipient_frame()
+    monkeypatch.setattr(builder, "_puf_tax_unit_donor_from_h5", lambda *a, **kw: donor)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The build continued with a concentrated donor.")
+
+    for name in (
+        "_load_base_frame_from_args",
+        "load_asec_2023_weeks_unemployed_source",
+        "initialize_primary_puf_qrf_chain",
+        "impute_and_audit_us_puf_support",
+    ):
+        monkeypatch.setattr(builder, name, unexpected)
+    monkeypatch.setattr(builder, "clone_us_frame_for_puf_support", lambda frame: frame)
+    with pytest.raises(ValueError, match="non_sch_d_capital_gains: top 100"):
+        if stage == "all":
+            builder._run_all_steps(args, boundary_observer=None)
+        elif stage == "pre_clone":
+            builder._pre_clone_enrichment_stage(args, frame, {})
+        elif stage == "clone":
+            builder._clone_feature_extraction_stage(args, frame)
+        else:
+            transfer_puf_capital_gains_tail(frame, donor, seed=567)
+
+
+def test_pool_checks_the_finished_donor_before_survey_work(monkeypatch) -> None:
+    from tools import build_us_multispine_pool as pool
+
+    args = SimpleNamespace(puf_h5=None, puf_source_year_csv=None, ledger_facts=None)
+    monkeypatch.setattr(
+        pool, "load_ledger_consumer_artifact", lambda path: SimpleNamespace(facts=[])
+    )
+    monkeypatch.setattr(
+        pool,
+        "load_puf_tax_unit_donor",
+        lambda *args, **kwargs: _concentrated_donor("non_sch_d_capital_gains"),
+    )
+    with pytest.raises(ValueError, match="non_sch_d_capital_gains: top 100"):
+        pool._load_inputs(args, acs_source_manifest=None)
+    donor = _donor()
+    monkeypatch.setattr(pool, "load_puf_tax_unit_donor", lambda *a, **kw: donor)
+    _, summary = pool._load_puf_donor(args)
+    _, receipt = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), donor, seed=567
+    )
+    early = summary["tail_preflight"]
+    assert early["tail_concentration_gate"] == receipt["tail_concentration_gate"]
+    assert early["boundary"].items() <= receipt["boundary"].items()
+
+
+@pytest.mark.parametrize("column", tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS)
+@pytest.mark.parametrize("role", ["HEAD", "SPOUSE", "DEPENDENT"])
+def test_gift_corruption_fails_transfer_and_selection(
+    monkeypatch, column, role
+) -> None:
+    frame = _expanded_recipient_frame(("HEAD", "SPOUSE", "DEPENDENT"))
+    donor = _donor()
+    base, manifest = transfer_puf_capital_gains_tail(frame, donor, seed=567)
+    people = base.table("person").copy()
+    tail = people[support_clone_index_column("person")].eq(2)
+    people.loc[tail & people["tax_unit_role_input"].eq(role), column] += 1.0
+    wrong = base.replace_tables(person=people)
+    with pytest.raises(ValueError, match="gifts"):
+        assert_puf_capital_gains_tail_survives_selection(base, wrong)
+    with pytest.raises(ValueError, match="gifts"):
+        tail_module.assert_tail_gifts_preserved(wrong, manifest)
+    clone = tail_module._clone_and_transfer
+
+    def corrupt(frame, assignments):
+        _, receipt = clone(frame, assignments)
+        return wrong, receipt
+
+    monkeypatch.setattr(tail_module, "_clone_and_transfer", corrupt)
+    with pytest.raises((ValueError, AssertionError), match=f"gifts|{column}"):
+        transfer_puf_capital_gains_tail(frame, donor, seed=567)
+
+
+def test_old_base_and_resealed_gift_receipts_are_refused() -> None:
+    base, manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(), _donor(), seed=567
+    )
+    version = tail_module.PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN
+    units = base.table("tax_unit")
+    for old in (units.drop(columns=version), units.assign(**{version: 2})):
+        stale = base.replace_tables(tax_unit=old)
+        with pytest.raises(ValueError, match="Rebuild the base"):
+            assert_puf_capital_gains_tail_survives_selection(stale, stale)
+    for change in (
+        lambda m: m.update(schema_version=2),
+        lambda m: m["gift_columns"].pop(),
+        lambda m: m["gifts"].pop("charitable_cash_donations"),
+        lambda m: m["gifts"]["charitable_non_cash_donations"].update(difference=0),
+        lambda m: m["records"][0]["joint_vector"].update(charitable_cash_donations=1),
+    ):
+        wrong = json.loads(json.dumps(manifest))
+        change(wrong)
+        del wrong["manifest_sha256"]
+        wrong["manifest_sha256"] = tail_module._canonical_sha256(wrong)
+        with pytest.raises(ValueError, match="identity|gift|vector"):
+            tail_module.validate_puf_capital_gains_tail_manifest(wrong)
+
+
+def test_the_spec_schemas_list_every_tail_control() -> None:
+    live = tail_module.puf_capital_gains_tail_concentration_controls_identity()
+    controls = set(live)
+    found = []
+    fixed = []
+
+    def visit(node: object) -> None:
+        if isinstance(node, dict):
+            for name in ("concentration_gate", "tail_concentration_controls"):
+                block = node.get(name)
+                if isinstance(block, dict) and "additionalProperties" in block:
+                    found.append((set(block["properties"]), set(block["required"])))
+                    fixed.append(
+                        {
+                            key: rule["const"]
+                            for key, rule in block["properties"].items()
+                            if "const" in rule
+                        }
+                    )
+            for value in node.values():
+                visit(value)
+        elif isinstance(node, list):
+            for value in node:
+                visit(value)
+
+    schemas = files("microcosm.build.spec_engine") / "schema"
+    for name in ("imputation.schema.json", "calibration.schema.json"):
+        visit(json.loads((schemas / name).read_text(encoding="utf-8")))
+    assert found == [(controls, controls)] * 2
+    # A value the schema fixes must be the live one, the version included.
+    assert all({"schema_version", "selection_rule"} <= set(rules) for rules in fixed)
+    assert all(rules == {key: live[key] for key in rules} for rules in fixed)

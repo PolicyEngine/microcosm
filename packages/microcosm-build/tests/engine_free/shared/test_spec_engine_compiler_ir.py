@@ -22,7 +22,7 @@ from microcosm.build.spec_engine.model import (
 from microcosm.build.spec_engine.resolver import F0_CONTRACT_ONLY_KERNEL_IDS
 from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
-US_SCHEDULE_SHA256 = '0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926'
+US_SCHEDULE_SHA256 = '399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8'
 
 
 @pytest.fixture(scope="module")
@@ -62,18 +62,18 @@ def test_us_compiles_exact_stage_dag_and_lossless_producer_graph(
     graph = compiled_us.producer_graph
     assert graph.present
     assert len(graph.nodes) == 38
-    assert len(graph.edges) == 71
-    assert len(graph.waves) == 6
+    assert len(graph.edges) == 72
+    assert len(graph.waves) == 7
     assert len(graph.order) == 38
     assert len(set(graph.order)) == 38
-    assert len(graph.ownership_matrix) == 18
-    assert graph.compiled_output_count == 231
+    assert len(graph.ownership_matrix) == 60
+    assert graph.compiled_output_count == 242
     assert graph.schedule_sha256 == US_SCHEDULE_SHA256
     assert sha256_json(graph.schedule_wire()) == US_SCHEDULE_SHA256
 
     authored = graph.authored
     assert authored is not None
-    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 94
+    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 103
     assert compiled_us.stage_dag.edges == graph.edges
     assert compiled_us.stage_dag.waves == graph.waves
     assert compiled_us.stage_dag.order == graph.order
@@ -88,7 +88,7 @@ def test_us_ownership_matrix_is_cell_closed(compiled_us: CompiledSpecIR) -> None
         (row["entity"], row["target"], row["origin"], row["clone_index"])
         for row in rows
     }
-    assert len(cell_keys) == len(rows) == 18
+    assert len(cell_keys) == len(rows) == 60
     for row in rows:
         final = [
             action["producer"]
@@ -97,8 +97,8 @@ def test_us_ownership_matrix_is_cell_closed(compiled_us: CompiledSpecIR) -> None
         ]
         assert final == [row["final_owner"]]
     policy = compiled_us.producer_graph.incomparable_node_policy
-    assert policy["incomparable_pair_count"] == 587
-    assert policy["disjoint_write_pair_count"] == 587
+    assert policy["incomparable_pair_count"] == 581
+    assert policy["disjoint_write_pair_count"] == 581
 
 
 def test_us_seed_stream_map_is_complete_and_owner_typed(
@@ -107,9 +107,9 @@ def test_us_seed_stream_map_is_complete_and_owner_typed(
 ) -> None:
     seed_map = compiled_us.seed_stream_map
     assert seed_map.protocol_id == "legacy-v1.1"
-    assert len(seed_map.sites) == 81
+    assert len(seed_map.sites) == 85
     assert len(seed_map.owners) == 55
-    assert sum(len(site.owners) for site in seed_map.sites) == 140
+    assert sum(len(site.owners) for site in seed_map.sites) == 144
     assert {site.id for site in seed_map.sites} == {
         site.id for site in resolved_us.seed_protocol.sites
     }
@@ -140,10 +140,10 @@ def test_us_node_slices_are_transitive_and_content_attested(
 def test_ir_retains_all_typed_resolution_products(compiled_us: CompiledSpecIR) -> None:
     inventory = compiled_us.typed_inventory
     assert len(inventory["entities"]) == 8
-    assert len(inventory["columns"]) == 184
+    assert len(inventory["columns"]) == 186
     assert len(inventory["artifacts"]) == 84
     assert len(inventory["scopes"]) == 7
-    assert len(inventory["references"]) == 353
+    assert len(inventory["references"]) == 355
     assert "engine_abi_lock" in compiled_us.generated_authorities
     assert "records" in compiled_us.vintage_authorities
     assert set(compiled_us.surfaces) == {
@@ -245,5 +245,5 @@ def test_bundle_without_imputation_compiles_empty_graph(
     assert compiled.producer_graph.nodes == ()
     assert compiled.stage_dag.nodes == ()
     assert compiled.nodes == ()
-    assert len(compiled.seed_stream_map.sites) == 81
+    assert len(compiled.seed_stream_map.sites) == 85
     assert compiled.seed_stream_map.owners == ()

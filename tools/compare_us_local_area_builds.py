@@ -660,7 +660,7 @@ class Yardstick:
                 "us_acs_local_target_loss_weights"
             ),
             "rule": weighting.US_ACS_LOCAL_TARGET_WEIGHT_RULE,
-            "weighting": weighting.US_FISCAL_TARGET_LOSS_WEIGHTING,
+            "weighting": weighting.US_ACS_LOCAL_TARGET_LOSS_WEIGHTING,
             "row_mapping": mapping_id,
             "family_multipliers": {},
             "rows": len(rows),
@@ -1446,6 +1446,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _format_loss(loss: float | None) -> str:
+    return "n/a" if loss is None else f"{loss:.6f}"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
@@ -1469,11 +1473,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     blocking = payload["comparison"]["blocking_subset"]["totals"]
     print(
         f"compared {payload['surface']['compared']:,} rows; weighted loss "
-        f"candidate {loss['candidate']:.6f}, reference {loss['reference']:.6f}"
+        f"candidate {_format_loss(loss['candidate'])}, "
+        f"reference {_format_loss(loss['reference'])}"
         + (
             f"; blocking subset {blocking['target_count']:,} rows, candidate "
-            f"{blocking['weighted_loss']['candidate']:.6f}, reference "
-            f"{blocking['weighted_loss']['reference']:.6f}"
+            f"{_format_loss(blocking['weighted_loss']['candidate'])}, reference "
+            f"{_format_loss(blocking['weighted_loss']['reference'])}"
             if blocking
             else ""
         )

@@ -32,7 +32,7 @@ targets:
 solver:
   kernel: kernel:calibrate_l0_refit
   loss:
-    formula_id: sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct
+    formula_id: sqrt_value_concept_budget_v2_weighted_mape_50_50_amount_count_target_scale_cap_100pct
     params:
       formula: weighted_mean(min(abs((A@w-target)/target_scale), target_loss_cap))
       target_scaling:
@@ -40,7 +40,14 @@ solver:
         formula: max(abs(target), 1)
       target_loss_cap: 1.0
       weighting:
-        id: sqrt_value_concept_budget_weighted_mape_50_50_amount_count_target_scale_cap_100pct
+        id: sqrt_value_concept_budget_v2_weighted_mape_50_50_amount_count_target_scale_cap_100pct
+        scored_only:
+          families:
+          - jct
+          - irs_soi
+          role: scored_only
+          weight: 0.0
+          exclude_before_normalization: true
         target_value_basis:
           count_when:
           - measure_mode in {indicator_sum, less_than_indicator_sum}
@@ -52,6 +59,7 @@ solver:
           value_power: 0.5
         within_basis_normalization: divide_by_basis_mean
         concept_budget:
+          itemized_agi_parent: share_budget_and_total_multiplier_with_named_total
           group_budget: maximum_member_raw_weight
           allocation: proportional_member_weights_sum_to_group_budget
           metadata_exclusions:
@@ -312,6 +320,7 @@ tail_contracts:
     - partnership_s_corp_income_would_be_qualified
     - partnership_self_employment_net_earnings
     - passive_partnership_s_corp_income
+    - puf_se_health_deduction
     - qualified_bdc_income
     - qualified_dividend_income
     - qualified_passenger_vehicle_loan_interest

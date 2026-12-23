@@ -558,6 +558,11 @@ metric_registry:
   metric: boolean_incidence
 - entity: person
   family: source_operator_education_inputs
+  column: attends_eligible_educational_institution_for_lifetime_learning_credit
+  clone_index: 0
+  metric: boolean_incidence
+- entity: person
+  family: source_operator_education_inputs
   column: educational_assistance
   clone_index: 0
   metric: monetary_sign_separated
@@ -569,6 +574,11 @@ metric_registry:
 - entity: person
   family: source_operator_education_inputs
   column: has_american_opportunity_credit_institution_ein
+  clone_index: 0
+  metric: boolean_incidence
+- entity: person
+  family: source_operator_education_inputs
+  column: has_lifetime_learning_credit_1098_t_or_exception
   clone_index: 0
   metric: boolean_incidence
 - entity: person

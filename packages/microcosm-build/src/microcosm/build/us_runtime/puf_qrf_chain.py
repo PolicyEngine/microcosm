@@ -27,6 +27,7 @@ from microcosm.build.stage_profile import profile_stage
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
@@ -77,7 +78,8 @@ from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 # v6 makes that recipient-universe authority a versioned chain semantic. Every
 # v1--v5 root or target must rebuild rather than sharing a schema label with a
 # chain whose root, banks, targets, and finalization bind the added receipt.
-PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION = 6
+# Version 7 draws both return amounts and binds the placement seed.
+PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION = 7
 PRIMARY_QRF_MANIFEST_FILENAME = "manifest.json"
 PRIMARY_QRF_DONOR_FILENAME = "donor.frame.h5"
 PRIMARY_QRF_RECIPIENT_FILENAME = "recipient.frame.h5"
@@ -87,8 +89,12 @@ PRIMARY_QRF_TARGET_ORDER = (
     *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
 )
 PRIMARY_QRF_TARGET_ORDER_SHA256 = (
-    "b6cad5b36923af1702b82beecf8d44ad7befdced39c04830cf048d2a38bc8383"
+    "9b86b27af363f8fd480090777aa44cfeef088b41d8d8360cabf078763d187ba2"
 )
+# The national base needs one more draw for premium placement. Keep the
+# shared engine inputs in their pinned order on both paths.
+NATIONAL_QRF_TARGET_ORDER = (*PRIMARY_QRF_TARGET_ORDER, PUF_SE_HEALTH_DEDUCTION)
+_PRODUCTION_TARGET_ORDERS = (PRIMARY_QRF_TARGET_ORDER, NATIONAL_QRF_TARGET_ORDER)
 
 _ARTIFACT_KIND = "populace_primary_puf_qrf_chain"
 _RAW_TARGET_ARTIFACT_KIND = "populace_primary_puf_qrf_raw_target"
@@ -103,6 +109,7 @@ _ABSENT_CELLS_POLICIES = (
 )
 
 __all__ = [
+    "NATIONAL_QRF_TARGET_ORDER",
     "PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION",
     "PRIMARY_QRF_TARGET_ORDER",
     "PRIMARY_QRF_TARGET_ORDER_SHA256",
@@ -111,10 +118,22 @@ __all__ = [
     "load_primary_puf_qrf_predictions",
     "primary_puf_qrf_recipient_predictor_universe_receipt",
     "primary_qrf_target_order",
+    "primary_qrf_checkpoint_spec",
     "primary_qrf_target_profile_stage",
     "run_primary_puf_qrf_chain",
     "run_primary_puf_qrf_target",
 ]
+
+
+def primary_qrf_checkpoint_spec() -> dict[str, object]:
+    """Describe how the raw chain expands the persisted tuition leaf."""
+    from microcosm.build.us_runtime.education_tuition import EDUCATION_TOTALS, TUITION
+
+    return {
+        "schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
+        "draws_by_output": {TUITION: list(EDUCATION_TOTALS)},
+        "target_order_digest_rule": "sha256(compact_json_array)",
+    }
 
 
 def initialize_primary_puf_qrf_chain(
@@ -169,10 +188,12 @@ def initialize_primary_puf_qrf_chain(
         inputs.recipient_predictor_universe,
     )
     target_order = inputs.target_order
-    if (
-        tuple(person_outputs) == PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
-        and tuple(tax_unit_outputs) == PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
-        and _ordered_strings_sha256(target_order) != PRIMARY_QRF_TARGET_ORDER_SHA256
+    requested = (*person_outputs, *tax_unit_outputs)
+    production = requested in _PRODUCTION_TARGET_ORDERS
+    if production and (
+        target_order != requested
+        or _ordered_strings_sha256(target_order[: len(PRIMARY_QRF_TARGET_ORDER)])
+        != PRIMARY_QRF_TARGET_ORDER_SHA256
     ):
         raise AssertionError("The production primary QRF target order changed.")
 
@@ -234,7 +255,7 @@ def initialize_primary_puf_qrf_chain(
         "n_estimators": int(n_estimators),
         "person_outputs": list(inputs.person_outputs),
         "predictors": list(inputs.predictors),
-        "production_target_order": target_order == PRIMARY_QRF_TARGET_ORDER,
+        "production_target_order": production,
         "recipient_checkpoint_sha256": _file_sha256(recipient_path),
         "recipient_filename": PRIMARY_QRF_RECIPIENT_FILENAME,
         "recipient_identity_columns": list(identity_columns),
@@ -492,6 +513,7 @@ def finalize_primary_puf_qrf_chain(
     checkpoint_dir: str | Path,
     *,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
+    survey_rental_map: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
 ) -> tuple[Frame, str]:
     """Finalize all raw checkpoints onto ``frame`` and return fit weight kind."""
@@ -514,9 +536,11 @@ def finalize_primary_puf_qrf_chain(
         frame,
         donor,
         predictions,
+        seed=_manifest_integer(manifest, "seed"),
         person_outputs=_manifest_strings(manifest, "person_outputs"),
         tax_unit_outputs=_manifest_strings(manifest, "tax_unit_outputs"),
         tail_bound_diagnostics=tail_bound_diagnostics,
+        survey_rental_map=survey_rental_map,
         tail_bound_quantiles=tail_bound_quantiles,
         **_finalization_doctrine_kwargs(manifest),
     )
@@ -820,7 +844,7 @@ def _load_manifest(root: Path) -> dict[str, object]:
     production_target_order = manifest.get("production_target_order")
     if not isinstance(production_target_order, bool):
         raise ValueError("Primary QRF production_target_order must be boolean.")
-    if production_target_order and target_order != PRIMARY_QRF_TARGET_ORDER:
+    if production_target_order and target_order not in _PRODUCTION_TARGET_ORDERS:
         raise ValueError("Primary QRF production target order changed.")
     _resolve_chain_doctrine_controls(manifest, source="Primary QRF manifest")
     return manifest

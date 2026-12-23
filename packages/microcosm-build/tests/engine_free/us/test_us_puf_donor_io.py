@@ -13,6 +13,29 @@ from microcosm.build.us_runtime.puf_source_agi import (
 )
 
 
+def test_pool_drops_the_national_draw_after_aging(monkeypatch):
+    arrays = {"tax_unit_id": np.array([1]), "household_weight": np.array([1.0])}
+    monkeypatch.setattr(puf_donor_io, "_read_processed_puf_arrays", lambda _: arrays)
+    for name in (
+        "source_year_puf_adjusted_gross_income",
+        "processed_puf_tax_unit_partnership_s_corp_income",
+        "source_year_puf_partnership_s_corp_income",
+    ):
+        monkeypatch.setattr(puf_donor_io, name, lambda *args, **kwargs: None)
+    aging = object()
+    monkeypatch.setattr(
+        puf_donor_io, "prepare_us_puf_donor_aging", lambda **kwargs: aging
+    )
+
+    def build_donor(inputs, *, donor_aging, **kwargs):
+        assert donor_aging is aging
+        return pd.DataFrame(inputs).assign(puf_se_health_deduction=120)
+
+    monkeypatch.setattr(puf_donor_io, "puf_tax_unit_donor_from_arrays", build_donor)
+    result = load_puf_tax_unit_donor("processed", "source", facts=(), build_year=2024)
+    pd.testing.assert_frame_equal(result, pd.DataFrame(arrays))
+
+
 def _write_processed_arrays(path: Path, arrays: dict[str, np.ndarray]) -> None:
     with h5py.File(path, "w") as h5:
         for name, values in arrays.items():

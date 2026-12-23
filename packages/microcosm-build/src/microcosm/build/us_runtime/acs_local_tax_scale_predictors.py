@@ -8,7 +8,8 @@ on ACS rows (``donor_combined_components`` and ``recipient_combined_sources``
 of :func:`~microcosm.build.us_runtime.acs_transfer.acs_transfer_execution_contract_identity`):
 the retirement predictor sums five pension and IRA leaves on the donor and is
 ACS ``RETP`` on ACS rows; the investment predictor sums six interest,
-dividend, rental and estate leaves and is ACS ``INTP``; the Social Security
+dividend, rental and estate leaves and is ACS ``INTP`` (its rent is the
+survey report, ``RNT_VAL``, on every donor row); the Social Security
 predictor sums four leaves and is ACS ``SSP``. An ACS person who answers
 zero draws as a donor row with none of what the predictor sums
 (microcosm#2022). On the 5 December staging, the inputs many people hold in

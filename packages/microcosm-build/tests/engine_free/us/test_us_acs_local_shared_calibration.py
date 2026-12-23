@@ -223,7 +223,7 @@ def test_the_default_stamp_and_summary_record_nothing_new(calibrate_run) -> None
         "weights_sha256",
     }
     assert summary["solver_settings"]["target_loss"]["weighting"] == (
-        lw.US_FISCAL_TARGET_LOSS_WEIGHTING
+        lw.US_ACS_LOCAL_TARGET_LOSS_WEIGHTING
     )
 
 

@@ -199,7 +199,7 @@
        "policy": {
         "const": "declared_min_support_with_receipt"
        },
-       "manifest_schema_version": {"const": 2},
+       "manifest_schema_version": {"const": 4},
        "legacy_contract": {
         "$ref": "#/$defs/tail_support_contract"
        }
@@ -574,7 +574,7 @@
     "acs_base_self_employment_policy"
    ],
    "properties": {
-    "version": {"const": 2},
+    "version": {"const": 3},
     "operation": {"const": "shared_all_or_nothing_identity_reconciliation"},
     "execution_scope": {"const": "whole_pool"},
     "declared_person_columns": {

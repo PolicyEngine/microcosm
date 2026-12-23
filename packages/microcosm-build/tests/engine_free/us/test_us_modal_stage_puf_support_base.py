@@ -1325,6 +1325,35 @@ def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
     assert not (tmp_path / "runs").exists()
 
 
+def test_the_clone_is_unverified_when_its_commit_pins_another_facts_file(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The check and the run both read _git_state, so each refuses such a plan
+    # before it stages an input.
+    path = ROOT / "docs" / "us-modal-stage-route-a-rerun-base-plan.json"
+    data = json.loads(path.read_text())
+    data["source"]["commit"] = _committed_plan().commit
+    plan = plan_lib.parse_plan(data)
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (tmp_path / crosswalk).parent.mkdir(parents=True)
+    shutil.copy(ROOT / crosswalk, tmp_path / crosswalk)
+    (pinned,) = plan.tool.tree_pins
+    (tmp_path / pinned.path).parent.mkdir(parents=True)
+    monkeypatch.setattr(plan_lib, "IMAGE_REPO_ROOT", str(tmp_path))
+    monkeypatch.setattr(app, "_git", lambda *_parts: "")
+    monkeypatch.setattr(app, "_verify_branch", lambda _plan: {"branch_verified": True})
+
+    planned = plan.inputs["base_ledger_facts"].sha256
+    for digest, verified in ((planned, True), ("a" * 64, False)):
+        (tmp_path / pinned.path).write_text(json.dumps({pinned.key: digest}))
+        state = app._git_state(plan)
+        rows = {row["name"]: row.get("problem") for row in state["tree_files"]}
+        assert set(rows) == {"cd_vintage_crosswalk", "base_ledger_facts"}
+        assert rows["cd_vintage_crosswalk"] is None
+        assert (rows["base_ledger_facts"] is None) is verified
+        assert state["tree_files_verified"] is verified
+
+
 def test_run_stage_refuses_a_small_disk_before_staging(
     app, tmp_path: Path, monkeypatch
 ) -> None:

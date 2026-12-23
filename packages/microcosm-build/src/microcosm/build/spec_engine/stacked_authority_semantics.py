@@ -313,7 +313,7 @@ def _late_families(
 def _late_transfer_surface(
     imputation: Mapping[str, object],
 ) -> tuple[dict[str, dict[str, list[str]]], str, int, str]:
-    """Compile the 72-target post-PUF surface and its shared donor contract."""
+    """Compile the post-PUF surface and its shared donor contract."""
 
     surface: dict[str, dict[str, list[str]]] = {}
     donor_channels: set[str] = set()
@@ -427,6 +427,11 @@ def _late_transfer_surface(
 def _primary_puf_output_keys(
     imputation: Mapping[str, object],
 ) -> set[tuple[str, str]]:
+    """Return the targets the tax-record step writes on copies.
+
+    These are its drawn targets, and the facts it places from a draw. The
+    ownership matrix names those: the student facts behind the education credits.
+    """
     primary = [
         family
         for value in _array(imputation.get("families"), location="imputation/families")
@@ -456,6 +461,28 @@ def _primary_puf_output_keys(
                 ),
             )
         )
+    graph = _mapping(
+        imputation.get("producer_graph"), location="imputation/producer_graph"
+    )
+    where = "imputation/producer_graph/ownership_matrix"
+    for index, value in enumerate(
+        _array(graph.get("ownership_matrix"), location=where)
+    ):
+        row = _mapping(value, location=f"{where}/{index}")
+        if (row.get("final_owner"), row.get("finalization")) == (
+            "primary_puf_qrf",
+            "primary_write",
+        ):
+            keys.add(
+                (
+                    _nonempty_string(
+                        row.get("entity"), location=f"{where}/{index}/entity"
+                    ),
+                    _nonempty_string(
+                        row.get("target"), location=f"{where}/{index}/target"
+                    ),
+                )
+            )
     return keys
 
 

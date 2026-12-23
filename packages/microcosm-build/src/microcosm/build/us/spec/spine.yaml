@@ -49,7 +49,7 @@ pipeline_contract:
   - calibrate
   - select_exact_k
   qbi_reconciliation:
-    version: 2
+    version: 3
     operation: shared_all_or_nothing_identity_reconciliation
     execution_scope: whole_pool
     declared_person_columns:
@@ -194,6 +194,14 @@ seed_site_bindings:
   - kind: source_stage
     id: puf_tax_detail
 - site: puf_live_aggregate_disaggregation
+  owners:
+  - kind: source_stage
+    id: puf_tax_detail
+- site: puf_rental_carriers
+  owners:
+  - kind: source_stage
+    id: puf_tax_detail
+- site: survey_rental_line_26
   owners:
   - kind: source_stage
     id: puf_tax_detail
@@ -387,6 +395,10 @@ seed_site_bindings:
     id: medicaid_take_up
   - kind: source_stage
     id: snap_state_take_up
+- site: puf_se_health_deduction
+  owners:
+  - kind: source_stage
+    id: other_health_insurance_premiums
 - site: snap_take_up_assignment
   owners:
   - kind: source_stage
@@ -555,6 +567,10 @@ seed_site_bindings:
   owners:
   - kind: pipeline_operation
     id: prepare_stacked_tail_derivation
+- site: retirement_contributions_cps_joint_draw
+  owners:
+  - kind: source_stage
+    id: retirement_contributions
 - site: torch_calibration_reseed
   owners:
   - kind: pipeline_operation
@@ -672,7 +688,7 @@ support_roles:
   tail_support:
     strata: filing_status
     policy: declared_min_support_with_receipt
-    manifest_schema_version: 2
+    manifest_schema_version: 4
     legacy_contract:
       contract_id: puf_capital_gains_tail_per_filing_status_support
       version: 1
@@ -690,7 +706,7 @@ support_roles:
         filing_status: SURVIVING_SPOUSE
       candidate_universe: unique single-tax-unit PUF-detail recipient households with weight capacity
         for the global maximum assigned tail-donor weight
-      required_minimum: selected_q99_5_tail_donor_count_in_filing_status
+      required_minimum: selected_tail_donor_count_in_filing_status
       insufficient_support_action: skip_entire_filing_status_attachment_without_widening
       agi_band_policy: nearest_band_first_then_all_agi_bands_within_filing_status
       agi_band_count: 22

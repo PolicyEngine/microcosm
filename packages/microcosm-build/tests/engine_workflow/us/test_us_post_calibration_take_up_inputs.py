@@ -114,8 +114,8 @@ def test_snap_take_up_leaves_medicaid_eligibility_unchanged_in_2024(
 
 
 def test_premium_attribution_changes_medicaid_eligibility(builder) -> None:
-    """The other-health stage sets ``is_self_employed`` from self-employment
-    income and attributes reported premiums to ``health_insurance_premiums``.
+    """The early premium step sets ``is_self_employed`` from business earnings
+    and attributes premiums to ``health_insurance_premiums``.
     The self-employed health insurance deduction then lowers this adult's
     income below California's Medicaid limit, so the eligibility computed
     after the stage differs from the one computed before it."""
@@ -177,9 +177,8 @@ def test_reused_december_ssi_equals_a_fresh_pass_on_the_export_frame(
     post-calibration December SSI pass takes every value from the first pass
     and runs one batch as a check.
 
-    On policyengine-us 2.145.3, December ``uncapped_ssi``'s graph reaches
-    eleven of the columns the stages between the passes write, through a COLA
-    means test that is off in 2024 (the engine-contract test). The stages'
+    December ``uncapped_ssi``'s graph reaches some columns written between
+    the passes through a COLA means test that is off in 2024. The stages'
     outputs leave the values unchanged
     (``test_columns_written_between_the_ssi_passes_leave_december_ssi_unchanged``)
     but change the inputs of each household they write to: with them written,
@@ -220,33 +219,28 @@ def test_reused_december_ssi_equals_a_fresh_pass_on_the_export_frame(
 def test_reused_medicaid_eligibility_reruns_the_households_whose_inputs_changed(
     builder, system
 ) -> None:
-    """Medicaid and SNAP take-up flags that differ from the engine default and
-    the other-health stage's premium attribution change the inputs of six
-    households, which are rerun; the seventh keeps its first-pass value.
+    """Take-up flags change for six households. Both passes see the deduction."""
 
-    Both flags are inputs of ``is_medicaid_eligible`` on policyengine-us
-    2.145.3, through work-requirement formulas that do not apply in 2024 (the
-    engine-contract test)."""
-
-    frame = take_up_pass_frame()
-    record = builder._household_pass_record(
-        frame, _medicaid_eligibility(builder, frame), variable="is_medicaid_eligible"
-    )
-    medicaid_take_up, snap_state_take_up, _ = stages_between_medicaid_passes()
-    # Variant 0 sets every other person's Medicaid flag and every other SPM
-    # unit's SNAP flag to False (both engine defaults are True): households 2
-    # to 7. Attribution changes household 4.
-    staged = with_stage_outputs(
-        frame, (medicaid_take_up, snap_state_take_up), variant=0, system=system
-    )
-    attributed = with_person_columns(
-        staged,
+    frame = with_person_columns(
+        take_up_pass_frame(),
         SELF_EMPLOYED_PERSON_ID,
         health_insurance_premiums=5_000.0,
         is_self_employed=True,
     )
+    first = _medicaid_eligibility(builder, frame)
+    assert by_person_id(frame, first)[SELF_EMPLOYED_PERSON_ID]
+    record = builder._household_pass_record(
+        frame, first, variable="is_medicaid_eligible"
+    )
+    medicaid_take_up, snap_state_take_up, _ = stages_between_medicaid_passes()
+    # Variant 0 sets every other person's Medicaid flag and every other SPM
+    # unit's SNAP flag to False (both engine defaults are True): households 2
+    # to 7.
+    staged = with_stage_outputs(
+        frame, (medicaid_take_up, snap_state_take_up), variant=0, system=system
+    )
     export_frame = builder._with_calibrated_weights(
-        attributed, np.asarray([5.5, 0.25, 9.0, 1.75, 3.0, 12.0, 0.5])
+        staged, np.asarray([5.5, 0.25, 9.0, 1.75, 3.0, 12.0, 0.5])
     )
 
     reuse = builder._reuse_household_pass(
@@ -261,8 +255,6 @@ def test_reused_medicaid_eligibility_reruns_the_households_whose_inputs_changed(
     assert reuse.values.tobytes() == fresh.tobytes()
     assert (reuse.reused_households, reuse.recomputed_households) == (1, 6)
     assert (reuse.checked_households, reuse.check_failed) == (1, False)
-    # The self-employed adult's eligibility comes from the rerun, not the
-    # first pass, which had it ineligible.
     assert by_person_id(export_frame, reuse.values)[SELF_EMPLOYED_PERSON_ID]
 
 

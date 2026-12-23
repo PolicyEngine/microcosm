@@ -6,6 +6,10 @@ The forest then learned output = input: every PUF-clone record came back with
 its survey wages, and nothing was imputed above ASEC topcodes. These tests pin
 the replacement: demographics plus the unit's weighted income rank in its own
 population, matched to the donor's rank in the PUF population.
+
+A PUF return holds the filer's and spouse's income and no dependent's, so the
+survey side of the rank and of the earnings flag reads the head and spouse
+only (microcosm#2105). Unit size and dependent count cover everybody.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from microcosm.build.us_runtime import (
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     clone_us_frame_for_puf_support,
     impute_us_puf_tax_detail_support,
+    prepare_us_puf_tax_detail_chain_inputs,
     puf_support,
     puf_tax_unit_donor_from_arrays,
     support_channel_column,
@@ -37,6 +42,9 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 _RANK = "puf_predictor_income_rank_share"
 _EARNS = "puf_predictor_has_earnings"
+_SIZE = "puf_predictor_tax_unit_person_count"
+_DEPENDENTS = "puf_predictor_dependent_count"
+_HEAD, _SPOUSE, _DEPENDENT = "HEAD", "SPOUSE", "DEPENDENT"
 
 
 def _output_leaves(source: str) -> set[str]:
@@ -339,24 +347,42 @@ def _recipient_frame(
 ) -> Frame:
     """Single-person survey tax units, cloned into the PUF-detail channel."""
 
-    n = len(wages)
-    ids = np.arange(1, n + 1, dtype="int64")
     survey_wages = np.asarray(wages, dtype=np.float64)
     if topcode is not None:
         survey_wages = np.minimum(survey_wages, topcode)
-    zeros = np.zeros(n, dtype=np.float64)
+    return _family_frame(
+        [
+            [(role, wage)]
+            for role, wage in zip(
+                roles if roles is not None else [_HEAD] * len(wages),
+                survey_wages.tolist(),
+                strict=True,
+            )
+        ]
+    )
+
+
+def _family_frame(units: list[list[tuple[object, float]]]) -> Frame:
+    """Survey tax units of ``(role, wage)`` people, cloned as above."""
+
+    n = len(units)
+    ids = np.arange(1, n + 1, dtype="int64")
+    unit_of_person = np.repeat(ids, [len(unit) for unit in units])
+    people = [person for unit in units for person in unit]
+    person_ids = np.arange(1, len(people) + 1, dtype="int64")
+    zeros = np.zeros(len(people), dtype=np.float64)
     person = pd.DataFrame(
         {
-            "person_id": ids,
-            "person_household_id": ids,
-            "person_tax_unit_id": ids,
-            "person_spm_unit_id": ids,
-            "person_family_id": ids,
-            "person_marital_unit_id": ids,
-            "age": np.full(n, 45, dtype="int64"),
-            "is_female": np.zeros(n, dtype=bool),
-            "tax_unit_role_input": roles if roles is not None else ["HEAD"] * n,
-            "employment_income_before_lsr": survey_wages,
+            "person_id": person_ids,
+            "person_household_id": unit_of_person,
+            "person_tax_unit_id": unit_of_person,
+            "person_spm_unit_id": unit_of_person,
+            "person_family_id": unit_of_person,
+            "person_marital_unit_id": person_ids,
+            "age": np.full(len(people), 45, dtype="int64"),
+            "is_female": np.zeros(len(people), dtype=bool),
+            "tax_unit_role_input": [role for role, _ in people],
+            "employment_income_before_lsr": [wage for _, wage in people],
             "self_employment_income_before_lsr": zeros,
             "taxable_interest_income": zeros,
             "qualified_dividend_income": zeros,
@@ -375,7 +401,7 @@ def _recipient_frame(
         ),
         "spm_unit": pd.DataFrame({"spm_unit_id": ids}),
         "family": pd.DataFrame({"family_id": ids}),
-        "marital_unit": pd.DataFrame({"marital_unit_id": ids}),
+        "marital_unit": pd.DataFrame({"marital_unit_id": person_ids}),
     }
     return clone_us_frame_for_puf_support(
         Frame(
@@ -415,6 +441,99 @@ def test_recipient_demographics_require_constructed_tax_unit_roles() -> None:
     )
     with pytest.raises(ValueError, match="tax_unit_role_input"):
         puf_support._tax_unit_feature_frame(frame, PUF_TAX_DETAIL_DEFAULT_PREDICTORS)
+
+
+def _recipient_features(frame: Frame, *, pooled: bool) -> pd.DataFrame:
+    """The predictors each survey unit's PUF half is drawn with, by unit."""
+
+    if pooled:
+        # The pooled path binds the ACS earnings universe, whose raw columns
+        # an all-ASEC frame leaves without a scoped row.
+        frame = frame.with_columns("person", WAGP=0.0, SEMP=0.0)
+    prepared = prepare_us_puf_tax_detail_chain_inputs(
+        frame,
+        puf_tax_unit_donor_from_arrays(
+            _donor_arrays(), person_outputs=_DONOR_OUTPUTS, tax_unit_outputs=()
+        ),
+        predictors=PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
+        person_outputs=("employment_income_before_lsr",),
+        tax_unit_outputs=(),
+        require_complete_recipient_predictors=pooled,
+    )
+    if pooled:
+        mapping = prepared.recipient_predictor_universe["predictor_source_mapping"]
+        assert mapping[_EARNS]["columns"] == [
+            "employment_income_before_lsr",
+            "self_employment_income_before_lsr",
+            "tax_unit_role_input",
+        ]
+        assert mapping[_RANK]["columns"][-1] == "tax_unit_role_input"
+    source_units = frame.table("tax_unit")[support_source_id_column("tax_unit")]
+    features = prepared.recipient_features
+    return features.set_axis(source_units.loc[features.index].to_numpy()).sort_index()
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_a_dependents_job_is_not_the_filers_earnings(pooled: bool) -> None:
+    features = _recipient_features(
+        _family_frame(
+            [
+                [(_HEAD, 0.0), (_DEPENDENT, 8_000.0)],
+                [(_DEPENDENT, 10_000.0), (_HEAD, 90_000.0)],
+                [(_HEAD, 95_000.0)],
+                [(_HEAD, 0.0), (_SPOUSE, 20_000.0)],
+                [(_HEAD, 0.0)],
+            ]
+        ),
+        pooled=pooled,
+    )
+    # Unit 1's only earner is a dependent; unit 4's is the spouse.
+    assert features[_EARNS].tolist() == [0.0, 1.0, 1.0, 1.0, 0.0]
+    # Filers' totals are 0, 90,000, 95,000, 20,000 and 0. Adding the
+    # dependents' wages would put unit 2 above unit 3 and unit 1 above unit 5.
+    np.testing.assert_allclose(features[_RANK], [0.8, 0.3, 0.1, 0.5, 0.8])
+    # Everybody still counts towards the unit's size and dependents.
+    assert features[_SIZE].tolist() == [2.0, 2.0, 1.0, 2.0, 1.0]
+    assert features[_DEPENDENTS].tolist() == [1.0, 1.0, 0.0, 0.0, 0.0]
+
+
+def test_survey_and_puf_sides_agree_on_the_same_units() -> None:
+    # The donor units' filers as survey units, except that here the dependents
+    # work too. A PUF dependent always holds zero.
+    donor = puf_tax_unit_donor_from_arrays(
+        {**_donor_arrays(), "household_weight": [1.0, 1.0, 1.0]},
+        person_outputs=_DONOR_OUTPUTS,
+        tax_unit_outputs=(),
+    )
+    survey = _family_frame(
+        [
+            [(_HEAD, 900.0), (_SPOUSE, 100.0), (_DEPENDENT, 5_000.0)],
+            [(_HEAD, 400.0)],
+            [(_HEAD, 50.0), (_DEPENDENT, 700.0)],
+        ]
+    )
+    features = _recipient_features(survey, pooled=False)
+    for predictor in (_RANK, _EARNS, _SIZE, _DEPENDENTS):
+        np.testing.assert_allclose(features[predictor], donor[predictor])
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.parametrize("bad_role", [None, "OTHER"])
+def test_recipient_income_refuses_a_missing_or_unknown_role(
+    pooled: bool, bad_role: str | None
+) -> None:
+    frame = _family_frame([[(_HEAD, 1.0), (bad_role, 2.0)], [(_HEAD, 3.0)]])
+    with pytest.raises(ValueError, match=r"tax_unit_role_input.*microcosm#2105"):
+        _recipient_features(frame, pooled=pooled)
+
+
+def test_recipient_income_refuses_a_total_held_only_by_the_unit() -> None:
+    frame = _family_frame([[(_HEAD, 1.0), (_DEPENDENT, 2.0)]])
+    frame = frame.replace_tables(
+        person=frame.table("person").drop(columns="employment_income_before_lsr")
+    ).with_columns("tax_unit", employment_income=3.0)
+    with pytest.raises(ValueError, match="only a tax-unit total.*microcosm#2105"):
+        puf_support._tax_unit_feature_frame(frame, (_EARNS,))
 
 
 def test_strict_recipient_surface_names_a_tax_unit_without_a_head() -> None:

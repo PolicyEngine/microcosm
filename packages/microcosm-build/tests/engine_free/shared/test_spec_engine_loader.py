@@ -99,7 +99,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
     assert first.spec_sha256 == (
-        "b6753a1283dfaa9421996d69c5023c694be8a132174cff5d71fc0f15e7f6c441"
+        '5d2fc6472d1bbb90e9d27ecf4cf6854a8ab8815a2730eafbc681e69c69ec96da'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

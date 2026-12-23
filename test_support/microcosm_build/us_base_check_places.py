@@ -64,7 +64,11 @@ US_BASE_STEP_ENTRIES: dict[str, tuple[str, ...]] = {
         "us_base_misc_itemized",
     ),
     "retirement_contributions_post_clone": ("us_base_retirement_contributions",),
-    "retirement_distributions_post_clone": ("us_base_retirement_distributions",),
+    "retirement_distributions_post_clone": (
+        "us_base_retirement_distributions",
+        "us_base_support_half_levels",
+        "us_base_dependent_drawn_income",
+    ),
     "education_inputs_post_clone": (
         "us_base_education_inputs",
         "us_base_esi_premiums_post_clone",

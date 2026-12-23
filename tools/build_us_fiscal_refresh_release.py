@@ -330,6 +330,7 @@ from microcosm.build.us_runtime import (
     with_us_snap_state_take_up,
     with_us_snap_take_up_inputs,
     with_us_spm_independence_role,
+    with_us_ssdi_medicare_months,
     with_us_ssi_disability_criteria,
     with_us_ssi_take_up,
     with_us_take_up_inputs,
@@ -389,6 +390,9 @@ from microcosm.build.us_runtime.demographics import (
     population_by_age_from_sim,
     write_demographics,
 )
+from microcosm.build.us_runtime.dependent_drawn_income import (
+    us_dependent_drawn_income_gate,
+)
 from microcosm.build.us_runtime.educational_attainment import (
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
     US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
@@ -410,9 +414,13 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    GIFT_COMPARISONS,
+    ITEMIZED_AGI_BANDS,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
+    TOP_CHARITY_AMOUNT,
     require_complete_us_s1501_attainment_cells,
+    require_national_pension_deduction,
 )
 from microcosm.build.us_runtime.fsa_student_loan_targets import (
     FSA_BOUND_TABLES,
@@ -430,10 +438,12 @@ from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
     load_simulation_ready_us_multispine_pool,
+    reference_person_rule_attributes,
     refuse_denied_frame,
     refuse_denied_pool_h5,
     refuse_denied_pool_h5_digest,
     require_authenticated_us_multispine_pool_h5,
+    restore_reference_person_rules,
     us_multispine_pool_release_receipt,
 )
 from microcosm.build.us_runtime.household_batch_files import (
@@ -489,6 +499,7 @@ from microcosm.build.us_runtime.input_run_pool import (
     INPUT_RUN_LABELS,
     MEDICAID_ELIGIBILITY_RUN,
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    SE_HEALTH_LIMIT_RUN,
     SNAP_ELIGIBILITY_RUN,
     InputRunUnit,
     InputRunUnitResult,
@@ -534,6 +545,12 @@ from microcosm.build.us_runtime.medicare_irmaa_holdout import (
     write_medicare_irmaa_holdout,
 )
 from microcosm.build.us_runtime.nonzero_shares import us_nonzero_shares
+from microcosm.build.us_runtime.other_health_insurance import (
+    US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS,
+    US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES,
+    require_se_health_draw,
+    with_us_se_health_inputs,
+)
 from microcosm.build.us_runtime.parity_reference import (
     EcpsParityReference,
     ParityKnownGap,
@@ -637,6 +654,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_OUTPUT_COLUMNS,
     SSITakeUpPriorBasis,
 )
+from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.target_compilation_pool import (
     REFORM_UNIT_BATCHES,
     TargetCompilationUnit,
@@ -656,6 +674,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS,
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
+    is_fiscal_comparison,
     parse_target_family_loss_multipliers,
     parse_target_loss_multipliers,
 )
@@ -665,6 +684,7 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
+from microcosm.build.us_runtime.target_nesting import last_pass_receipt, nesting_record
 from microcosm.build.us_runtime.target_row_cache import (
     read_target_rows,
     write_target_rows,
@@ -694,10 +714,12 @@ from microcosm.calibrate import (
     TargetSpec,
     calibrate,
     calibrate_l0_refit,
+    effective_sample_size,
     relative_error_loss,
     without_constraint_matrix,
 )
 from microcosm.calibrate.diagnostics import (
+    target_fit_counts,
     target_surface_payload,
     write_calibration_diagnostics,
 )
@@ -1038,7 +1060,15 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # immigration labels and native ASEC/ACS origin/arrival evidence
 # (microcosm#767); earlier checkpoints cannot attest those per-draw
 # calibration columns or mask semantics.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
+# 17: CBO gains take the positive part after netting each tax unit's gains.
+# Table 1.4 loss rows use the engine's limited capital loss deduction.
+# 17 was also used on another branch: the tax return sets self-employed
+# health premiums before eligibility passes. Older target rows can reflect
+# different deductions and claims.
+# 18: keep partial deductions and match displaced premiums to earnings
+# limits. Recompute target rows built under the old placement rule.
+# 19: the first version with both changes above.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 19
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 # The most selection solves an --l0-target-records search may spend: the
@@ -1067,8 +1097,8 @@ US_SOCIAL_SECURITY_COMPONENT_TARGET_ROLES = {
 US_CRITICAL_TARGET_FIT_REQUIREMENTS = US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS
 
 #: Blanket within-tolerance blocking for every national SOI Pub 1304 Table 1.4
-#: dollar row (microcosm#462). The exact-name register above only blocks rows
-#: someone enumerated; Build M shipped the Table 1.4 capital-gain-distributions
+#: dollar row whose name ends in `_amount` (microcosm#462). The exact-name
+#: register above only blocks rows someone enumerated; Build M shipped the Table 1.4 capital-gain-distributions
 #: dollar row at +634.8% relative error (and net capital gains at -25.6%) with
 #: both recorded in its own calibration_diagnostics.json, because no register
 #: named them. 0.25 is the established broad-fit bound (the per-family hard
@@ -1349,6 +1379,7 @@ US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME = "us_cps_educational_attainment.
 US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS: dict[str, str] = {
     "us_cps_educational_attainment": US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME,
 }
+US_SE_HEALTH_RECEIPT_FILENAME = "us_se_health_premiums.json"
 US_ACA_APTC_TARGET_TABLE = "cms_aca_aptc_recipients_by_state"
 US_ACA_TARGET_ROLE_TABLES = {
     "aca_ptc_recipients": US_ACA_APTC_TARGET_TABLE,
@@ -1783,7 +1814,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Multiply the compiled loss weight of one target, named by its "
             "diagnostic row name (e.g. irs_soi.ty2022.historic_table_2.us.all."
             "income_tax_liability_amount@2024=4), by MULTIPLIER before "
-            "calibration (repeatable). Applied after the family multipliers, "
+            "calibration (repeatable). A total also scales its itemized income "
+            "bands. Scored-only rows carry no weight. Applied after family multipliers, "
             "after which the weight vector is renormalized to mean 1. Both "
             "stages of the L0+refit arm, and the dense arm, use the weights. "
             "The build fails if NAME@PERIOD matches no compiled target; "
@@ -2043,7 +2075,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional path to the Federal Reserve SCF 2022 full public Stata "
             "extract (p22i6.dta) used for household auto-loan balance and "
-            "interest. When omitted, scf2022s.zip is downloaded and its member "
+            "interest and for the survey half's retirement accounts. When "
+            "omitted, scf2022s.zip is downloaded and its member "
             "p22i6.dta is cached. The file must match the member "
             "us_runtime/scf_auto_loans.py pins; any other is refused."
         ),
@@ -4612,6 +4645,8 @@ def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
         "family": dataset.family,
         "marital_unit": dataset.marital_unit,
     }
+    with pd.HDFStore(path, mode="r") as store:
+        restore_reference_person_rules(store, tables)
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
     frame = Frame.adopt(
@@ -4877,6 +4912,19 @@ def _write_release_location_attributes(
             f"Release H5 {dataset_path} household-location attributes "
             f"{written!r} differ from the base's {dict(attributes)!r}."
         )
+
+
+def _write_release_reference_person_rules(
+    dataset_path: Path, rules: Mapping[str, str]
+) -> None:
+    """Record on the release H5 which rule made its debt and vehicle draws."""
+
+    if not rules:
+        return
+    with pd.HDFStore(dataset_path, mode="a") as store:
+        root = store.get_node("/")._v_attrs
+        for key, rule in rules.items():
+            root[key] = rule
 
 
 def _load_incumbent_diagnostics_payload(path: Path | None) -> dict[str, object]:
@@ -5400,14 +5448,14 @@ _INPUT_RUN_TELEMETRY_STAGES: Mapping[str, str] = {
     ACA_SOURCE_INPUT_RUN: "source_inputs",
     MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
     SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
+    SE_HEALTH_LIMIT_RUN: "se_health_inputs",
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
     DECEMBER_SSI_RUN + _AFTER_CALIBRATION: "take_up_final_diagnostics",
     MEDICAID_ELIGIBILITY_RUN + _AFTER_CALIBRATION: "medicaid_final_diagnostics",
 }
 
-#: Each run's per-batch function in this tool, by name; the
-#: other-health-insurance premiums' is
-#: ``other_health_insurance.modeled_premium_batch``.
+#: The two health runs use batch functions from other_health_insurance.
+#: The rest are defined in this tool.
 _INPUT_RUN_BATCH_FUNCTIONS: Mapping[str, str] = {
     DECEMBER_SSI_RUN: "_december_ssi_batch",
     ACA_SOURCE_INPUT_RUN: "_aca_source_input_batch",
@@ -5420,6 +5468,8 @@ def _input_run_batch_function(run: str) -> Callable[..., Any]:
     """The run's per-batch function, looked up when this is called, so a
     stand-in a test installs in this process, or in a worker through
     ``worker_setup``, is the one that runs."""
+    if run == SE_HEALTH_LIMIT_RUN:
+        return us_other_health_insurance.business_limit_batch
     if run == OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
         return us_other_health_insurance.modeled_premium_batch
     return globals()[_INPUT_RUN_BATCH_FUNCTIONS[run]]
@@ -10632,6 +10682,31 @@ def _base_variables_from_metadata(metadata: Mapping[str, str]) -> tuple[str, ...
     return (metadata["base_variable"],)
 
 
+_MEASURE_MODES = frozenset(
+    {"sum", "indicator_sum", "less_than_indicator_sum", "positive_tax_unit_sum"}
+)
+
+
+def _validate_measure_mode(metadata: Mapping[str, str]) -> None:
+    """Reject unsupported options before filtering, batching or caching a row."""
+
+    mode = metadata.get("measure_mode", "sum")
+    if mode not in _MEASURE_MODES:
+        raise ValueError(f"Unknown measure mode {mode!r}.")
+    if mode == "positive_tax_unit_sum":
+        for key in (
+            "age_lower_bound",
+            "age_upper_bound",
+            "indicator_filter_variable",
+            "indicator_less_than",
+            "indicator_map_to",
+            "indicator_months",
+            "positive_indicator",
+        ):
+            if metadata.get(key) is not None:
+                raise ValueError(f"positive_tax_unit_sum does not support {key}.")
+
+
 def _less_than_from_metadata(metadata: Mapping[str, str]) -> float | None:
     mode = metadata.get("measure_mode", "sum")
     threshold = metadata.get("indicator_less_than")
@@ -10676,11 +10751,32 @@ def _combined_household_values(
     variables: tuple[str, ...],
     tax_unit_positions: np.ndarray,
     positive_indicator: bool = False,
+    positive_tax_unit_sum: bool = False,
     map_to: str | None = None,
     filter_variable: str | None = None,
     less_than: float | None = None,
     period: int | str = PERIOD,
 ) -> np.ndarray:
+    if positive_tax_unit_sum:
+        if (
+            positive_indicator
+            or map_to is not None
+            or filter_variable is not None
+            or less_than is not None
+            or period != PERIOD
+        ):
+            raise ValueError(
+                "positive_tax_unit_sum requires the annual period and cannot "
+                "take a filter, indicator, threshold or map_to."
+            )
+        # Net all members of each tax unit before adding gains across units.
+        (variable,) = variables
+        values = _soi_tax_unit_values(
+            frame=frame, simulation=simulation, system=system, variable=variable
+        )
+        return _collapse_tax_unit(
+            np.maximum(values, 0.0), tax_unit_positions, frame.n("household")
+        )
     if len(variables) == 1:
         return _household_values(
             frame=frame,
@@ -11348,6 +11444,7 @@ def _base_simulation_household_columns(
                         variables=base_variables,
                         tax_unit_positions=tax_unit_positions,
                         positive_indicator=mode == "indicator_sum",
+                        positive_tax_unit_sum=mode == "positive_tax_unit_sum",
                         map_to=map_to,
                         filter_variable=filter_variable,
                         less_than=less_than,
@@ -11409,8 +11506,22 @@ def _base_simulation_household_columns(
                 0.0,
             )
 
+    # Older feeds omit these rows. Only ask the engine for them when needed.
+    optional_soi = {
+        "charitable_cash_donations",
+        "charitable_non_cash_donations",
+        "limited_capital_loss",
+        "education_tax_credits",
+        "refundable_american_opportunity_credit",
+    }
+    requested_soi = {
+        spec.metadata.get("source_variable", spec.metadata["variable"])
+        for spec in soi_specs
+    }
     variable_cache: dict[str, np.ndarray] = {}
     for source_name, pe_name in SOI_VARIABLE_MAP.items():
+        if source_name in optional_soi and source_name not in requested_soi:
+            continue
         if source_name == "ctc":
             if pe_name not in system.variables:
                 continue
@@ -11435,6 +11546,13 @@ def _base_simulation_household_columns(
             continue
         variable_cache[source_name] = _soi_tax_unit_values(
             frame=frame, simulation=simulation, system=system, variable=pe_name
+        )
+    if "education_tax_credits" in variable_cache:
+        # The engine limits both components in order. Apply the baseline
+        # ceiling to supplied values too, before counting positive returns.
+        variable_cache["education_tax_credits"] = np.minimum(
+            variable_cache["education_tax_credits"],
+            variable_cache["income_tax_before_credits"],
         )
     for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
         if minuend not in system.variables or subtrahend not in system.variables:
@@ -12500,6 +12618,8 @@ def _materialize_target_frame_and_rows(
             "target_materialization_cache_context is required when "
             "target_materialization_cache_dir is set."
         )
+    for spec in target_specs:
+        _validate_measure_mode(spec.metadata)
     _assert_supported_ledger_filter_metadata(target_specs)
     _assert_no_formula_owned_columns(base_frame)
     n_households = base_frame.n("household")
@@ -13555,6 +13675,32 @@ def _qrf_imputed_source_outputs() -> frozenset[str]:
     )
 
 
+def _qrf_numeric_values(series: pd.Series) -> np.ndarray:
+    return pd.to_numeric(series, errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+
+
+def _require_readable_amounts(series: pd.Series) -> None:
+    """Refuse a column holding a value that is there but isn't a number.
+
+    :func:`_qrf_numeric_values` reads such a value as zero, as it does a
+    missing one, so a share taken from the column would rest on a wrong total.
+    """
+    unread = series.notna() & pd.to_numeric(series, errors="coerce").isna()
+    if unread.any():
+        raise ValueError(f"{int(unread.sum()):,} value(s) can't be read as numbers.")
+
+
+def _qrf_entity_weights(
+    frame: Frame, entity: str, cache: dict[str, np.ndarray]
+) -> np.ndarray:
+    """Resolve weights once per entity on this frame."""
+    if entity not in cache:
+        cache[entity] = np.asarray(
+            frame.resolve_weights(entity).values, dtype=np.float64
+        )
+    return cache[entity]
+
+
 def _qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
@@ -13607,8 +13753,7 @@ def _qrf_tail_concentration_gate(
         if pd.api.types.is_bool_dtype(series):
             non_numeric.append(column)
             continue
-        column_values = pd.to_numeric(series, errors="coerce").fillna(0.0)
-        array = column_values.to_numpy(dtype=np.float64)
+        array = _qrf_numeric_values(series)
         nonzero_share = float((array != 0.0).mean()) if array.size else 0.0
         nonzero_shares[column] = nonzero_share
         nonzero_records[column] = int((np.isfinite(array) & (array != 0.0)).sum())
@@ -13616,12 +13761,8 @@ def _qrf_tail_concentration_gate(
             dense.append(column)
             dense_entities[column] = entity
             continue
-        if entity not in entity_weights:
-            entity_weights[entity] = np.asarray(
-                export_frame.resolve_weights(entity).values, dtype=np.float64
-            )
         values[column] = array
-        weights[column] = entity_weights[entity]
+        weights[column] = _qrf_entity_weights(export_frame, entity, entity_weights)
     gate = tail_concentration_gate(
         values,
         weights,
@@ -13632,7 +13773,7 @@ def _qrf_tail_concentration_gate(
     )
     single_record, unmeasured = _qrf_single_record_measurements(
         export_frame,
-        qrf_outputs,
+        nonzero_shares.keys(),
         sparse_values=values,
         sparse_weights=weights,
         dense_entities=dense_entities,
@@ -13647,59 +13788,53 @@ def _qrf_tail_concentration_gate(
         "sparse_nonzero_share_max": US_QRF_SPARSE_NONZERO_SHARE_MAX,
         "nonzero_shares": nonzero_shares,
         "nonzero_records": nonzero_records,
-        "single_record_concentration": {
-            "top_k": US_QRF_TAIL_CONCENTRATION_TOP_K,
-            "columns": single_record,
-            "unmeasured": unmeasured,
-        },
+        "single_record_concentration": _qrf_single_record_block(
+            single_record, unmeasured
+        ),
     }
     return gate, surface
 
 
 def _qrf_single_record_measurements(
     export_frame: Frame,
-    qrf_outputs: Sequence[str],
+    qrf_outputs: Iterable[str],
     *,
     sparse_values: Mapping[str, np.ndarray],
     sparse_weights: Mapping[str, np.ndarray],
-    dense_entities: Mapping[str, str],
-    entity_weights: Mapping[str, np.ndarray],
+    entity_weights: dict[str, np.ndarray],
+    dense_entities: Mapping[str, str] | None = None,
+    require_readable: bool = False,
 ) -> tuple[dict[str, dict[str, float | int | None]], dict[str, str]]:
-    """Each numeric QRF output's single-record measurements, after the gate.
+    """Measure each numeric output, reusing this frame's sparse gate inputs.
 
-    A sparse output reuses the values and weights the gate checked. For a
-    dense output the gate loop stored only the entity, so this reads the
-    column from the frame again, with the loop's two conversion statements.
-    A dense column's converted values stay in local names: this stores them
-    in no mapping and returns none of them. A dense output resolves its
-    entity's weights here, since the gate never weighs one, and reuses
-    weights that a sparse output of the same entity already resolved. Any
-    ``Exception``, from reading a dense column, from resolving weights or
-    from measuring, lists the output under ``unmeasured`` with the reason
-    :func:`_unmeasured_reason` builds, so no ``Exception`` from an output
-    fails the run. Both mappings keep the order of ``qrf_outputs``.
+    The base gate remembers dense outputs' entities. At final weights the
+    export supplies the entity for any column the top-k report did not load,
+    even if that report stopped early. Read those columns one at a time so
+    dense arrays stay out of the cache and errors affect only one column.
+
+    The base block reads each column as the gate does, a value that isn't a
+    number as zero. ``require_readable`` lists such a column as unmeasured.
     """
-    resolved = dict(entity_weights)
     columns: dict[str, dict[str, float | int | None]] = {}
     unmeasured: dict[str, str] = {}
     for column in qrf_outputs:
-        if column not in sparse_values and column not in dense_entities:
-            continue
         try:
+            if require_readable:
+                entity = export_frame.column_entity(column)
+                _require_readable_amounts(export_frame.table(entity)[column])
             if column in sparse_values:
                 column_values = sparse_values[column]
                 column_weights = sparse_weights[column]
             else:
-                entity = dense_entities[column]
-                series = export_frame.table(entity)[column]
-                numeric = pd.to_numeric(series, errors="coerce").fillna(0.0)
-                column_values = numeric.to_numpy(dtype=np.float64)
-                if entity not in resolved:
-                    resolved[entity] = np.asarray(
-                        export_frame.resolve_weights(entity).values,
-                        dtype=np.float64,
-                    )
-                column_weights = resolved[entity]
+                entity = (
+                    dense_entities[column]
+                    if dense_entities is not None
+                    else export_frame.column_entity(column)
+                )
+                column_values = _qrf_numeric_values(export_frame.table(entity)[column])
+                column_weights = _qrf_entity_weights(
+                    export_frame, entity, entity_weights
+                )
             columns[column] = single_record_concentration(
                 column_values,
                 column_weights,
@@ -13708,6 +13843,16 @@ def _qrf_single_record_measurements(
         except Exception as error:
             unmeasured[column] = _unmeasured_reason(error)
     return columns, unmeasured
+
+
+def _qrf_single_record_block(
+    columns: dict[str, dict[str, float | int | None]], unmeasured: dict[str, str]
+) -> dict[str, object]:
+    return {
+        "top_k": US_QRF_TAIL_CONCENTRATION_TOP_K,
+        "columns": columns,
+        "unmeasured": unmeasured,
+    }
 
 
 def _unmeasured_reason(error: Exception) -> str:
@@ -13820,38 +13965,61 @@ def _qrf_tail_gate_lines(
 
 #: Schema of ``qrf_tail_concentration.json``. Version 2 (17 Nov 2026) decides
 #: at base weights and adds ``weight_basis`` and ``final_weight_report``.
-US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 2
+#: Version 3 adds single-record measurements and flags at final weights. The
+#: report's own ``unmeasured`` entry now covers the top-k shares only; in
+#: version 2 it stood in for the whole report.
+US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 3
+US_QRF_SINGLE_RECORD_SHARE_FLAG = 0.05
+
+
+def _above_single_record_share(share: float | None) -> bool:
+    """Whether one record's share passes the flag by more than rounding.
+
+    Twenty equal records of weight 0.7 come out at 0.05000000000000001 each.
+    numpy adds a column up in pairs, so for up to 100 million records the
+    products, the total and the division together move a share by under 32
+    rounding steps (7e-15 of its value).
+    """
+    rounding = 32 * float(np.finfo(np.float64).eps)
+    return share is not None and share > US_QRF_SINGLE_RECORD_SHARE_FLAG * (
+        1 + rounding
+    )
 
 
 def _qrf_tail_final_weight_report(
-    export_frame: Frame, checked_columns: Sequence[str]
+    export_frame: Frame,
+    checked_columns: Sequence[str],
+    single_record_columns: Sequence[str],
 ) -> dict[str, object]:
-    """The checked columns' tail shares at the export's weights, reported only.
+    """Report top-k and single-record shares at the export's final weights.
 
     Calibration moves weight onto few carriers by design, so the share at
-    final weights is a diagnostic: it decides no verdict and joins no register
-    (ruled 17 Nov 2026; root fix #481). It measures the columns the base-weight
-    gate checked, with the gate's own parameters. Any ``Exception`` becomes an
-    ``unmeasured`` entry, so the report can never fail a run.
+    final weights decides no verdict and joins no register (ruled 17 Nov
+    2026, root fix #481). The top-k report covers the gate's sparse columns.
+    The single-record report covers every numeric output the base surface
+    lists, including any it could not measure at base weights. Its 0.05
+    threshold flags columns for inspection and has no effect on the verdict.
+    Each calculation turns any ``Exception`` it raises into an ``unmeasured``
+    reason, so neither suppresses the other or fails the run. The report's own
+    ``unmeasured`` entry covers the top-k shares only; the
+    ``single_record_concentration`` block lists a reason for each column,
+    including one that holds a value it can't read as a number. The top-k
+    shares count such a value as zero, as the gate does.
     """
-
+    report: dict[str, object] = {
+        "weight_basis": "calibrated",
+        "decides_verdict": False,
+        "single_record_share_flag": US_QRF_SINGLE_RECORD_SHARE_FLAG,
+    }
+    values: dict[str, np.ndarray] = {}
+    weights: dict[str, np.ndarray] = {}
+    entity_weights: dict[str, np.ndarray] = {}
     try:
-        values: dict[str, np.ndarray] = {}
-        weights: dict[str, np.ndarray] = {}
-        entity_weights: dict[str, np.ndarray] = {}
         for column in checked_columns:
             entity = export_frame.column_entity(column)
-            series = export_frame.table(entity)[column]
-            values[column] = (
-                pd.to_numeric(series, errors="coerce")
-                .fillna(0.0)
-                .to_numpy(dtype=np.float64)
-            )
-            if entity not in entity_weights:
-                entity_weights[entity] = np.asarray(
-                    export_frame.resolve_weights(entity).values, dtype=np.float64
-                )
-            weights[column] = entity_weights[entity]
+            array = _qrf_numeric_values(export_frame.table(entity)[column])
+            weights[column] = _qrf_entity_weights(export_frame, entity, entity_weights)
+            values[column] = array
         gate = tail_concentration_gate(
             values,
             weights,
@@ -13859,20 +14027,42 @@ def _qrf_tail_final_weight_report(
             max_top_share=US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE,
             min_nonzero_records=US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS,
         )
+        top_share = dict(gate.details.get("top_share", {}))
+        threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
+        report.update(
+            max_top_share=threshold,
+            top_share=top_share,
+            carrier_counts=dict(gate.details.get("carrier_counts", {})),
+            above_threshold=sorted(
+                column for column, share in top_share.items() if share > threshold
+            ),
+        )
     except Exception as error:
-        return {"weight_basis": "calibrated", "unmeasured": _unmeasured_reason(error)}
-    top_share = dict(gate.details.get("top_share", {}))
-    threshold = US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE
-    return {
-        "weight_basis": "calibrated",
-        "decides_verdict": False,
-        "max_top_share": threshold,
-        "top_share": top_share,
-        "carrier_counts": dict(gate.details.get("carrier_counts", {})),
-        "above_threshold": sorted(
-            column for column, share in top_share.items() if share > threshold
-        ),
-    }
+        report["unmeasured"] = _unmeasured_reason(error)
+
+    try:
+        columns, unmeasured = _qrf_single_record_measurements(
+            export_frame,
+            single_record_columns,
+            sparse_values=values,
+            sparse_weights=weights,
+            entity_weights=entity_weights,
+            require_readable=True,
+        )
+        flagged = sorted(
+            column
+            for column, measurement in columns.items()
+            if _above_single_record_share(measurement["top_1_share"])
+        )
+    except Exception as error:
+        columns = {}
+        unmeasured = dict.fromkeys(single_record_columns, _unmeasured_reason(error))
+        flagged = []
+    report["single_record_concentration"] = _qrf_single_record_block(
+        columns, unmeasured
+    )
+    report["above_single_record_share"] = flagged
+    return report
 
 
 def _record_qrf_tail_concentration_gate(
@@ -13973,6 +14163,11 @@ def _record_qrf_tail_concentration_gate(
     )
     terminal_gate_failures.extend(gate_failures)
     terminal_gate_failures.extend(register_failures)
+    final_weight_report = _qrf_tail_final_weight_report(
+        export_frame,
+        checked_columns=surface.get("checked_sparse_columns", ()),
+        single_record_columns=tuple(surface.get("nonzero_shares", ())),
+    )
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
     qrf_tail_path.write_text(
         json.dumps(
@@ -13981,9 +14176,7 @@ def _record_qrf_tail_concentration_gate(
                 "enforced": not allow_concentration
                 and not _national_lets_through("us_national_qrf_tail_concentration"),
                 "weight_basis": "base",
-                "final_weight_report": _qrf_tail_final_weight_report(
-                    export_frame, surface.get("checked_sparse_columns", ())
-                ),
+                "final_weight_report": final_weight_report,
                 "surface": surface,
                 "tail_concentration": {
                     "passed": gate.passed,
@@ -14373,6 +14566,29 @@ def _load_warm_start_calibration_npz(
     return weights, payload
 
 
+def _record_top_charity_support(
+    receipt: dict[str, Any], result: CalibrationResult | L0RefitResult
+) -> None:
+    """Count contributing households at final weights before dropping the matrix.
+
+    The entry is ``None`` when the build doesn't aim at the top band.
+    """
+    receipt["top_charity_support"] = None
+    for index, target in enumerate(result.problem.targets):
+        if target.name != TOP_CHARITY_AMOUNT:
+            continue
+        row = result.problem.matrix[index : index + 1]
+        # The row selects contributors. Gift size does not enter Kish's formula.
+        weights = np.asarray(result.weights)[row.nonzero()[1]]
+        positive = weights[weights > 0]
+        receipt["top_charity_support"] = {
+            "source_record_id": target.name,
+            "positive_weight_records": int(positive.size),
+            "effective_sample_size": effective_sample_size(positive),
+        }
+        return
+
+
 def _fiscal_target_loss_basis(
     registry: TargetRegistry,
     target_loss_weights: np.ndarray,
@@ -14386,9 +14602,18 @@ def _fiscal_target_loss_basis(
             "Fiscal target loss basis vector shape does not match the compiled "
             f"registry: got {weights.shape}, expected {(len(registry.specs),)}."
         )
-    if not np.isfinite(weights).all() or (weights <= 0.0).any():
+    comparisons = np.asarray(
+        [is_fiscal_comparison(spec) for spec in registry.specs], dtype=bool
+    )
+    if (
+        not np.isfinite(weights).all()
+        or (weights[~comparisons] <= 0.0).any()
+        or (weights[comparisons] != 0.0).any()
+        or comparisons.all()
+    ):
         raise ValueError(
-            "Fiscal target loss basis weights must be finite and positive."
+            "Fiscal target loss basis weights must be finite and positive "
+            "for training rows and zero for scored-only comparisons."
         )
     loss_vector = [
         {
@@ -15080,6 +15305,8 @@ def _release_zero_support_target_failures(
         **_diagnostic_targets_by_name(result),
         **_critical_target_specs_by_row_name(target_registry),
     }
+    # Zero support can reveal a missing input even for a scored-only reform
+    # or an income band. Check both regardless of their loss weights.
     zero_support = [
         diagnostic.name
         for diagnostic in result.diagnostics
@@ -15114,8 +15341,8 @@ def _release_soi_table_1_4_national_dollar_fit_failures(
         **_diagnostic_targets_by_name(result),
         **_critical_target_specs_by_row_name(target_registry),
     }
-    # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row is
-    # within-tolerance-blocking, by name pattern rather than enumeration, so
+    # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row whose
+    # name ends in `_amount` is within-tolerance-blocking, not enumerated, so
     # rows the exact-name register never listed (the +634.8%
     # capital-gain-distributions defect) cannot certify. No incumbent-
     # improvement escape: a national dollar row beyond broad fit never ships.
@@ -16240,9 +16467,8 @@ def _calibration_runtime() -> dict[str, object]:
 def _in_sample_estimates(result) -> dict[str, float]:
     """Calibrated final estimate per JCT target, keyed by target name.
 
-    The in-sample reform validation rows reuse the calibration's own fit (the
-    JCT tax-expenditure targets *are* calibration targets), so no extra
-    simulation is run for them.
+    Training and scored-only JCT rows both reuse these estimates. This
+    avoids another simulation for the same reform.
     """
     estimates: dict[str, float] = {}
     for diagnostic, target in zip(
@@ -16257,8 +16483,8 @@ def _in_sample_estimates(result) -> dict[str, float]:
 def _in_sample_targets(result) -> dict[str, float]:
     """Calibration target value (the JCT figure) per target, keyed by name.
 
-    In-sample reforms are JCT tax-expenditure calibration targets, so their JCT
-    figure is the target's own value the calibration fit against.
+    The diagnostics carry the JCT figure for both training and scored-only
+    reforms.
     """
     targets: dict[str, float] = {}
     for diagnostic, target in zip(
@@ -16819,6 +17045,11 @@ def _build_manifests(
                 "initial_loss": _finite_or_none(result.initial_loss),
                 "final_loss": _finite_or_none(result.final_loss),
                 "fraction_within_10pct": _finite_or_none(result.fraction_within_10pct),
+                **(
+                    result.target_fit
+                    if isinstance(result, _RecordedCalibrationResult)
+                    else target_fit_counts(result)
+                ),
             },
             **(
                 {
@@ -17220,6 +17451,18 @@ def _build_manifests(
                 _sha256(release_dir / "us_ssi_take_up.json"),
                 kind="diagnostics",
                 revision=release_id,
+            ),
+            **(
+                {
+                    "us_se_health_premiums": _artifact_entry(
+                        US_SE_HEALTH_RECEIPT_FILENAME,
+                        _sha256(release_dir / US_SE_HEALTH_RECEIPT_FILENAME),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / US_SE_HEALTH_RECEIPT_FILENAME).is_file()
+                else {}
             ),
             **(
                 {
@@ -19591,11 +19834,13 @@ class _RecordedCalibrationResult:
         initial_loss: float | str,
         final_loss: float | str,
         fraction_within_10pct: float | str,
+        target_fit: Mapping[str, object] | None = None,
         in_sample_fit: Sequence[Sequence[object]],
     ) -> None:
         self.initial_loss = float(initial_loss)
         self.final_loss = float(final_loss)
         self.fraction_within_10pct = float(fraction_within_10pct)
+        self.target_fit = dict(target_fit or {})
         self.diagnostics = [
             SimpleNamespace(final_estimate=estimate, target=target)
             for _, estimate, target in in_sample_fit
@@ -19628,7 +19873,10 @@ def _us_build_files_certification_reads(
     reform-coverage smoke) is not among them.
     """
 
-    files = {"us_ssi_take_up": release_dir / "us_ssi_take_up.json"}
+    files = {
+        "us_ssi_take_up": release_dir / "us_ssi_take_up.json",
+        "us_se_health_premiums": release_dir / US_SE_HEALTH_RECEIPT_FILENAME,
+    }
     files.update(
         (key, release_dir / filename)
         for key, filename in US_RELEASE_GATE_EVIDENCE_FILES.items()
@@ -19794,6 +20042,7 @@ def _us_build_record(
             "result": {
                 "initial_loss": _build_record_loss(result.initial_loss),
                 "final_loss": _build_record_loss(result.final_loss),
+                "target_fit": target_fit_counts(result),
                 "fraction_within_10pct": _build_record_loss(
                     result.fraction_within_10pct
                 ),
@@ -20646,6 +20895,7 @@ def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) ->
         *US_RELEASE_GATE_EVIDENCE_FILES.values(),
         *US_SCF_EDUCATION_DEBT_FIT_ARTIFACTS.values(),
         *US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS.values(),
+        US_SE_HEALTH_RECEIPT_FILENAME,
         *US_FAILED_BUILD_WEIGHT_EVIDENCE,
         "calibration_diagnostics.json",
         "us_ssi_take_up.json",
@@ -21056,6 +21306,7 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_child_support_signal_gate,
     us_childcare_signal_gate,
     us_cps_educational_attainment_signal_gate,
+    us_dependent_drawn_income_gate,
     us_disability_benefits_signal_gate,
     us_domestic_production_ald_signal_gate,
     us_education_inputs_signal_gate,
@@ -21099,6 +21350,7 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_ssi_disability_criteria_signal_gate,
     us_ssi_take_up_delivery_gate,
     us_ssi_take_up_gate,
+    us_support_half_levels_gate,
     us_take_up_signal_gate,
     us_validation_input_coverage_gate,
     us_voluntary_filing_signal_gate,
@@ -22018,6 +22270,41 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
+def _se_health_columns(frame: Frame) -> pd.DataFrame:
+    """Keep only the person inputs and outputs that must stay fixed."""
+    person = frame.table("person")
+    columns = [
+        "person_id",
+        "has_esi",
+        *US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES,
+        *US_SE_HEALTH_ATTRIBUTION_OUTPUT_COLUMNS,
+    ]
+    missing = sorted(set(columns) - set(person.columns))
+    if missing:
+        raise ValueError(f"Missing self-employed health columns {missing}.")
+    if not person["person_id"].is_unique or person["person_id"].isna().any():
+        raise ValueError("Self-employed health attribution requires unique person_id.")
+    return person[columns].set_index("person_id")
+
+
+def _check_se_health_columns(
+    frame: Frame, original: pd.DataFrame, *, allow_selection: bool = False
+) -> None:
+    """Refuse later changes, allowing calibration to select whole households."""
+    current = _se_health_columns(frame)
+    expected = original
+    if not current.index.equals(original.index):
+        lost_rows = len(current) != len(original) and not allow_selection
+        if lost_rows or not current.index.isin(original.index).all():
+            raise ValueError("person_id changed after health premium attribution.")
+        expected = original.reindex(current.index)
+    changed = [name for name in expected if not current[name].equals(expected[name])]
+    if changed:
+        raise ValueError(
+            f"Columns changed after self-employed health attribution {changed}."
+        )
+
+
 # Union of the columns used by the SIPP 2023 donor tables and the SNAP fill
 # measurement, which all read the full SIPP 2023 file.
 _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
@@ -22173,6 +22460,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # incomplete mark, so a pool the SNAP fill can't read stops here. A legacy
     # base is checked where it loads, below.
     if pool_frame is not None:
+        require_se_health_draw(pool_frame, pooled_base=True)
         _refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)
     digest = base_dataset_sha256[:7]
     build_timestamp = datetime.now(UTC)
@@ -22314,22 +22602,24 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     fsa_target_plan = _check_us_feed_carries_fsa_facts(
         ledger_artifact.facts, scf_education_debt=args.scf_education_debt
     )
-    target_registry = compile_us_fiscal_target_registry(
-        ledger_artifact.facts,
-        target_period=PERIOD,
-        congressional_district_vintage_crosswalk=(
-            congressional_district_vintage_crosswalk
-        ),
-        age_targets=args.age_targets,
-        allow_unaged_dollar_targets=args.allow_unaged_dollar_targets,
-        # FSA's portfolio binds the stage's balances, so only a build that
-        # imputes them compiles the targets (microcosm#1074).
-        student_loan_targets=args.scf_education_debt,
-        # Likewise the ACS S1501 cells bind the attainment stage's column, so
-        # only a build that runs the stage compiles them, whatever its base
-        # carries (microcosm#297).
-        attainment_targets=args.cps_educational_attainment,
-    )
+    with nesting_record() as receipts:
+        target_registry = compile_us_fiscal_target_registry(
+            ledger_artifact.facts,
+            target_period=PERIOD,
+            congressional_district_vintage_crosswalk=(
+                congressional_district_vintage_crosswalk
+            ),
+            age_targets=args.age_targets,
+            allow_unaged_dollar_targets=args.allow_unaged_dollar_targets,
+            # FSA's portfolio binds the stage's balances, so only a build that
+            # imputes them compiles the targets (microcosm#1074).
+            student_loan_targets=args.scf_education_debt,
+            # Likewise the ACS S1501 cells bind the attainment stage's column, so
+            # only a build that runs the stage compiles them, whatever its base
+            # carries (microcosm#297).
+            attainment_targets=args.cps_educational_attainment,
+        )
+    require_national_pension_deduction(target_registry.specs)
     if args.cps_educational_attainment:
         # None, or every reviewed S1501 cell: the parity family id cannot
         # tell one compiled cell from 357 (microcosm#297).
@@ -22359,6 +22649,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # reads an S1501 fact here either (microcosm#297).
         attainment_targets=args.cps_educational_attainment,
     )
+    itemized_bands = last_pass_receipt(receipts, ITEMIZED_AGI_BANDS)
+    if itemized_bands:
+        fiscal_target_exclusion_receipt[ITEMIZED_AGI_BANDS] = itemized_bands
+    gift_comparisons = last_pass_receipt(receipts, GIFT_COMPARISONS)
+    if gift_comparisons:
+        fiscal_target_exclusion_receipt[GIFT_COMPARISONS] = gift_comparisons
     # Reviewed CMS Medicaid enrollment substitutions (microcosm#386): a state
     # whose point-in-time snapshot is unreported at source ships its cited
     # nearest-prior-month count instead of failing the take-up gate closed.
@@ -22464,7 +22760,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         _ACTIVE_PROGRESS = telemetry
     # The build's target compilation, and its export audit's (tracker task
-    # 2.3 · 1), and its five population-wide input runs and their whole-frame
+    # 2.3 · 1), and its population-wide input runs and their whole-frame
     # reruns after calibration (2.3 · 2), run in the shared worker pool when
     # MICROCOSM_BUILD_ENGINE_WORKERS and the machine allow, with batch files
     # under --out. A value that is not a setting stops the build here. A dry
@@ -22511,6 +22807,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
     if pool_frame is None:
+        require_se_health_draw(base_frame)
         _refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)
     capital_gains_tail_presence = _national_tail_survival(
         "national.capital_gains_tail_presence",
@@ -22821,6 +23118,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             base_frame,
             seed=args.seed,
             time_period=PERIOD,
+            scf_full_extract=args.scf_full_extract,
         )
     _national_check(
         "national.retirement_contributions",
@@ -22959,6 +23257,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="medicare_take_up_input_gate",
         telemetry_message="Medicare take-up input signal gate failed.",
     )
+    base_frame, ssdi_medicare_diagnostics = with_us_ssdi_medicare_months(base_frame)
+    if telemetry is not None:
+        telemetry.stage(
+            "ssdi_medicare_months",
+            message="Inferred Medicare disability months from ASEC coverage and final benefits.",
+            details=ssdi_medicare_diagnostics,
+        )
     prior_year_income_gate = _national_check(
         "national.prior_year_income",
         base_frame,
@@ -23285,6 +23590,31 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="sipp_head_start_gate",
         telemetry_message="SIPP Head Start signal gate failed.",
     )
+    # The base supplies coverage and business income. QBI reconciliation
+    # and pension contributions are final. Set premiums before eligibility
+    # runs so take-up and target calculations see the same deductions.
+    base_frame, se_health_receipt = with_us_se_health_inputs(
+        base_frame,
+        seed=args.seed,
+        time_period=PERIOD,
+        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        run_batches=(
+            None
+            if first_input_run_request is None
+            else partial(
+                _run_input_batches,
+                run=SE_HEALTH_LIMIT_RUN,
+                input_run_workers=first_input_run_request,
+            )
+        ),
+    )
+    se_health_columns = _se_health_columns(base_frame).copy()
+    if dry_run is None:
+        (release_dir / US_SE_HEALTH_RECEIPT_FILENAME).write_text(
+            json.dumps(se_health_receipt, indent=2, sort_keys=True, allow_nan=False)
+            + "\n",
+            encoding="utf-8",
+        )
     if telemetry is not None:
         telemetry.stage(
             "child_disability",
@@ -23466,6 +23796,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         time_period=PERIOD,
         sipp_donor=build_sipp_2023_vehicle_donor(sipp_december_person_rows),
     )
+    # Capture the two rules before later stages and subsetting rebuild tables.
+    reference_person_rules = reference_person_rule_attributes(base_frame)
     _national_check(
         "national.sipp_vehicles",
         base_frame,
@@ -23560,6 +23892,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Materializing ACA marketplace source outputs.",
         )
     aca_take_up_diagnostics: dict[str, object] = {}
+    _check_se_health_columns(base_frame, se_health_columns)
     base_frame = _with_aca_marketplace_source_outputs(
         base_frame,
         target_specs,
@@ -23654,6 +23987,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
+        se_health_already_attributed=True,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         run_batches=(
             None
@@ -23665,6 +23999,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
+    _check_se_health_columns(base_frame, se_health_columns)
     _national_check(
         "national.other_health_insurance",
         base_frame,
@@ -23672,6 +24007,54 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="other_health_insurance_input_gate",
         telemetry_message="Other-health-insurance premium signal gate failed.",
     )
+    # The last survey-trained predictions are the two premium inputs above.
+    # Like retirement distributions, keep failures in the terminal batch.
+    support_half_levels = _national_waiting_check(
+        "national.support_half_levels",
+        EvidenceContext(frame=base_frame),
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if support_half_levels.blocks:
+        early_terminal_gate_failures.extend(
+            "Support half levels failed: " + failure
+            for failure in support_half_levels.verdict.failures
+        )
+        try:
+            if telemetry is not None:
+                telemetry.stage(
+                    "support_half_levels_gate",
+                    status="failed",
+                    message="Support half levels gate failed.",
+                    failures=list(support_half_levels.verdict.failures),
+                )
+        except Exception as error:
+            early_terminal_gate_failures.append(
+                "Support half levels gate failure telemetry crashed; "
+                f"recorded instead of masking the failure: {error}"
+            )
+    dependent_drawn_income = _national_waiting_check(
+        "national.dependent_drawn_income",
+        EvidenceContext(frame=base_frame),
+        degraded=bool(early_terminal_gate_failures),
+    )
+    if dependent_drawn_income.blocks:
+        early_terminal_gate_failures.extend(
+            "Dependent drawn income failed: " + failure
+            for failure in dependent_drawn_income.verdict.failures
+        )
+        try:
+            if telemetry is not None:
+                telemetry.stage(
+                    "dependent_drawn_income_gate",
+                    status="failed",
+                    message="Dependent drawn income gate failed.",
+                    failures=list(dependent_drawn_income.verdict.failures),
+                )
+        except Exception as error:
+            early_terminal_gate_failures.append(
+                "Dependent drawn income failure telemetry crashed. "
+                f"The failure was recorded: {error}"
+            )
     # microcosm#454: the meps_esi_premiums base stage owns the ESI employer
     # premium input; refuse a base that lacks or flattens it before the solve.
     esi_premiums_base_gate = _national_check(
@@ -24267,6 +24650,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             default_dataset["l0_budget_search"] = dict(
                 result.selection.options.get("budget_search") or {}
             )
+    if itemized_bands:
+        _record_top_charity_support(itemized_bands, result)
     # A calibrated frame built from target_frame by Frame.with_weights (the
     # exact-k result, an L0 selection) shares the target tables' memory with
     # it, so the tables are freed only once both references are gone: drop
@@ -25246,6 +25631,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # written H5 carry everything later stages read. Rebinding the name frees
     # the frame.
     base_frame = None
+    _check_se_health_columns(export_frame, se_health_columns, allow_selection=True)
+    del se_health_columns
     # Batched pre-export raise: the calibration battery, SPM measurement
     # composition, stored model inputs, input coverage,
     # export-mass parity, and QRF tail concentration have ALL been evaluated
@@ -25342,6 +25729,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # base's household-location rule onto it (root attributes only; no
     # column moves, so the stored-input verdict above still holds).
     _write_release_location_attributes(dataset_path, base_location_attributes)
+    _write_release_reference_person_rules(dataset_path, reference_person_rules)
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
     # this process holds, so they run first. Every later stage scores the

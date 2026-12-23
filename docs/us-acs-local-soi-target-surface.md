@@ -517,7 +517,7 @@ compile reads the source plan from the crosswalk, and `state_cd` uses that
 mapping as is and records the crosswalk's sha256. The file of tax year 2022
 was on the 117th plan, and the compile mapped it with the 117th→119th
 crosswalk, which #1043 builds from the block plan registry (#1041); the
-location draw still names that one. The mapping assumes returns spread with
+stacked multispine pool and Route A's `block_v1` base still use that one. The mapping assumes returns spread with
 population inside each intersection of the two plans. A household column on
 the file's plan (`congressional_district_geoid__118th_congress`, which the
 location v1 block draw writes when that plan of the registry is attached to

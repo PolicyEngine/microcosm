@@ -412,6 +412,9 @@ def _semantic_test_pins(spec, observed_hashes: dict, rendered: dict) -> None:
             "compiled_schedule['schedule_sha256']": receipts["late_schedule"],
             "compiled_schedule['payload_sha256']": schedule["payload_sha256"],
         },
+        "engine_contract/us/test_us_spec_bundle.py": {
+            "payloads['overlap_ownership']['sha256']": receipts["ownership"],
+        },
     }
     for relative, expected in assertion_files.items():
         path = PACKAGE / "tests" / relative

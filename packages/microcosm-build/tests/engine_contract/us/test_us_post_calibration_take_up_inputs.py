@@ -10,7 +10,7 @@ write.
 
 On policyengine-us 2.180.7:
 
-* December ``uncapped_ssi``'s graph reaches eleven columns that stages
+* December ``uncapped_ssi``'s graph reaches nine columns that stages
   between the two SSI passes write, all through one variable: the Social
   Security COLA factors and calculated benefits read
   ``social_security_cola_means_test_withheld``, and through it adjusted gross
@@ -20,8 +20,9 @@ On policyengine-us 2.180.7:
   graph reads no weight and no population aggregate. The reuse's digest
   follows the full graph, so it reruns each household the stages write to.
 * Between the two Medicaid passes, the Medicaid and SNAP take-up stages' flags
-  and three outputs of the other-health-insurance stage are inputs of
-  ``is_medicaid_eligible``. ``takes_up_snap_if_eligible`` reaches it only
+  and the reported premium are inputs of ``is_medicaid_eligible``. The direct
+  premium and self-employment flag are fixed before the first pass.
+  ``takes_up_snap_if_eligible`` reaches it only
   through the Medicaid work-requirement formulas (in ``is_medicaid_eligible``
   and ``is_medicaid_ineligible_due_to_work_requirement``), which run only when
   a work requirement applies, and none applies in 2024.
@@ -30,7 +31,7 @@ On policyengine-us 2.180.7:
   (``meets_medicaid_adult_group_child_coverage_requirement`` ->
   ``has_child_coverage_for_medicaid_adult_group`` -> ``medicaid_enrolled``);
   the reuse digest includes ``takes_up_medicaid_if_eligible`` so households
-  with modified flags are safely rerun. The other-health outputs also reach it
+  with modified flags are safely rerun. The reported premium also reaches it
   through formulas that run in 2024.
 
 ``engine_workflow/us/test_us_post_calibration_take_up_inputs.py`` runs the
@@ -257,9 +258,7 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
         "medicaid_take_up": (),
         "snap_state_take_up": (),
         "other_health_insurance": (
-            "health_insurance_premiums",
             "health_insurance_premiums_without_medicare_part_b",
-            "is_self_employed",
         ),
     }
     stages = stages_between_ssi_passes(builder)
@@ -300,9 +299,7 @@ def test_take_up_and_other_health_outputs_are_medicaid_eligibility_inputs(
         "medicaid_take_up": ("takes_up_medicaid_if_eligible",),
         "snap_state_take_up": ("takes_up_snap_if_eligible",),
         "other_health_insurance": (
-            "health_insurance_premiums",
             "health_insurance_premiums_without_medicare_part_b",
-            "is_self_employed",
         ),
     }
     stages = stages_between_medicaid_passes()
