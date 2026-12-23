@@ -668,6 +668,44 @@ def full_gate_step_stages(gates, step: str) -> tuple[str, ...]:
     return tuple(stage for stage in gates.phases if _step(stage) == step)
 
 
+def check_results_artifact(part: str) -> str:
+    """The full check node's output holding ``part``'s saved stage: the
+    stage's results, saved by the node's own check run of the part
+    (``graph_check_runs.run_stage_in_node``; 2.1 · 2)."""
+
+    return f"check_results_{part}"
+
+
+def full_gate_step_parts(step: str) -> tuple[str, ...]:
+    """The parts of the full manifest's stages with ``step``, in declared
+    order. Each holds one of the step's stages, so a node saves one stage per
+    part."""
+
+    from .full_gates import uk_full_gate_manifest
+
+    parts = [
+        stage.split(".", 1)[0]
+        for stage in full_gate_step_stages(uk_full_gate_manifest(), step)
+    ]
+    if len(set(parts)) != len(parts):
+        raise ValueError(
+            f"The full build's {step!r} step holds two stages of one part: {parts}."
+        )
+    return tuple(parts)
+
+
+def check_results_outputs(step: str) -> tuple[ArtifactOutput, ...]:
+    """The full check node's outputs of its parts' saved stages, one per part
+    of ``step`` (:func:`full_gate_step_parts`)."""
+
+    from .graph_check_runs import CHECK_RESULTS_STAGE_TYPE
+
+    return tuple(
+        ArtifactOutput(check_results_artifact(part), CHECK_RESULTS_STAGE_TYPE)
+        for part in full_gate_step_parts(step)
+    )
+
+
 def _full_gate_enforcement(document: Mapping, stage_reports, *, step: str):
     """Carry earlier stages' policy forward without reevaluating their population.
 
@@ -918,7 +956,9 @@ class UKFullGateKernel(KernelBase):
         # phases' gates compute through, among it the release input coverage
         # manifest, the target surfaces and their expected sets, and the
         # register loaders (terminal_gates). The parts of the check file each
-        # run evaluates come from gate_battery (part_manifest). What only one
+        # run evaluates come from gate_battery (part_manifest), and each stage
+        # runs in a check run of the node's own (check_run, graph_check_runs,
+        # 2.1 · 2). What only one
         # phase computes through is that phase's own code, a node param that
         # run checks
         # (UK_FULL_GATE_PHASE_CODE, in gate_phase_codes, which this hash
@@ -933,12 +973,13 @@ class UKFullGateKernel(KernelBase):
         import microcosm.graph.canonical as canonical_encoder
         from microcosm.diagnostics import check_constants
 
-        from .. import check_registry, gate_battery, gates, stage_evidence
+        from .. import check_registry, check_run, gate_battery, gates, stage_evidence
         from . import (
             battery_bindings,
             council_tax_constants,
             frs_area_draw_columns,
             full_gates,
+            graph_check_runs,
             graph_evidence,
             graph_targets,
             high_value_homes,
@@ -957,6 +998,8 @@ class UKFullGateKernel(KernelBase):
                     "code": source_hash(
                         sys.modules[__name__],
                         gate_battery,
+                        check_run,
+                        graph_check_runs,
                         check_constants,
                         gates,
                         check_registry,
@@ -999,21 +1042,25 @@ class UKFullGateKernel(KernelBase):
             )
 
         from ..check_registry import check_bindings
+        from ..country_spec import load_country_spec
         from ..gate_battery import (
             EvidenceContext,
-            evaluate_phase,
+            GatePhaseReport,
+            ReducedBuild,
             gate_phase_report_payload,
+            part_manifest,
         )
         from ..stage_evidence import encode_stage_evidence
         from .battery_bindings import uk_area_support_below_floor
         from .full_gates import (
             build_full_gate_context,
-            uk_full_gate_conditions,
+            uk_full_build_part_conditions,
             uk_full_gate_manifest,
             uk_full_gate_scope_receipt,
         )
         from .gate_phase_codes import require_current_phase_code
         from .geography_ladder import load_uk_oa_ladder
+        from .graph_check_runs import NODE_RUN_RELEASE_ID, run_stage_in_node
         from .local_rowwise import uk_ladder_area_support_summary
         from .reference_surface import load_uk_reference_surface
         from .release_certification import rehydrate_uk_fit_weight_records
@@ -1226,19 +1273,40 @@ class UKFullGateKernel(KernelBase):
         else:
             raise ValueError(f"Unknown full gate phase {phase!r}.")
         # Every stage of the node's step, in declared order, without stopping
-        # between them: the build decides on all of them together.
+        # between them: the build decides on all of them together. Each runs
+        # in a check run of the node's own, under the settings every run of
+        # its part states, and its saved results are the node's
+        # ``check_results_<part>``, which the build carries into the part it
+        # finishes after the graph (graph_check_runs; 2.1 · 2).
         registry = check_bindings("uk")
-        conditions = uk_full_gate_conditions(selection)
-        stage_reports = tuple(
-            evaluate_phase(
-                gates,
-                phase=stage,
-                context=evidence,
+        declared = load_country_spec("uk").gates
+        fraction = float(context.params["sample_fraction"])
+        reports: list[GatePhaseReport] = []
+        for stage in full_gate_step_stages(gates, phase):
+            part = stage.split(".", 1)[0]
+            result, saved = run_stage_in_node(
+                part_manifest(declared, part),
+                part,
+                stage,
+                release_id=NODE_RUN_RELEASE_ID,
+                release_candidate=bool(context.params["release_candidate"]),
+                reduced_build=(
+                    ReducedBuild(sample_fraction=fraction) if fraction < 1.0 else None
+                ),
+                synthetic_smoke=False,
+                conditions=uk_full_build_part_conditions(
+                    part,
+                    selection,
+                    household_base_from_file=bool(
+                        context.params["household_base_from_file"]
+                    ),
+                ),
+                evidence=evidence,
                 registry=registry,
-                conditions=conditions,
             )
-            for stage in full_gate_step_stages(gates, phase)
-        )
+            reports.append(GatePhaseReport(stage, tuple(result.outcomes.values())))
+            output_artifacts[check_results_artifact(part)] = saved
+        stage_reports = tuple(reports)
         payload = {
             "schema_version": FULL_GATE_DOCUMENT_SCHEMA_VERSION,
             "kind": "uk_full_gate_report",
@@ -1334,6 +1402,9 @@ def append_uk_full_gate_nodes(
         "review_date": str(review_date),
         "sample_fraction": sample_fraction,
         "release_candidate": release_candidate,
+        # A household base the build binds from a file carries its
+        # provenance; a spine request composes its own (2.1 · 2).
+        "household_base_from_file": spine_provenance is not None,
         "gate_manifest": canonical_json(
             _gates_binding_payload(uk_full_gate_manifest())
         ).decode(),
@@ -1398,7 +1469,10 @@ def append_uk_full_gate_nodes(
             "preflight_code": UK_FULL_GATE_PHASE_CODE["preflight"](),
         },
         artifact_inputs=common,
-        artifact_outputs=(ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),),
+        artifact_outputs=(
+            ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),
+            *check_results_outputs("preflight"),
+        ),
         description="Validate complete source/reference registries and spine stage ownership before dense calibration.",
     )
     prerequisite = ArtifactInput(
@@ -1464,7 +1538,10 @@ def append_uk_full_gate_nodes(
                 SOLUTION_TYPE,
             ),
         ),
-        artifact_outputs=(ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),),
+        artifact_outputs=(
+            ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),
+            *check_results_outputs("end"),
+        ),
         description="Compute final identified-row diagnostics once and evaluate all applicable national/local release gates.",
     )
     holdout = uk_full_holdout_node(

@@ -1888,6 +1888,10 @@
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {},
+      "applies_when": {
+        "condition": "uk_household_base_from_file",
+        "otherwise": "The build composes its household base in its own graph (--spine-request) and reads no household-base file, so no part file of the household base's own checks exists; the spine's checks stop that graph themselves."
+      },
       "notes": "The household base the build reads passed its own checks (microcosm#931): its household-base (spine) part file, which its sidecar binds by SHA-256, is finished, stopped at no stage, has every stage passed, and holds the current spine part's stages, entries and criticalities; the sidecar's recorded spine_check_digests equal the current spine part's digests, and the sidecar records no spine_gate_bypass. Blocks when the evidence is absent, because the calibration part runs with release_candidate false: a household base made before its part file existed has none to read."
     },
     {
@@ -1916,6 +1920,10 @@
       "stage": "calibration.household_base",
       "criticality": "release_blocking",
       "parameters": {},
+      "applies_when": {
+        "condition": "uk_household_base_from_file",
+        "otherwise": "The build composes its household base in its own graph (--spine-request) and reads no household-base file; the savings columns are checked only on a household base read from a file."
+      },
       "notes": "The household base's savings columns are the producer's: it declares the producer's ISA income contract (national_frame.require_uk_producer_isa_income_contract); an older layout is rebuilt from source."
     },
     {
@@ -1929,6 +1937,14 @@
         "otherwise": "The build is a local-area build (--release-role dense), which builds on a household base of its own clone count and makes no national release."
       },
       "notes": "The degenerate-surface register's household.atomic_area_basis exclusion is signed for the national line and in force on the build's --review-date (spine_posture.require_national_exclusion_signed, microcosm#931)."
+    },
+    {
+      "id": "uk_local_household_base_release_candidate",
+      "check": "uk_household_base_release_candidate",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "A local-area release candidate (--release-role dense --release-candidate) builds only on a household base a release can build on (microcosm#931): the doctrine's clone count and FRS years (microcosm#1765), built as a release candidate, its geography binding a release's (country_adapter.uk_spine_geography_binding_failures), and on a household base read from a file, its package pins this checkout's and its area definition the one the conditioned supports compose. Every other build, the national one among them, passes it: the check reads the rest of its evidence only for a local-area release candidate."
     },
     {
       "id": "uk_national_household_base_geography",
@@ -2155,6 +2171,16 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir, on the day it runs. Every measure exclusion the build applied is a time-limited approval record with its provenance, approved and not expired on that day, by the release contract's own check (microcosm-data contract._check_uk_measure_exclusions)."
+    },
+    {
+      "id": "uk_local_household_base_geography",
+      "check": "uk_household_base_geography",
+      "stage": "local_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "clone_count": 5
+      },
+      "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The candidate's areas are its household base's (microcosm#931): the binding the manifest records as geography.assignment is the release's, at the doctrine's clone_count geographic clones (country_adapter.uk_spine_geography_binding_failures)."
     }
   ]
 }

@@ -619,10 +619,8 @@ def _stand_in_registry(manifest, lines: dict[str, str]) -> dict:
         def evaluate(context, parameters):
             entry_id = entries[(name, canonical_json(dict(parameters)))]
             if entry_id in lines:
-                return GateResult(
-                    name=entry_id, passed=False, failures=(lines[entry_id],)
-                )
-            return GateResult(name=entry_id, passed=True)
+                return GateResult(name=name, passed=False, failures=(lines[entry_id],))
+            return GateResult(name=name, passed=True)
 
         return evaluate
 
@@ -690,18 +688,12 @@ def part_stage_payloads(
 
 def check_results_outputs(step) -> tuple:
     """The check node's outputs of its parts' saved stages
-    (:func:`part_stage_payloads`)."""
-    from microcosm.build.uk_runtime.graph_check_runs import CHECK_RESULTS_STAGE_TYPE
-    from microcosm.build.uk_runtime.graph_terminal import full_gate_step_stages
+    (:func:`part_stage_payloads`): the real node's."""
+    from microcosm.build.uk_runtime.graph_terminal import (
+        check_results_outputs as node_outputs,
+    )
 
-    parts = dict.fromkeys(
-        stage.split(".", 1)[0]
-        for stage in full_gate_step_stages(uk_full_gate_manifest(SELECTION), step)
-    )
-    return tuple(
-        ArtifactOutput(f"check_results_{part}", CHECK_RESULTS_STAGE_TYPE)
-        for part in parts
-    )
+    return node_outputs(step)
 
 
 def save_household_base_stage(args, build, failed=None) -> Path:

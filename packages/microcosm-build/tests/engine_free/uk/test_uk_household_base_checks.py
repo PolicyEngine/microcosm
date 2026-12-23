@@ -479,7 +479,9 @@ def test_the_release_candidate_check_passes_a_build_that_is_not_a_release_candid
     ``local_release_candidate`` false, a household base at K = 1 in the
     development posture gives no failures, and the entry passes, as on every
     national build; with it true, the entry fails with the refusal's own
-    message, naming every failure."""
+    message, naming every failure. A household base read from a file is also
+    held to this checkout's package by its sidecar, whose pins this test's
+    sidecar does not record."""
 
     binding = _development_binding()
     doctrine = {
@@ -532,7 +534,12 @@ def test_the_release_candidate_check_passes_a_build_that_is_not_a_release_candid
         _run(tmp_path, evidence(True), conditions=LOCAL_AREA, release_candidate=True)
     (result,) = stopped.value.results
     assert result.blocking == (entry_id,)
-    assert result.verdicts[entry_id].failures == (refusal,)
+    assert result.verdicts[entry_id].failures == (
+        refusal.removesuffix(".")
+        + "; its sidecar's resource_pins is not a record of the resources it "
+        "read; its sidecar's stage_artifact_pins is not a record of its "
+        "stages' declared artifacts.",
+    )
 
 
 def test_a_release_candidate_check_without_its_binding_is_refused():

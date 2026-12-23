@@ -17,7 +17,7 @@ import numpy as np
 from scipy import sparse
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
-from microcosm.build.gate_battery import EvidenceContext, GateOutcome
+from microcosm.build.gate_battery import EvidenceContext, GateOutcome, part_manifest
 from microcosm.build.uk_runtime.calibration_run import (
     uk_aggregate_admin_totals,
     uk_cgt_projection_artifact,
@@ -83,6 +83,13 @@ def _scope(selection_receipt: Mapping[str, Any] | None) -> tuple[bool, dict[str,
 #: (``uk/checks.json``): whether the build's target selection includes local
 #: targets.
 UK_LOCAL_TARGETS_SELECTED = "uk_local_targets_selected"
+#: The run condition the two checks of a household-base file apply under:
+#: whether the build reads its household base from a file (``--input-h5``,
+#: and every national build) rather than composing it (``--spine-request``).
+UK_HOUSEHOLD_BASE_FROM_FILE = "uk_household_base_from_file"
+#: The run condition the national build's own household-base entries apply
+#: under; a local-area build states it false.
+UK_NATIONAL_ROLE = "uk_national_role"
 
 
 def uk_full_gate_manifest(
@@ -119,6 +126,37 @@ def uk_full_gate_conditions(
     apply only when the selection includes local targets."""
     has_local, _ = _scope(selection_receipt)
     return {UK_LOCAL_TARGETS_SELECTED: has_local}
+
+
+def uk_full_build_part_conditions(
+    part: str,
+    selection_receipt: Mapping[str, Any] | None = None,
+    *,
+    household_base_from_file: bool,
+) -> dict[str, bool] | None:
+    """The run conditions every run of one part of a local-area build states.
+
+    Exactly the conditions the part's entries apply under, each with the
+    build's value, or ``None`` for a part whose entries use none: a run
+    refuses a condition no entry uses (``gate_battery.run_conditions``), and
+    carrying a saved stage into a part needs the same conditions in every run
+    of it (``check_run``). A local-area build is never the national one, its
+    selection decides whether local targets are selected, and
+    ``household_base_from_file`` says whether it reads its household base
+    from a file.
+    """
+    has_local, _ = _scope(selection_receipt)
+    values = {
+        UK_LOCAL_TARGETS_SELECTED: has_local,
+        UK_HOUSEHOLD_BASE_FROM_FILE: bool(household_base_from_file),
+        UK_NATIONAL_ROLE: False,
+    }
+    used = {
+        entry.applies_when.condition
+        for entry in part_manifest(load_country_spec("uk").gates, part).gates
+        if entry.applies_when is not None
+    }
+    return {name: values[name] for name in sorted(used)} or None
 
 
 def uk_full_gate_scope_receipt(

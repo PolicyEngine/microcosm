@@ -760,13 +760,13 @@ _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
 # These three pin the whole check file, every stage of _UK_CHECK_FILE_STAGES,
 # which a certification record's spec names (_check_uk_certification_spec).
 _UK_CHECK_FILE_POLICY_SHA256 = (
-    "6fc4c9315486989abd5086194e847fb8516d4b11c2a0207d499d361458b425db"
+    "67a49b77d4b8d0007ad9af488d38649a37192782073afe675610348c4807a514"
 )
 _UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
-    "efc5b69911f441c1c63f692305fcbb6eb6bb9097bb2321df28b4600f071cd270"
+    "6dbe8c1f9c97aaf04c9762af27e7ff14bc2204b018f80338e061fa122843f6ad"
 )
 _UK_CHECK_FILE_SPEC_FINGERPRINT = (
-    "cfddf3b0463b6302c12ebc7470005d34eeb49ec468f41e5d527bd4c85c5ec308"
+    "63438c29b7e72847ed10a303316f5ef71faf3fa13ef4f415fda935bb8cee8bdc"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1089,6 +1089,10 @@ _UK_CHECK_FILE_ENTRY_GATES = {
         "uk_national_area_basis_exclusion_signed",
         "calibration.household_base",
     ),
+    "uk_local_household_base_release_candidate": (
+        "uk_household_base_release_candidate",
+        "calibration.household_base",
+    ),
     "uk_national_household_base_geography": (
         "uk_household_base_geography",
         "national_release.final",
@@ -1113,6 +1117,10 @@ _UK_CHECK_FILE_ENTRY_GATES = {
     "uk_local_census_uprating": ("uk_local_census_uprating", "local_release.final"),
     "uk_local_measure_exclusions_in_force": (
         "uk_local_measure_exclusions_in_force",
+        "local_release.final",
+    ),
+    "uk_local_household_base_geography": (
+        "uk_household_base_geography",
         "local_release.final",
     ),
 }
@@ -1472,6 +1480,7 @@ _UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
         "uk_local_holdout_record",
         "uk_local_census_uprating",
         "uk_local_measure_exclusions_in_force",
+        "uk_local_household_base_geography",
         # The certifier's own checks, decided in their own part file
         # (national_release).
         "uk_national_household_base_geography",
@@ -1564,6 +1573,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_household_base_national_shape",
             "uk_household_base_isa_income_contract",
             "uk_national_area_basis_exclusion_signed",
+            "uk_local_household_base_release_candidate",
             "uk_calibration_aggregate_admin",
             "uk_calibration_reference_coverage",
             "uk_cgt_projection_entrants",
@@ -1611,10 +1621,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "calibration_seam": {
         "gates_manifest_sha256": (
-            "47ff7d55ea6b286781bfd81bb9bfc47bc8947ec716eb529dfad546a20c05d415"
+            "f0020105c2bc60aeb17bc22e1f114a68569007be392827e53349c97a35a103ed"
         ),
         "policy_sha256": (
-            "ae3171d31e3806562783f617483b8f10d40934f57d800fe68b96be9fbd3d5303"
+            "2f964d856bccab5fad366b36967d43562a5697588123ff9133bbf1017421b181"
         ),
     },
     "release_cut": {

@@ -92,6 +92,7 @@ from microcosm.build.uk_runtime.household_base_checks import (
     evaluate_household_base_isa_income_contract,
     evaluate_household_base_national_shape,
     evaluate_household_base_package,
+    evaluate_household_base_release_candidate,
     evaluate_household_base_roster,
     evaluate_household_base_spine_checks,
     evaluate_national_area_basis_exclusion_signed,
@@ -2893,6 +2894,14 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         evaluator=evaluate_national_area_basis_exclusion_signed,
         artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS[
             "uk_national_area_basis_exclusion_signed"
+        ],
+        needs_frame=False,
+    ),
+    UKGateBinding(
+        name="uk_household_base_release_candidate",
+        evaluator=evaluate_household_base_release_candidate,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS[
+            "uk_household_base_release_candidate"
         ],
         needs_frame=False,
     ),

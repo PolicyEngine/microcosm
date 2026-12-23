@@ -13,7 +13,9 @@ the date it is evaluated on (:data:`EVALUATED_ON`).
 
 The release candidate's household-base geography is the same check the
 national release runs, ``uk_household_base_geography``, at the local-area
-release's clone count.
+release's clone count (entry ``uk_local_household_base_geography``): it reads
+the binding the manifest records as ``geography.assignment``, which
+:func:`candidate_evidence` hands it in a household-base sidecar's form.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from ..gates import GateResult
 __all__ = [
     "CANDIDATE_MANIFEST",
     "EVALUATED_ON",
+    "candidate_evidence",
     "local_census_uprating",
     "local_doctrine",
     "local_holdout_record",
@@ -44,6 +47,31 @@ CANDIDATE_MANIFEST = "uk_local_candidate_manifest"
 #: The evidence artifact the measure-exclusion check reads: the
 #: :class:`datetime.date` the exclusions must be in force on.
 EVALUATED_ON = "uk_local_exclusions_evaluated_on"
+
+
+def candidate_evidence(
+    manifest: Mapping[str, Any], *, evaluated_on: date
+) -> dict[str, object]:
+    """The evidence artifacts of stage ``local_release.final``: the candidate
+    manifest, the date the measure exclusions must be in force on, and the
+    household base's geography binding the manifest records as
+    ``geography.assignment``, in the form of a household-base sidecar
+    (``geography``, and ``geographic_clone_count`` when the binding records
+    one) for the geography check
+    (``household_base_checks.household_base_geography``; 2.1 · 2)."""
+
+    from .household_base_checks import HOUSEHOLD_BASE_SIDECAR
+
+    geography = manifest.get("geography")
+    assignment = geography.get("assignment") if isinstance(geography, Mapping) else None
+    household_base: dict[str, object] = {"geography": assignment}
+    if isinstance(assignment, Mapping) and "geographic_clone_count" in assignment:
+        household_base["geographic_clone_count"] = assignment["geographic_clone_count"]
+    return {
+        CANDIDATE_MANIFEST: manifest,
+        EVALUATED_ON: evaluated_on,
+        HOUSEHOLD_BASE_SIDECAR: household_base,
+    }
 
 
 def plain_json(value: object) -> object:

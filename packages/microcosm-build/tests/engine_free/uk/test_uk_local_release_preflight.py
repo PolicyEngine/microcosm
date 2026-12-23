@@ -825,7 +825,10 @@ def test_preflight_refuses_the_base_support_register(
         return module.check_candidate_dir(candidate, today=date(2026, 9, 4))
 
     base = failures_with("base", _REAL_REGISTER())
-    assert len([line for line in base if "support_pins" in line]) == 3, base
+    # One entry's message names every failure (2.1 · 2).
+    (refused,) = [line for line in base if "support_pins" in line]
+    assert refused.startswith(_GEOGRAPHY_ENTRY + _LOCAL_GEOGRAPHY_LEAD), base
+    assert refused.count("support_pins.") == 3, base
     assert failures_with("conditioned", _REAL_REGISTER(conditioned=True)) == []
 
 
@@ -836,8 +839,8 @@ def test_preflight_reads_the_committed_support_register(
     monkeypatch.setattr(country_adapter, "uk_atomic_support_register", _REAL_REGISTER)
     candidate = _good_candidate(tmp_path)
     failures = _load().check_candidate_dir(candidate, today=date(2026, 9, 4))
-    refused = [line for line in failures if "support_pins" in line]
-    assert len(refused) == 3, failures
+    (refused,) = [line for line in failures if "support_pins" in line]
+    assert refused.count("support_pins.") == 3, failures
     register = _REAL_REGISTER(conditioned=True)
     assert set(register) == set(synthetic_geography_binding()["support_pins"])
     assert all(

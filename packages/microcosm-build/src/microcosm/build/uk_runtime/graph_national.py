@@ -275,10 +275,11 @@ NATIONAL_READBACK_NODE = "uk.full.national.readback"
 #: which the build runs before its graph.
 NATIONAL_GATE_STAGE = "calibration.end"
 #: The conditions every run of the national build's calibration part states:
-#: the entries that apply to the national build run. Its runs are never a
-#: release candidate and never reduced.
+#: the entries that apply to the national build run, and it reads its
+#: household base from a file. Its runs are never a release candidate and
+#: never reduced.
 NATIONAL_CHECK_CONDITIONS: Mapping[str, bool] = MappingProxyType(
-    {"uk_national_role": True}
+    {"uk_household_base_from_file": True, "uk_national_role": True}
 )
 
 

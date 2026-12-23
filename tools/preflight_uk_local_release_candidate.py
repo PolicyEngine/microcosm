@@ -23,7 +23,9 @@ Two postures, both fail-closed and both printing every failure by name:
            one block per clone that the build recorded exact), the rotated
            holdout either not requested (an opt-in diagnostic, microcosm#1301)
            or measured, the A15 census household uprating and A17 tenure
-           application, and the measure exclusions in force today.
+           application, the measure exclusions in force today, and the
+           spine's geography binding (``geography.assignment``) a release's
+           at the doctrine's clone count.
 
 Exit 0 only when nothing failed. This is the check that stops a 3-hour run
 from ending in a manifest that cannot be released for a missing pin or flag.
@@ -208,10 +210,7 @@ def _local_release_failures(
     from microcosm.build.check_run import StageBlockedError, open_check_run
     from microcosm.build.country_spec import load_country_spec
     from microcosm.build.gate_battery import part_manifest
-    from microcosm.build.uk_runtime.local_release_checks import (
-        CANDIDATE_MANIFEST,
-        EVALUATED_ON,
-    )
+    from microcosm.build.uk_runtime.local_release_checks import candidate_evidence
     from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
 
     with open_check_run(
@@ -226,7 +225,7 @@ def _local_release_failures(
         try:
             run.run_stage(
                 LOCAL_RELEASE_STAGE,
-                artifacts={CANDIDATE_MANIFEST: manifest, EVALUATED_ON: today},
+                artifacts=candidate_evidence(manifest, evaluated_on=today),
             )
             run.finish()
         except StageBlockedError as blocked:
@@ -277,24 +276,6 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
     for name in ("spine", "ladder"):
         if manifest.get("identity", {}).get(name, {}).get("pin_verified") is not True:
             failures.append(f"identity.{name}.pin_verified is not true.")
-    # The release line's areas are the spine's (microcosm#931): the manifest
-    # records the spine's geography binding as geography.assignment, and it
-    # must be a release's, the identity-keyed atomic law on exactly the
-    # conditioned supports sources.yaml registers, whatever digests the
-    # operator pinned, on the spine's area stream at its declared seed, its
-    # pins held to that register, at the doctrine's clone count, the run's
-    # n_clones. The build's preparation holds a release candidate's spine to
-    # the same check (country_adapter.uk_spine_geography_binding_failures),
-    # which names fields only.
-    from microcosm.build.uk_runtime import country_adapter
-
-    failures.extend(
-        f"geography.assignment.{failure}."
-        for failure in country_adapter.uk_spine_geography_binding_failures(
-            (manifest.get("geography") or {}).get("assignment"),
-            clone_count=ruled_parameters("uk_local_doctrine")["clone_count"],
-        )
-    )
     dataset = manifest.get("outputs", {}).get("dataset", {})
     h5_path = Path(str(dataset.get("path", "")))
     if not h5_path.is_absolute():

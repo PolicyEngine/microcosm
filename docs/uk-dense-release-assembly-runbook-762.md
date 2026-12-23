@@ -156,7 +156,10 @@ bound spine's; `--n-clones` only asserts it. `--release-candidate` pins
 the doctrine (bound 10, `nation_nested_loss_family_sized_sqrt_count`, 2000
 epochs) and builds only on an unsampled spine of the local recipe (three FRS
 years at 5 clones), built as a release candidate, whose geography binding is
-a release's (microcosm#931, microcosm#1765).
+a release's (microcosm#931, microcosm#1765): entry
+`uk_local_household_base_release_candidate` of stage
+`calibration.household_base` decides it, and the build stops with the
+`calibration` part file written.
 The rotated holdout runs only with `--rotated-holdout` (an opt-in,
 report-only diagnostic; `--skip-holdout` no longer exists, and the national
 role refuses `--rotated-holdout`). The engine may resolve in a single block or
@@ -198,8 +201,9 @@ candidate directory also holds `candidate.json`,
 `operations.json` and the `build.json` completion marker, the graph store sits
 at `<candidate-dir>/.graph-store` unless `--graph-store` says otherwise, and
 `--input-h5` must be a spine whose gate manifest matches the branch's gate
-declarations and that is geography-first: the build refuses any other spine
-before it pins an input (microcosm#931).
+declarations and that is geography-first: stage `calibration.household_base`
+stops the build on any other spine before it composes the build's graph, with
+the `calibration` part file written (microcosm#931; 2.1 · 2).
 
 **Every row's figures ship (María's ruling of 2026-10-26).** The build no
 longer withholds the model figures of rows resting on fewer than ten source
