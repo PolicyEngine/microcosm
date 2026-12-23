@@ -5626,11 +5626,15 @@ class _TakeUpEngineRuns:
                         work=work,
                     )
                     self._sets.append(staging_set)
+                    written_bytes = sum(
+                        Path(path).stat().st_size
+                        for path, _sha256 in staging_set.files.files
+                    )
                     log(
                         "take-up engine pre-pass: wrote "
                         f"{len(staging_set.files)} batch file(s) of up to "
                         f"{self.hh_chunk:,} households, every stored column, "
-                        f"to {staging_set.directory[0]}"
+                        f"{written_bytes:,} bytes, to {staging_set.directory[0]}"
                     )
         except BaseException:
             self.close()
