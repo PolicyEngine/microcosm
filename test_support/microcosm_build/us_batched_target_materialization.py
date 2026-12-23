@@ -1045,7 +1045,6 @@ _CONSTANT_MEMBERSHIP_FORMULAS = {
     "ca_snap_immigration_status_eligible",
     "ca_tanf_immigration_status_eligible_person",
     "ca_tanf_region1",
-    "census_money_income",
     "co_ccap_fpg_eligible",
     "co_medicaid_ltss_income_trust_invalid",
     "ct_c4k_provider_region",
@@ -1692,7 +1691,9 @@ _PACKAGE_DATA_FORMULAS: dict[str, frozenset[str]] = {
 #: period asked, and reads of supplied inputs at that period. The LTSS income
 #: helpers added on policyengine-us 2.180.7 (microcosm#1985) check inputs at
 #: the month asked or the year holding it, and read them there. The entries
-#: added on policyengine-us 2.239.23 do the same.
+#: added on policyengine-us 2.239.23 do the same. On 2.239.23 the new holder
+#: lookups inside long-term care were not each read; no formula outside
+#: long-term care reads these.
 _SAME_PERIOD_READ_FORMULAS: dict[str, frozenset[str]] = {
     "aca_ptc_slcsp": frozenset(
         {"benchmark_premium()", "coverage_family_tier_enrollees()"}

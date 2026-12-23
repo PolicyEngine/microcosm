@@ -13932,7 +13932,7 @@ class OriginBatterySpec:
     """Test-seam grouping for per-column battery metrics.
 
     Production never accepts these specs from a caller: it consumes the
-    immutable 143-column canonical registry. The explicit test-authority seam
+    immutable 145-column canonical registry. The explicit test-authority seam
     groups its digested registry into specs so the comparison engine can reuse
     the same loop. ``clone_index`` scopes a fixture comparison to one clone
     role: 0 compares native rows and 1 compares a PUF arm.
@@ -13986,7 +13986,7 @@ def by_origin_battery(
     *,
     tail_manifest: Mapping[str, object] | None = None,
 ) -> GateResult:
-    """Run the canonical 143-target plus joint by-origin battery."""
+    """Run the canonical 145-target plus joint by-origin battery."""
 
     return _by_origin_battery_evaluate(
         frame,

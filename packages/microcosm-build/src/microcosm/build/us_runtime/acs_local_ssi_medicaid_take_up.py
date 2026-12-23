@@ -78,12 +78,15 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   non-anchor, which can still draw or be calibrated in. The state's excess
   is recorded. The treatment is state-level because the CMS counts are:
   policyengine-us 2.145.3 gives CHIP its own ``takes_up_chip_if_eligible`` and
-  makes CHIP eligibility exclusive of Medicaid eligibility, so HINS4 CHIP
-  children already fall outside the measured (Medicaid-eligible) anchor
-  mass. Not so in the states whose CHIP children the engine puts in Medicaid
+  makes CHIP eligibility exclusive of Medicaid eligibility, so a HINS4 CHIP
+  child falls outside the measured (Medicaid-eligible) anchor mass only when
+  the family's income is above the state's Medicaid limit for children.
+  Children in Medicaid-expansion CHIP are below it, and nearly every state
+  has some. In the states with no separate child CHIP in the engine
   (``m_chip_state_fips`` in ``us/fiscal_target_registers.json`` and Rhode
-  Island), which Oregon joins in policyengine-us 2.239.23. The ledger has no
-  child/adult split of the Medicaid counts to stratify against.
+  Island), which Oregon joins in policyengine-us 2.239.23, every CHIP child
+  is one. The ledger has no child/adult split of the Medicaid counts to
+  stratify against.
 - **Draws** come from seeded blake2b uniforms on the donor stages' streams,
   keyed on ``acs_2024_1yr:SERIALNO:SPORDER``, so a person's draw depends only
   on the build seed and their own record. The HINS4 keep draw has a stream of

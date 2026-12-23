@@ -331,6 +331,10 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
             # helpers loop over the person's own tax unit, marital unit, family
             # or household, which batching requires to nest in one household.
             "medicaid_has_known_claiming_tax_unit": {"np.isin("},
+            # np.isin finds the adults whose family has a child in the same SPM
+            # unit. It compares people, but its key is one family inside one SPM
+            # unit, and batching requires both to nest in one household.
+            "census_money_income": {"np.isin("},
             "medicaid_household_income": {
                 "medicaid_claiming_tax_unit_value()",
                 "medicaid_external_claimed_sum()",
@@ -500,8 +504,9 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         # value its snapshot formula gives. The exception is the Pennsylvania
         # and Wisconsin medically needy budgets in
         # is_medicaid_ltss_income_eligible, which read months after the one
-        # asked and so can read the next year. No formula outside long-term
-        # care reads it, and Microcosm's source doesn't name it.
+        # asked and so can read the next year. On 2.239.23 the new holder
+        # lookups inside long-term care were not each read; no formula outside
+        # long-term care reads these, and no Microcosm stage names any.
         "medicaid_ltss_age_explicit_marker": {"get_holder("},
         "medicaid_ltss_excluded_impairment_related_work_expenses": {
             "compute_ltss_month_age()"

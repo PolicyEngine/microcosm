@@ -533,7 +533,8 @@ programs:
   variable: takes_up_school_meals_if_eligible
   ownership: engine
   documentation:
-    consumed_via: free_school_meals (defined_for), reduced_price_school_meals and school_meal_net_subsidy
+    consumed_via: free_school_meals, reduced_price_school_meals and school_meal_net_subsidy (defined_for),
+      and is_approved_for_free_or_reduced_price_school_meals
     followup: USDA FNS publishes free and reduced-price school meal participation counts, so a count-calibrated
       stage is the route to seeding it.
     notes: New after policyengine-us 2.2.1, which gave school meals to every eligible unit's K-12 children.
@@ -552,10 +553,10 @@ programs:
   ownership: modeled
   documentation:
     scope_owner: 'populace ACA family #70/#74/#75/#76/#168'
-    engine_state_note: 'As of pinned 2.2.1 the engine carries NO aca_take_up_seed and no formula on this
-      flag, so by pure engine facts it is data_seeded, not model_simulated. The spec anticipated PE-US
-      #76''s model-side take-up migration (aca_take_up_seed); that migration has NOT landed in the pinned
-      engine. Microcosm already carries a native ACA take-up stage in source_stages.json (assign_binary_from_rate
+    engine_state_note: 'As of pinned 2.239.23 the engine carries NO aca_take_up_seed and no formula on
+      this flag, so by pure engine facts it is data_seeded, not model_simulated. The spec anticipated
+      PE-US #76''s model-side take-up migration (aca_take_up_seed); that migration has NOT landed in the
+      pinned engine. Microcosm already carries a native ACA take-up stage in source_stages.json (assign_binary_from_rate
       + calibrate_binary_assignment anchored on reported Marketplace coverage). This issue does not touch
       ACA flag-seeding per its scope boundary; the engine-vs-spec discrepancy is flagged for the ACA workstream
       and #313.'

@@ -606,7 +606,7 @@
    "neutralized_variable": "employer_sponsored_insurance_premiums",
    "parameter_changes": {},
    "period": 2024,
-   "reason": "PolicyEngine-US 2.2.1 adds employer_sponsored_insurance_premiums to CBO household market income through gov.household.cbo_market_income_additions, its only consumer, so neutralizing it lowers cbo_household_market_income by the weighted employer-premium total: about $864 billion at 2024 (the employed policyholders' part of BEA NIPA 7.8 line 17's $977.0 billion, the meps_esi_premiums anchor; the stage measured $863.9 billion over 74.0 million weighted employed policyholders on the default 2023-2025 pool, before calibration). The floor sits at about half of that. A structural zero means the column was dropped or the stage never ran."
+   "reason": "PolicyEngine-US adds employer_sponsored_insurance_premiums to CBO household market income through gov.household.cbo_market_income_additions, so neutralizing it lowers cbo_household_market_income by the weighted employer-premium total. In 2.239.23 its only other reader is the expanded base of a contributed surtax (gov.contrib.crfb.surtax.increased_base.sources), which is off. The total is about $864 billion at 2024 (the employed policyholders' part of BEA NIPA 7.8 line 17's $977.0 billion, the meps_esi_premiums anchor; the stage measured $863.9 billion over 74.0 million weighted employed policyholders on the default 2023-2025 pool, before calibration). The floor sits at about half of that. A structural zero means the column was dropped or the stage never ran."
   },
   {
    "binding_inputs": [
@@ -1411,7 +1411,7 @@
    "neutralized_variable": "pre_subsidy_rent",
    "parameter_changes": {},
    "period": 2024,
-   "reason": "PolicyEngine-US includes pre_subsidy_rent in the SNAP shelter deduction. Neutralizing only the restored ACS rent leaf therefore reduces SNAP; on the pinned retired small eCPS artifact under PolicyEngine-US 1.764.6, baseline-minus-neutralized SNAP is +$11.731 billion. Without nondefault ACS rent, that effect is a structural zero. The other source-mapped housing leaves are enforced by their exact ASEC mappings and signal gate; household tenure_type has no standalone PolicyEngine-US 2.2.1 formula consumer."
+   "reason": "PolicyEngine-US includes pre_subsidy_rent in the SNAP shelter deduction. Neutralizing only the restored ACS rent leaf therefore reduces SNAP; on the pinned retired small eCPS artifact under PolicyEngine-US 1.764.6, baseline-minus-neutralized SNAP is +$11.731 billion. Without nondefault ACS rent, that effect is a structural zero. The other source-mapped housing leaves are enforced by their exact ASEC mappings and signal gate. In PolicyEngine-US 2.239.23 only two state formulas read household tenure_type: Hawaii's LIHEAP flat rate and Colorado's in-kind support rule for its SSI supplement."
   },
   {
    "binding_inputs": [
