@@ -701,9 +701,11 @@ _RECORDED_OUTPUT_SHA256 = {
         "37e0d384b1efe8d100de8832cd56254e60b5d36641b6c14435782d1d392fd939"
     ),
     # Every reform row now says whether it is scored only. The four JCT
-    # comparisons also carry their scope notes.
+    # comparisons also carry their scope notes. The IRS rows for the education
+    # and child tax credits are now marked in sample, because the build
+    # calibrates to them.
     "reform_validation": (
-        "5a044fb14bd65361522f5afc8630095347853d46e382679789c073672184ed10"
+        "5e48dff0d33c1e0f8b0b11fb2537eb07039abbff51b73e5665aac383b56ac099"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"

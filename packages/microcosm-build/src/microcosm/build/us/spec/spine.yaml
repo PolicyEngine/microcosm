@@ -49,7 +49,7 @@ pipeline_contract:
   - calibrate
   - select_exact_k
   qbi_reconciliation:
-    version: 2
+    version: 3
     operation: shared_all_or_nothing_identity_reconciliation
     execution_scope: whole_pool
     declared_person_columns:
@@ -395,6 +395,10 @@ seed_site_bindings:
     id: medicaid_take_up
   - kind: source_stage
     id: snap_state_take_up
+- site: puf_se_health_deduction
+  owners:
+  - kind: source_stage
+    id: other_health_insurance_premiums
 - site: snap_take_up_assignment
   owners:
   - kind: source_stage
@@ -563,6 +567,10 @@ seed_site_bindings:
   owners:
   - kind: pipeline_operation
     id: prepare_stacked_tail_derivation
+- site: retirement_contributions_cps_joint_draw
+  owners:
+  - kind: source_stage
+    id: retirement_contributions
 - site: torch_calibration_reseed
   owners:
   - kind: pipeline_operation

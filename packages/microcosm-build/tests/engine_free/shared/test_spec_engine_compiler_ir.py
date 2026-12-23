@@ -22,7 +22,7 @@ from microcosm.build.spec_engine.model import (
 from microcosm.build.spec_engine.resolver import F0_CONTRACT_ONLY_KERNEL_IDS
 from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
-US_SCHEDULE_SHA256 = '15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905'
+US_SCHEDULE_SHA256 = '399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8'
 
 
 @pytest.fixture(scope="module")
@@ -140,10 +140,10 @@ def test_us_node_slices_are_transitive_and_content_attested(
 def test_ir_retains_all_typed_resolution_products(compiled_us: CompiledSpecIR) -> None:
     inventory = compiled_us.typed_inventory
     assert len(inventory["entities"]) == 8
-    assert len(inventory["columns"]) == 184
+    assert len(inventory["columns"]) == 186
     assert len(inventory["artifacts"]) == 84
     assert len(inventory["scopes"]) == 7
-    assert len(inventory["references"]) == 353
+    assert len(inventory["references"]) == 355
     assert "engine_abi_lock" in compiled_us.generated_authorities
     assert "records" in compiled_us.vintage_authorities
     assert set(compiled_us.surfaces) == {

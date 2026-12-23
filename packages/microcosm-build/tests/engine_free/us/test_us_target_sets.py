@@ -181,8 +181,8 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: ``full``, 858 district rows move by the pair's factor. The age 0
 #: population row (chronicle#464, microcosm#1888) joins both surfaces.
 PINNED_NATIONAL = {
-    "full": (34_807, "ae8ff5443901"),
-    "national_state": (6_527, "fad29976a10b"),
+    "full": (34_825, "83e1771a534a"),
+    "national_state": (6_545, "0a328c34252f"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -277,10 +277,10 @@ PINNED_NATIONAL = {
 #: rows, so no count moves. ``state_county`` was measured on the pinned
 #: county facts.
 PINNED_LOCAL = {
-    "state": (4_737, "84c021a306a8"),
-    "full": (33_017, "0808ed6c07f0"),
-    "state_cd": (33_017, "0808ed6c07f0"),
-    "state_county": (14_218, "4ed7e0a048fd"),
+    "state": (4_737, "db4d55120858"),
+    "full": (33_017, "e178b611c68f"),
+    "state_cd": (33_017, "e178b611c68f"),
+    "state_county": (14_218, "460e7d255d5b"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
@@ -313,10 +313,10 @@ STATE_AGE_GROUPS = 765
 #: (``9b3a48d29ce2``, ``13fc5674ed0f`` and ``a2e816eed722`` before). The
 #: clause leaves out the new national age 0 row by level.
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_502, "94487c9f2626"),
-    "full": (41_630, "ec97c6a6abc2"),
-    "state_cd": (41_630, "ec97c6a6abc2"),
-    "state_county": (14_983, "bb2296bff35d"),
+    "state": (5_502, "2b002b739be8"),
+    "full": (41_630, "d49fce03a1be"),
+    "state_cd": (41_630, "d49fce03a1be"),
+    "state_county": (14_983, "2ae0cc957144"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
 #: the ``aca`` clause (microcosm#1994), and of the ACS ACA take-up stage's
@@ -357,7 +357,7 @@ _COUNTRY_ROWS_LEFT_OUT = {
     # ACA rows superseded the two US SOI premium tax credit rows in the local
     # compile too (microcosm#1720), and 335 before the Table 2.1 row of the
     # returns with itemized deductions (microcosm#1731).
-    ("irs_soi", "country"): 405,
+    ("irs_soi", "country"): 423,
     # 2 before the US row of the SNAP persons (microcosm#1850).
     ("usda_snap", "country"): 3,
 }
@@ -432,7 +432,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 405,
+    ("irs_soi", "country"): 423,
     ("irs_soi", "state"): 4_533,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,

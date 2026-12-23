@@ -412,17 +412,17 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '7c81a6dd71cf7c71e5b5c9072745dd9c626f0f642618df858b03e10dffa1859b',
+    "authority": '304851ceab3f5f7607c7799c65a50769f50176c5ce35c084f1a2bb6129f1f4c6',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": 'f9c5a260f8ab67bd45094e775db9734616053100ef7e4406350830bfc67103ec',
+    "full_checkpoint": 'd0e7610cef96b832a167115426f88730750d4da823d00d6e4c06c085f48a79e0',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
-    "graph_nodes": '40694d2d499517442934f96e5f01c13bca3f0ddf5319c7e216fed0233ec1298d',
+    "graph_nodes": '7523fbd0506b12301f2c6e37f46fb7c82ad10f8e4f3245a9cde98a46757a7b6a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
-    "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": '83356b97eef2862d490db791a5f5dfd2eb1a2d4fc6e852a384a181eed09e1951',
-    "late_schedule": '15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905',
-    "ownership": '29572f0b36704f71fbadd839d807dfd6105c0bbfdbf4d41befd3d141091477bd',
-    "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
+    "late_families": '1332d8ee8856eec0845495d622d8456cbb28fee7680d86c3391d4ea4c5cacab3',
+    "late_resource_semantics": '760da78739215eb03513e137847058b78cfc930109ce597e0fa6b30aee1c9620',
+    "late_schedule": '399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8',
+    "ownership": 'f32b049bb0bda019c83a96cb1747ff5a933bd618907f786b253baf941072ec85',
+    "primary_tuples": '5f3467ea1a8185d464085c3f900d1ba90fccc98bcf28878867e3dd4d9373d2e5',
     # #1258: puf_support's source bytes carry the S-corp leaf from the
     # source-year rows (no zero alias); the primary chain order is unchanged.
     # #1239: puf_support's source bytes and the primary chain order gain the
@@ -564,11 +564,11 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
-    "seed_map": '434211acf376567a9477331ee900c5db128e50ccb4a445e10c19addc5ad6d996',
-    "seed_protocol": '0477646116d0f13cb16bd6bfe8aec3a8c1d4cc5eb978aaca7454554c3173dd10',
-    "source_manifest": '5efb87ab973ccfd9779243e6c1fc6575f280c71c04679b63853a176d3fad3d35',
+    "seed_map": '37726f164f8a43b8f567fa579b8250f2aa771d3368dfffe240164e5f7d153df1',
+    "seed_protocol": '2fb7ca62886ab0c18126dbc0fd3315d6a07fa308c0328ad356e0313355772067',
+    "source_manifest": 'cec39b71dad078c0d9d7568ee33205884bfef0b8464a1ca3f32215f2f2d08a91',
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
-    "tail": 'efb8753557e18ed562044265a2494508fced4b55dfc653f1627fd39317561b5a',
+    "tail": '322db477b5061f1513b808a4462864ab3e44ca3cdcc204eaff562845a2279e3b',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -627,32 +627,32 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "itemization_batches": 5,
     "itemization_targets": 39,
     "late_groups": 19,
-    "late_targets": 72,
-    "ownership_rows": 18,
-    "primary_effective_predictor_tuples": 65,
+    "late_targets": 74,
+    "ownership_rows": 60,
+    "primary_effective_predictor_tuples": 66,
     "primary_families": 1,
     "primary_targets": 65,
-    "producer_authored_outputs": 94,
-    "producer_compiled_outputs": 231,
-    "producer_inputs": 2760,
+    "producer_authored_outputs": 103,
+    "producer_compiled_outputs": 242,
+    "producer_inputs": 2786,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 353,
-    "seed_owner_bindings": 143,
+    "resolved_references": 355,
+    "seed_owner_bindings": 144,
     "seed_owner_rows": 55,
-    "seed_sites": 84,
+    "seed_sites": 85,
     "seed_streams": 14,
     "source_operators": 16,
     "source_stages": 40,
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 944,
+    "tail_control_fields": 945,
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 184,
+    "typed_columns": 186,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -1632,7 +1632,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 944,
+            "tail terminal field count differs": tail_count == 945,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1660,7 +1660,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 944, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 945, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(

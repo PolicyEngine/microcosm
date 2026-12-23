@@ -42,7 +42,9 @@ solver:
       weighting:
         id: sqrt_value_concept_budget_v2_weighted_mape_50_50_amount_count_target_scale_cap_100pct
         scored_only:
-          family: jct
+          families:
+          - jct
+          - irs_soi
           role: scored_only
           weight: 0.0
           exclude_before_normalization: true
@@ -318,6 +320,7 @@ tail_contracts:
     - partnership_s_corp_income_would_be_qualified
     - partnership_self_employment_net_earnings
     - passive_partnership_s_corp_income
+    - puf_se_health_deduction
     - qualified_bdc_income
     - qualified_dividend_income
     - qualified_passenger_vehicle_loan_interest

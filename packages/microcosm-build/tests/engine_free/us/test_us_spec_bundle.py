@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 7
     assert (
         compiled_schedule["schedule_sha256"]
-        == '15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905'
+        == '399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8'
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == 'abe4c2c7608190dc6a7cf8a58cad2e7b055795c83b327223150a386880a21cb6'
+        == 'd9b78500a7e866f671276ee016f8c5f974c23d1d953c8f13f6fe9020034a8750'
     )
 
     assert len(take_up["programs"]) == 24
@@ -257,8 +257,8 @@ def test_constant_derived_domain_counts_are_complete(
     for knob in ("k", "pi_hi", "seed"):
         assert selection["exact_k"][knob]["required"] is True
         assert selection["exact_k"][knob]["default"] is None
-    assert len(catalogs["columns"]) == 184
-    assert len(resolved_us_spec.columns) == 184
+    assert len(catalogs["columns"]) == 186
+    assert len(resolved_us_spec.columns) == 186
     assert Counter(artifact.kind for artifact in resolved_us_spec.artifacts) == {
         "producer_node": 38,
         "virtual_output": 18,

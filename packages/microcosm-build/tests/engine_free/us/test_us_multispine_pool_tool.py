@@ -1158,7 +1158,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # written before survey retirement totals took one contributor's
         # proportions, or before the copies placed education credits on
         # students, rebuild on resume. pool_h5 and agreement remain unchanged.
-        "manifest": "6463b7154d4962f898bb884d908556dd777da4ac4681cbe78d8d24745e0dcff5",
+        # Legacy materializer version 11 moves it again, so checkpoints written
+        # before service income and retirement amounts followed the person who
+        # runs the business rebuild on resume. pool_h5 and agreement remain
+        # unchanged.
+        "manifest": "5c922717c4d200166f68b560a9c6c9c777e7007ad0b7621713b8afee3e4d6521",
     }
 
 
