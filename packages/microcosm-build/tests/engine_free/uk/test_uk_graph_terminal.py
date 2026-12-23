@@ -1588,9 +1588,13 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
     # changes the output's bytes, so it must re-key the calibrated node (through
     # its end_code parameter); otherwise a store run with resume="auto"
     # serves the old labels. Like the high-value homes evidence code, it stays
-    # out of the two kernels' shared code hash. An edit to the catalogs, the
-    # schema or the label choices therefore never re-keys the preflight node
-    # or the solve. geography_constants is in the shared hash, since the
+    # out of the two kernels' shared code hash. An edit to the catalogs or the
+    # label choices therefore never re-keys the preflight node or the solve.
+    # The schema module is the exception since 2.1 · 2: both nodes' check
+    # runs save their stages through the check-results file model, which
+    # uses its shared types, so it is in the shared hash, as in the spine
+    # check kernel's, and an edit to it re-keys both nodes and the solve.
+    # geography_constants is in the shared hash, since the
     # preflight's ledger parity computes through it, and the target kernels
     # the preflight reads hash it too (microcosm#1492; microcosm#931 ruling
     # 6), so an edit to it re-keys both.
@@ -1613,11 +1617,7 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
 
     monkeypatch.setattr(graph_terminal, "source_hash", record_hashed_modules)
     monkeypatch.setattr(gate_phase_codes, "source_hash", record_hashed_modules)
-    publication = {
-        catalogs_module.__name__,
-        diagnostics_schema_module.__name__,
-        hierarchy_labels_module.__name__,
-    }
+    publication = {catalogs_module.__name__, hierarchy_labels_module.__name__}
     for kernel in (
         graph_terminal.UKFullGateKernel,
         graph_terminal.UKFullPreflightGateKernel,
@@ -1627,9 +1627,11 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
         ).implementation_hash()
         assert not hashed_module_names[-1] & publication, kernel.__name__
         assert geography_constants_module.__name__ in hashed_module_names[-1]
+        assert diagnostics_schema_module.__name__ in hashed_module_names[-1]
     gate_phase_codes.uk_terminal_only_code_hash.__wrapped__()
     assert {high_value_home_gates.__name__, *publication} <= hashed_module_names[-1]
     assert geography_constants_module.__name__ not in hashed_module_names[-1]
+    assert diagnostics_schema_module.__name__ not in hashed_module_names[-1]
 
 
 @pytest.mark.parametrize("phase", ["preflight", "end"])
