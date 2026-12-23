@@ -45,7 +45,7 @@ The header:
 | `country` | Must equal the package directory name. |
 | `version` | Integer ≥ 1; the country's own manifest revision counter. |
 | `policy` | Prose stating the selection's intent — why these gates, and what is deliberately not selected. |
-| `stages` | The country's stages, first to last: a list of objects, each holding only `name`. A name is `part.step`, two lowercase snake_case words (`national.preflight`, `build.end`), and names are unique. The part names what runs the stage's entries (a build tool, or a step of a build graph); the step names the point in that part where they run. Order is country data, never a global constant; `unreached` is only computable because the report knows this order. A stage may hold no entries. |
+| `stages` | The country's stages, first to last: a list of objects, each holding `name` and, optionally, `group`, which is `build` (when left out) or `promotion`. A name is `part.step`, two lowercase snake_case words (`national.preflight`, `build.end`), and names are unique. The part names what runs the stage's entries (a build tool, or a step of a build graph); the step names the point in that part where they run. Order is country data, never a global constant; `unreached` is only computable because the report knows this order. A stage may hold no entries. |
 
 Each entry in `checks`:
 
@@ -87,6 +87,29 @@ with `; part <part>` added to `policy`, so each part has its own
 code holds a table of a part's entry ids; the file records them. An entry
 belongs to one part, so a check two parts both run is declared once in
 each, under two ids.
+
+**Promotion parts.** A stage with `"group": "promotion"` holds entries
+that decide whether a finished build may become its release's current
+build, not whether the build itself passes. Every stage of a part is in
+the same group, so promotion entries form parts of their own
+(`national_promotion`, `local_promotion` in both check files) and a build
+tool's check run, which records each stage it never reached as missing
+evidence, never holds them. `GatesManifest.promotion_phases` lists those
+stages, and the manifest digests include that list only when a file has a
+promotion stage, so a file without one keeps its digests. No build tool
+runs a promotion part; the step that promotes a build runs it. Each
+release declares one entry there, comparing the build with the release's
+current build: `us_current_build_comparison` and
+`uk_current_build_comparison` both call
+`microcosm.build.current_build_comparison.current_build_comparison`, which
+reads both builds' stored per-target rows through the release's reader
+and passes when the build's total loss on the release's declared targets
+is at most `1 + tolerance` times the current build's (`tolerance` 0.02 in
+each check file). `strictly_lower` and `same_target_rows` make it require a
+strictly lower loss on the same target rows, as the US exact-k entry
+`us_national_exact_k_frozen_register_fit` does with `tolerance` 0. A pair
+of builds with no comparable target row has no evidence, and the entries
+declare `evidence_absent_blocks`, so that blocks.
 
 The same rule holds one level down, inside `parameters`. Every binding
 declares its parameter vocabulary (`parameter_keys` — the set of keys it
