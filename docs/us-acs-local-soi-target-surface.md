@@ -699,17 +699,24 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
   that digest, so a staging file replaced after it was hashed is refused
   before any table is read for the run (the check against refused pool
   files, which comes first, reads the stored household weights).
-- **Memory.** Materialize reads a rung's staging H5 in two parts: first the
-  columns its hours and self-employment refusals, ACS take-up and the draw
-  read, for every row, so those run on every household as at full size; then
-  every column of the drawn households only. Part of its memory does not
-  shrink with the rung: those columns for every row, and, during the second
-  read, every string column, object column and nullable-Boolean column
-  holding a missing value, for every row (they can only be decoded whole).
-  The rest grows with the rung; read time does not. A full-size run
-  loads the whole staging frame. The calibrate stage re-draws the rung from
-  its own read of the staging H5: the person columns its steps read and the
-  other tables whole, for every row.
+- **Memory.** Materialize reads the staging H5 in three parts, at every
+  rung, full size included (tracker task 3.1 · 7). First the columns its
+  steps up to the end of the take-up steps read (`_materialize_columns`),
+  for every row, so the hours and self-employment refusals, ACS take-up, the
+  draw and the take-up steps run on every household as at full size. Then
+  the take-up steps' first engine run reads every column of the rung's
+  households, a batch at a time, into household batch files (below). Last,
+  once the take-up steps are done, every other column of the rung's
+  households. Part of its memory does not shrink with the rung: the listed
+  columns for every row, and, while it reads the other columns, every string
+  column, object column and nullable-Boolean column holding a missing value,
+  for every row (they can only be decoded whole). The rest grows with the
+  rung; read time does not. The take-up steps' batch files need free disk
+  about the size of the rung's households with every column: before each
+  set of files is written, the checkpoint directory's disk must have one and
+  a half times its estimated size free, or the stage stops. The calibrate
+  stage re-draws the rung from its own read of the staging H5: the person
+  columns its steps read and the other tables whole, for every row.
 
 ## Target matrix storage
 
@@ -898,41 +905,59 @@ after another, through one context that materialize makes for the three
   of 2024's twelve months with a positive `snap_if_takes_up`, over the donor
   households, then over the ACS households.
 
-Each step hands the context the frame it was given; each run builds its view
-from that frame and computes its households in batches of up to `--hh-chunk`
-households. Unless a run's plan runs them in the materialize process (below),
-each run's batches run in worker processes of the shared pool (tracker tasks
-2.5 · 2 and 3.1 · 5). The county AGI pre-check
-(`tools/check_us_acs_county_agi_support.py`) runs the first two steps in a
-context with no request to plan a pool, so their six runs compute their
-batches in its own process.
+Each step hands the context the frame it was given, which holds only the
+columns the steps read; each run builds its view of the masked persons'
+households from that frame and computes them in batches of up to
+`--hh-chunk` households, read from household batch files that hold every
+column (tracker task 3.1 · 7). Unless a run's plan runs them in the
+materialize process (below), each run's batches run in worker processes of
+the shared pool (tracker tasks 2.5 · 2 and 3.1 · 5). The county AGI
+pre-check (`tools/check_us_acs_county_agi_support.py`) runs the first two
+steps in a context with no request to plan a pool, so their six runs compute
+their batches in its own process, from batch files in a new directory beside
+the staging H5 whose name starts with `county_agi_take_up_batches`, removed
+when the steps are done; it first removes such directories a killed
+pre-check left (two pre-checks beside one staging H5 at once are not
+supported: each would remove the other's).
 
-- **Batch files.** The materialize process prepares each view as a serial run
-  does (the input projection and the reviewed-null fill), then writes each
-  household batch to a household batch file of its own (`HouseholdBatchFiles`,
-  as the national input runs write theirs; tracker task 3.1 · 4a), with its
-  SHA-256, in a new directory in the checkpoint directory whose name starts
-  with `take_up_batches`. When both of a view's SSI and Medicaid runs use the
-  pool, the view is written once: the Medicaid run reuses the files its
-  view's SSI run wrote, and each of its units carries the batch's cells of
-  the columns the step hands the Medicaid run (on the ACS view, the SSI
-  take-up it has just assigned and the Medicaid take-up as handed to both
-  runs; on the donor view, none) as the view holds them when the Medicaid
-  run starts (`InputRunUnit.columns`). A step's runs reuse files only within
-  the step: the ACA step's and the SNAP step's runs always write their own. A
-  view's directory is removed when the next view's files are written or the
-  step ends, also when it fails, so after a pooled donor view and a serial
-  ACS run the donor files stay until the step ends; `do_materialize` removes
-  the directories a killed run left before its first step (above).
+- **Batch files.** The steps' first run, December SSI amounts over the donor
+  households, reads the staging H5 once more (refusing bytes other than the
+  run identity's `staging_sha256`) and writes two sets of household batch
+  files (`_StagingBatchFiles`, `HouseholdBatchFiles` as the national input
+  runs write theirs; tracker task 3.1 · 4a): the donor households and the ACS
+  households, each in a new directory in the checkpoint directory whose name
+  starts with `take_up_batches`, each file with its SHA-256. Each batch holds
+  the households the whole view's batch plan gives it, in the same order,
+  with every stored column, the frame's columns taking the frame's cells,
+  and without the columns policyengine-us computes. The file is closed
+  before any engine run starts, and every run of the three steps reads the
+  set of its households. Each run prepares its view as the engine-pass
+  contract prepared the whole view (`_prepass_view_contract`): an ACA input
+  still null reads its engine default, and the reviewed-null fills are
+  decided from the batches' null counts and the view's take-up columns,
+  with the same refusals. Each unit carries the batch's cells of the take-up
+  columns as the frame holds them when the run starts, so the ACA runs see
+  the SSI and Medicaid take-up and the SNAP runs the ACA take-up too
+  (`InputRunUnit.columns`), and its worker sets them on the batch and then
+  fills the batch's reviewed nulls (`_StagingBatchWorker`). Before a set's
+  first file the store asks for one and a half times the set's estimated
+  size free on the checkpoint directory's disk (the first batch's file size,
+  counted as it is pickled, per household) and refuses with
+  `HouseholdBatchFileError` if it is not. Leaving the steps, also when one fails, removes both directories;
+  `do_materialize` removes the directories a killed run left before its
+  first step (above).
 - **Workers.** Each run's batches run in the national release tool's pooled
   runner (`_run_input_batches_in_pool` in
   `tools/build_us_fiscal_refresh_release.py`), as the national input run of
   the same pass, December SSI amounts, Medicaid eligibility, ACA source
-  inputs or SNAP eligibility, in that run's workers (`_InputRunWorker`). Each
-  worker loads policyengine-us and the national release tool itself, with the
-  release tools' shared worker loader (refusing a tool whose bytes differ),
-  reads only its batches' files (refusing changed bytes), sets the cells the
-  unit carries on the batch, and runs the national release tool's per-batch
+  inputs or SNAP eligibility, in workers of the local-area tool
+  (`_StagingBatchWorker`) that each hold that run's national worker
+  (`_InputRunWorker`). Each worker loads policyengine-us, the local-area tool
+  and the national release tool with the release tools' shared worker
+  loader, refusing either tool if its bytes differ from the materialize
+  process's, reads only its batches' files (refusing changed bytes), sets
+  the cells the unit carries on the batch, fills its reviewed nulls, and
+  runs the national release tool's per-batch
   function, which the tool's own batch loops call too: `_december_ssi_batch`,
   `_medicaid_eligibility_batch`, `_aca_source_input_batch` (with the run's
   target tables) or `_snap_eligibility_batch` (with `benefit_month_share`).
@@ -941,9 +966,9 @@ batches in its own process.
   loops do, so `acs_local_ssi_medicaid_take_up.npz`,
   `acs_local_aca_take_up.npz`, `acs_local_snap_take_up.npz`, their
   `assigned_sha256` and the take-up columns are the serial steps', byte for
-  byte. A run whose plan keeps it in the materialize process runs the same
-  per-batch function there, one batch after another
-  (`run_input_batches_here`).
+  byte. A run whose plan keeps it in the materialize process reads and runs
+  the same batch files there with the same worker class, one batch after
+  another; there a batch's exception is raised as it is.
 - **Errors.** An exception a batch raises in a worker comes back as the
   batch's failure; the materialize process raises it, with its own class and
   message, when it reaches that batch in batch order, as the national input
@@ -955,7 +980,7 @@ batches in its own process.
   runs again, once, in a fresh worker; a batch that fails so a second time
   stops the run as the pool's `WorkerPoolUnitError`. Neither writes outputs.
 - **How many workers.** The pooled-stage planner plans each run's pool once
-  its view is prepared, before its batch files are written, with its
+  its view is prepared, after the steps' batch files are written, with its
   local-area stage of the run's pass (`december_ssi_amounts`,
   `medicaid_eligibility`, `aca_source_inputs` or `snap_eligibility` in
   `LOCAL_AREA_STAGES`, tracker tasks 3.1 · 2 and 3.1 · 5): one unit per batch,
@@ -966,7 +991,7 @@ batches in its own process.
   households. A pooled batch that needs more than its worker's cap stops the
   stage after its second attempt; a run in the materialize process has no
   cap. The room is the budget less the materialize process's
-  footprint at that moment (which holds the staging frame and the view) and
+  footprint at that moment (which holds the steps' columns and the view) and
   1 GiB for the run's results. `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` sets the
   workers as for the chunks: min(cores − 1, ⌊room ÷ W⌋, batches) for `auto`,
   a number as given (at most one per batch), or `serial`. One batch, no room
@@ -991,10 +1016,10 @@ batches in its own process.
   `acs_local_ssi_medicaid_take_up`, `acs_local_aca_take_up` and
   `acs_local_snap_take_up`) records, under `engine_runs`, each of the step's
   runs: its name (the planner's stage name), household and person counts,
-  for an ACA or SNAP run its tax-unit or SPM-unit count, plan and wall time.
-  For a run that uses the pool it also records the batch count, whether the
-  run wrote or reused the batch files, the pool's worker count and the pool's
-  report: run metadata. Since tracker task 3.1 · 4a it records no figures of
+  for an ACA or SNAP run its tax-unit or SPM-unit count, plan, batch count,
+  whether the run wrote the batch files or reused them, and wall time. For a
+  run that uses the pool it also records the pool's worker count and the
+  pool's report: run metadata. Since tracker task 3.1 · 4a it records no figures of
   its own for each batch or worker. The pool's report includes the holds for
   free memory, the seconds held, the lowest free-memory reading and the
   batches sent while held; it counts a worker stopped over its memory cap

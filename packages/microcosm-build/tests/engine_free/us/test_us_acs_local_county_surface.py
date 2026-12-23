@@ -31,6 +31,7 @@ from test_support.microcosm_build.frame_contents import (
 from test_support.microcosm_build.us_acs_local_release_tool import (
     open_local_check_run,
     passing_self_employment_identity,
+    serve_staging_frame,
 )
 from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
@@ -1017,14 +1018,10 @@ def _materialize_county_fixture(
 
     monkeypatch.setattr(module, "state_admin_surface", fake_admin_surface)
     monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
-    # A reduced-size run reads the staging H5 in two parts: the columns the
-    # steps before the draw read, then the drawn households' rows. This
-    # fixture's frame stands for both.
-    monkeypatch.setattr(module, "_load_staging_columns", lambda *_a, **_k: frame)
-    monkeypatch.setattr(
-        module, "_with_drawn_households", lambda _path, drawn, **_k: drawn
-    )
+    # Materialize reads the staging H5 in parts: the columns its steps up to
+    # the take-up steps read, then the other columns of the households it
+    # keeps (tracker task 3.1 · 7). This fixture's frame stands for both.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
         module,
