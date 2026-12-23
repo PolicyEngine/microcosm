@@ -8,8 +8,8 @@ The default production path is the stacked pipeline:
 Both survey arms use one composition-preserving ``--sample-fraction``; PUF
 donors always remain full. The terminal completeness, by-origin, and
 humanitarian-immigration gates replace two-spine agreement.
-``--legacy-two-spine`` retains the retiring pipeline byte-for-byte for
-reproducibility.
+``--legacy-two-spine`` retains the retiring pipeline's steps. Fixes to shared
+code still change its values.
 
 Every input is local and explicitly SHA-pinned; this tool never downloads
 data. It writes a nullable input-only H5 plus a manifest and terminal gate

@@ -176,6 +176,7 @@ def _raw_us_frame(*, id_offset: int = 0) -> Frame:
     tables["person"]["PAW_TYP"] = np.asarray([0, 1], dtype=np.int64)
     tables["person"]["A_LFSR"] = np.asarray([1, 7], dtype=np.int64)
     tables["person"]["PERRP"] = np.asarray([40, 43], dtype=np.int64)
+    tables["person"]["TRDINT_VAL"] = [0, 125]
     tables["person"]["PNSN_VAL"] = [0.0, 12_000.0]
     tables["person"]["PEN_SC1"] = np.asarray([0, 4], dtype=np.int64)
     tables["person"]["PEN_SC2"] = np.asarray([0, 0], dtype=np.int64)
@@ -250,6 +251,7 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
     assert frame_identity(frame) == frame_identity(source)
     assert loaded_metadata == metadata
     assert loaded_metadata["artifact_kind"] == ASEC_RAW_STAGE_ARTIFACT_KIND
+    assert loaded_metadata["schema_version"] == 7
     assert loaded_metadata["stage"] == ASEC_RAW_STAGE_STAGE
     assert loaded_metadata["operator_status"] == ASEC_RAW_STAGE_OPERATOR_STATUS
     # The load is a declared string-storage canonicalization boundary: no
@@ -274,6 +276,7 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
         "PEN_VAL2",
         "PERIDNUM",
         "PERRP",
+        "TRDINT_VAL",
         "source_year",
     ),
 )
@@ -314,6 +317,10 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("PNSN_VAL", [0.0, 12_001.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
         ("PERRP", [40, 39], "PERRP must be complete integers"),
         ("PERRP", [40.0, np.nan], "PERRP must be complete integers"),
+        ("TRDINT_VAL", [0, -1], "TRDINT_VAL must be complete"),
+        ("TRDINT_VAL", [0, 0.5], "TRDINT_VAL must be complete"),
+        ("TRDINT_VAL", [0, np.nan], "TRDINT_VAL must be complete"),
+        ("TRDINT_VAL", [0, np.inf], "TRDINT_VAL must be complete"),
     ),
 )
 def test_raw_loader_rejects_invalid_input_complete_source_values(
@@ -363,6 +370,7 @@ def test_raw_loader_rejects_large_scale_one_dollar_pension_mismatch(
     ("field", "value", "message"),
     (
         ("artifact_kind", _OUTER_STAGE_ARTIFACT_KIND, "not a dedicated raw-stage"),
+        ("schema_version", 6, "unsupported raw-stage schema version"),
         ("schema_version", 999, "unsupported raw-stage schema version"),
         ("stage", "pre_clone_enrichment", "must be bound to stage"),
         ("operator_status", "operator_enriched", "must declare operator_status"),

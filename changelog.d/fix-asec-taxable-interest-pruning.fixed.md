@@ -1,0 +1,1 @@
+Apply the tax file's positive rate only to sparse outputs on PUF clones. Earlier builds also trimmed reported ASEC interest and scaled up the remaining amounts. In populace-us-2024-spm-20260915 this erased interest of up to about $444 for 21.6 million weighted tax units and multiplied the rest by 1.0069.

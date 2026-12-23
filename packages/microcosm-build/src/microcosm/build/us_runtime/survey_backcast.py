@@ -210,13 +210,19 @@ def read_asec_year_frame(
     is exactly 1 for one year, rounded once. That is within 1.19 parts in
     2**53 of w/100. The frame stores that weight.
 
+    Without a Census person source the frame carries no interest
+    (``taxable_interest_income`` defaults to zero). The registered population
+    and Social Security quantities never use interest, and ``INT_VAL`` includes
+    interest credited inside retirement accounts.
+
     Args:
         path: A processed CPS ASEC H5 (``census_cps_<income year>.h5``) with
             ``person`` and ``household`` tables.
         income_year: The income year the file describes (survey year minus
             one). The frame describes this year.
-        census_person_source: The year's pinned Census person file, when the
-            H5 lacks reviewed person columns (see
+        census_person_source: The year's pinned Census person file for
+            restoring and verifying reviewed columns, including
+            ``TRDINT_VAL`` for interest outside retirement accounts (see
             :class:`~microcosm.build.us_runtime.asec_pool.AsecSource`).
         public_assistance_type_source: The ``PAW_TYP`` sidecar
             :func:`~microcosm.build.us_runtime.cps_carried.derive_us_cps_carried_inputs`
@@ -265,6 +271,10 @@ def read_asec_year_frame(
     )
     _require_unchanged(file, digest)
     _require_no_carried_columns(frame)
+    if census_person_source is None:
+        frame = frame.replace_tables(
+            person=frame.person.drop(columns=["INT_VAL", "TRDINT_VAL"], errors="ignore")
+        )
     frame = derive_us_cps_carried_inputs(
         frame,
         public_assistance_type_source=public_assistance_type_source,

@@ -235,6 +235,7 @@ def _raw_asec_frame() -> Frame:
     person["A_LINENO"] = np.asarray([1, 2, 1], dtype=np.int64)
     person["A_AGE"] = np.asarray([31, 29, 50], dtype=np.int64)
     person["PERRP"] = np.asarray([40, 43, 41], dtype=np.int64)
+    person["TRDINT_VAL"] = [0, 100, 300]
     tables["person"] = person
     return Frame(
         tables,
@@ -918,6 +919,7 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert raw.table("person")["A_LFSR"].tolist() == [1, 3, 7]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
+    assert raw.table("person")["TRDINT_VAL"].tolist() == [0, 100, 300]
     assert set(mappings) == {
         "A_LFSR", "ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"
     }
@@ -976,10 +978,11 @@ def test_direct_immigration_path_uses_labor_force_status_ephemerally(
 # fixtures below hold once read back (`_decoded_checkpoint_sha256`), recorded
 # with the steps as they were on main before they stopped copying every table:
 # the raw ASEC step at 794611a (merge of #1929), with the pension join,
-# extended with measured A_LFSR for #767, and the base H5 loader at 5842909 (merge of #1887). Both H5 formats give the
-# loader the same data.
+# extended with measured A_LFSR for #767 and with the fixture's TRDINT_VAL for
+# #2094, and the base H5 loader at 5842909 (merge of #1887). Both H5 formats
+# give the loader the same data.
 _RAW_STAGE_CHECKPOINT_SHA256 = (
-    "6708a2e52671f9e28ec13a6e33b6956fb93a5441f2e9ac7da4c1ce275e942f4e"
+    "346db761e6596c20bb1725346b457b5c1dbb048024cc78a658da14dd288b2356"
 )
 _LOADED_BASE_CHECKPOINT_SHA256 = (
     "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"
@@ -1447,6 +1450,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     assert raw.table("person")["A_LFSR"].tolist() == [1, 3, 7]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
+    assert raw.table("person")["TRDINT_VAL"].tolist() == [0, 100, 300]
     assert "age" not in raw.table("person")
     assert [path.name for path in args.checkpoint_dir.glob("*.frame.h5")] == [
         "000_source_construction.frame.h5"
@@ -1501,6 +1505,7 @@ def test_completed_source_stage_repairs_raw_auxiliary_without_rewriting_legacy(
     assert repaired.table("person")["A_LFSR"].tolist() == [1, 3, 7]
     assert repaired.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert repaired.table("person")["PERRP"].tolist() == [40, 43, 41]
+    assert repaired.table("person")["TRDINT_VAL"].tolist() == [0, 100, 300]
 
 
 @pytest.mark.parametrize(
