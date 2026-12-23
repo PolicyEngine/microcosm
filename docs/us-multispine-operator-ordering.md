@@ -401,7 +401,7 @@ us_immigration_composition_gate
    stack-manifest digest, fraction/seed, clone controls, and the channel-aware
    producer-precedence schedule. The DAG receipt binds all 71 edges, all input
    inventories, six derived waves, exact execution rows, the once-only source
-   finalizer, and the 19-group/72-target aggregate. Every row hashes the live
+   finalizer, and the 19-group/74-target aggregate. Every row hashes the live
    content of every declared alternative and output, the callback receipt, and
    the preceding row. The top receipt hashes the entry/output frames and chain
    terminus. Its digest is anchored in immutable Frame metadata and carried
@@ -456,7 +456,7 @@ us_immigration_composition_gate
    boundaries.
 9. On the simulation frame, `us_stacked_completeness` proves every declared
    input is observed or has exact source-by-role absence authority.
-   `us_by_origin_battery` then evaluates all 143 declared targets (122 person,
+   `us_by_origin_battery` then evaluates all 146 declared targets (125 person,
    12 tax-unit, 9 SPM-unit), plus joint immigration structure, using an
    immutable live-digested per-column metric registry. Metric choice never
    dispatches from physical dtype. A digest-bound structural-absence rule may
@@ -927,7 +927,7 @@ Every one of the 19 transfer nodes also requires direct primary-PUF evidence
 for every primary-owned physical alternative in `V + T(E)`, including
 `p.tax_exempt_interest_income` and `p.estate_income`, plus direct producer
 evidence for every target listed below. A target shown in both producer columns
-requires both scopes. The table partitions the 72 targets and lists the
+requires both scopes. The table partitions the 74 targets and lists the
 producer inputs they require in addition to the shared dependencies.
 Transfer rows abbreviate the registry's leading
 `transfer:`; source names in these tables abbreviate the leading `source:`.
@@ -1105,7 +1105,7 @@ the full payload SHA-256 is
 Reversing registry iteration produces those same bytes.
 
 The virtual-resource payload ledger is independently versioned: ACS-universe
-config v2, primary execution config v9, source execution config v3, source
+config v2, primary execution config v10, source execution config v3, source
 finalizer config v2, and transfer model config v3. Donor content,
 primary-checkpoint routing, source callback receipts, and transfer-bank routing
 remain v1. The outer all-producer resource-semantics receipt is v2 and binds
@@ -1127,10 +1127,10 @@ and valid. Neither receipt authorizes an upstream null.
 | PUF raw predictor sources | Every filing-status, count, and income component is observed in its declared source universe. Raw WAGP/SEMP authority is present and agrees with mapped leaves; a cross-grain source collision is rejected. A null on any eligible member fails before coercion. | Structure supplies status/count; ACS-native or ASEC-carried earnings supply earnings; early transfer supplies interest, dividends, and gains. | No. ACS under-15 WAGP/SEMP blanks are an exact source-universe state, not transfer starvation; all other source nulls fail. |
 | PUF tax-unit features | Every clone-1 recipient has a finite feature vector. Post-aggregation NaN, `+inf`, and `-inf` are counted by named predictor and rejected before fitting; none is coerced or snapped to zero. | Universe-aware person sums plus tax-unit structural inputs. | No. Eligible member values must be complete; the only special case is an all-child unit whose numeric-zero predictor is explicitly owned and counted by the named universe-zero rule. |
 | Primary QRF banks and chain | Donor/recipient banks are immutable; target order and RNG prefix are contiguous; all targets complete; live recipient identity, source-universe receipt, and feature digest match before finalization. | The processed full PUF donor and strict recipient checkpoint initialized above. | No. Mutation or missing receipt invalidates the bank; it cannot resume under legacy semantics. |
-| Outer pool checkpoint identity and resume | Primary-QRF schema v6, primary execution config v9, portable worker identity v2, tail-manifest schema v3, late-registry schema v17/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v11, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v9. Published schema-4 pools remain readable at materializer versions 3 through 9. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v6 remains current. |
+| Outer pool checkpoint identity and resume | Primary-QRF schema v7, primary execution config v10, portable worker identity v2, tail-manifest schema v4, late-registry schema v18/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v11, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v10. Published schema-4 pools remain readable at materializer versions 3 through 10. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v7 is current. |
 | Clone-2 capital-gains tail | Each filing status needs one eligible household per donor strictly above the lower of the weighted 99.5th percentile of positive gains and the ASEC ceiling. Eligibility requires unique single-tax-unit PUF-detail lineage and half-weight capacity for the global maximum assigned donor weight. An adequate status assigns every selected donor once. A thin status skips as a whole and records `insufficient_support`. | Completed clone-1 QRF output and full PUF tail donors. A status with no selected donors records `not_applicable`. | No widening or partial attachment is permitted. All 22 AGI bands provide nearest-first fallback only inside a status. Universe-aware PUF recipients remain eligible, except a tax unit headed by an ACS person under 15, who holds no drawn income (microcosm#2105). |
 | Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in six derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
-| Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Forty-four PUF and 30 source targets, with two overlaps, supply the 72-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |
+| Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Fifty-one PUF and 32 source targets, with nine overlaps, supply the 74-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |
 | Fit-weight audit | Every primary and post-PUF QRF fit receipts its resolved entity weight kind, and the collected fit records pass the weights audit before a transferred checkpoint can exist. | Calibrated household weights mapped by the frame to each modeled entity. | No. A missing, inconsistent, or manually substituted weight declaration fails before checkpoint emission. |
 | Tail preservation | Tail manifest, support decisions, attached descendants, IDs, weights, provenance, gains, gifts, and non-tail QRF cells remain exact after completion, transfer, derive, seed, and simulation. | The schema-v3 tail manifest and support receipt bound during the PUF pass and projected into the completeness gate and by-origin battery. | A support receipt cannot authorize mutation. Any byte or identity change in an attached status, any descendant for a skipped status, or any receipt change fails. |
 | Schedule-D derive | Both transferred parent columns are finite for every person and align to every tax unit. Bounded late-transfer groups do not write this leaf; the whole-pool tax-unit derive is its sole canonical owner. | Completed late transfer plus tail replacements. | No. A residual would fail late transfer first and derive again by name. |
@@ -1138,8 +1138,8 @@ and valid. Neither receipt authorizes an upstream null.
 | Take-up seed | Every administratively seeded variable completes; transfer-owned take-up cannot use a default; only explicitly non-transfer-owned inputs may use receipted engine defaults. | Seed kernels, the complete transfer surface, and declared defaults. | Transfer-owned residuals fail. A declared default is a separate modeled state, not an insufficient-support receipt. |
 | SSI simulation projection | Every nullable engine input has a declared default on the disposable projection; the engine returns exactly one SSI value per person. | The persistent derived/seeded pool plus separately receipted ephemeral defaults. | A projection default can enable simulation but cannot cure the persistent pool. Only completeness and the by-origin battery use the original inputs plus SSI. |
 | Simulated checkpoint pair and resume | The persistent input-only frame and temporary evaluation frame must share exact assembly provenance; SSI exists only on the evaluation half. The live QBI receipt must authenticate the persistent frame at emission, durable write/load, and resume. | Derived/seeded persistent inputs plus the separately materialized SSI evaluation output. | No. A forged QBI receipt, altered persistent value, invalid SSI binding, or mismatched pair invalidates the simulated checkpoint and falls back only to an independently valid earlier stage. |
-| Terminal completeness | All 143 registered targets exist; every positive-weight value is metric-valid; a null needs exact source/role authority, and post-PUF targets forbid absence authority. | The 50 early targets, 72 late targets, derived leaves, take-up inputs, and SSI output. | No. Only the canonical group-quarters rent rule reaches this gate as null; base WAGP/SEMP leaves are outside the 143-target terminal surface. |
-| By-origin battery | All 143 clone-0 comparison surfaces are complete and valid before support is measured. | The terminal simulation frame, comparing ASEC and ACS native origins. | No. `insufficient_support` is assigned only after null and validity checks, so it cannot hide an upstream missing value. |
+| Terminal completeness | All 146 registered targets exist; every positive-weight value is metric-valid; a null needs exact source/role authority, and post-PUF targets forbid absence authority. | The 51 early targets, 74 late targets, derived leaves, take-up inputs, and SSI output. | No. Only the canonical group-quarters rent rule reaches this gate as null; base WAGP/SEMP leaves are outside the 146-target terminal surface. |
+| By-origin battery | All 146 clone-0 comparison surfaces are complete and valid before support is measured. | The terminal simulation frame, comparing ASEC and ACS native origins. | No. `insufficient_support` is assigned only after null and validity checks, so it cannot hide an upstream missing value. |
 | Immigration composition | SSN and immigration labels agree with source cohorts, the entry clock is valid, and weighted populations meet the declared controls. | The persistent input-only frame and pool period. | No. Invalid source evidence fails the gate regardless of the by-origin support result. |
 | Manifest construction and canonical publication closure | Legacy and stacked builders reauthenticate QBI live output, canonical stacked authority, terminal-gate receipts, H5/diagnostics run IDs, and artifact digests before readiness can be asserted. | The validated persistent pool, immutable stage receipts, terminal gate snapshot, and atomically staged publication files. | No. Construction rejects forged or wrong-route receipts; publication begins with a non-ready tombstone, and only one fully authenticated run can replace it with a ready manifest. |
 
@@ -1152,13 +1152,12 @@ complete terminal comparison is testable.
 
 The compatibility flag keeps the previous assemble-first pool path for
 lineage comparisons. Fresh runs use manifest schema 4 and checkpoint
-materializer version 9. They use the joint retirement draw on survey rows.
-They assign a tax unit's drawn totals to its head and spouse and keep
-long-term losses. Published schema-4 pools remain readable at versions
-3 through 9. The loader uses the complete
-schema/envelope surface and rejects a
-stacked artifact whose pipeline markers were stripped, so schema lowering
-cannot bypass late-DAG validation:
+materializer version 10. They use the joint retirement draw on survey rows.
+They assign a tax unit's drawn totals to its head and spouse, keep long-term
+losses and place education credits on students. Published schema-4 pools
+remain readable at versions 3 through 10. The loader uses the complete
+schema/envelope surface and rejects a stacked artifact whose pipeline markers
+were stripped, so schema lowering cannot bypass late-DAG validation:
 
 1. `assemble_spines({"asec": ..., "acs": ...})` creates the first shared
    population state and binds the immutable assembly receipt.
@@ -1304,7 +1303,7 @@ source ingestion and faithful schema harmonization
     -> seed take-up and other stochastic inputs
     -> simulate
     -> completeness gate
-    -> 143-target by-origin battery
+    -> 146-target by-origin battery
     -> immigration composition gate
     -> emit input-only pool, receipts, and terminal Logbook row
 ```

@@ -1067,7 +1067,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
             stacked_spine_module._late_contract_available_input_keys(contract)
         )
     assert pool_code["primary_qrf_checkpoint_schema_version"] == 7
-    assert pool_code["puf_capital_gains_tail_manifest_schema_version"] == 3
+    assert pool_code["puf_capital_gains_tail_manifest_schema_version"] == 4
     assert pool_code["puf_capital_gains_tail_support_contract"] == (
         pool_tool.puf_capital_gains_tail_support_contract_identity()
     )

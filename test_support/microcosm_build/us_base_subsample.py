@@ -148,7 +148,7 @@ def synthetic_base_frame(
                         "tax_unit_source_id": source["source_id"] * 10 + second,
                         "tax_unit_support_clone_index": copy_index,
                         "puf_capital_gains_tail_manifest_version": (
-                            3 if copy_index == CAPITAL_GAINS_COPY else 0
+                            4 if copy_index == CAPITAL_GAINS_COPY else 0
                         ),
                         "puf_capital_gains_tail_transfer_applied": (
                             copy_index == CAPITAL_GAINS_COPY

@@ -226,7 +226,7 @@ A leg that the arm lacks stays as it is, and the receipt records it. The
 primary PUF execution config (schema 10) requires signed long-term gains and
 the two education totals. It binds the pin's identity too.
 The late-resource check rejects older stacked configurations. Published
-two-spine pools with materializer versions 3 through 9 remain readable.
+two-spine pools with materializer versions 3 through 10 remain readable.
 The pin matches positive and negative levels separately for each term.
 
 When matching a tail donor to a host, the build estimates the host's

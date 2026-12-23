@@ -101,7 +101,11 @@ __all__ = [
 
 PUF_CAPITAL_GAINS_TAIL_STAGE_NAME = "capital_gains_tail_transfer"
 PUF_CAPITAL_GAINS_TAIL_SUPPORT_CHANNEL = PUF_TAX_DETAIL_SUPPORT_CHANNEL
-PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION = 3
+# 3: copies carry the donor's gifts with the gains. 4: copies also keep the
+# tax record's retirement and health deductions and place its education
+# credits, and survey rows have the joint retirement draw. The national
+# release refuses a base with an earlier number.
+PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION = 4
 # The national release can receive a bare frame without the sidecar.
 PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN = "puf_capital_gains_tail_manifest_version"
 PUF_CAPITAL_GAINS_TAIL_SUPPORT_CONTRACT_VERSION = 1
