@@ -447,7 +447,6 @@ def test_full_preflight_persists_real_source_failures_without_matrix_diagnostics
             "spine_stage_names": ("frs_spine",),
             "review_date": "2026-09-10",
             "sample_fraction": 1.0,
-            "household_base_from_file": True,
             "release_candidate": True,
             "preflight_code": uk_preflight_only_code_hash(),
         },

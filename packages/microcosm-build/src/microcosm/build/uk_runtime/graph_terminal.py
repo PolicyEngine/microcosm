@@ -964,8 +964,9 @@ class UKFullGateKernel(KernelBase):
         # those still re-solves wherever a node upstream of the solve hashes
         # it (gate_phase_codes.uk_terminal_only_code_hash). Only the
         # calibrated phase runs its stages in check runs of its own (2.1 · 2),
-        # so the shared check runner is that phase's own code, and an edit to
-        # it never re-keys the preflight or the solve.
+        # so the shared check runner is that phase's own code: the preflight
+        # adds none of it to the solve's key, though a node upstream of the
+        # solve that hashes it still re-solves on an edit to it.
         import microcosm.calibrate.geography_constants as geography_constants
         import microcosm.calibrate.hierarchy as calibrate_hierarchy
         import microcosm.calibrate.registry as calibrate_registry
