@@ -64,6 +64,7 @@ _TAKE_UP_PROGRAM_VARIABLES = (
     ("basic_health_program", "takes_up_basic_health_program_if_eligible"),
     ("medicare", "takes_up_medicare_if_eligible"),
     ("medicare_part_d", "takes_up_medicare_part_d_if_eligible"),
+    ("part_d_lis", "takes_up_part_d_lis_if_eligible"),
     ("ssi", "takes_up_ssi_if_eligible"),
     ("dc_ptc", "takes_up_dc_ptc"),
     ("head_start", "takes_up_head_start_if_eligible"),
@@ -1013,8 +1014,10 @@ def _build_take_up_contract_cached() -> dict[str, object]:
     # (modeled, count_calibrated in aca_marketplace_inputs) and two
     # model_simulated formula flags (takes_up_nm_puente_health_if_eligible,
     # takes_up_ri_rimap_if_eligible): 13 engine-owned, 8 modeled.
+    # policyengine-us 2.239.23 adds takes_up_part_d_lis_if_eligible, left at the
+    # engine default (rate_unsourced): 14 engine-owned.
     expected_ownership_counts = {
-        "engine": 13,
+        "engine": 14,
         "measured": 1,
         "mixed": 1,
         "modeled": 8,

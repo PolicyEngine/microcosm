@@ -274,17 +274,20 @@ def _attach_tail_descendant(frame: Frame) -> Frame:
         assignment[column] = value
     for column in tail_module.PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
         assignment[column] = 4.0
-    # The transfer writes to the unit's head. The graph doesn't declare the role,
-    # so only this step sees it.
-    role = tail_module.TAX_UNIT_ROLE_COLUMN
+    # The transfer writes a unit's gains onto its one HEAD (#2100). No stage in
+    # this graph reads the role, so the column leaves again after the transfer.
     tables = {entity: cloned.table(entity) for entity in cloned.entities}
-    tables["person"] = tables["person"].assign(**{role: "HEAD"})
+    tables["person"] = person.assign(
+        tax_unit_role_input=np.where(
+            person["person_tax_unit_id"].duplicated(), "DEPENDENT", "HEAD"
+        )
+    )
     tailed, _receipt = tail_module._clone_and_transfer(
         _replace_frame(cloned, tables),
         pd.DataFrame([assignment]),
     )
     tables = {entity: tailed.table(entity) for entity in tailed.entities}
-    tables["person"] = tables["person"].drop(columns=role)
+    tables["person"] = tables["person"].drop(columns="tax_unit_role_input")
     tailed = _replace_frame(tailed, tables)
     tail_household = tailed.table("household")
     source_id = int(

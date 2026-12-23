@@ -434,7 +434,8 @@ itemized deductions (microcosm#1731), 34,685 and 6,405; and with the SNAP
 persons rows of microcosm#1850 (see "The invariant check at the end of
 the compile"), 34,737 and 6,457; and since the re-pin to Chronicle
 `b3e7b412` (microcosm#2147), with the tax-exempt interest pair and the age 0
-population row, 34,738 and 6,458. The district file
+population row, 34,738 and 6,458; and since policyengine-us 2.239.23, without
+Oregon's CHIP enrollment row, 34,737 and 6,457. The district file
 of tax year 2023 is on the 118th Congress's plan,
 and the compile binds 60 of its measures (no EITC amount; 49 before
 microcosm#1731, and 59 before the returns with itemized deductions).
@@ -731,7 +732,9 @@ rows take a factor (1,734 all-returns state rows of 34 quantities take one,
 1,632 of 32 before); its 2 Historic Table 2 US rows stop binding beside the
 2 Table 1.4 rows; and its 858 district rows nest in the state rows after
 them. With the age 0 population row of chronicle#464, a new national
-target, the compile holds 34,738 targets and `national_state` 6,458.
+target, the compile held 34,738 targets and `national_state` 6,458. Since
+policyengine-us 2.239.23, without Oregon's CHIP enrollment row, it holds
+34,737 and 6,457.
 
 **On the feed of the re-pin to `00151520`** (tax year 2023): 1,275 state
 rows took a factor (25 quantities, 51 states); the 25 Historic Table 2 US

@@ -76,7 +76,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
         name: component["sha256"] for name, component in projected["components"].items()
     } == {
         "declared_surface": (
-            "97ba7994c84191c8df96ad15ffe91a773be73a4fac07288a7a4c717415b725ea"
+            "1af83a79d9f3b8aebca445ef126651ef2a49d4587446d148204b44c2ffe8ba50"
         ),
         "gap_fill_plan": (
             "27f0f6cbd80f4c1013e70a5176590ba2ceb8ef3b2140cb1ed9800165e9b504de"
@@ -88,7 +88,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "9b52ecbbb3dd56e2721c51d93dcaf5a39ea33064cdcd483c449ad47738aac311"
         ),
         "metric_registry": (
-            "800abf1d594c623ab8af2ac0f94f426687f1d7fdcbf6b8c0ed1748a219f6597f"
+            "bb64323b98c7770d74a443943596155a3006cc9d8cbcd67bfffd6189496f6baa"
         ),
         "post_puf_transfer_surface": (
             "47872b6c2fbb56e9b8516c9ddeedf8cd59b7eb9c6b46692b99b6b5d453f4d955"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from importlib.util import find_spec
 from pathlib import Path
 from textwrap import dedent, indent
@@ -2684,12 +2685,38 @@ def test_a_variable_reading_itself_through_a_helper_is_not_its_own_consumer(
     assert index.helper_consumers.get("self_reader", ()) == ()
 
 
+@pytest.fixture
+def metadata_indexes(monkeypatch: pytest.MonkeyPatch):
+    """The public index over a small source tree: ``(default, follow_helpers)``."""
+
+    class _Distribution:
+        version = "0.0.0"
+
+    def build(source_index: module._PolicyEngineUSSourceIndex):
+        monkeypatch.setattr(
+            module, "_installed_policyengine_us_variable_sources", lambda: source_index
+        )
+        monkeypatch.setattr(
+            module, "_installed_policyengine_us_migrated_inputs", lambda: frozenset()
+        )
+        monkeypatch.setattr(module, "distribution", lambda _name: _Distribution())
+        module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+        return (
+            module.PolicyEngineUSVariableMetadataIndex(),
+            module.PolicyEngineUSVariableMetadataIndex(follow_helpers=True),
+        )
+
+    yield build
+    module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+
+
 def test_follow_helpers_closes_the_dependency_graph_over_helper_reads(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    metadata_indexes,
 ) -> None:
     """By default a variable's graph stops at a helper call, as the pinned
-    SSI contract records it; ``follow_helpers`` goes on through the helper."""
+    SSI contract records it; ``follow_helpers`` goes on through the helper.
+    Both name the calling variable as the reader."""
 
     source_index = _index(
         tmp_path,
@@ -2707,35 +2734,158 @@ def test_follow_helpers_closes_the_dependency_graph_over_helper_reads(
         },
     )
 
-    class _Distribution:
-        version = "0.0.0"
-
-    monkeypatch.setattr(
-        module, "_installed_policyengine_us_variable_sources", lambda: source_index
-    )
-    monkeypatch.setattr(
-        module, "_installed_policyengine_us_migrated_inputs", lambda: frozenset()
-    )
-    monkeypatch.setattr(module, "distribution", lambda _name: _Distribution())
-    module._installed_policyengine_us_consumers_following_helpers.cache_clear()
-    try:
-        gapped = module.PolicyEngineUSVariableMetadataIndex()
-        followed = module.PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
-        default_closure = gapped.variable_dependency_closure("program")
-        helper_closure = followed.variable_dependency_closure("program")
-        helper_receipts = followed.consumer_receipts("leaf")
-    finally:
-        module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+    gapped, followed = metadata_indexes(source_index)
+    default_closure = gapped.variable_dependency_closure("program")
+    helper_closure = followed.variable_dependency_closure("program")
 
     assert default_closure.input_leaves == ("direct_leaf",)
     assert default_closure.edges == (("program", "direct_leaf"),)
     assert helper_closure.input_leaves == ("direct_leaf", "leaf")
     assert helper_closure.edges == (("program", "direct_leaf"), ("program", "leaf"))
     assert helper_closure.sha256 != default_closure.sha256
-    assert {receipt.consumer for receipt in gapped.consumer_receipts("leaf")} == {
-        "read"
-    }
-    assert {receipt.consumer for receipt in helper_receipts} == {"read", "program"}
+    for index in (gapped, followed):
+        assert {receipt.consumer for receipt in index.consumer_receipts("leaf")} == {
+            "program"
+        }
+
+
+def test_consumer_receipts_name_the_variables_that_call_a_helper(
+    tmp_path: Path,
+    metadata_indexes,
+) -> None:
+    """One helper called from two files, directly and through another helper.
+
+    policyengine-us 2.239.23 reads Maryland's WIC flag and the mortgage
+    balances this way. The receipts name the calling variables, keep the line
+    in the helper where the read happens, and leave a formula's own read alone.
+    """
+
+    source_index = _index(
+        tmp_path,
+        {
+            "shared.py": """
+                def limit(person, period):
+                    income = person("income", period)
+                    return income + person("flag", period)
+
+                class same_file(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = YEAR
+
+                    def formula(person, period, parameters):
+                        return limit(person, period)
+            """,
+            "between.py": """
+                from policyengine_us.variables.shared import limit
+
+                def half_limit(person, period):
+                    return limit(person, period) / 2
+            """,
+            "other_file.py": _caller(
+                "other_file",
+                "limit(person, period)",
+                imports="from policyengine_us.variables.shared import limit",
+            ),
+            "through_helper.py": _caller(
+                "through_helper",
+                "half_limit(person, period)",
+                imports="from policyengine_us.variables.between import half_limit",
+            ),
+            "direct.py": _person_variable(
+                "direct",
+                """
+                def formula(person, period, parameters):
+                    return person("flag", period)
+                """,
+            ),
+            "leaves.py": _variables("income", "flag"),
+        },
+    )
+
+    for index in metadata_indexes(source_index):
+        sites = {
+            (receipt.consumer, receipt.path, receipt.line, receipt.kind)
+            for receipt in index.consumer_receipts("flag")
+        }
+        callers = {"same_file", "other_file", "through_helper"}
+        assert {site for site in sites if site[1] == "variables/shared.py"} == {
+            (caller, "variables/shared.py", 3, "entity_call") for caller in callers
+        }
+        assert {site[0] for site in sites} == callers | {"direct"}
+        assert {
+            (receipt.consumer, receipt.line)
+            for receipt in index.consumer_receipts("income")
+        } == {(caller, 2) for caller in callers}
+        # Every reader is a variable the index can describe.
+        for receipt in index.consumer_receipts("flag"):
+            assert index.variable_metadata(receipt.consumer).entity == "person"
+
+
+def test_a_helper_named_like_a_variable_is_not_that_variables_read(
+    tmp_path: Path,
+    metadata_indexes,
+) -> None:
+    """policyengine-us has a helper and a variable both named
+    ``ssi_countable_income``. The helper's reads are its callers'."""
+
+    source_index = _index(
+        tmp_path,
+        {
+            "_shared_name.py": """
+                def shared_name(person, period):
+                    return person("leaf", period)
+            """,
+            "shared_name.py": _variable(
+                "shared_name",
+                """
+                def formula(person, period, parameters):
+                    return person("own_leaf", period)
+                """,
+            ),
+            "program.py": _caller(
+                "program",
+                "shared_name(person, period)",
+                imports=(
+                    "from policyengine_us.variables._shared_name import shared_name"
+                ),
+            ),
+            "leaves.py": _variables("leaf", "own_leaf"),
+        },
+    )
+
+    for index in metadata_indexes(source_index):
+        assert {receipt.consumer for receipt in index.consumer_receipts("leaf")} == {
+            "program"
+        }
+        assert {
+            receipt.consumer for receipt in index.consumer_receipts("own_leaf")
+        } == {"shared_name"}
+
+
+def test_a_helper_read_no_variable_reaches_keeps_the_helpers_name(
+    tmp_path: Path,
+    metadata_indexes,
+) -> None:
+    """The read is still listed, and looking its reader up fails, so a review
+    of the readers can't pass over it."""
+
+    source_index = _index(
+        tmp_path,
+        {
+            "helper.py": """
+                def uncalled(person, period):
+                    return person("leaf", period)
+            """,
+            "leaves.py": _variables("leaf"),
+        },
+    )
+
+    for index in metadata_indexes(source_index):
+        (receipt,) = index.consumer_receipts("leaf")
+        assert (receipt.consumer, receipt.line) == ("uncalled", 2)
+        with pytest.raises(ValueError, match="uncalled"):
+            index.variable_metadata(receipt.consumer)
 
 
 def test_source_helper_reads_are_attributed_to_calling_variables(
@@ -3170,3 +3320,442 @@ def test_joined_callables_module_plus_local_helper_subset_returns_and_set_isinst
         },
     )
     assert "fallback_leaf" in starred_index.consumers
+
+
+# Forms policyengine-us 2.239's formulas use ---------------------------------
+
+_FORM_LEAVES = ("flag", "leaf_a", "leaf_b", "leaf_c")
+_UNRESOLVED = "Unresolved dynamic PolicyEngine consumer aggregation"
+
+
+def _reads(
+    tmp_path: Path,
+    body: str,
+    *,
+    imports: str = "",
+    sources: dict[str, str] | None = None,
+    parameters: dict[str, str] | None = None,
+    package: dict[str, str] | None = None,
+) -> set[str]:
+    """What one ``reader`` formula with this body reads."""
+
+    formula = "def formula(person, period, parameters):\n" + indent(
+        dedent(body).strip(), "    "
+    )
+    index = _index(
+        tmp_path,
+        {
+            "reader.py": _person_variable("reader", formula, imports=imports),
+            "leaves.py": _variables(*_FORM_LEAVES),
+            **(sources or {}),
+        },
+        parameters=parameters,
+        package=package,
+    )
+    return {
+        target
+        for target, receipts in index.consumers.items()
+        if any(receipt.consumer == "reader" for receipt in receipts)
+    }
+
+
+def test_a_recursive_local_function_that_extends_a_tuple_ends(tmp_path: Path) -> None:
+    """Each call passes a longer tuple, so no call ever repeats an active one."""
+
+    assert _reads(
+        tmp_path,
+        """
+        def collect(names, chain):
+            for name in names:
+                person(name, period)
+                collect(["leaf_b"], chain + (name,))
+
+        collect(["leaf_a"], ())
+        """,
+    ) == {"leaf_a", "leaf_b"}
+
+
+def test_zip_of_exact_sequences_pairs_them_and_stops_at_the_shortest(
+    tmp_path: Path,
+) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        total = 0
+        for rate, name in zip((0.5, 1), ("leaf_a", "leaf_b", "leaf_c")):
+            total = total + rate * person(name, period)
+        return total
+        """,
+    ) == {"leaf_a", "leaf_b"}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("return add(person, period, order(period))", {"leaf_a"}),
+        (
+            """
+            total = 0
+            for name in ["leaf_b"] + order(period):
+                total = total + person(name, period)
+            return total
+            """,
+            {"leaf_a", "leaf_b"},
+        ),
+        (
+            """
+            names = order(period) if person("flag", period).any() else ()
+            return add(person, period, names)
+            """,
+            {"flag", "leaf_a"},
+        ),
+    ],
+    ids=["read", "sum", "conditional"],
+)
+def test_a_list_a_formula_module_function_returns_is_read(
+    tmp_path: Path, body: str, expected: set[str]
+) -> None:
+    order = """
+        def order(period):
+            return ["leaf_a"]
+        """
+    assert (
+        _reads(
+            tmp_path,
+            body,
+            imports="from policyengine_us.variables.order import order",
+            sources={"order.py": order},
+        )
+        == expected
+    )
+
+
+def test_or_gives_its_first_true_operand(tmp_path: Path) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        chosen = [] or ["leaf_a"]
+        kept = ["leaf_b"] or ["leaf_c"]
+        return add(person, period, chosen) + add(person, period, kept)
+        """,
+    ) == {"leaf_a", "leaf_b"}
+
+
+def test_an_undecided_filter_keeps_the_item_as_one_the_list_may_hold(
+    tmp_path: Path,
+) -> None:
+    """The names are read, and a test on the list still takes both branches."""
+
+    assert _reads(
+        tmp_path,
+        """
+        names = [n for n in ("leaf_a", "leaf_b") if person("flag", period).any()]
+        total = add(person, period, names)
+        if "leaf_a" not in list(names):
+            total = total + person("leaf_c", period)
+        return total
+        """,
+    ) == {"flag", "leaf_a", "leaf_b", "leaf_c"}
+
+
+def test_extra_positional_arguments_bind_a_local_functions_star_parameter(
+    tmp_path: Path,
+) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        def supplied(scale, *names):
+            return scale * sum(person(name, period) for name in names)
+
+        return supplied(2, "leaf_a", "leaf_b")
+        """,
+    ) == {"leaf_a", "leaf_b"}
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        "chosen is not None and person(chosen, period)",
+        "chosen is None or person(chosen, period)",
+        "person(chosen, period) if chosen is not None else 0",
+        "0 if not chosen else person(chosen, period)",
+    ],
+    ids=["and", "or", "conditional", "not"],
+)
+def test_a_none_test_narrows_what_runs_after_it(tmp_path: Path, test: str) -> None:
+    """``person(None)`` would stop the index; the tests rule it out."""
+
+    assert _reads(
+        tmp_path,
+        f"""
+        chosen = "leaf_a" if person("flag", period).any() else None
+        return {test}
+        """,
+    ) == {"flag", "leaf_a"}
+
+
+@pytest.mark.parametrize(
+    "test",
+    ['chosen is None or person("leaf_b", period).any()', "not chosen"],
+    ids=["or", "not"],
+)
+def test_an_early_return_leaves_its_test_false(tmp_path: Path, test: str) -> None:
+    assert _reads(
+        tmp_path,
+        f"""
+        chosen = "leaf_a" if person("flag", period).any() else None
+        if {test}:
+            return 0
+        return person(chosen, period)
+        """,
+    ) - {"leaf_b"} == {"flag", "leaf_a"}
+
+
+def test_a_name_that_passed_a_membership_test_is_one_of_the_names(
+    tmp_path: Path,
+) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        names = ("leaf_a", "leaf_b")
+        source = person("flag", period).label
+        if source not in names:
+            return 0
+        return person(source, period)
+        """,
+    ) == {"flag", "leaf_a", "leaf_b"}
+
+
+@pytest.mark.parametrize(
+    ("test", "expected"),
+    [
+        ('name == "leaf_b" and person(name, period)', {"leaf_b"}),
+        ('name == "leaf_b" or person(name, period)', {"leaf_a"}),
+    ],
+    ids=["and", "or"],
+)
+def test_a_decided_operand_ends_and_and_or(
+    tmp_path: Path, test: str, expected: set[str]
+) -> None:
+    assert (
+        _reads(
+            tmp_path,
+            f"""
+            total = 0
+            for name in ("leaf_a", "leaf_b"):
+                total = total + ({test})
+            return total
+            """,
+        )
+        == expected
+    )
+
+
+def test_a_variable_class_without_adds_has_none(tmp_path: Path) -> None:
+    """Core's ``Variable`` sets ``adds`` to None; a second base may set it."""
+
+    body = """
+        system = person.simulation.tax_benefit_system
+        parts = system.get_variable("total").adds
+        if parts is None:
+            return person("leaf_a", period)
+        return add(person, period, parts)
+        """
+    assert _reads(tmp_path / "plain", body, sources={"t.py": _variables("total")}) == {
+        "leaf_a"
+    }
+    inherited = _variables("total").replace("(Variable)", "(Summed, Variable)")
+    with pytest.raises(RuntimeError, match=_UNRESOLVED):
+        _reads(tmp_path / "second_base", body, sources={"t.py": inherited})
+
+
+@_REQUIRES_YAML
+def test_a_loop_over_a_parameter_folder_visits_its_childrens_names(
+    tmp_path: Path,
+) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        sources = parameters(period).gov.sources
+        total = 0
+        for group in sources:
+            for name in sources[group]:
+                total = total + person(name, period)
+        return total
+        """,
+        parameters={
+            "gov.sources.cash": "values:\n  2020-01-01: [leaf_a]\n",
+            "gov.sources.other": "values:\n  2020-01-01: [leaf_b]\n",
+        },
+    ) == {"leaf_a", "leaf_b"}
+
+
+def test_a_constant_imported_inside_a_function_keeps_its_value(tmp_path: Path) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        from policyengine_us.tools.tables import MARKERS
+
+        return person(MARKERS["leaf"], period)
+        """,
+        package={"tools/tables.py": 'MARKERS = {"leaf": "leaf_a"}\n'},
+    ) == {"leaf_a"}
+
+
+def test_a_counter_keeps_the_names_it_counts(tmp_path: Path) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        from collections import Counter
+
+        counts = Counter(["leaf_a", "leaf_b"])
+        counts.subtract(Counter(["leaf_c"]))
+        return sum(person(name, period) for name, n in counts.items() if n > 0)
+        """,
+    ) == {"leaf_a", "leaf_b", "leaf_c"}
+
+
+def test_a_defaultdict_keeps_the_names_in_its_keys(tmp_path: Path) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        from collections import defaultdict
+
+        months = defaultdict(set)
+        for name in ("leaf_a", "leaf_b"):
+            months[(name, person("flag", period).sum())].add(period)
+        total = 0
+        for (name, _), active in months.items():
+            total = total + person(name, period) * len(active)
+        return total
+        """,
+    ) == {"flag", "leaf_a", "leaf_b"}
+
+
+@pytest.mark.parametrize(
+    "fill",
+    [
+        """
+        def fill():
+            counts["leaf_b"] += 1
+
+        fill()
+        """,
+        "fill(counts)",
+    ],
+    ids=["nested", "handed_on"],
+)
+def test_a_counter_filled_out_of_sight_still_fails_closed(
+    tmp_path: Path, fill: str
+) -> None:
+    body = "\n".join(
+        (
+            "from collections import Counter",
+            'counts = Counter(["leaf_a"])',
+            dedent(fill).strip(),
+            "for name in counts.keys():",
+            "    person(name, period)",
+        )
+    )
+    with pytest.raises(RuntimeError, match=_UNRESOLVED):
+        _reads(tmp_path, body)
+
+
+def test_a_loop_over_a_local_functions_result_reads_what_it_returns(
+    tmp_path: Path,
+) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        def expand(names):
+            return [*names, "leaf_b"]
+
+        total = 0
+        for name in expand(["leaf_a"]):
+            total = total + person(name, period)
+        return total
+        """,
+    ) == {"leaf_a", "leaf_b"}
+
+
+def test_a_local_function_handed_to_one_that_calls_it_is_read_at_that_call(
+    tmp_path: Path,
+) -> None:
+    """Handed to one that keeps it, it is read where defined and fails closed."""
+
+    body = """
+        def read(name):
+            return person(name, period)
+
+        def walk(names, reader):
+            {use}
+
+        return read("leaf_a") + walk(["leaf_b"], read)
+        """
+    called = body.format(use="return sum(reader(name) for name in names)")
+    assert _reads(tmp_path / "called", called) == {"leaf_a", "leaf_b"}
+    with pytest.raises(RuntimeError, match=_UNRESOLVED):
+        _reads(tmp_path / "kept", body.format(use="return map(reader, names)"))
+
+
+@_REQUIRES_YAML
+def test_text_tests_tell_a_parameter_path_from_a_name(tmp_path: Path) -> None:
+    assert _reads(
+        tmp_path,
+        """
+        total = 0
+        for source in ("gov.sources.cash", "leaf_b"):
+            if "." in source:
+                node = parameters(period)
+                for part in source.split("."):
+                    node = getattr(node, part)
+                total = total + add(person, period, node)
+            else:
+                total = total + person(source, period)
+        return total
+        """,
+        parameters={"gov.sources.cash": "values:\n  2020-01-01: [leaf_a]\n"},
+    ) == {"leaf_a", "leaf_b"}
+
+
+def test_a_loop_over_a_list_the_path_never_assigned_ends_the_path(
+    tmp_path: Path,
+) -> None:
+    """Python raises there. A binding the index doesn't model fails closed."""
+
+    loop = """
+        total = 0
+        if person("flag", period).any():
+            for name in names:
+                total = total + person(name, period)
+        return total
+        """
+    assigned = """
+        if person("flag", period).any():
+            names = ["leaf_a"]
+        """
+    guarded = """
+        try:
+            names = ["leaf_a"]
+        except ValueError:
+            pass
+        """
+    assert _reads(tmp_path / "assigned", dedent(assigned) + dedent(loop)) == {
+        "flag",
+        "leaf_a",
+    }
+    with pytest.raises(RuntimeError, match=_UNRESOLVED):
+        _reads(tmp_path / "guarded", dedent(guarded) + dedent(loop))
+
+
+def test_the_index_runs_from_pythons_default_recursion_limit(tmp_path: Path) -> None:
+    """A deep formula indexes at the default limit, which is then restored."""
+
+    before = sys.getrecursionlimit()
+    sys.setrecursionlimit(1_000)
+    try:
+        reads = _reads(tmp_path, 'return person("leaf_a", period)' + " + 1" * 1_100)
+        assert sys.getrecursionlimit() == 1_000
+    finally:
+        sys.setrecursionlimit(before)
+    assert reads == {"leaf_a"}

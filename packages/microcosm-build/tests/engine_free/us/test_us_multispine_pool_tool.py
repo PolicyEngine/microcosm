@@ -1145,6 +1145,9 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # it again, so checkpoints written before a tax unit's drawn totals went
         # to its head and spouse, or before property tax for CPS owner
         # households, rebuild on resume; pool_h5 and agreement remain unchanged.
+        # The policyengine-us 2.239.23 lock moves it again: the identity binds
+        # the take-up contract, which gains the Part D low-income subsidy flag
+        # and the engine's new version. pool_h5 and agreement are unchanged.
         "manifest": "40e1cb99114d4e9f85ea6e1425776a31a88fd3f7ca4725585085edf9424d5386",
     }
 

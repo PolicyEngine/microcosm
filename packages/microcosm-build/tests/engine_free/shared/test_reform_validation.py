@@ -1016,6 +1016,28 @@ def test_state_reform_specs_shipped_config_loads():
     )
 
 
+def test_shipped_ks_hb2629_gives_a_surviving_spouse_the_head_of_household_amount():
+    """HB2629 names no amount for a surviving spouse. Kansas has a qualifying
+    surviving spouse file as head of household (K-40 instructions), so the
+    reform sets that status to the bill's head-of-household amount."""
+    from microcosm.build.us_runtime.reform_validation import state_reform_specs
+
+    (spec,) = (
+        spec for spec in state_reform_specs(period=2026) if spec.id == "state.ks.hb2629"
+    )
+    prefix = "gov.states.ks.tax.income.deductions.standard.base_amount."
+    assert spec.parameter_changes == {
+        f"{prefix}{status}": {"2026-01-01.2100-12-31": amount}
+        for status, amount in {
+            "SINGLE": 3_805,
+            "SEPARATE": 4_320,
+            "JOINT": 8_640,
+            "HEAD_OF_HOUSEHOLD": 6_480,
+            "SURVIVING_SPOUSE": 6_480,
+        }.items()
+    }
+
+
 def test_default_baseline_level_specs_concatenates(monkeypatch, tmp_path):
     from microcosm.build.us_runtime import reform_validation as rv
 

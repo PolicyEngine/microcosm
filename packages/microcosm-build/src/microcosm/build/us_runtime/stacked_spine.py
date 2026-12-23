@@ -3015,6 +3015,7 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             ("person", "take_up", "takes_up_head_start_if_eligible"),
             ("person", "take_up", "takes_up_medicaid_if_eligible"),
             ("person", "take_up", "takes_up_medicare_part_d_if_eligible"),
+            ("person", "take_up", "takes_up_part_d_lis_if_eligible"),
             ("person", "take_up", "takes_up_ssi_if_eligible"),
             (
                 "spm_unit",
@@ -9710,8 +9711,8 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 144
-    or len(set(_canonical_surface_keys)) != 144
+    len(_canonical_surface_keys) != 145
+    or len(set(_canonical_surface_keys)) != 145
     or len(_canonical_early_transfer_keys) != 51
     or len(_canonical_late_transfer_keys) != 72
     or len(_canonical_late_puf_producer_keys) != 44
@@ -9745,7 +9746,7 @@ if (
     raise RuntimeError(
         "Canonical stacked authority must partition the exact 123-target "
         "transfer surface into 51 early gap-fill and 72 post-PUF targets "
-        "inside an exact 144-target terminal surface and metric registry; "
+        "inside an exact 145-target terminal surface and metric registry; "
         "the late surface must be exactly covered by 44 PUF-clone and 30 "
         "ASEC-source producer targets with their declared two-target overlap."
     )

@@ -2121,9 +2121,10 @@ def _objects(payload: Mapping[str, Any], key: str, path: str | Path) -> Mapping:
     return value
 
 
-#: policyengine-us holds SSA calendar-year Social Security payments through
-#: 2023 and another basis from 2024, in the CBO series and in the SOI series
-#: it extends.
+#: policyengine-us's CBO series holds SSA calendar-year Social Security
+#: payments through 2023 and CBO's fiscal-year outlays from 2024. Its SOI
+#: series grows by the CBO series after its own last year (2021 through
+#: 2.180.7, 2023 in 2.239.23), so both cross the break between 2023 and 2024.
 ENGINE_SOCIAL_SECURITY_BREAK = 2024
 
 
@@ -2191,7 +2192,8 @@ def _engine_series(frame: Frame, years: Sequence[int]) -> SeriesInputs:
         raise BackcastInputError(
             f"policyengine-us series for {spliced} change basis between "
             f"{ENGINE_SOCIAL_SECURITY_BREAK - 1} and {ENGINE_SOCIAL_SECURITY_BREAK} "
-            "(calendar-year SSA payments, then another basis), so their growth "
+            "(calendar-year or tax-year benefits, then the growth of CBO's "
+            "fiscal-year outlays), so their growth "
             f"from {base_year} to {target_year} is not a clean rate. Pass --series "
             "with calendar-year totals (SSA OACT Table 4.A3)."
         )
@@ -2253,11 +2255,11 @@ class EngineOutturn:
 
 #: The outturns that ``calibration/gov/cbo/social_security.yaml``,
 #: ``calibration/gov/irs/soi/social_security.yaml`` and
-#: ``calibration/gov/irs/soi/employment_income.yaml`` hold. The three files
-#: are byte for byte the same in policyengine-us 2.145.3 and 2.180.7 (2.180.7
-#: read at policyengine-us ``f57cf15d10``, the commit that set its version),
-#: so both versions list these entries. Every entry is listed, reachable or
-#: not: in 2.145.3 no frame column follows
+#: ``calibration/gov/irs/soi/employment_income.yaml`` hold in policyengine-us
+#: 2.145.3 and 2.180.7. The three files are byte for byte the same in both
+#: (2.180.7 read at policyengine-us ``f57cf15d10``, the commit that set its
+#: version), so both versions list these entries. Every entry is listed,
+#: reachable or not: in 2.145.3 no frame column follows
 #: ``calibration.gov.cbo.social_security`` directly (the first entry), and no
 #: actual is of :data:`SOI_SOCIAL_SECURITY_SERIES` (the second), so those two
 #: name nothing in today's runs; they say what the files hold for a column or
@@ -2312,6 +2314,54 @@ _CALIBRATION_FILE_OUTTURNS: tuple[EngineOutturn, ...] = (
 )
 
 
+#: The outturns the same three files hold in policyengine-us 2.239.23 (read at
+#: ``1e6d01017b``, the commit that set its version). The CBO file's values did
+#: not change. Both SOI files gained tax years 2022 and 2023, equal to the
+#: Table 1.4 values in the pinned Chronicle feed, so the CBO series extends the
+#: SOI Social Security total only after 2023, where it holds CBO's fiscal-year
+#: outlays. Within 2021 to 2023 the total is therefore SOI's series and no
+#: longer grows as SSA's payments: the earlier versions' second entry for it
+#: is gone, and the payments row is held out, not targeted, over those years.
+_CALIBRATION_FILE_OUTTURNS_2_239_23: tuple[EngineOutturn, ...] = (
+    EngineOutturn(
+        parameter="calibration.gov.cbo.social_security",
+        series=SSA_PAYMENTS_SERIES,
+        first_year=1957,
+        last_year=2023,
+        note=(
+            "calibration/gov/cbo/social_security.yaml holds SSA Table "
+            "4.A3 calendar-year payments through 2023, CBO's fiscal-year "
+            "actuals for 2024 and 2025, then CBO's February 2026 "
+            "projections"
+        ),
+    ),
+    EngineOutturn(
+        parameter="calibration.gov.irs.soi.social_security",
+        series=SOI_SOCIAL_SECURITY_SERIES,
+        first_year=2015,
+        last_year=2023,
+        note=(
+            "calibration/gov/irs/soi/social_security.yaml holds IRS SOI "
+            "Table 1.4 values for tax years 2015 to 2023"
+        ),
+        columns=SOCIAL_SECURITY_COLUMNS,
+    ),
+    EngineOutturn(
+        parameter="calibration.gov.irs.soi.employment_income",
+        series=SOI_WAGES_SERIES,
+        first_year=2015,
+        last_year=2023,
+        note=(
+            "calibration/gov/irs/soi/employment_income.yaml holds IRS SOI "
+            "Table 1.4 wages for tax years 2015 to 2023: Form 1040 line 1 "
+            "through 2021 and line 1z from 2022, which leaves out three "
+            "amounts that moved to Schedule 1"
+        ),
+        columns=("employment_income_before_lsr",),
+    ),
+)
+
+
 #: The outturns each policyengine-us version's uprating parameters hold, read
 #: from that version's parameter files, not inferred from the actuals scored.
 #: A run on a version not listed here is refused, since which of its totals
@@ -2320,6 +2370,7 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
     {
         "2.145.3": _CALIBRATION_FILE_OUTTURNS,
         "2.180.7": _CALIBRATION_FILE_OUTTURNS,
+        "2.239.23": _CALIBRATION_FILE_OUTTURNS_2_239_23,
     }
 )
 
