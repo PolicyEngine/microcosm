@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: fences the SSI bands without being asked
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -222,7 +222,7 @@
+         continue
+     kept.append(token)
+ kept += ["--l0-target-records", households]
+-if fence == "1":
++if True:
+     kept.append("--fence-ssi-adult-bands")
+ if ratio:
+     kept += ["--max-weight-ratio", ratio]

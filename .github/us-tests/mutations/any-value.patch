@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: takes any text as the fence setting
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -105,7 +105,7 @@
+ # decided for builds without the child disability stage (microcosm#1928), and
+ # it re-adjudicates before a build with the stage uses it (microcosm#2166).
+ FENCE=${SPARSE_CUT_FENCE_SSI_ADULT_BANDS:-0}
+-case "$FENCE" in 0|1) ;; *) die "SPARSE_CUT_FENCE_SSI_ADULT_BANDS must be 0 or 1, not $FENCE" ;; esac
++case "$FENCE" in *) ;; *) die "SPARSE_CUT_FENCE_SSI_ADULT_BANDS must be 0 or 1, not $FENCE" ;; esac
+ # Per-target loss weights (--target-loss-multiplier). Checks the entries and
+ # their names, then prints the first 8 hex digits of the sha256 of the sorted
+ # entries and the diagnostics the names were checked against (empty when the

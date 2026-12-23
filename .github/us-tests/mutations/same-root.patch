@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: gives a fenced cut the enforced cut's root
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -163,7 +163,6 @@
+ SUFFIX=-sparse-cut-$HOUSEHOLDS
+ [ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
+ [ -z "$TW_DIGEST" ] || SUFFIX+="-tw$TW_DIGEST"
+-[ "$FENCE" = 0 ] || SUFFIX+=-ssi-fence
+ NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
+ case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
+ NEW_ROOT=${NEW_ROOT%/}
