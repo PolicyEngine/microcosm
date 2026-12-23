@@ -334,6 +334,19 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
     ltss_clone_bookkeeping = {
         "medicaid_ltss_couple_countable_resources_at_first_institutionalization"
     }
+    # policyengine-us 2.239.23 writes this marker itself (2.180.7 had none):
+    # storing ``age`` stores True for everyone, at the same year, in that
+    # simulation. The dataset has no such column. The pass looks it up only for
+    # the year it is stored at: Medicare's income look-back
+    # (``earliest_input_year``) takes the earliest year of every stored input,
+    # and this one's year is always age's.
+    age_marker = "medicaid_ltss_age_explicit_marker"
+    assert age_marker not in frame.table("person").columns
+    assert age_marker not in calc_reads
+    assert simulation.get_array(age_marker, builder.PERIOD).all()
+    assert simulation._get_set_input_periods(
+        age_marker
+    ) == simulation._get_set_input_periods("age")
     # Every variable the pass calculates is listed. ``household_weight`` is
     # one: policyengine-core reads it to weight results, and the list has it
     # since 2.239.23, whose income test for Medicaid names the program
@@ -342,4 +355,4 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
     assert "household_weight" in calc_reads
     assert "household_weight" not in frame.table("household").columns
     assert calc_reads - listed - structural == set()
-    assert holder_reads - listed - structural <= ltss_clone_bookkeeping
+    assert holder_reads - listed - structural <= ltss_clone_bookkeeping | {age_marker}

@@ -2685,12 +2685,38 @@ def test_a_variable_reading_itself_through_a_helper_is_not_its_own_consumer(
     assert index.helper_consumers.get("self_reader", ()) == ()
 
 
+@pytest.fixture
+def metadata_indexes(monkeypatch: pytest.MonkeyPatch):
+    """The public index over a small source tree: ``(default, follow_helpers)``."""
+
+    class _Distribution:
+        version = "0.0.0"
+
+    def build(source_index: module._PolicyEngineUSSourceIndex):
+        monkeypatch.setattr(
+            module, "_installed_policyengine_us_variable_sources", lambda: source_index
+        )
+        monkeypatch.setattr(
+            module, "_installed_policyengine_us_migrated_inputs", lambda: frozenset()
+        )
+        monkeypatch.setattr(module, "distribution", lambda _name: _Distribution())
+        module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+        return (
+            module.PolicyEngineUSVariableMetadataIndex(),
+            module.PolicyEngineUSVariableMetadataIndex(follow_helpers=True),
+        )
+
+    yield build
+    module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+
+
 def test_follow_helpers_closes_the_dependency_graph_over_helper_reads(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    metadata_indexes,
 ) -> None:
     """By default a variable's graph stops at a helper call, as the pinned
-    SSI contract records it; ``follow_helpers`` goes on through the helper."""
+    SSI contract records it; ``follow_helpers`` goes on through the helper.
+    Both name the calling variable as the reader."""
 
     source_index = _index(
         tmp_path,
@@ -2708,35 +2734,158 @@ def test_follow_helpers_closes_the_dependency_graph_over_helper_reads(
         },
     )
 
-    class _Distribution:
-        version = "0.0.0"
-
-    monkeypatch.setattr(
-        module, "_installed_policyengine_us_variable_sources", lambda: source_index
-    )
-    monkeypatch.setattr(
-        module, "_installed_policyengine_us_migrated_inputs", lambda: frozenset()
-    )
-    monkeypatch.setattr(module, "distribution", lambda _name: _Distribution())
-    module._installed_policyengine_us_consumers_following_helpers.cache_clear()
-    try:
-        gapped = module.PolicyEngineUSVariableMetadataIndex()
-        followed = module.PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
-        default_closure = gapped.variable_dependency_closure("program")
-        helper_closure = followed.variable_dependency_closure("program")
-        helper_receipts = followed.consumer_receipts("leaf")
-    finally:
-        module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+    gapped, followed = metadata_indexes(source_index)
+    default_closure = gapped.variable_dependency_closure("program")
+    helper_closure = followed.variable_dependency_closure("program")
 
     assert default_closure.input_leaves == ("direct_leaf",)
     assert default_closure.edges == (("program", "direct_leaf"),)
     assert helper_closure.input_leaves == ("direct_leaf", "leaf")
     assert helper_closure.edges == (("program", "direct_leaf"), ("program", "leaf"))
     assert helper_closure.sha256 != default_closure.sha256
-    assert {receipt.consumer for receipt in gapped.consumer_receipts("leaf")} == {
-        "read"
-    }
-    assert {receipt.consumer for receipt in helper_receipts} == {"read", "program"}
+    for index in (gapped, followed):
+        assert {receipt.consumer for receipt in index.consumer_receipts("leaf")} == {
+            "program"
+        }
+
+
+def test_consumer_receipts_name_the_variables_that_call_a_helper(
+    tmp_path: Path,
+    metadata_indexes,
+) -> None:
+    """One helper called from two files, directly and through another helper.
+
+    policyengine-us 2.239.23 reads Maryland's WIC flag and the mortgage
+    balances this way. The receipts name the calling variables, keep the line
+    in the helper where the read happens, and leave a formula's own read alone.
+    """
+
+    source_index = _index(
+        tmp_path,
+        {
+            "shared.py": """
+                def limit(person, period):
+                    income = person("income", period)
+                    return income + person("flag", period)
+
+                class same_file(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = YEAR
+
+                    def formula(person, period, parameters):
+                        return limit(person, period)
+            """,
+            "between.py": """
+                from policyengine_us.variables.shared import limit
+
+                def half_limit(person, period):
+                    return limit(person, period) / 2
+            """,
+            "other_file.py": _caller(
+                "other_file",
+                "limit(person, period)",
+                imports="from policyengine_us.variables.shared import limit",
+            ),
+            "through_helper.py": _caller(
+                "through_helper",
+                "half_limit(person, period)",
+                imports="from policyengine_us.variables.between import half_limit",
+            ),
+            "direct.py": _person_variable(
+                "direct",
+                """
+                def formula(person, period, parameters):
+                    return person("flag", period)
+                """,
+            ),
+            "leaves.py": _variables("income", "flag"),
+        },
+    )
+
+    for index in metadata_indexes(source_index):
+        sites = {
+            (receipt.consumer, receipt.path, receipt.line, receipt.kind)
+            for receipt in index.consumer_receipts("flag")
+        }
+        callers = {"same_file", "other_file", "through_helper"}
+        assert {site for site in sites if site[1] == "variables/shared.py"} == {
+            (caller, "variables/shared.py", 3, "entity_call") for caller in callers
+        }
+        assert {site[0] for site in sites} == callers | {"direct"}
+        assert {
+            (receipt.consumer, receipt.line)
+            for receipt in index.consumer_receipts("income")
+        } == {(caller, 2) for caller in callers}
+        # Every reader is a variable the index can describe.
+        for receipt in index.consumer_receipts("flag"):
+            assert index.variable_metadata(receipt.consumer).entity == "person"
+
+
+def test_a_helper_named_like_a_variable_is_not_that_variables_read(
+    tmp_path: Path,
+    metadata_indexes,
+) -> None:
+    """policyengine-us has a helper and a variable both named
+    ``ssi_countable_income``. The helper's reads are its callers'."""
+
+    source_index = _index(
+        tmp_path,
+        {
+            "_shared_name.py": """
+                def shared_name(person, period):
+                    return person("leaf", period)
+            """,
+            "shared_name.py": _variable(
+                "shared_name",
+                """
+                def formula(person, period, parameters):
+                    return person("own_leaf", period)
+                """,
+            ),
+            "program.py": _caller(
+                "program",
+                "shared_name(person, period)",
+                imports=(
+                    "from policyengine_us.variables._shared_name import shared_name"
+                ),
+            ),
+            "leaves.py": _variables("leaf", "own_leaf"),
+        },
+    )
+
+    for index in metadata_indexes(source_index):
+        assert {receipt.consumer for receipt in index.consumer_receipts("leaf")} == {
+            "program"
+        }
+        assert {
+            receipt.consumer for receipt in index.consumer_receipts("own_leaf")
+        } == {"shared_name"}
+
+
+def test_a_helper_read_no_variable_reaches_keeps_the_helpers_name(
+    tmp_path: Path,
+    metadata_indexes,
+) -> None:
+    """The read is still listed, and looking its reader up fails, so a review
+    of the readers can't pass over it."""
+
+    source_index = _index(
+        tmp_path,
+        {
+            "helper.py": """
+                def uncalled(person, period):
+                    return person("leaf", period)
+            """,
+            "leaves.py": _variables("leaf"),
+        },
+    )
+
+    for index in metadata_indexes(source_index):
+        (receipt,) = index.consumer_receipts("leaf")
+        assert (receipt.consumer, receipt.line) == ("uncalled", 2)
+        with pytest.raises(ValueError, match="uncalled"):
+            index.variable_metadata(receipt.consumer)
 
 
 def test_source_helper_reads_are_attributed_to_calling_variables(

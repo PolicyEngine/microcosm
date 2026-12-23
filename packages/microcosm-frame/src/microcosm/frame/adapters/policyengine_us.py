@@ -534,18 +534,22 @@ class PolicyEngineUSVariableMetadataIndex:
     compact audited snapshot whose source and activation files are fingerprinted;
     an unreviewed wheel version or source change fails closed.
 
-    A read inside a module-level helper function in ``variables/`` belongs to
-    the helper's name, which :meth:`variable_dependency_closure` does not
+    A read inside a module-level helper function in ``variables/`` is recorded
+    under the helper's name, which :meth:`variable_dependency_closure` does not
     follow, so by default a variable's graph stops where its formula calls
     such a helper. That is the graph the pool's pinned SSI contract and the
     US engine ABI lock record. With ``follow_helpers``, each helper read is
     also a read of every variable whose formula reaches the helper call,
     directly or through other helpers, at the helper's own reference site.
+    ``follow_helpers`` changes the graph only: :meth:`consumer_receipts` names
+    those variables with and without it.
     """
 
     def __init__(self, *, follow_helpers: bool = False) -> None:
         source_index = _installed_policyengine_us_variable_sources()
         self._definitions = source_index.definitions
+        self._recorded_consumers = source_index.consumers
+        self._helper_consumers = source_index.helper_consumers
         self._consumers = (
             _installed_policyengine_us_consumers_following_helpers()
             if follow_helpers
@@ -584,11 +588,30 @@ class PolicyEngineUSVariableMetadataIndex:
         )
 
     def consumer_receipts(self, name: str) -> tuple[ConsumerReceipt, ...]:
-        """Return immutable external reference sites for an engine variable."""
+        """Return immutable external reference sites for an engine variable.
+
+        Each site names the variable that reads ``name`` there. A read inside a
+        module-level helper names every variable whose formula reaches the
+        helper, directly or through other helpers in any file, at the line in
+        the helper where the read happens. The helper's own name stays only
+        where the index finds no such variable, for instance because a class
+        uses the helper as its formula or only ``name`` itself calls it. A
+        check that looks the reader up then fails instead of missing the read.
+        """
 
         if name not in self._definitions:
             raise ValueError(f"Unknown PolicyEngine-US source variable {name!r}.")
-        return self._consumers.get(name, ())
+        called = self._helper_consumers.get(name, ())
+        # No formula has a line inside a helper, so every other record of such
+        # a line is the helper's. That holds for a helper named like a variable
+        # too (``ssi_countable_income`` is both).
+        helper_lines = {(receipt.path, receipt.line) for receipt in called}
+        recorded = (
+            receipt
+            for receipt in self._recorded_consumers.get(name, ())
+            if (receipt.path, receipt.line) not in helper_lines
+        )
+        return tuple(sorted({*recorded, *called}))
 
     def variable_dependency_closure(self, name: str) -> VariableDependencyClosure:
         """Return the statically authenticated transitive graph for ``name``.
