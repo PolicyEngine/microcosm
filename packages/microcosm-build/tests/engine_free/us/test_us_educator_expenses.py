@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_us_educator_expenses.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.us_runtime.puf_support import PUF_TAX_DETAIL_DEFAULT_PREDICTORS
 from test_support.microcosm_build.us_educator_expenses import *
 
 
@@ -69,15 +70,7 @@ def test_shared_puf_stage_pins_source_artifact_mapping_and_qrf_contract() -> Non
     assert stage.grain == "tax_unit"
     assert derive.parameters["educator_expense_source"] == "E03220"
     assert derive.parameters["educator_expense_output"] == "educator_expense"
-    assert qrf.parameters["predictors"] == [
-        "employment_income",
-        "self_employment_income",
-        "taxable_interest_income",
-        "qualified_dividend_income",
-        "non_qualified_dividend_income",
-        "capital_gains",
-        "filing_status",
-    ]
+    assert qrf.parameters["predictors"] == list(PUF_TAX_DETAIL_DEFAULT_PREDICTORS)
     assert "educator_expense" in stage.outputs
     assert "educator_expense" in stage.nonnegative_outputs
     locators = [str(artifact.get("locator")) for artifact in stage.artifacts]

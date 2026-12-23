@@ -1048,10 +1048,10 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     assert Counter(entry.provision for entry in leaves) == Counter(
         {
             "assembled_native_person_input": 1,
-            "materialized_pool_input_surface": 111,
+            "materialized_pool_input_surface": 113,
             "seed_stage_program_contract": 6,
             "declared_deferred_null_input": 3,
-            "declared_absent_engine_input": 572,
+            "declared_absent_engine_input": 570,
         }
     )
     transferred_complete = sum(
@@ -1074,8 +1074,10 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     # 108/114 since policyengine-us 2.145.3 computes SSI deeming month by
     # month: the closure reads 689 input leaves, most at their engine default.
     # microcosm#776 materializes years_since_us_entry, which the closure reads.
-    assert (transferred_complete, deferred, transferred_absent) == (112, 3, 578)
-    assert (seeded_complete, deferred, seeded_absent) == (118, 3, 572)
+    # The two Lifetime Learning facts join the pool with the tuition change
+    # (microcosm#253), and the closure reads both.
+    assert (transferred_complete, deferred, transferred_absent) == (114, 3, 576)
+    assert (seeded_complete, deferred, seeded_absent) == (120, 3, 570)
     assert all(
         entry.fallback is not None
         for entry in leaves
@@ -1104,7 +1106,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
     }
     assert Counter(entry.provision for entry in projection) == Counter(
         {
-            "materialized_pool_input_surface": 125,
+            "materialized_pool_input_surface": 127,
             "seed_stage_program_contract": 22,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
@@ -1112,7 +1114,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1245,
+            "declared_absent_engine_input": 1243,
             "unprovisioned_source_input": 1,
         }
     )
