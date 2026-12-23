@@ -125,6 +125,11 @@ def _publish(
         )
 
     monkeypatch.setattr(release_publication, "prepare_build_folder_release", prepared)
+    # The command's check of the build's own records, before upload, is not
+    # what these tests are about.
+    monkeypatch.setattr(
+        release_publication, "publication_refusal", lambda *_args, **_kwargs: None
+    )
     monkeypatch.setattr(
         release_publication, "_refuse_pointer_files", lambda _repo: None
     )
