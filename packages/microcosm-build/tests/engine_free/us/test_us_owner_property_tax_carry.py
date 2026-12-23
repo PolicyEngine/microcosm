@@ -9,6 +9,7 @@ its people held before. Every test runs the finalizer on made-up homes.
 from __future__ import annotations
 
 from copy import deepcopy
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -292,7 +293,8 @@ def test_a_chain_that_does_not_draw_property_tax_leaves_it_alone() -> None:
 
 
 def test_the_record_counts_the_filled_homes_and_the_owners_left_at_zero() -> None:
-    # A true zero in the survey stays zero, and is not counted as filled.
+    # A true zero in the survey stays zero, and is not counted as filled. A home
+    # weighs 10, and its copy on the tax-file half 5.
     filled = [(_MORTGAGED, [_filer(1_000.0 + home)]) for home in range(_FLOOR)]
     zero = [(_OUTRIGHT, [_filer()])] * (_FLOOR + 1)
     drew = [(_MORTGAGED, [_filer(9_000.0, **{_TAX: 2_000.0})])]
@@ -305,13 +307,13 @@ def test_the_record_counts_the_filled_homes_and_the_owners_left_at_zero() -> Non
         "rule": PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_RULE,
         "filled": {
             "household_count": _FLOOR,
-            "weighted_households": 10.0 * _FLOOR,
+            "weighted_households": 5.0 * _FLOOR,
             "withheld": False,
-            "weighted_total": 10.0 * total,
+            "weighted_total": 5.0 * total,
         },
         "owners_still_at_zero": {
             "household_count": _FLOOR + 1,
-            "weighted_households": 10.0 * (_FLOOR + 1),
+            "weighted_households": 5.0 * (_FLOOR + 1),
             "withheld": False,
         },
     }
@@ -395,7 +397,10 @@ def test_the_carry_moves_only_owner_homes_with_nothing_drawn(
     absent_cells: str, homes: list[tuple[str, list[_Return]]]
 ) -> None:
     survey, copied, _ = _finalize(homes, absent_cells=absent_cells)
-    _, without, _ = _finalize(homes, absent_cells=absent_cells, survey=False)
+    # The survey's payer decides which spouse holds a drawn amount, so the run
+    # to compare with keeps the survey column and skips only the carry.
+    with patch.object(puf_support, "_carry_survey_property_tax_to_owners"):
+        _, without, _ = _finalize(homes, absent_cells=absent_cells)
     before = [
         amount for _, returns in homes for people, _ in returns for _, amount in people
     ]
