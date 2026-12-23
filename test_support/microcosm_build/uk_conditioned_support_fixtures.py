@@ -79,6 +79,7 @@ __all__ = [
     "toy_conditioned_supports",
     "toy_household_table",
     "toy_spine_frame",
+    "toy_survey_frame",
     "with_invented_support_channel",
 ]
 
