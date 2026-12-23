@@ -71,6 +71,16 @@ anchor per claimant. The source checks use `E03300` for the pension and
 `E03150` for the traditional IRA. Tax-file copies keep both aged draws.
 The survey split still supplies all five accounts on the original records.
 
+The self-employed health insurance deduction has its own Table 1.4 anchor.
+The build checks the processed return total against TY2015 `E03270` times
+the AGI per return growth to TY2021, `1.3559989182295513`. The
+[factor audit](evidence/us-puf-donor-uprating/receipts/puf_donor_factor_audit.json)
+identifies this growth. The same 99% match rule applies before aging.
+The anchor divides `self_employed_health_insurance_ald` by
+`self_employed_health_insurance_ald_returns` at the TY2023 all-returns row.
+The build projects that mean with the AGI series. It divides the result by
+the processed donor's weighted mean among carriers to get the factor.
+
 A signed leg ages a record's profit and its loss by one factor. Schedule C and
 rent and royalty take it from Historic Table 2's net of income less loss.
 Where that net is small next to the gross amounts, a small difference in the
@@ -128,6 +138,15 @@ A leg that the arm lacks stays as it is, and the receipt records it. The
 primary PUF execution config (schema 8) binds the pin's identity, so a pool
 built without the pin, or with the pin that read everybody (schema 7), does not
 pass the late-resource check.
+
+### Self-employed health insurance in the national base
+
+Both national build paths draw `tax_unit.puf_se_health_deduction` last.
+This preserves every earlier draw in the chain. The usual bounds and
+donor-level pin apply. The capital gains transfer keeps the recipient's
+health deduction. The fiscal refresh reads the temporary column to set
+person premiums and removes it before export. The engine computes the
+deduction from those premiums and the holder's earnings limit.
 
 ### Rent and royalties in the national base
 
@@ -192,7 +211,8 @@ Choose one:
    group's line.
 2. Add a group with an anchor leg that names the feed's SOI measures of
    amount and returns, or an index leg with the level the donor's file
-   carries and a gate check against the TY2015 source.
+   carries and a gate check against the TY2015 source. An anchor can also
+   declare a carried factor and check the source before aging.
 3. Add a follow rule that names its base.
 4. Declare it unaged and give a reason. Use `structural` for flags and years.
    Use `replaced` only if a later stage overwrites the column. Name that

@@ -791,11 +791,21 @@ in its own process, as before.
 
 ## Input runs in the worker pool
 
-Before calibration the release build runs policyengine-us over every
-household five times, one run after another, each over the frame the run
-before it left: December SSI candidate amounts (`uncapped_ssi`), the ACA
-source inputs, Medicaid eligibility, SNAP eligibility and the
-other-health-insurance premiums. After calibration it measures December SSI
+After SSDI and before the first SSI calculation, the release build sets
+[self-employed health premiums](us-self-employed-health.md). It uses
+reported premiums on the survey half and tax deductions on the copies.
+When there are positive tax amounts to place, the build process runs the
+engine in batches to get the Form 7206 earned income limits. The receipt
+`us_se_health_premiums.json` records the weighted returns and dollars by
+half, including amounts left unplaced.
+
+Five whole-frame input runs follow before calibration. Each starts with
+the previous run's outputs. They cover December SSI candidate amounts
+(`uncapped_ssi`), ACA source inputs, Medicaid eligibility, SNAP eligibility
+and the other health insurance premiums. The last run computes the survey
+residual and predicts the two survey premium columns on the copies. It
+preserves the direct premium and the self-employment flag.
+After calibration the build measures December SSI
 and Medicaid eligibility again, reusing the first runs' values for
 households whose inputs did not change; when that reuse is refused or its
 check fails, the run goes again over the whole export frame. The build runs

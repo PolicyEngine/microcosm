@@ -1,6 +1,7 @@
 import ast
 import hashlib
 import importlib.util
+import inspect
 import json
 import sys
 from contextlib import contextmanager, nullcontext
@@ -26,6 +27,11 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
     PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
     puf_capital_gains_tail_support_contract_identity,
+)
+from microcosm.build.us_runtime.puf_qrf_chain import PRIMARY_QRF_TARGET_ORDER
+from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
 )
 from microcosm.build.us_runtime.spm_independence_role import (
     US_SPM_INDEPENDENCE_ROLE_PROVENANCE_KEY,
@@ -514,6 +520,48 @@ class TestBaseBuildWeightsAudit:
             US_PUF_SUPPORT_FIT_NAME: "design"
         }
 
+    def test_national_paths_both_request_the_last_deduction_draw(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        builder = _load_support_builder_module()
+        params = inspect.signature(builder.impute_and_audit_us_puf_support).parameters
+        assert (
+            params["tax_unit_outputs"].default
+            == PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS
+        )
+        args = SimpleNamespace(
+            checkpoint_dir=tmp_path,
+            puf_h5=tmp_path / "processed",
+            puf_source_year_csv=tmp_path / "source",
+            ledger_facts=tmp_path / "facts",
+            target_year=2024,
+            seed=23,
+            n_estimators=2,
+        )
+        monkeypatch.setattr(
+            builder, "_puf_tax_unit_donor_from_h5", lambda *a, **k: _support_donor()
+        )
+        monkeypatch.setattr(builder, "_puf_e01000_reconciliation_basis", lambda *a: {})
+        monkeypatch.setattr(builder, "_sha256", lambda path: "synthetic")
+        captured = {}
+        monkeypatch.setattr(
+            builder,
+            "initialize_primary_puf_qrf_chain",
+            lambda *a, **kwargs: captured.update(kwargs),
+        )
+        expanded, _ = builder._clone_feature_extraction_stage(
+            args, _minimal_us_puf_support_frame()
+        )
+        assert captured["tax_unit_outputs"] == params["tax_unit_outputs"].default
+        assert captured["tax_unit_outputs"][-1] == PUF_SE_HEALTH_DEDUCTION
+
+        # A resume from a chain without this draw must not reach placement.
+        monkeypatch.setattr(
+            builder, "primary_qrf_target_order", lambda path: PRIMARY_QRF_TARGET_ORDER
+        )
+        with pytest.raises(ValueError, match="health deduction last"):
+            builder._qrf_finalization_stage(args, expanded)
+
     def test_qrf_finalization_stage_records_tail_bound_diagnostics(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -542,6 +590,11 @@ class TestBaseBuildWeightsAudit:
             builder,
             "finalize_primary_puf_qrf_chain",
             fake_finalize,
+        )
+        monkeypatch.setattr(
+            builder,
+            "primary_qrf_target_order",
+            lambda path: builder.NATIONAL_QRF_TARGET_ORDER,
         )
         with _stage_check_run(builder, tmp_path):
             _frame, metadata = builder._qrf_finalization_stage(
@@ -572,7 +625,7 @@ class TestBaseBuildWeightsAudit:
     ) -> None:
         builder = _load_support_builder_module()
         frame = _minimal_us_frame()
-        donor = pd.DataFrame({"donor": [1]})
+        donor = pd.DataFrame({"donor": [1], PUF_SE_HEALTH_DEDUCTION: [2.0]})
         manifest = {
             "manifest_sha256": "payload-sha",
             "donor_records_sha256": "donor-sha",
@@ -633,9 +686,11 @@ class TestBaseBuildWeightsAudit:
         if checkpoint_dir is not None:
             checkpoint_manifest_path = checkpoint_dir / "artifacts" / manifest_filename
             expected_paths.append(checkpoint_manifest_path)
+        pd.testing.assert_frame_equal(
+            captured.pop("donor"), pd.DataFrame({"donor": [1]})
+        )
         assert captured == {
             "frame": frame,
-            "donor": donor,
             "seed": 567,
             "paths": expected_paths,
             "manifest": manifest,

@@ -186,3 +186,44 @@ def test_policyengine_2_145_3_se_health_ald_contract_and_live_binding() -> None:
         neutralized.calculate("income_tax", 2024)[0]
         > bound.calculate("income_tax", 2024)[0]
     )
+
+
+def test_form_7206_limit_uses_only_the_plan_business() -> None:
+    from policyengine_us import Simulation
+
+    # Net SE income is 92.35% of 30,000. Schedule C bears two thirds
+    # of half the SE tax and all of the pension deduction.
+    person = {
+        "age": 40,
+        "self_employment_income": 15_000,
+        "sstb_self_employment_income": 5_000,
+        "farm_operations_income": 10_000,
+        "self_employed_pension_contributions_desired": 500,
+        "is_self_employed": True,
+        "health_insurance_premiums": 22_000,
+        "health_insurance_premiums_without_medicare_part_b": 900,
+    }
+    simulation = Simulation(
+        situation={
+            "people": {
+                "adult": {key: {"2024": value} for key, value in person.items()}
+            },
+            "tax_units": {"unit": {"members": ["adult"]}},
+            "spm_units": {"unit": {"members": ["adult"]}},
+            "households": {
+                "home": {"members": ["adult"], "state_code": {"2024": "CA"}}
+            },
+        }
+    )
+    limit = 20_000 - 30_000 * 0.9235 * 0.153 / 2 * (2 / 3) - 500
+    assert limit == pytest.approx(18_087.045)
+    for name in (
+        "self_employed_health_insurance_earned_income_limit",
+        "self_employed_health_insurance_ald",
+    ):
+        assert simulation.calculate(name, 2024)[0] == pytest.approx(limit)
+    for name in (
+        "medical_expense_health_insurance_premiums",
+        "medicaid_eligibility_health_insurance_premiums",
+    ):
+        assert simulation.calculate(name, 2024)[0] == pytest.approx(22_000)

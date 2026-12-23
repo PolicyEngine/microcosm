@@ -128,6 +128,8 @@ __all__ = [
     "PUF_TAX_DETAIL_CLONE_INDEX",
     "PUF_TAX_DETAIL_FORMULA_OWNED_OUTPUTS",
     "PUF_TAX_DETAIL_SUPPORT_CHANNEL",
+    "PUF_SE_HEALTH_DEDUCTION",
+    "PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS",
     "PUF_DONOR_SOURCE_ADJUSTED_GROSS_INCOME_COLUMN",
     "US_PUF_DONOR_MORTGAGE_QUARANTINE_FIELDS",
     "US_PUF_DONOR_MORTGAGE_OUTLIER_CEILING",
@@ -508,6 +510,15 @@ PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS: tuple[str, ...] = (
     "health_savings_account_ald",
 )
 
+# The national base carries this return total only until premium placement.
+# The shared transfer lists describe engine inputs. Keep the extra draw last
+# so all their forests and random draws keep the same predictors and seed.
+PUF_SE_HEALTH_DEDUCTION = "puf_se_health_deduction"
+PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS = (
+    *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_SE_HEALTH_DEDUCTION,
+)
+
 _PUF_TAX_DETAIL_DISCRETE_TAX_UNIT_OUTPUTS = frozenset(
     {
         "first_home_mortgage_origination_year",
@@ -784,6 +795,7 @@ _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS = frozenset(
         "traditional_ira_contributions_desired",
         "self_employed_pension_contributions_desired",
         "health_savings_account_ald",
+        PUF_SE_HEALTH_DEDUCTION,
         "first_home_mortgage_balance",
         "second_home_mortgage_balance",
         "first_home_mortgage_origination_year",
@@ -1671,7 +1683,7 @@ def puf_tax_unit_donor_from_arrays(
     adjusted_gross_income: Sequence[Any] | None = None,
     schedule_e_partnership_s_corp: Mapping[str, Sequence[Any]] | None = None,
     person_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
     donor_build_summary: dict[str, object] | None = None,
     donor_aging: UsPufDonorAging | None = None,
 ) -> pd.DataFrame:
@@ -1702,7 +1714,8 @@ def puf_tax_unit_donor_from_arrays(
             it (microcosm#1239, #1258).
         person_outputs: Person-grain PE input variables to aggregate by tax
             unit.
-        tax_unit_outputs: Tax-unit-grain PE input variables to carry or derive.
+        tax_unit_outputs: Return totals to carry or derive, including the
+            temporary self-employed health deduction.
         donor_build_summary: Optional mutable sink for donor-construction
             provenance. When supplied, receives the field-local mortgage
             quarantine cohort and per-field removed masses, and the aging
@@ -6727,6 +6740,10 @@ def _tax_unit_source_values(
     output: str,
     grouped_person: pd.DataFrame,
 ) -> np.ndarray | None:
+    if output == PUF_SE_HEALTH_DEDUCTION:
+        # The engine computes the deduction. Use its processed source only
+        # under the build name so it never overrides that formula.
+        output = "self_employed_health_insurance_ald"
     if output in arrays:
         values = _numeric_array(arrays[output])
         if len(values) == len(tax_unit_id):

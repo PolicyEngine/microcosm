@@ -284,6 +284,7 @@ from microcosm.build.us_runtime.puf_donor_aging import (
     resolve_us_puf_donor_aging_plan,
 )
 from microcosm.build.us_runtime.puf_qrf_chain import (
+    NATIONAL_QRF_TARGET_ORDER,
     finalize_primary_puf_qrf_chain,
     initialize_primary_puf_qrf_chain,
     primary_qrf_target_order,
@@ -291,7 +292,9 @@ from microcosm.build.us_runtime.puf_qrf_chain import (
     run_primary_puf_qrf_chain,
 )
 from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
     US_PERSON_REFERENCE_ID_COLUMNS,
     with_us_survey_rental_on_line_26,
 )
@@ -4255,6 +4258,7 @@ def _clone_feature_extraction_stage(
         expanded,
         donor,
         qrf_dir,
+        tax_unit_outputs=PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
         seed=args.seed,
         n_estimators=args.n_estimators,
     )
@@ -4277,11 +4281,16 @@ def _qrf_finalization_stage(
     args: argparse.Namespace,
     expanded: Frame,
 ) -> tuple[Frame, dict[str, object]]:
+    qrf_dir = args.checkpoint_dir / PRIMARY_QRF_DIRECTORY
+    if primary_qrf_target_order(qrf_dir) != NATIONAL_QRF_TARGET_ORDER:
+        raise ValueError(
+            "Rebuild the national PUF chain with the health deduction last."
+        )
     tail_bound_diagnostics: list[dict[str, object]] = []
     survey_rental_map: dict[str, object] = {}
     imputed, weight_kind = finalize_primary_puf_qrf_chain(
         expanded,
-        args.checkpoint_dir / PRIMARY_QRF_DIRECTORY,
+        qrf_dir,
         tail_bound_diagnostics=tail_bound_diagnostics,
         survey_rental_map=survey_rental_map,
     )
@@ -4318,6 +4327,10 @@ def _capital_gains_tail_transfer_stage(
             ledger_facts=args.ledger_facts,
             build_year=args.target_year,
         )
+    # The recipient keeps its own draw. A second deduction from the gains
+    # donor would collide with it when the two returns are joined.
+    if PUF_SE_HEALTH_DEDUCTION in tail_donor:
+        tail_donor = tail_donor.drop(columns=PUF_SE_HEALTH_DEDUCTION)
     transferred, manifest = transfer_puf_capital_gains_tail(
         frame,
         tail_donor,
@@ -5031,7 +5044,7 @@ def impute_and_audit_us_puf_support(
     n_estimators: int,
     predictors: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     person_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
     raw_predictions_callback: Callable[[pd.DataFrame], None] | None = None,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     survey_rental_map: dict[str, object] | None = None,

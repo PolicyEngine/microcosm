@@ -27,6 +27,7 @@ from microcosm.build.stage_profile import profile_stage
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
@@ -89,6 +90,10 @@ PRIMARY_QRF_TARGET_ORDER = (
 PRIMARY_QRF_TARGET_ORDER_SHA256 = (
     "b6cad5b36923af1702b82beecf8d44ad7befdced39c04830cf048d2a38bc8383"
 )
+# The national base needs one more draw for premium placement. Keep the
+# shared engine inputs in their pinned order on both paths.
+NATIONAL_QRF_TARGET_ORDER = (*PRIMARY_QRF_TARGET_ORDER, PUF_SE_HEALTH_DEDUCTION)
+_PRODUCTION_TARGET_ORDERS = (PRIMARY_QRF_TARGET_ORDER, NATIONAL_QRF_TARGET_ORDER)
 
 _ARTIFACT_KIND = "populace_primary_puf_qrf_chain"
 _RAW_TARGET_ARTIFACT_KIND = "populace_primary_puf_qrf_raw_target"
@@ -103,6 +108,7 @@ _ABSENT_CELLS_POLICIES = (
 )
 
 __all__ = [
+    "NATIONAL_QRF_TARGET_ORDER",
     "PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION",
     "PRIMARY_QRF_TARGET_ORDER",
     "PRIMARY_QRF_TARGET_ORDER_SHA256",
@@ -169,10 +175,12 @@ def initialize_primary_puf_qrf_chain(
         inputs.recipient_predictor_universe,
     )
     target_order = inputs.target_order
-    if (
-        tuple(person_outputs) == PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
-        and tuple(tax_unit_outputs) == PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
-        and _ordered_strings_sha256(target_order) != PRIMARY_QRF_TARGET_ORDER_SHA256
+    requested = (*person_outputs, *tax_unit_outputs)
+    production = requested in _PRODUCTION_TARGET_ORDERS
+    if production and (
+        target_order != requested
+        or _ordered_strings_sha256(target_order[: len(PRIMARY_QRF_TARGET_ORDER)])
+        != PRIMARY_QRF_TARGET_ORDER_SHA256
     ):
         raise AssertionError("The production primary QRF target order changed.")
 
@@ -234,7 +242,7 @@ def initialize_primary_puf_qrf_chain(
         "n_estimators": int(n_estimators),
         "person_outputs": list(inputs.person_outputs),
         "predictors": list(inputs.predictors),
-        "production_target_order": target_order == PRIMARY_QRF_TARGET_ORDER,
+        "production_target_order": production,
         "recipient_checkpoint_sha256": _file_sha256(recipient_path),
         "recipient_filename": PRIMARY_QRF_RECIPIENT_FILENAME,
         "recipient_identity_columns": list(identity_columns),
@@ -822,7 +830,7 @@ def _load_manifest(root: Path) -> dict[str, object]:
     production_target_order = manifest.get("production_target_order")
     if not isinstance(production_target_order, bool):
         raise ValueError("Primary QRF production_target_order must be boolean.")
-    if production_target_order and target_order != PRIMARY_QRF_TARGET_ORDER:
+    if production_target_order and target_order not in _PRODUCTION_TARGET_ORDERS:
         raise ValueError("Primary QRF production target order changed.")
     _resolve_chain_doctrine_controls(manifest, source="Primary QRF manifest")
     return manifest

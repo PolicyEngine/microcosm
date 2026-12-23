@@ -59,8 +59,10 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     source_year_puf_partnership_s_corp_income,
 )
 from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
+    puf_tax_unit_donor_from_arrays,
 )
 from microcosm.build.us_runtime.target_aging import (
     TargetProjectionFactors,
@@ -73,7 +75,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
 
 _DEFAULT_OUTPUTS = (
     *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
-    *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    *PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS,
 )
 _BUILD_YEAR = 2024
 # Published TY2015 AGI per return (Table 1.1), as the declaration states it.
@@ -95,6 +97,80 @@ def test_declaration_names_every_default_donor_output_once() -> None:
 
     assert len(declared) == len(set(declared))
     assert set(declared) == set(_DEFAULT_OUTPUTS)
+
+
+def test_donor_reads_one_health_deduction_per_return_under_the_build_name() -> None:
+    arrays = {
+        "tax_unit_id": [1, 2],
+        "person_tax_unit_id": [1, 1, 2],
+        "household_weight": [2.0, 1.0],
+        "filing_status": ["JOINT", "SINGLE"],
+        "self_employed_health_insurance_ald": [700.0, 0.0],
+    }
+    donor = puf_tax_unit_donor_from_arrays(
+        arrays, person_outputs=(), tax_unit_outputs=(PUF_SE_HEALTH_DEDUCTION,)
+    )
+    assert "self_employed_health_insurance_ald" not in donor
+    assert donor[PUF_SE_HEALTH_DEDUCTION].tolist() == [700.0, 0.0]
+    arrays["self_employed_health_insurance_ald"] = [700.0, 700.0, 0.0]
+    with pytest.raises(ValueError, match=PUF_SE_HEALTH_DEDUCTION):
+        puf_tax_unit_donor_from_arrays(
+            arrays, person_outputs=(), tax_unit_outputs=(PUF_SE_HEALTH_DEDUCTION,)
+        )
+
+
+def test_health_anchor_checks_processed_growth_then_ages_per_carrier(synthetic) -> None:
+    declaration, source, _, table, aging = synthetic
+    group = _group(declaration.payload, "self_employed_health_insurance")
+    assert group["members"] == [PUF_SE_HEALTH_DEDUCTION]
+    assert group["legs"] == [
+        {
+            "leg": "pos",
+            "basis": "anchor",
+            "record_set": "table_1_4",
+            "amount": "self_employed_health_insurance_ald",
+            "returns": "self_employed_health_insurance_ald_returns",
+            "carried": "agi_per_return",
+            "gate": [{"columns": [PUF_SE_HEALTH_DEDUCTION], "field": "E03270"}],
+        }
+    ]
+    assert declaration.record_set_id("table_1_4") == "irs_soi.ty2023.table_1_4"
+    before = table[PUF_SE_HEALTH_DEDUCTION]
+    raw = source["E03270"].iloc[:_REGULAR]
+    np.testing.assert_allclose(before.iloc[:_REGULAR], raw * 1.3559989182295513)
+    weights = table.loc[before > 0, "weight"]
+    mean = (before.loc[weights.index] * weights).sum() / weights.sum()
+    # The synthetic all-returns row has 10,000 carriers. The AGI projection
+    # rises from 100 to 108. The processed level enters the denominator once.
+    factor = (
+        (_anchor_value("self_employed_health_insurance_ald") / 10_000)
+        * (108 / 100)
+        / mean
+    )
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    np.testing.assert_allclose(aged[PUF_SE_HEALTH_DEDUCTION], before * factor)
+
+    table.loc[raw.idxmax(), PUF_SE_HEALTH_DEDUCTION] = raw.max()
+    with pytest.raises(ValueError, match="E03270"):
+        aging.apply(table, columns=_DEFAULT_OUTPUTS)
+
+
+@pytest.mark.parametrize(
+    "measure",
+    [
+        "self_employed_health_insurance_ald",
+        "self_employed_health_insurance_ald_returns",
+    ],
+)
+def test_health_anchor_refuses_a_subgroup_in_place_of_all_returns(
+    synthetic, measure
+) -> None:
+    declaration, _, facts, _, _ = synthetic
+    for fact in facts:
+        if fact.get("layout", {}).get("measure_id") == measure:
+            fact["layout"]["groupby_value_id"] = "joint"
+    with pytest.raises(ValueError, match=measure):
+        resolve_us_puf_donor_aging_plan(declaration, facts, build_year=_BUILD_YEAR)
 
 
 @pytest.mark.parametrize(
@@ -177,6 +253,16 @@ def _group(payload: dict, name: str) -> dict:
     ("mutate", "match"),
     [
         (lambda p: p.update(schema_version=2), "schema_version must be 1"),
+        (
+            lambda p: p["groups"].remove(_group(p, "self_employed_health_insurance")),
+            PUF_SE_HEALTH_DEDUCTION,
+        ),
+        (
+            lambda p: _group(p, "self_employed_health_insurance")["legs"][0].pop(
+                "gate"
+            ),
+            "no gate check",
+        ),
         (
             lambda p: _group(p, "student_loan_interest")["legs"][0].update(gate=[]),
             "no gate check",
@@ -393,7 +479,7 @@ def _synthetic_table(
     )
     for column, values in aligned.items():
         table[column] = values
-    for _, leg in declaration.index_legs():
+    for _, leg in declaration.gated_legs():
         carried = declaration.carried_factor(leg["carried"])
         for check in leg["gate"]:
             expected = regular[check["field"]].to_numpy(dtype=np.float64) * carried

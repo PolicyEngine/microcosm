@@ -5543,6 +5543,70 @@ def test_release_gate_failures_include_target_profile_coverage() -> None:
     ]
 
 
+def test_se_health_attribution_runs_before_eligibility_and_only_once() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    main = _builder_function(builder, "_main")
+    [attribute] = _calls_named(main, "with_us_se_health_inputs")
+    for producer in (
+        "with_us_qbi_input_reconciliation",
+        "with_us_retirement_contribution_inputs",
+        "with_us_ssdi_medicare_months",
+    ):
+        [call] = _calls_named(main, producer)
+        assert call.lineno < attribute.lineno
+    for consumer in (
+        "_child_ssi_probe_amounts",
+        "_ssi_person_uncapped_amount",
+        "_with_aca_marketplace_source_outputs",
+        "_with_medicaid_take_up_outputs",
+        "_with_snap_state_take_up_outputs",
+    ):
+        calls = _calls_named(main, consumer)
+        assert calls and all(call.lineno > attribute.lineno for call in calls)
+    [residual] = _calls_named(main, "with_us_other_health_insurance_inputs")
+    arguments = {kw.arg: kw.value for kw in residual.keywords}
+    assert ast.literal_eval(arguments["se_health_already_attributed"]) is True
+    checks = sorted(
+        _calls_named(main, "_check_se_health_columns"), key=lambda c: c.lineno
+    )
+    assert [ast.unparse(call.args[0]) for call in checks] == [
+        "base_frame",
+        "base_frame",
+        "export_frame",
+    ]
+    assert attribute.lineno < checks[0].lineno < residual.lineno < checks[1].lineno
+    assert builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION >= 17
+
+
+def test_se_health_guard_rejects_later_changes_by_person(small_frame) -> None:
+    builder = _load_builder_module()
+    columns = {
+        "has_esi": np.array([True, False, True, False]),
+        "self_employment_income_before_lsr": np.array([0.0, 10.0, 0.0, 5.0]),
+        "sstb_self_employment_income_before_lsr": np.zeros(4),
+        "farm_operations_income": np.zeros(4),
+        "partnership_self_employment_net_earnings": np.zeros(4),
+        "health_insurance_premiums": np.array([0.0, 1.0, 0.0, 2.0]),
+        "is_self_employed": np.array([False, True, False, True]),
+    }
+    frame = small_frame.with_columns("person", **columns)
+    saved = builder._se_health_columns(frame).iloc[::-1].copy()
+    builder._check_se_health_columns(frame, saved)
+    keep = np.array([False, False, True, True])
+    selected = frame.select(keep)
+    with pytest.raises(ValueError, match="person_id"):
+        builder._check_se_health_columns(selected, saved)
+    builder._check_se_health_columns(selected, saved, allow_selection=True)
+    for name, values in columns.items():
+        updated = values[keep].copy()
+        updated[0] = not updated[0] if values.dtype == bool else updated[0] + 1
+        changed = selected.with_columns("person", **{name: updated})
+        with pytest.raises(ValueError, match=name):
+            builder._check_se_health_columns(changed, saved, allow_selection=True)
+
+
 def test_release_gate_failures_include_health_input_signal() -> None:
     builder = _load_builder_module()
     result = SimpleNamespace(
@@ -8449,6 +8513,12 @@ def _run_green_register_release(
         }
 
     artifacts = release_manifest["artifacts"]
+    receipt_path = release_dir / builder.US_SE_HEALTH_RECEIPT_FILENAME
+    assert json.loads(receipt_path.read_text()) == {"synthetic": True}
+    receipt_key = "us_se_health_premiums"
+    assert artifacts[receipt_key]["sha256"] == (
+        build_record["files"][receipt_key]["sha256"]
+    )
     bound = dict(builder.US_RELEASE_GATE_EVIDENCE_FILES)
     if skipped_smoke:
         bound.pop("reform_coverage_smoke")
@@ -10885,14 +10955,31 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_medicaid_gate,
     )
 
+    def fake_with_se_health_inputs(
+        frame, *, seed, time_period, maximum_microsim_batch_size
+    ):
+        captured["health_stage_events"].append("se_health")
+        assert seed == (17 if prepared_pool else 0)
+        assert time_period == builder.PERIOD
+        assert (
+            maximum_microsim_batch_size == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+        )
+        return frame, {"synthetic": True}
+
+    monkeypatch.setattr(builder, "with_us_se_health_inputs", fake_with_se_health_inputs)
+    # The harness uses a household-only frame. The person guard has its own test.
+    monkeypatch.setattr(builder, "_se_health_columns", lambda frame: pd.DataFrame())
+
     def fake_with_other_health_insurance_inputs(
         frame,
         *,
         seed,
         time_period,
         maximum_microsim_batch_size,
+        se_health_already_attributed,
         run_batches=None,
     ):
+        assert se_health_already_attributed
         captured["health_stage_events"].append("other_health")
         captured["other_health_insurance_stage_called"] = True
         captured["other_health_insurance_run_batches"] = run_batches
@@ -12357,7 +12444,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["other_health_insurance_batch_size"]
         == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
     )
+    assert json.loads((release_dir / "us_se_health_premiums.json").read_text()) == {
+        "synthetic": True
+    }
     assert captured["health_stage_events"] == [
+        "se_health",
         "aca",
         "medicaid",
         "medicaid_gate",

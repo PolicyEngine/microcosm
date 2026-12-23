@@ -56,6 +56,8 @@ _PERSONS = {
         np.nan,
     ],
     "sstb_self_employment_income_before_lsr": [0.0, 4_000.0, 0, 0, 0, 0, 0, 0],
+    "farm_operations_income": [0.0] * 8,
+    "partnership_self_employment_net_earnings": [0.0] * 8,
     "health_insurance_premiums_without_medicare_part_b": [
         6_000.0,
         3_000.0,
@@ -361,3 +363,15 @@ def test_se_health_premiums_on_a_fragmented_table_prints_no_warning() -> None:
         with_acs_local_se_health_premiums(frame)
 
     assert fragmentation_warning_messages(recorded) == []
+
+
+def test_farm_and_partnership_earnings_open_the_acs_survey_rule() -> None:
+    frame = _acs_frame(
+        farm_operations_income=[0, 0, 0, 0, 0, 100, 0, 0],
+        partnership_self_employment_net_earnings=[0, 0, 0, 0, 0, 0, 200, 0],
+    )
+    result, receipt = with_acs_local_se_health_premiums(frame)
+    assert result.person["is_self_employed"].tolist()[5:] == [True, True, False]
+    # The farm has a Schedule C loss. The partner has job coverage.
+    assert result.person["health_insurance_premiums"].tolist()[5:] == [900, 0, 0]
+    assert receipt["self_employed_rows"] == 7
