@@ -139,7 +139,7 @@ class _Read(BaseException):
 
 class _NoReformSimulation:
     """The simulation of an engine pass without a reform, as R2's and this
-    check's are: in policyengine-core 3.49.37 it does not compare with current
+    check's are: in policyengine-core 3.49.44 it does not compare with current
     law, so ``compares_with_current_law`` is False and ``baseline`` is None.
     Any other attribute is a read.
     """

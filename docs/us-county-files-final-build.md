@@ -8,8 +8,8 @@ policyengine-us 2.180.7 (microcosm#1985). The proof of concept (#1660,
 no `--allow-default-donor-column`, and a published donor manifest.
 
 The engine named here is the one this build was planned on. A commit after the
-move to policyengine-us 2.239.23 installs 2.239.23 from `uv.lock`, and its
-reviewed-fill register is reviewed against 2.239.23. To run the build as
+move to policyengine-us 2.247.2 installs 2.247.2 from `uv.lock`, and its
+reviewed-fill register is reviewed against 2.247.2. To run the build as
 written, use a commit that locks 2.180.7.
 
 The final run starts once the national build is certified and published.

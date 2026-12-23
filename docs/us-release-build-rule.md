@@ -460,7 +460,7 @@ A from-scratch attempt ran on main at `51c314382` on 15 and 16 September 2026
 and reached no release. The causes below were re-read on main at `d1196af10`.
 The engine lock that also blocked it is fixed. Main resolved policyengine-us
 2.2.1, policyengine-core 3.32.5 and spm-calculator 1.0.0 from microcosm#936,
-and now resolves policyengine-us 2.239.23, policyengine-core 3.49.37 and
+and now resolves policyengine-us 2.247.2, policyengine-core 3.49.44 and
 spm-calculator 1.1.0 for the next national build
 ([runbook](national-build-runbook.md)).
 
@@ -1192,10 +1192,12 @@ only if every scored measure is additive across households and never reads the
 known violations at run time:
 
 - In a multi-batch pass, an engine refuses once it has computed a formula that
-  aggregates over its whole simulation. In policyengine-us 2.239.23 these are
+  aggregates over its whole simulation. In policyengine-us 2.247.2 these are
   the Medicaid relative cost index behind `medicaid_cost`, which compares each
-  enrollee with the mean of their state and cost cell, two older Medicaid state
-  sums, and the weighted household and SPM-unit income deciles
+  enrollee with the mean of their state and cost cell (except disabled
+  enrollees without Medicare, who all cost their state's average for the
+  group), two older Medicaid state sums, and the weighted household and
+  SPM-unit income deciles
   (`US_POPULATION_AGGREGATE_VARIABLES`, the same list batched target
   materialization guards). Each batch would compute them over itself alone.
 - A reform engine refuses once it has computed a formula that reads the
