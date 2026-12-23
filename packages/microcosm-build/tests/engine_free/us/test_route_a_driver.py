@@ -3936,7 +3936,7 @@ def test_route_a_runs_the_dry_run_and_preflights_by_checks_mode(
     and preflight-release stages accept 0 and 2 at enforce; at report they run
     with --checks report and also accept 1, a failure they still report; at
     skip neither runs, the build-only hand-off says so, and the run may not
-    certify."""
+    certify. At report the run certifies at the evidence tier only."""
     enforcing = checks == "enforce"
 
     dry_run, run = _dry_run_left_by_a_stopped_driver(
@@ -3989,13 +3989,29 @@ def test_route_a_runs_the_dry_run_and_preflights_by_checks_mode(
         certify = run_driver_settings(
             tmp_path / "certify", overrides, "\necho STARTED\n", arguments
         )
-        if checks == "skip":
-            assert certify.returncode == 64
-            assert "ROUTE_A_CHECKS=skip" in certify.stderr.decode()
-            assert "STARTED" not in certify.stdout.decode()
-        else:
+        if enforcing:
             assert certify.returncode == 0, certify.stderr.decode()
             assert "STARTED" in certify.stdout.decode()
+        else:
+            # At the default tier, certified: a report build's checks, or its
+            # base's, may have failed without stopping it (review of
+            # microcosm#2293).
+            assert certify.returncode == 64
+            assert f"ROUTE_A_CHECKS={checks}" in certify.stderr.decode()
+            assert "STARTED" not in certify.stdout.decode()
+        evidence = run_driver_settings(
+            tmp_path / "certify",
+            {**overrides, "ROUTE_A_CERTIFY_TIER": "evidence"},
+            "\necho STARTED\n",
+            arguments,
+        )
+        if checks == "skip":
+            assert evidence.returncode == 64
+            assert "ROUTE_A_CHECKS=skip" in evidence.stderr.decode()
+            assert "STARTED" not in evidence.stdout.decode()
+        else:
+            assert evidence.returncode == 0, evidence.stderr.decode()
+            assert "STARTED" in evidence.stdout.decode()
 
 
 @pytest.mark.parametrize(

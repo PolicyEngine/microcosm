@@ -24625,6 +24625,45 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     assert telemetry is seen_telemetry["telemetry"]
 
 
+@pytest.mark.parametrize("checks", ["report", "skip"])
+def test_the_certified_tier_refuses_a_build_that_did_not_enforce_its_checks(
+    tmp_path: Path, monkeypatch, checks: str
+) -> None:
+    """A build made with --checks report or skip may hold failed checks, its
+    own or its base's, that stopped nothing: a base built with --checks report
+    carries no mark of its failures. So the certified tier refuses the build
+    before placing it, even when the build recorded no failure, and a report
+    build goes on at the evidence tier (review of microcosm#2293)."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    relaxed = {key: value for key, value in payload.items() if key != "record_sha256"}
+    relaxed["settings"] = {**payload["settings"], "checks": checks}
+    relaxed["record_sha256"] = builder._us_build_record_digest(relaxed)
+    path.write_text(json.dumps(relaxed))
+    assert builder._recorded_release_gate_failures(relaxed) == []
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    _stub_certify_telemetry(builder, monkeypatch)
+    certifications: list[object] = []
+    monkeypatch.setattr(
+        builder,
+        "_certify_us_build",
+        lambda record, *, certification, **options: certifications.append(
+            certification
+        ),
+    )
+
+    with pytest.raises(SystemExit, match=f"ran with --checks {checks}"):
+        builder.certify_main([str(path.parent)])
+    assert certifications == []
+    assert not (path.parent / "releases").exists()
+
+    if checks == "report":
+        builder.certify_main([str(path.parent), "--evidence-release"])
+        (certification,) = certifications
+        assert certification.evidence_release
+
+
 def test_certification_records_its_resource_plan_beside_the_build_s(
     tmp_path: Path, monkeypatch
 ) -> None:
