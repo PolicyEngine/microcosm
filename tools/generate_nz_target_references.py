@@ -1804,7 +1804,7 @@ def _accommodation_supplement_rows(inventory):
         "Accommodation Supplement entitlement (100% observable-pool statutory "
         "entitlement on the US donor, where omitted boarders per MC8 and "
         "mortgage-principal housing costs already restrict the observable "
-        "statutory pool below actual NZ paid expenditure)."
+        "statutory pool below the appropriation)."
     )
     return [recipients_row, expenditure_row]
 
@@ -1874,7 +1874,7 @@ def _entitlement_comparators(inventory):
             ),
             "measure": "accommodation_supplement_positive_payment_indicator",
             "period": "2026-06",
-            "notes": "H1 compares the June 2026 national recipient stock with family units whose full statutory accommodation_supplement_entitled_weekly_payment exceeds zero: the rounded payment where the engine judges the non-rate entitlement requirements to hold and, outside S5, the unit is not superannuitant. The declared positive-payment indicator counts each unit once, with factor 1; it never sums dollars. In v1 this is a post-calibration full-entitlement sensitivity comparator rather than an uncalibrated holdout, because take-up-adjusted paid AS recipients and FY2026/27 expenditure are calibrated in target_references.json.",
+            "notes": "H1 compares the June 2026 national recipient stock with family units whose full statutory accommodation_supplement_entitled_weekly_payment exceeds zero: the rounded payment where the engine judges the non-rate entitlement requirements to hold and, outside S5, the unit is not superannuitant. The declared positive-payment indicator counts each unit once, with factor 1; it never sums dollars. In v1 this is a post-calibration full-entitlement sensitivity comparator rather than an uncalibrated holdout, because target_references.json calibrates full statutory entitlement, with no take-up adjustment, to national AS recipients and FY2026/27 expenditure.",
         }
     )
     recipients["metadata"].update(

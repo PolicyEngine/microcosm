@@ -69114,9 +69114,8 @@
     },
     "comparators": {
       "method_card_row": "MC2",
-      "references": "holdout_references.json, holdout_use accommodation_supplement_dollar_comparator"
-    },
-    "references": "entitlement_comparators.json, holdout_use accommodation_supplement_dollar_comparator"
+      "references": "entitlement_comparators.json, holdout_use accommodation_supplement_dollar_comparator"
+    }
   },
   "keying_note": "Charter C2 (adding a scenario re-keys only the bands and package nodes) holds only if each scenario's graph nodes carry that scenario's own resolved knobs and a digest of its own entry, not this file's SHA-256. The hub removes the MBIE bond-stock sensitivity under H7 because central rent uses Census bands. The hub still must resolve C1 ageing from Census 2023 rent levels to 2026-27; the central rent_stock_factor of 1 declares no ageing and does not settle C1."
 }

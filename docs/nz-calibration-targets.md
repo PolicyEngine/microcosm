@@ -257,10 +257,12 @@ NZIER):
     at zero (`accommodation_supplement_boarder = False` / reference-family-only
     rent, MC8) and US `mortgage_interest` excluding mortgage principal
     repayment — already restrict the observable full-entitlement statutory AS
-    pool to **`~245k` families / `~$1,595M`** (mean `~$125/wk` vs actual NZ
-    `$122.92/wk`), which sits `1.48×` / `1.46×` below NZ's actual `363,309`
-    paid caseload / `$2,322.2M` expenditure. Applying MSD 2022 Income Support
-    Survey Findings Pack 7 [M6] take-up rates (`~85%` main-benefit / `~26%`
+    pool to **`~245k` families / `~$1,595M`** (mean `~$125/wk`). The targets are
+    `363,309` recipients (June 2026) and a `$2,322.2M` appropriation (FY2026/27,
+    a projection, not money already paid), `1.48×` / `1.46×` higher. Together
+    they imply an average of `$122.92/wk`, which is not a published payment.
+    Applying MSD 2022 Income Support Survey
+    Findings Pack 7 [M6] take-up rates (`~85%` main-benefit / `~26%`
     non-benefit) on top of that already-restricted donor pool double-throttled
     pre-calibration AS to `108.6k` families. Reaching `363,309` from there takes
     an average weight increase of `3.35×`: out of reach at the earlier cap of
@@ -271,6 +273,15 @@ NZIER):
     `accommodation_supplement_entitled_precal_annual`), reserving Pack 7 [M6]
     beneficiary-stratified take-up rates for future NZ HES / boarder-enriched
     builds where the full eligible pool exceeds paid caseload.
+  - **Known limit: part-dollars of income.** For families not on a main benefit,
+    the pinned rule reduces the supplement by 25 cents for each dollar over an
+    income limit, and counts part-dollars. It also uses the exact income at which
+    Jobseeker Support reaches zero (`$692.21` a week for a single person,
+    `$905.03` for a sole parent). Regulation 18 says "25 cents for every $1", and
+    MSD publishes whole-dollar limits (`$906` for a sole parent). Counting only
+    complete dollars above those limits would change a payment by at most `$1` a
+    week. Which reading is right is open. Any change belongs in rulespec-nz, not
+    in this build.
 - **Honest v0 → v1 holdout transition:**
   - `holdout_references.json` is now empty (`target_references: []`) — NZ v1
     has no permanent program holdout once Accommodation Supplement is actively
@@ -281,7 +292,7 @@ NZIER):
     `scenario_vsi`/`scenario_vex`/`scenario_vpt`) move to
     `entitlement_comparators.json` so all 13 sensitivity scenarios continue to
     compose and run cleanly without pretending AS is held out.
-  - `gates.json` adds `accommodation_supplement` as the 12th required family
+  - `checks.json` adds `accommodation_supplement` as the 12th required family
     in `calibration_per_family_fit`, `national_and_region_admin_aggregates`,
     and `target_profile_coverage`. All 89 Wave 4 parked infeasible/vintage
     diagnostic targets, 43 TY2024 IRD WFF counts, and MFTC ($8.4M) stay parked.

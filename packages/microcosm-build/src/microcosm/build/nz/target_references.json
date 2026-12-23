@@ -73231,7 +73231,7 @@
         "target_role": "calibration",
         "reference_set": "calibration",
         "method_card_row": "MC5",
-        "measurement_basis": "FY2026/27 Treasury Vote Social Development Main Estimates annual Accommodation Assistance appropriation (NZD 2,322,160,000) matched against 52-week annualised pre-calibration statutory family Accommodation Supplement entitlement (100% observable-pool statutory entitlement on the US donor, where omitted boarders per MC8 and mortgage-principal housing costs already restrict the observable statutory pool below actual NZ paid expenditure)."
+        "measurement_basis": "FY2026/27 Treasury Vote Social Development Main Estimates annual Accommodation Assistance appropriation (NZD 2,322,160,000) matched against 52-week annualised pre-calibration statutory family Accommodation Supplement entitlement (100% observable-pool statutory entitlement on the US donor, where omitted boarders per MC8 and mortgage-principal housing costs already restrict the observable statutory pool below the appropriation)."
       },
       "hierarchy": {
         "provider": {

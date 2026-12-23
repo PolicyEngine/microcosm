@@ -650,7 +650,8 @@ def documents(nz=NZ):
     scenarios_document = {**read(nz, "scenarios"), "scenarios": scenarios}
     conventions = copy.deepcopy(scenarios_document["gap_conventions"])
     conventions["reporting_cells"]["measure"] = ENTITLED
-    conventions["references"] = (
+    conventions.pop("references", None)
+    conventions["comparators"]["references"] = (
         "entitlement_comparators.json, holdout_use accommodation_supplement_dollar_comparator"
     )
     scenarios_document["gap_conventions"] = conventions
