@@ -1,0 +1,63 @@
+name: US engine check (test copy)
+
+# Test-only branches named us-check-*: write the generated files again, then
+# check them and run the named tests on the written tree. Never merged.
+on:
+  push:
+    branches: ["us-check-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: |
+          set -o pipefail; mkdir "$RUNNER_TEMP/out"
+          uv run --no-sync python .github/us-check/gen_tools.py write 2>&1 | tee "$RUNNER_TEMP/out/write.txt"
+      - if: ${{ !cancelled() }}
+        run: git add -A && git diff --cached --binary HEAD > "$RUNNER_TEMP/out/written.patch" && git diff --cached --stat HEAD
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: written
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+  after:
+    needs: write
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [check, contract, free-shared, free-us, workflow, scenario, lint-wheels]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: written
+          path: ${{ runner.temp }}/written
+      - run: test ! -s "$RUNNER_TEMP/written/written.patch" || git apply --index "$RUNNER_TEMP/written/written.patch"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: bash .github/us-check/after.sh "${{ matrix.part }}" "$RUNNER_TEMP/out"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
