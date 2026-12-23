@@ -292,7 +292,8 @@ file each through a fresh temporary file of its own beside it, so it opens,
 replaces or removes no other existing file; a symlink at either name whose
 target is missing counts as no file, and the cache replaces the link, never
 its target. The kept files get the mode a plain `open` gives under the
-umask.
+umask; where the file system refuses that change, they keep the mode they
+were created with.
 
 ### Output
 
@@ -373,7 +374,7 @@ an empty field with 0.
 
 1. **Supported dtypes.** Each column it reads appears once, with a NumPy
    integer, `float32` or `float64` dtype in native byte order; `bool` too
-   outside the structure columns. microunit converts every construction
+   outside the structure columns. microunit converts every income and flag
    column to float. The loader's construction converts incomes and
    enrollment flags with `pd.to_numeric` but compares the disability flags
    as they are, so the two read some values of another dtype differently:
@@ -519,8 +520,12 @@ empty-array placeholder, one whose `shape` attribute has a zero), datetime
 or timedelta column labels, a block with no label, or a values dataset with
 a `shape` attribute, which pandas would read as an empty array of that
 shape instead of its data. It also refuses a store in which any node holds
-an attribute PyTables cannot read (opaque, reference or variable-length),
-which PyTables reads as `None`, so two different ones would compare equal.
+an attribute PyTables cannot read (opaque, enumerated, reference, or
+variable-length other than text), which PyTables reads as `None`, or a
+user attribute with no value at all (a null dataspace), which PyTables
+reads as zero; either way two different ones would compare equal. (PyTables
+writes its own empty `TITLE` with no value; system attributes are not
+compared.)
 
 The tool exits with status 1 when the stores differ. It refuses:
 - an existing output without `--overwrite`, and even with it one that holds
@@ -572,8 +577,9 @@ For 2022 and 2023:
   pandas reads, every shared column but `TAX_ID` stored alike, and the
   person index stored alike. Not compared, because the design changes
   them: `TAX_ID`'s storage, the person column-label dataset (it gains the
-  added columns) and the `tax_unit` index (its rows differ). The rebuilt
-  `tax_unit` holds only `TAX_ID`.
+  added columns), and the `tax_unit` column labels and index (it loses ten
+  columns, and its rows differ). The rebuilt `tax_unit` holds only
+  `TAX_ID`.
 - The rebuild adds the columns the older list lacked.
 - The pinned `tax_unit` is the older loader's per-Census-tax-unit sum of the
   ten tax columns.

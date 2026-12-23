@@ -298,7 +298,7 @@ def _fresh_temporary(path: Path) -> tuple[int, Path]:
     ``mkstemp`` makes the file readable by its owner alone; it is given the
     mode a plain ``open`` would give it under the process umask, as the
     cache's files had before. Where the file system refuses the change, the
-    file keeps ``mkstemp``'s mode.
+    file keeps the mode it was created with.
     """
 
     handle, name = tempfile.mkstemp(

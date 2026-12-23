@@ -1069,7 +1069,7 @@ def _unsupported_dtypes() -> dict[str, object]:
 def test_a_column_of_an_unsupported_dtype_is_refused_whatever_its_values(
     dtype, column
 ) -> None:
-    """microunit converts every construction column to float where the
+    """microunit converts every income and flag column to float where the
     loader's ``.eq(1)`` compares a disability flag as it is: an Arrow decimal
     flag of ``1.00000000000000001`` is disabled in one and not the other. pandas
     cannot index by some dtypes (float16, big-endian). The builder accepts
@@ -1181,8 +1181,8 @@ def test_repeated_index_labels_are_refused() -> None:
 @pytest.mark.parametrize("missing", [None, np.nan])
 def test_a_missing_index_label_is_refused(missing) -> None:
     """The loader's construction reads a ``None`` label as its no-spouse
-    sentinel, which changes the partition there, and raises ``KeyError`` on
-    a ``NaN`` label."""
+    sentinel, which can change the partition there, and raises ``KeyError``
+    on a ``NaN`` label."""
 
     frame = _cases()
     labels = [float(i) for i in range(len(frame))]
@@ -2377,6 +2377,27 @@ def test_comparator_refuses_attributes_pytables_cannot_read(
             compare_asec_processed_stores(*pair)
 
 
+@pytest.mark.parametrize("node", ["/", "/frame", "/frame/axis1", "/frame/block0_values"])
+def test_comparator_refuses_attributes_with_no_value(
+    tmp_path: Path, node: str
+) -> None:
+    """PyTables reads an attribute with a null dataspace as zero, so it would
+    compare equal to a real zero; the comparator refuses the store."""
+
+    import h5py
+
+    plain = _frame_store(tmp_path / "plain.h5", pd.DataFrame({"x": [1.0, 2.0]}))
+    empty = _copy_store(plain, tmp_path / "empty.h5")
+    zero = _copy_store(plain, tmp_path / "zero.h5")
+    with h5py.File(empty, "a") as handle:
+        handle[node].attrs["payload"] = h5py.Empty("<f8")
+    with h5py.File(zero, "a") as handle:
+        handle[node].attrs["payload"] = np.float64(0.0)
+    for pair in ((empty, zero), (zero, empty)):
+        with pytest.raises(ValueError, match="with no value"):
+            compare_asec_processed_stores(*pair)
+
+
 def test_comparator_refuses_datetime_column_labels(tmp_path: Path) -> None:
     """pandas reads datetime labels back as a DatetimeIndex; the comparator
     does not read them, and says so."""
@@ -3417,16 +3438,27 @@ def test_characterization_requires_a_sound_store_structure(
     comparison = compare_asec_processed_stores(reference, reference)
     for key in ("person", "tax_unit"):
         comparison["tables"][key]["hdf5"]["mismatched_columns"] = ["TAX_ID"]
+        comparison["tables"][key]["hdf5"]["axes_equal"]["axis0"] = False
+    for part in (comparison["tables"]["person"], comparison["tables"]["person"]["hdf5"]):
+        part["only_candidate"] = ["CENSUS_TAX_ID"]
+    for part in (comparison["tables"]["tax_unit"], comparison["tables"]["tax_unit"]["hdf5"]):
+        part["only_reference"] = ["AGI"]
     comparison["tables"]["tax_unit"]["hdf5"]["axes_equal"]["axis1"] = False
     assert script.store_structure(comparison)["sound"]
-    for field, value in (
-        ("labels_cover_axis", {"candidate": False, "reference": True}),
-        ("frame_read_error", {"candidate": "OSError: unreadable", "reference": None}),
+    for key, field, value in (
+        ("person", "labels_cover_axis", {"candidate": False, "reference": True}),
+        (
+            "person",
+            "frame_read_error",
+            {"candidate": "OSError: unreadable", "reference": None},
+        ),
+        ("tax_unit", "mismatched_columns", ["TAX_ID", "AGI"]),
+        ("tax_unit", "labels_cover_axis", {"candidate": True, "reference": False}),
     ):
         broken = copy.deepcopy(comparison)
-        table = broken["tables"]["person"]
-        (table["hdf5"] if field == "labels_cover_axis" else table)[field] = value
-        assert not script.store_structure(broken)["sound"], field
+        table = broken["tables"][key]
+        (table if field == "frame_read_error" else table["hdf5"])[field] = value
+        assert not script.store_structure(broken)["sound"], (key, field)
 
 
 def test_count_family_keys_counts_both_directions() -> None:

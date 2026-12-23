@@ -91,7 +91,8 @@ not the pinned SHA-256. :func:`compare_asec_processed_stores` compares two
 stores table by table, as pandas frames and column by column in HDF5
 storage, and counts them unequal if either holds a node outside its frames,
 a named datatype, or other attributes on the root or a group outside the
-frames. It refuses a store holding an attribute PyTables cannot read.
+frames. It refuses a store holding an attribute PyTables cannot read or
+a user attribute with no value at all (a null dataspace).
 """
 
 from __future__ import annotations
@@ -668,8 +669,8 @@ def _is_supported_numeric_dtype(dtype: Any, *, allow_bool: bool) -> bool:
 
     Everything else is refused without looking at its values: extension
     dtypes (nullable, Arrow, decimal, categorical), ``object``, ``float16``,
-    complex and non-native byte orders. microunit converts every
-    construction column to float, where the loader's construction compares
+    complex and non-native byte orders. microunit converts every income
+    and flag column to float, where the loader's construction compares
     the disability flags as they are (a decimal flag of
     ``1.00000000000000001`` is disabled in one and not the other), and
     pandas cannot index by some of them (``float16``, big-endian).
@@ -749,8 +750,8 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
       (:data:`TAX_UNIT_NUMERIC_COLUMNS`). Any other dtype is refused as
       unsupported, whatever its values: extension dtypes (nullable, Arrow,
       decimal, categorical), ``object`` (Python numbers included), ``float16``,
-      complex and non-native byte orders. microunit converts every
-      construction column to float. The loader's construction converts
+      complex and non-native byte orders. microunit converts every income
+      and flag column to float. The loader's construction converts
       incomes and enrollment flags with ``pd.to_numeric`` but compares the
       disability flags with ``.eq(1)`` as they are, so a disability flag of
       text ``"1"`` or decimal ``1.00000000000000001`` is disabled in one and
@@ -1682,6 +1683,32 @@ def _refuse_unreadable_attributes(file: Any) -> None:
             )
 
 
+def _refuse_null_attributes(path: Path) -> None:
+    """Refuse a file in which any object holds a user attribute with no value
+    at all (an HDF5 null dataspace). PyTables reads one as zero or empty text
+    without flagging it, so it would compare equal to a real zero; pandas
+    writes none. PyTables writes its own empty ``TITLE`` this way, so its
+    system attributes, which are not compared, are left alone."""
+
+    import h5py
+    from tables.attributeset import issysattrname
+
+    def check(name: str, item: Any) -> None:
+        for attribute in item.attrs:
+            if issysattrname(attribute):
+                continue
+            space = item.attrs.get_id(attribute).get_space()
+            if space.get_simple_extent_type() == h5py.h5s.NULL:
+                raise ValueError(
+                    f"/{name} holds attribute {attribute} with no value (a null "
+                    "dataspace); the comparator refuses it."
+                )
+
+    with h5py.File(path, "r") as file:
+        check("", file)
+        file.visititems(check)
+
+
 def _stored_table(file: Any, key: str) -> dict[str, Any]:
     """Read one fixed-format frame's HDF5 storage, keyed by column label.
 
@@ -1853,8 +1880,9 @@ def _stored_table(file: Any, key: str) -> dict[str, Any]:
 def _compare_stored(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     """Compare two frames' storage as :func:`_stored_table` reads it.
 
-    Every column must be stored alike: the values' dataset class, atom (its
-    default to the bit), filters, chunk shape, byte order and user
+    Every column must be stored alike: the values' dataset class, atom (an
+    enumeration's members and its default to the bit included), filters,
+    chunk shape, byte order and user
     attributes; the block's variety; its label dataset's filters, byte order
     and user attributes; and bit-identical values, numeric data byte for
     byte as stored and each value of an object column with its type and
@@ -1936,6 +1964,8 @@ def _compare_hdf5_storage(
 
     import tables
 
+    _refuse_null_attributes(left_path)
+    _refuse_null_attributes(right_path)
     with (
         tables.open_file(left_path, mode="r") as left_file,
         tables.open_file(right_path, mode="r") as right_file,
@@ -2065,7 +2095,8 @@ def compare_asec_processed_stores(
     MultiIndex, an empty frame, datetime or timedelta column labels, a block
     with no label, or a values dataset pandas would read from its ``shape``
     attribute. So is a store in which any node holds an attribute PyTables
-    cannot read (:func:`_refuse_unreadable_attributes`). Each shared table is then
+    cannot read (:func:`_refuse_unreadable_attributes`) or a user attribute
+    with no value (:func:`_refuse_null_attributes`). Each shared table is then
     compared twice: as HDF5 storage, column by column
     (:func:`_compare_stored`), and as pandas frames, with
     ``assert_frame_equal(check_exact=True)`` plus per-column dtype and value
@@ -2093,6 +2124,7 @@ def compare_asec_processed_stores(
     storage: dict[str, dict[str, Any]] = {}
     above: dict[str, dict[str, dict[str, bytes]]] = {}
     for side, path in paths.items():
+        _refuse_null_attributes(path)
         with pd.HDFStore(path, mode="r") as store:
             keys[side] = [key.lstrip("/") for key in store.keys()]
         with tables.open_file(path, mode="r") as file:

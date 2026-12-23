@@ -20,9 +20,10 @@ records, that the difference is confined to that:
   the frame's axes and blocks, every shared column but ``TAX_ID`` is stored
   alike, and the person index is stored alike. Left unchecked because the
   design changes them: ``TAX_ID``'s storage, the person column-label
-  dataset (it gains the added columns) and the ``tax_unit`` index (its rows
-  differ). The rebuilt ``tax_unit`` holds only ``TAX_ID``, so none of its
-  columns' storage is compared;
+  dataset (it gains the added columns), and the ``tax_unit`` column labels
+  and index (it loses ten columns, and its rows differ). The rebuilt
+  ``tax_unit`` holds only ``TAX_ID``, so none of its columns' storage is
+  compared;
 * every person column the pinned file carries is equal as pandas compares
   columns (``Series.equals``, which does not tell ``0.0`` from ``-0.0``),
   except ``TAX_ID``;
@@ -122,7 +123,8 @@ def store_structure(comparison: dict) -> dict:
     labels, stray nodes and whether pandas reads them, and that no shared
     column but ``TAX_ID`` is stored differently; and that the person index
     is stored alike. It leaves out what the design changes: ``TAX_ID``'s
-    storage, the person column-label dataset and the ``tax_unit`` index.
+    storage, the person column-label dataset, and the ``tax_unit`` column
+    labels and index.
     """
 
     tables = comparison["tables"]

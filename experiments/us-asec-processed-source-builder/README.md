@@ -50,7 +50,7 @@ HDF5 files are not byte-deterministic, so a rebuilt file's SHA-256 (`output.sha2
 
 "Equal" means two checks pass:
 - the tables are equal as pandas frames (`assert_frame_equal(check_exact=True)`);
-- they are equal column by column in HDF5 storage: dataset class, atom (an enumeration's members and its default to the bit included), filters, chunk shape, byte order, user attributes, block variety, bit-identical values, axes and frame attributes, with block labels that label the columns exactly once, no repeated label, no node or named datatype outside the frames, and the same attributes on the root and any group outside the frames. A store holding an attribute PyTables cannot read is refused.
+- they are equal column by column in HDF5 storage: dataset class, atom (an enumeration's members and its default to the bit included), filters, chunk shape, byte order, user attributes, block variety, bit-identical values, axes and frame attributes, with block labels that label the columns exactly once, no repeated label, no node or named datatype outside the frames, and the same attributes on the root and any group outside the frames. A store holding an attribute PyTables cannot read, or a user attribute with no value, is refused.
 
 Only pandas' grouping of same-dtype columns into blocks differs, for `household` and `spm_unit`. pandas 3 orders the blocks differently from pandas 2.3, and readers place columns by label.
 
@@ -68,7 +68,7 @@ Each receipt also records the tax-unit input audit. In every year it finds:
 These pins predate loader commit `40314a75`. They were written with an older person column list and with Census's own tax units. `receipts/characterize_YYYY.json` (from `scripts/characterize_older_pins.py`) confirms the difference is confined to that:
 
 - Every person column the pin carries is equal as pandas compares columns (`Series.equals`, which does not tell `0.0` from `-0.0`), in the same order, except `TAX_ID`.
-- The two stores' structure differs only where the design changes it (`store_structure`): the same keys, no node or named datatype outside the frames, the same attributes above the frames, and in `person` and `tax_unit` the same frame attributes, block labels that label the columns exactly once, frames pandas reads, every shared column but `TAX_ID` stored alike, and the person index stored alike. Not compared: `TAX_ID`'s storage, the person column-label dataset (it gains the added columns) and the `tax_unit` index (its rows differ); the rebuilt `tax_unit` holds only `TAX_ID`.
+- The two stores' structure differs only where the design changes it (`store_structure`): the same keys, no node or named datatype outside the frames, the same attributes above the frames, and in `person` and `tax_unit` the same frame attributes, block labels that label the columns exactly once, frames pandas reads, every shared column but `TAX_ID` stored alike, and the person index stored alike. Not compared: `TAX_ID`'s storage, the person column-label dataset (it gains the added columns), and the `tax_unit` column labels and index (it loses ten columns, and its rows differ); the rebuilt `tax_unit` holds only `TAX_ID`.
 - The rebuild's `CENSUS_TAX_ID` equals the pin's `TAX_ID`.
 - The rebuild adds the columns the older list lacked: 25 for 2022, 24 for 2023.
 - The pin's `tax_unit` table is `person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()` with the `TAX_ID` index copied into a column, the pre-#824 loader's rule.
