@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import ast
 import dataclasses
+import gzip
 import hashlib
 import json
 import math
@@ -22,6 +23,13 @@ from pathlib import Path
 import pytest
 
 from microcosm.build import host_resources
+from microcosm.build.us_runtime import (
+    org_wages,
+    scf_auto_loans,
+    scf_wealth,
+    sipp_tips,
+    ssi_disability_criteria,
+)
 from test_support.microcosm_build.us_modal_stage_plan_tool import (
     COMMIT,
     ROOT,
@@ -353,7 +361,131 @@ def test_source_manifest_pin_matches_the_packaged_manifest() -> None:
     (row,) = plan_lib.tree_file_rows(TOOL, ROOT)
     assert "problem" not in row
     assert row["sha256"] == tree_file.sha256
-    assert TOOL.home_seeds == ()
+
+
+#: Each public file that staging reads from its home cache: the plan's input,
+#: where the build looks for it, the digest the build pins, and the function
+#: that returns the cached file or downloads it. The wage file's pin is of its
+#: uncompressed bytes, so its row has the digest of the one uploaded file.
+_DONOR_FILES = {
+    "sipp_2023_csv": (
+        ".cache/microcosm/sipp/pu2023.csv",
+        ssi_disability_criteria.SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
+        ssi_disability_criteria.fetch_sipp_2023_ssi_disability_donor,
+    ),
+    "sipp_2023_tips_csv": (
+        ".cache/microcosm/sipp/pu2023_slim.csv",
+        sipp_tips.SIPP_2023_TIP_DONOR_SHA256,
+        sipp_tips.fetch_sipp_2023_tip_donor,
+    ),
+    "scf_2022_summary_dta": (
+        f".cache/microcosm/scf/{scf_wealth.SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256}/"
+        f"{scf_wealth.SCF_2022_SUMMARY_EXTRACT_MEMBER}",
+        scf_wealth.SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256,
+        scf_wealth.fetch_scf_2022_summary_extract,
+    ),
+    "scf_2022_full_dta": (
+        f".cache/microcosm/scf/{scf_auto_loans.SCF_2022_FULL_EXTRACT_MEMBER_SHA256}/"
+        f"{scf_auto_loans.SCF_2022_FULL_EXTRACT_MEMBER}",
+        scf_auto_loans.SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
+        scf_auto_loans.fetch_scf_2022_full_extract,
+    ),
+    "org_2024_wages_gz": (
+        f".cache/microcosm/org/{org_wages.ORG_2024_DONOR_FILENAME}",
+        "a7a895c5cc5f3941a42ac4fd6277fc07b9abcd7aa4095cdcb2543b77f3b2c938",
+        org_wages.fetch_org_2024_donor,
+    ),
+}
+
+
+def test_every_donor_file_is_a_required_input_at_the_build_s_own_pin() -> None:
+    seeds = {seed.input: seed for seed in TOOL.home_seeds}
+    assert {name: (seed.path, seed.sha256) for name, seed in seeds.items()} == {
+        name: (path, digest) for name, (path, digest, _) in _DONOR_FILES.items()
+    }
+    assert set(_DONOR_FILES) <= set(TOOL.stages["all"].required_inputs)
+    for name in _DONOR_FILES:
+        data = _plan_data()
+        del data["inputs"][name]
+        with pytest.raises(plan_lib.PlanError, match=name):
+            plan_lib.parse_plan(data)
+        data = _plan_data()
+        data["inputs"][name] = {
+            "uri": f"volume://cas/sha256/{'9' * 64}/another-file",
+            "sha256": "9" * 64,
+        }
+        with pytest.raises(plan_lib.PlanError, match=name):
+            plan_lib.parse_plan(data)
+
+
+def test_the_build_finds_every_placed_donor_file_and_downloads_none(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Made-up bytes stand in for the files, so each seed and each fetcher gets
+    # the made-up digest in place of the pinned one. Everything else is real:
+    # the runner's copy and the build's lookup of its default cache.
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("staging tried to download a donor file")
+
+    monkeypatch.setattr("urllib.request.urlopen", no_network)
+    assert set(_DONOR_FILES) == {seed.input for seed in TOOL.home_seeds}
+    content = {name: f"made-up {name}\n".encode() for name in _DONOR_FILES}
+    staged = {
+        **content,
+        "org_2024_wages_gz": gzip.compress(content["org_2024_wages_gz"], mtime=0),
+    }
+    digests = {name: hashlib.sha256(data).hexdigest() for name, data in staged.items()}
+    paths = {}
+    for name, data in staged.items():
+        path = tmp_path / "inputs" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+        paths[name] = str(path)
+    plan = plan_lib.parse_plan(_plan_data())
+    plan = dataclasses.replace(
+        plan,
+        tool=dataclasses.replace(
+            TOOL,
+            home_seeds=tuple(
+                dataclasses.replace(
+                    seed,
+                    path=seed.path.replace(seed.sha256, digests[seed.input]),
+                    sha256=digests[seed.input],
+                )
+                for seed in TOOL.home_seeds
+            ),
+        ),
+        inputs={
+            name: dataclasses.replace(ref, sha256=digests.get(name, ref.sha256))
+            for name, ref in plan.inputs.items()
+        },
+    )
+    placed = {
+        row["input"]: Path(row["path"])
+        for row in plan_lib.seed_home_cache(plan, paths, home)
+    }
+    pins = {
+        "sipp_2023_csv": {
+            "expected_sha256": digests["sipp_2023_csv"],
+            "expected_size_bytes": len(staged["sipp_2023_csv"]),
+        },
+        "sipp_2023_tips_csv": {"expected_sha256": digests["sipp_2023_tips_csv"]},
+        "scf_2022_summary_dta": {
+            "expected_member_sha256": digests["scf_2022_summary_dta"]
+        },
+        "scf_2022_full_dta": {"expected_member_sha256": digests["scf_2022_full_dta"]},
+        "org_2024_wages_gz": {
+            "expected_content_sha256": hashlib.sha256(
+                content["org_2024_wages_gz"]
+            ).hexdigest()
+        },
+    }
+    for name, (_, _, fetch) in _DONOR_FILES.items():
+        found = fetch(**pins[name])
+        assert (found, found.read_bytes()) == (placed[name], staged[name]), name
 
 
 def test_example_argv_is_accepted_by_its_pinned_builder() -> None:
@@ -826,6 +958,10 @@ def test_runner_assembles_archives_then_mirrors_h5_summary_and_receipt(
     )
     monkeypatch.setenv("HF_TOKEN", "must-be-withheld")
     monkeypatch.setenv("PYTHONHASHSEED", "123")
+    # The runner copies the donor files into HOME, so this test must not run
+    # with the real one: it would replace the operator's own cached files.
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
     receipt = app._run_stage(data)
     assert receipt["status"] == "COMPLETED"
     assert receipt["runner"]["python_hash_seed"]["passed_to_tool"] is None
@@ -834,6 +970,13 @@ def test_runner_assembles_archives_then_mirrors_h5_summary_and_receipt(
         "acs_household_zip",
         "acs_person_zip",
     }
+    seeded = {
+        row["input"]: Path(row["path"]) for row in receipt["runner"]["home_seeds"]
+    }
+    assert seeded == {seed.input: home / seed.path for seed in tool.home_seeds}
+    assert set(seeded) == set(_DONOR_FILES)
+    for role, path in seeded.items():
+        assert path.read_bytes() == payloads[role]
     state = tmp_path / "runs-volume" / "runs" / data["run_id"] / "state"
     assert (
         state / plan_lib.ACS_MULTISPINE_STAGING_ARTIFACT

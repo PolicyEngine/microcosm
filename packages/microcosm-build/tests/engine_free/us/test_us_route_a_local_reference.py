@@ -45,6 +45,21 @@ _FIXED_ROLES = {
 }
 _POOLED_ROLE = re.compile(r"asec_(education_)?\d{4}_(h5|zip)")
 DEFAULT_POOL = plan_lib.US_PUF_SUPPORT_BASE_2023_2025.name
+BLOCK_V1 = "us-puf-support-base-block-v1"
+
+
+def _location_config(tool_name: str, ladder_sha256: str) -> dict:
+    """What the base records about its location draw in its run config."""
+
+    if tool_name != BLOCK_V1:
+        return {"assign_congressional_districts": True}
+    return {
+        "assign_congressional_districts": False,
+        "location_rule": "block_v1",
+        "location_seed": 0,
+        "location_clones": 1,
+        "block_ladder_artifact_sha256": ladder_sha256,
+    }
 
 
 @pytest.fixture(params=sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))
@@ -52,14 +67,16 @@ def evidence(tmp_path, monkeypatch, helper, request):
     # Real temporary input/checkpoint bytes; only the registry pins of the
     # home-cache seeds and the crosswalk move to them, so tiny synthetic
     # source files can be used.
+    assert request.param in helper.stage_plan.TOOLS
     tool = helper.stage_plan.TOOLS[request.param]
     pool = helper.stage_plan.PUF_SUPPORT_BASE_POOLS[request.param]
     monkeypatch.setattr(helper, "_committed_source_sha256", lambda *_args: "a" * 64)
-    if request.param == DEFAULT_POOL:
+    if request.param in (DEFAULT_POOL, BLOCK_V1):
         data = json.loads(
             (ROOT / "docs/us-modal-stage-route-a-rerun-base-plan.json").read_text()
         )
         data["source"]["commit"] = base_plan_data()["source"]["commit"]
+        data["tool"] = request.param
     else:
         data = base_plan_data(tool=request.param)
     config = json.loads(
@@ -93,6 +110,7 @@ def evidence(tmp_path, monkeypatch, helper, request):
     }
     for role, key in _FIXED_ROLES.items():
         config[key] = paths[role]
+    config.update(_location_config(request.param, digests["block_ladder_npz"]))
     config["puf_h5_sha256"] = digests["puf_2024_h5"]
     config["puf_source_year_csv_sha256"] = digests["puf_2015_csv"]
     crosswalk = tmp_path / "congressional_district_vintage_crosswalk.csv"
@@ -222,6 +240,35 @@ def test_refuses_evidence_mismatches(helper, evidence, tmp_path, change, message
         context["run_config"]["seed"] = 1
     context_path.write_text(json.dumps(context))
     with pytest.raises(ValueError, match=message):
+        helper.make_reference(plan, checkpoints, tmp_path)
+
+
+def test_refuses_a_local_run_of_the_other_location_rule(helper, evidence, tmp_path):
+    # The reference carries the planned command, so a local run that drew its
+    # districts the other way must not stand behind it.
+    plan, checkpoints, context, context_path = evidence
+    config = context["run_config"]
+    planned = json.loads(plan.read_text())["tool"]
+    other = DEFAULT_POOL if planned == BLOCK_V1 else BLOCK_V1
+    for key in _location_config(BLOCK_V1, ""):
+        config.pop(key, None)
+    ladder = hashlib.sha256(
+        Path(config["block_ladder_artifact"]).read_bytes()
+    ).hexdigest()
+    config.update(_location_config(other, ladder))
+    context_path.write_text(json.dumps(context))
+    with pytest.raises(ValueError, match=r"run_config\..* differs"):
+        helper.make_reference(plan, checkpoints, tmp_path)
+
+
+@pytest.mark.parametrize("evidence", [BLOCK_V1], indirect=True)
+def test_a_block_v1_reference_binds_the_ladder_the_draw_locked(
+    helper, evidence, tmp_path
+):
+    plan, checkpoints, context, context_path = evidence
+    context["run_config"]["block_ladder_artifact_sha256"] = "f" * 64
+    context_path.write_text(json.dumps(context))
+    with pytest.raises(ValueError, match="block_ladder_artifact_sha256"):
         helper.make_reference(plan, checkpoints, tmp_path)
 
 
