@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 281f231deec2d6a2484288f8ff51254c8599d61595ddeb8cf6ae20a8e3267907
+  sha256: 0e5fabe9113769b9e06e65712ee8fbc62a8d84d49aee3991171b7ef3735cfd4e
 stage_manifest:
   version: 1
   country: us
@@ -117,10 +117,10 @@ stages:
     vintage: '2015'
     locator: IRS SOI Public Use File, including source-year adjusted gross income E00100, weight S006,
       total interest paid deduction E19200, state and local tax refunds E00700, educator expense E03220,
-      alimony income E00800, alimony expense E03500, domestic-production deduction E03240, casualty-loss
-      E20500, unreimbursed employee business expense E20400, farm operations E02100, farm rent E27200,
-      Form 4952 elected investment income E58990, collectibles gain E24518, and unrecaptured section 1250
-      gain E24515
+      self-employed health insurance deduction E03270, alimony income E00800, alimony expense E03500,
+      domestic-production deduction E03240, casualty-loss E20500, unreimbursed employee business expense
+      E20400, farm operations E02100, farm rent E27200, Form 4952 elected investment income E58990, collectibles
+      gain E24518, and unrecaptured section 1250 gain E24515
   - kind: published_aggregate_table
     format: xls_and_pdf
     vintage: tax year 2015
@@ -326,6 +326,7 @@ stages:
   - sstb_w2_wages_from_qualified_business
   - unadjusted_basis_qualified_property
   - w2_wages_from_qualified_business
+  - puf_se_health_deduction
   nonnegative_outputs:
   - employment_income_before_lsr
   - self_employment_income_before_lsr
@@ -371,64 +372,66 @@ stages:
   - sstb_w2_wages_from_qualified_business
   - unadjusted_basis_qualified_property
   - w2_wages_from_qualified_business
-  notes: 'PUF detail is a primary-source donor and must stay separate from benchmark comparisons. The
-    pinned PUF lineage (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe) uprates the raw TY2015
-    rows before replacing the four IRS disclosure aggregate records (datasets/puf/puf.py lines 1378-1398).
-    Its seed-42 disaggregator enables the Forbes backbone for aggregate RECID 999999 (datasets/puf/disaggregate_puf.py
-    lines 55-60 and 85-123), producing the 3,900-record open tail retained by puf_2024.h5. This build
-    consumes that versioned H5 and does not request unsupported Forbes synthesis from the source-stage
-    runtime. That uprating reached TY2021 levels only: its 2021-2024 leg never ran (microcosm#1248). The
-    donor build ages every donor dollar column to the build year by the declared plan in puf_donor_aging.json,
-    from the feed''s SOI amount per carrier and the targets'' projection, and refuses a column the plan
-    does not declare; finalization then pins the PUF arm''s level per carrier to the aged donor''s. For
-    rent and royalties the national base first thins excess PUF carriers by sign, then maps the pinned
-    Schedule E line 26 distribution to survey filers ranked by RNT_VAL within income groups. Qualified
-    tuition reproduces the retired source transform as max(E03230, E87530), falling back to E03230 when
-    the optional field is absent. Educator expense reproduces the retired direct mapping educator_expense
-    = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 636-649,
-    with filer/spouse allocation by earnings share at lines 617-620 and export at lines 804-815; the processed
-    1.8.0 artifact carries the leaf. Microcosm places this PUF-only detail on its dedicated PUF support
-    channel and sparsifies to the donor positive rate, rather than reproducing the retired both-half override.
-    Form 4952 elected investment income reproduces the archived direct mapping investment_income_elected_form_4952
-    = E58990 at puf.py line 708, its export at lines 804-850, and its retired QRF target/override entries
-    at calibration/puf_impute.py lines 90-198; the pinned processed 1.8.0 artifact carries nondefault
-    source signal. SALT refund income reproduces the archived direct mapping salt_refund_income = E00700
-    at puf.py line 707, its export at lines 804-850, and its retired QRF target/override entries at calibration/puf_impute.py
-    lines 90-198; the pinned processed 1.8.0 artifact carries nondefault source signal. The retired processed
-    person array embodies a randomized EARNSPLIT filer/spouse allocation (puf.py lines 477-546 and 1513-1601),
-    but the hermetic ASEC target has no EARNSPLIT. Microcosm aggregates each processed donor person leaf
-    to a tax-unit QRF target and sparsifies only the PUF support channel to the donor positive rate. A
-    predicted person-output total is the return''s, so it is split between the unit''s head and spouse
-    by their copied ASEC amounts, else by a leaf-specific allocation basis, else it goes to the head,
-    or to the spouse where the head may not hold it; this preserves person-sensitive caps and eligibility
-    where a defensible allocation basis exists. A dependent keeps the copied ASEC amount of the 18 leaves
-    the survey asks each person about and holds zero in every other leaf except qualified tuition, which
-    goes to the unit''s students, dependents included, else to its head. A total that no head or spouse
-    may hold is left out and recorded (microcosm#2105). Alimony reproduces the retired direct PUF mappings
-    alimony_income = E00800 and alimony_expense = E03500 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
-    datasets/puf/puf.py lines 640-641, and is re-derived after aggregate-row disaggregation; reported
-    ASEC OI_VAL with OI_OFF = 20 remains on the ASEC half while codes 20 (alimony) and 12 (strike benefits)
-    are excluded from miscellaneous_income per datasets/cps/cps.py lines 1481-1492. Domestic production
-    reproduces the retired direct mapping domestic_production_ald = E03240 at archived puf.py line 646,
-    appears in the exported field list at lines 808-815, and is re-derived after aggregate-row disaggregation;
-    it is the former Section 199 deduction, not Section 199A QBI. The retired weighted-QRF target and
-    override lists include it at calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075.
-    Casualty loss reproduces the retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py
-    lines 636-643, and is re-derived after aggregate-row disaggregation. Unreimbursed employee business
-    expenses reproduce the archived E20400 proxy for all deductible miscellaneous expenses at the same
-    commit, datasets/puf/puf.py lines 663-665, and are likewise re-derived after disaggregation. Signed
-    farm business inputs reproduce farm_operations_income = E02100 and farm_rent_income = E27200 at archived
-    puf.py lines 636-704 and are re-derived after disaggregation without clipping; ASEC farm_operations_income
-    = FRSE_VAL at archived cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income
-    = T27800 is a distinct Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote
-    both clone halves (calibration/puf_impute.py lines 513-672); Microcosm deliberately preserves measured
-    ASEC operations income and replaces only the PUF support channel. Section 199A inputs are carried
-    from the versioned processed PUF artifact rather than redrawn: archived puf.py lines 105-405 define
-    the seeded qualification, investment-income, SSTB, W-2, and UBIA simulations; lines 748-787 enforce
-    the all-or-nothing SSTB split; lines 860-879 export the 15 leaves; qbi_assumptions.yaml lines 1-118
-    pin the assumptions; calibration/puf_impute.py lines 90-198 and 940-1075 pin the retired QRF targets
-    and fit. Microcosm source-aligns boolean person counts and restores the archived split/exposure identities
-    after its weighted PUF QRF.'
+  - puf_se_health_deduction
+  notes: 'The national draw ends with puf_se_health_deduction. It carries the aged E03270 deduction from
+    self_employed_health_insurance_ald until premium placement consumes it. PUF detail is a primary-source
+    donor and must stay separate from benchmark comparisons. The pinned PUF lineage (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe)
+    uprates the raw TY2015 rows before replacing the four IRS disclosure aggregate records (datasets/puf/puf.py
+    lines 1378-1398). Its seed-42 disaggregator enables the Forbes backbone for aggregate RECID 999999
+    (datasets/puf/disaggregate_puf.py lines 55-60 and 85-123), producing the 3,900-record open tail retained
+    by puf_2024.h5. This build consumes that versioned H5 and does not request unsupported Forbes synthesis
+    from the source-stage runtime. That uprating reached TY2021 levels only: its 2021-2024 leg never ran
+    (microcosm#1248). The donor build ages every donor dollar column to the build year by the declared
+    plan in puf_donor_aging.json, from the feed''s SOI amount per carrier and the targets'' projection,
+    and refuses a column the plan does not declare; finalization then pins the PUF arm''s level per carrier
+    to the aged donor''s. For rent and royalties the national base first thins excess PUF carriers by
+    sign, then maps the pinned Schedule E line 26 distribution to survey filers ranked by RNT_VAL within
+    income groups. Qualified tuition reproduces the retired source transform as max(E03230, E87530), falling
+    back to E03230 when the optional field is absent. Educator expense reproduces the retired direct mapping
+    educator_expense = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py
+    lines 636-649, with filer/spouse allocation by earnings share at lines 617-620 and export at lines
+    804-815; the processed 1.8.0 artifact carries the leaf. Microcosm places this PUF-only detail on its
+    dedicated PUF support channel and sparsifies to the donor positive rate, rather than reproducing the
+    retired both-half override. Form 4952 elected investment income reproduces the archived direct mapping
+    investment_income_elected_form_4952 = E58990 at puf.py line 708, its export at lines 804-850, and
+    its retired QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed
+    1.8.0 artifact carries nondefault source signal. SALT refund income reproduces the archived direct
+    mapping salt_refund_income = E00700 at puf.py line 707, its export at lines 804-850, and its retired
+    QRF target/override entries at calibration/puf_impute.py lines 90-198; the pinned processed 1.8.0
+    artifact carries nondefault source signal. The retired processed person array embodies a randomized
+    EARNSPLIT filer/spouse allocation (puf.py lines 477-546 and 1513-1601), but the hermetic ASEC target
+    has no EARNSPLIT. Microcosm aggregates each processed donor person leaf to a tax-unit QRF target and
+    sparsifies only the PUF support channel to the donor positive rate. A predicted person-output total
+    is the return''s, so it is split between the unit''s head and spouse by their copied ASEC amounts,
+    else by a leaf-specific allocation basis, else it goes to the head, or to the spouse where the head
+    may not hold it; this preserves person-sensitive caps and eligibility where a defensible allocation
+    basis exists. A dependent keeps the copied ASEC amount of the 18 leaves the survey asks each person
+    about and holds zero in every other leaf except qualified tuition, which goes to the unit''s students,
+    dependents included, else to its head. A total that no head or spouse may hold is left out and recorded
+    (microcosm#2105). Alimony reproduces the retired direct PUF mappings alimony_income = E00800 and alimony_expense
+    = E03500 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 640-641,
+    and is re-derived after aggregate-row disaggregation; reported ASEC OI_VAL with OI_OFF = 20 remains
+    on the ASEC half while codes 20 (alimony) and 12 (strike benefits) are excluded from miscellaneous_income
+    per datasets/cps/cps.py lines 1481-1492. Domestic production reproduces the retired direct mapping
+    domestic_production_ald = E03240 at archived puf.py line 646, appears in the exported field list at
+    lines 808-815, and is re-derived after aggregate-row disaggregation; it is the former Section 199
+    deduction, not Section 199A QBI. The retired weighted-QRF target and override lists include it at
+    calibration/puf_impute.py lines 90-198, with the fit at lines 940-1075. Casualty loss reproduces the
+    retired direct mapping casualty_loss = E20500 at the same commit, datasets/puf/puf.py lines 636-643,
+    and is re-derived after aggregate-row disaggregation. Unreimbursed employee business expenses reproduce
+    the archived E20400 proxy for all deductible miscellaneous expenses at the same commit, datasets/puf/puf.py
+    lines 663-665, and are likewise re-derived after disaggregation. Signed farm business inputs reproduce
+    farm_operations_income = E02100 and farm_rent_income = E27200 at archived puf.py lines 636-704 and
+    are re-derived after disaggregation without clipping; ASEC farm_operations_income = FRSE_VAL at archived
+    cps.py lines 1363-1382 remains measured on that channel, while PUF farm_income = T27800 is a distinct
+    Schedule J leaf and a forbidden substitute. The retired farm QRF overwrote both clone halves (calibration/puf_impute.py
+    lines 513-672); Microcosm deliberately preserves measured ASEC operations income and replaces only
+    the PUF support channel. Section 199A inputs are carried from the versioned processed PUF artifact
+    rather than redrawn: archived puf.py lines 105-405 define the seeded qualification, investment-income,
+    SSTB, W-2, and UBIA simulations; lines 748-787 enforce the all-or-nothing SSTB split; lines 860-879
+    export the 15 leaves; qbi_assumptions.yaml lines 1-118 pin the assumptions; calibration/puf_impute.py
+    lines 90-198 and 940-1075 pin the retired QRF targets and fit. Microcosm source-aligns boolean person
+    counts and restores the archived split/exposure identities after its weighted PUF QRF.'
 - stage: education_inputs
   survey: IRS PUF 2015 (uprated) + Census CPS ASEC
   source: https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files
@@ -538,7 +541,8 @@ stages:
     shares (9a823603e6b5fb916d65ec45d74c9c7eb0043db1). Copies keep the tax record's traditional IRA and
     self-employed pension deductions. The survey model supplies traditional and Roth 401(k) contributions
     and Roth IRA contributions. A positive IRA deduction clears both workplace draws for the head and
-    spouse so plan coverage does not reduce the deduction again. The engine applies contribution limits.
+    spouse so plan coverage does not reduce the deduction again. It also clears the holder's own Roth
+    IRA draw, which shares the traditional IRA's limit. The engine applies contribution limits.
 - stage: childcare_inputs
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -3504,6 +3508,29 @@ stages:
   - kind: read_table
     table: person
     weight: person_weight
+  - kind: attribute_self_employed_health_premiums
+    reported_source: health_insurance_premiums_without_medicare_part_b
+    self_employment_income_sources:
+    - self_employment_income_before_lsr
+    - sstb_self_employment_income_before_lsr
+    - farm_operations_income
+    - partnership_self_employment_net_earnings
+    medicare_age_source: age
+    medicare_age_threshold: 65
+    medicare_ssdi_source: social_security_disability
+    employer_coverage_source: has_esi
+    output_premiums: health_insurance_premiums
+    output_self_employed_flag: is_self_employed
+    puf_deduction_source: puf_se_health_deduction
+    earned_income_limit: self_employed_health_insurance_earned_income_limit
+    income_band_edges:
+    - 25000
+    - 50000
+    - 100000
+    - 200000
+    - 500000
+    seed_from_build_config: true
+    weight: tax_unit_weight
   - kind: derive_other_health_insurance_premiums
     reported_source: health_insurance_premiums_without_medicare_part_b
     chip_premium_source: chip_premium
@@ -3524,17 +3551,6 @@ stages:
     n_estimators: 100
     seed_from_build_config: true
     weight: person_weight
-  - kind: attribute_self_employed_health_premiums
-    reported_source: health_insurance_premiums_without_medicare_part_b
-    self_employment_income_sources:
-    - self_employment_income_before_lsr
-    - sstb_self_employment_income_before_lsr
-    medicare_age_source: age
-    medicare_age_threshold: 65
-    medicare_ssdi_source: social_security_disability
-    employer_coverage_source: has_esi
-    output_premiums: health_insurance_premiums
-    output_self_employed_flag: is_self_employed
   outputs:
   - health_insurance_premiums_without_medicare_part_b
   - other_health_insurance_premiums
@@ -3557,22 +3573,13 @@ stages:
     the two PUF leaves jointly without clipping one to the other, PUF-only residual-order exceedances
     remain diagnostics; measured ASEC rows must preserve the exact residual identity. The archive did
     not explicitly pin tree count or weights; Microcosm pins 100 trees and typed person weights as reproducibility
-    hardening. The final attribution operation (PolicyEngine/microcosm#451 item 2) is deterministic: it
-    copies the finished reported non-Part-B premium onto the person health_insurance_premiums input exactly
-    where combined Schedule C income (self_employment_income_before_lsr + sstb_self_employment_income_before_lsr)
-    is strictly positive, the person is outside the Medicare proxy (age 65+ or any Social Security disability
-    income), and the person is outside measured employer-sponsored coverage (has_esi - the conservative,
-    incomplete proxy for the 26 USC 162(l)(2)(B) subsidized-employer-plan month exclusion; eligibility
-    through a spouse''s or dependent''s employer is not measured and remains documented residual overbreadth),
-    and marks is_self_employed for every strictly-positive Schedule C person. PolicyEngine-US 2.2.1 then
-    computes self_employed_health_insurance_premiums (a formula-owned adds-aggregation gated by is_self_employed,
-    so it cannot ship as a column) and the section 162(l) ALD as min(total_self_employment_income, premiums).
-    The Medicare proxy keeps the statutory medical-expense premium concept numerically invariant because
-    the direct input equals the decomposed reported premium whenever the modeled Part B add-on is zero.
-    Beyond the federal ALD, PolicyEngine-US 2.2.1 reads the bare health_insurance_premiums input in five
-    state/local formulas (MO qualified-premium subtraction, MI household resources, OH uninsured unreimbursed
-    medical expenses, CA Orange County general relief countable income, MO child-care-subsidy adjusted
-    income): attribution moves those programs from premiums-invisible toward the measured premium structure
-    for the self-employed slice, outside the federal income_tax probe''s scope. External anchor class:
-    IRS SOI Pub 1304 Table 1.4 TY2023 self-employed health insurance deduction, 3,595,764 returns / $31.23B
-    (ledger#105, buildn v9.2 feed).'
+    hardening. Before take-up, flag positive combined Schedule C, farm operations or partnership self-employment
+    earnings. The survey rule copies the reported premium only below age 65 with no SSDI and no employer
+    coverage. Copies use the aged return deduction. Employer coverage on either filer bars both. Use the
+    eligible filer with the higher Form 7206 limit. Keep the draw up to the limit when at least half fits.
+    Match displaced draws by weight, largest first, to empty returns with enough room in seeded order.
+    Start with the same income band and filing type. Widen to neighboring bands and then both filing types
+    before clipping at the largest open limits. Share excess dollars in proportion to premiums placed,
+    up to each limit and the largest displaced draw. Record unplaced weight and dollars. A holder''s direct
+    amount sets the medical and Medicaid premium. Itemization excludes premiums deducted here. Survey
+    records and copies with zero direct premium retain the survey medical amount.'
