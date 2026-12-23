@@ -678,6 +678,7 @@ def test_top_band_uses_the_aged_parent_and_normalizes_rounding():
         ("missing", "gap"),
         ("overlap", "overlap"),
         ("alias", "conflicting"),
+        ("repeated", "overlap"),
         ("duplicate", "duplicate"),
         ("dollars", "0.5%"),
         ("counts", "0.5%"),
@@ -696,6 +697,9 @@ def test_broken_table_21_refuses_both_measures_without_fallback(fault, reason):
         classes[6]["dimensions"]["agi_lower_usd"] = 29_000
     elif fault == "alias":
         classes[6]["dimensions"]["agi_upper_usd"] = 36_000
+    elif fault == "repeated":
+        # Two different facts with the same edges can't be compared.
+        classes.append({**classes[6], "value": 0})
     elif fault == "duplicate":
         classes[6]["lineage"] = classes[5]["lineage"]
     elif fault == "dollars":
