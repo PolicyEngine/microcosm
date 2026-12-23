@@ -279,7 +279,7 @@ us_immigration_composition_gate
    and the loss limits used to match hosts. Older checkpoints cannot resume.
    The canonical stacked authority is version 12, the outer stacked checkpoint
    materializer uses version 15, and the stacked pool stage checkpoint
-   materializer uses version 10 (the source-aware humanitarian status surface).
+   materializer uses version 11 for the joint retirement draw.
    The outer base identity binds primary-QRF version 6, the ACS universe and
    QBI reconciliation contracts, the tail schema and support contract, and
    late-producer registry schema version 17, including execution-receipt
@@ -332,11 +332,40 @@ us_immigration_composition_gate
    every producer cell stays byte-identical, and zero residual nulls are
    required.
 
-   On the original ASEC rows, the retirement stage splits the reported
-   total across five accounts. On copies, the primary PUF draw supplies
+   Each positive ASEC `RETCB_VAL` takes one contributor's account mix from
+   the Federal Reserve's [2022 Survey of Consumer Finances](https://www.federalreserve.gov/econres/scf_2022.htm).
+   The stage shares the verified full file with the auto loan stage.
+   It counts respondents and spouses separately. Each of the five survey
+   imputations gets one fifth of its survey weight. Zero weights, unusable
+   answers and pooled contributions from mixed IRA and Keogh owners are
+   excluded. An account balance alone cannot establish a contribution.
+
+   The stage matches age groups split at 35, 50 and 65 and the presence
+   of wages and self-employment income. It widens age first, then earnings
+   type. A workplace deferral always requires wages. A self-employed
+   pension requires self-employment income. The stage stops if no donor
+   qualifies. Within a group it matches weighted ranks of contribution
+   totals. It sorts IDs before using the build seed to break ties.
+
+   SCF IRA contributions cover 2021. Workplace contributions cover 2022,
+   with a prior amount for variable or stopped contributions. Only the
+   proportions are used, so neither year's amounts are aged. IRA balances
+   split contributions when both traditional and Roth accounts are held.
+   The workplace split uses a 15 percent Roth proxy. All five amounts
+   together equal the person's reported total. A zero stays zero.
+
+   The signal check requires positive survey weight for IRA only,
+   workplace only and both. Either IRA type counts. Workplace means
+   either 401(k) input. The receipt gives the person-weighted share of
+   traditional IRA contributors with a workplace contribution in each
+   half. A missing denominator gives a null share.
+
+   On copies, the primary PUF draw supplies
    the traditional IRA and self-employed pension deductions. Later copies
-   inherit both amounts from clone 1. The callback checks their bytes and
-   writes only the two 401(k) amounts and the Roth IRA. When the tax unit
+   inherit both amounts from clone 1. The callback checks their bytes.
+   The same five-target quantile regression forest learns from the new
+   survey amounts, so its predictions can change. It supplies only the
+   two 401(k) amounts and the Roth IRA on copies. When the tax unit
    has an IRA deduction, the callback clears both workplace plans for its
    head and spouse. This keeps a predicted plan from reducing the deduction
    again. It also clears the Roth IRA of the person who holds the deduction,
@@ -1078,7 +1107,7 @@ and valid. Neither receipt authorizes an upstream null.
 | PUF raw predictor sources | Every filing-status, count, and income component is observed in its declared source universe. Raw WAGP/SEMP authority is present and agrees with mapped leaves; a cross-grain source collision is rejected. A null on any eligible member fails before coercion. | Structure supplies status/count; ACS-native or ASEC-carried earnings supply earnings; early transfer supplies interest, dividends, and gains. | No. ACS under-15 WAGP/SEMP blanks are an exact source-universe state, not transfer starvation; all other source nulls fail. |
 | PUF tax-unit features | Every clone-1 recipient has a finite feature vector. Post-aggregation NaN, `+inf`, and `-inf` are counted by named predictor and rejected before fitting; none is coerced or snapped to zero. | Universe-aware person sums plus tax-unit structural inputs. | No. Eligible member values must be complete; the only special case is an all-child unit whose numeric-zero predictor is explicitly owned and counted by the named universe-zero rule. |
 | Primary QRF banks and chain | Donor/recipient banks are immutable; target order and RNG prefix are contiguous; all targets complete; live recipient identity, source-universe receipt, and feature digest match before finalization. | The processed full PUF donor and strict recipient checkpoint initialized above. | No. Mutation or missing receipt invalidates the bank; it cannot resume under legacy semantics. |
-| Outer pool checkpoint identity and resume | Primary-QRF schema v6, primary execution config v9, portable worker identity v2, tail-manifest schema v3, late-registry schema v17/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v10, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v8. Published schema-4 pools remain readable at materializer versions 3 through 8. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v6 remains current. |
+| Outer pool checkpoint identity and resume | Primary-QRF schema v6, primary execution config v9, portable worker identity v2, tail-manifest schema v3, late-registry schema v17/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v11, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v9. Published schema-4 pools remain readable at materializer versions 3 through 9. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v6 remains current. |
 | Clone-2 capital-gains tail | Each filing status needs one eligible household per donor strictly above the lower of the weighted 99.5th percentile of positive gains and the ASEC ceiling. Eligibility requires unique single-tax-unit PUF-detail lineage and half-weight capacity for the global maximum assigned donor weight. An adequate status assigns every selected donor once. A thin status skips as a whole and records `insufficient_support`. | Completed clone-1 QRF output and full PUF tail donors. A status with no selected donors records `not_applicable`. | No widening or partial attachment is permitted. All 22 AGI bands provide nearest-first fallback only inside a status. Universe-aware PUF recipients remain eligible, except a tax unit headed by an ACS person under 15, who holds no drawn income (microcosm#2105). |
 | Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in six derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
 | Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Forty-four PUF and 30 source targets, with two overlaps, supply the 72-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |
@@ -1103,9 +1132,10 @@ complete terminal comparison is testable.
 
 The compatibility flag keeps the previous assemble-first pool path for
 lineage comparisons. Fresh runs use manifest schema 4 and checkpoint
-materializer version 8. They assign a tax unit's drawn totals to its head
-and spouse and keep long-term losses. Published schema-4 pools remain
-readable at versions 3 through 8. The loader uses the complete
+materializer version 9. They use the joint retirement draw on survey rows.
+They assign a tax unit's drawn totals to its head and spouse and keep
+long-term losses. Published schema-4 pools remain readable at versions
+3 through 9. The loader uses the complete
 schema/envelope surface and rejects a
 stacked artifact whose pipeline markers were stripped, so schema lowering
 cannot bypass late-DAG validation:
@@ -1187,7 +1217,7 @@ runs:
 | Childcare | post | Role-aware QRF uses remapped SPM-unit IDs. |
 | Adult care | post | Clone-local unit imputation requires support roles. |
 | Energy subsidy | post | Role-aware QRF uses remapped SPM-unit IDs. |
-| Retirement contributions | post | Copies keep both PUF deductions. The stage uses remapped tax units to clear workplace draws for filers with an IRA deduction, and the holder's Roth IRA. |
+| Retirement contributions | post | Original ASEC rows use the SCF account mix. Copies keep both PUF deductions. The stage uses remapped tax units to clear workplace draws for filers with an IRA deduction, and the holder's Roth IRA. |
 | Retirement distributions | post | Forced PUF imputation requires support roles. |
 | Immigration | post | Source-keyed draws preserve equality across clones. |
 | Education | post | Deterministic rowwise derivation follows PUF tuition imputation. |

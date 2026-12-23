@@ -2730,15 +2730,13 @@ US_DONORS: Mapping[str, DonorSpec] = {
         ),
     ),
     US_RETIREMENT_CONTRIBUTION_STAGE_NAME: DonorSpec(
-        survey="Census CPS ASEC + published retirement-contribution shares",
-        source="https://www.census.gov/programs-surveys/cps.html",
+        survey="Census CPS ASEC + Federal Reserve SCF 2022",
+        source="https://www.federalreserve.gov/econres/scf_2022.htm",
         notes=(
-            "Measured ASEC RETCB_VAL is allocated across five desired "
-            "retirement-contribution leaves using archived IRS/BEA/Vanguard/"
-            "PSCA shares. On tax-file copies the CPS-trained QRF fills "
-            "traditional and Roth 401(k) contributions and Roth IRA contributions. "
-            "Copies keep the traditional IRA and self-employed pension deductions. "
-            "PolicyEngine-US applies the contribution limits."
+            "Each positive ASEC total takes one SCF contributor's proportions. "
+            "The survey-trained forest supplies both 401(k) amounts and the "
+            "Roth IRA on copies. Copies keep the tax record's traditional IRA "
+            "and self-employed pension deductions."
         ),
     ),
     "capital_gain_distributions": DonorSpec(

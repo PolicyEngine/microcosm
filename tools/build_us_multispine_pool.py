@@ -352,6 +352,8 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 #    scaling, and hard post-transfer humanitarian reconciliation change the
 #    assembled and transferred outputs (microcosm#767). Earlier checkpoints
 #    cannot resume.
+# 11: Survey contributions use one SCF account mix per contributor. This
+#    changes the survey amounts and the training data for copies.
 #
 # Bump this version whenever any producer above changes a stage output without
 # changing one of the explicit identity fields below. In particular, adding,
@@ -366,7 +368,7 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # normalizes that logical view in memory. Moving between those encodings does
 # not change a producer's scalar output and therefore does not advance this
 # ledger; changing string values or the canonical logical dtype policy does.
-POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 10
+POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 11
 
 _PRIMARY_QRF_N_ESTIMATORS = 100
 _ACS_TRANSFER_N_ESTIMATORS = 100

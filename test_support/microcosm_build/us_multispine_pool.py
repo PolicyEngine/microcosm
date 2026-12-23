@@ -104,6 +104,7 @@ from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
 )
 from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
+from test_support.microcosm_build.us_retirement_contributions import retirement_donor
 
 _FIXTURE_SEED_PERSON_COLUMN = "takes_up_medicaid_if_eligible"
 
@@ -856,6 +857,10 @@ def _run_pool_transfer_dtype_producers(
 ) -> Frame:
     """Execute the small production producer path used by the dtype guard."""
 
+    monkeypatch.setattr(
+        "microcosm.build.us_runtime.retirement_contributions.load_scf_retirement_donor",
+        retirement_donor,
+    )
     for module_name in _PRODUCER_DTYPE_QRF_MODULES:
         module = importlib.import_module(f"microcosm.build.us_runtime.{module_name}")
         monkeypatch.setattr(

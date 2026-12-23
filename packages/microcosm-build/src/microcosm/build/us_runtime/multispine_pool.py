@@ -92,7 +92,9 @@ from microcosm.build.us_runtime.relationship_inputs import (
     with_us_relationship_inputs,
 )
 from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_SURVEY_DRAW_ATTR,
     US_RETIREMENT_WORKPLACE_REMOVALS_ATTR,
+    us_retirement_contributions_summary,
     with_us_retirement_contribution_inputs,
 )
 from microcosm.build.us_runtime.retirement_distributions import (
@@ -2465,6 +2467,18 @@ def _run_source_operator_chain(
                 operator_name=operator_name,
             )
             if operator_name == "with_us_retirement_contribution_inputs":
+                if US_RETIREMENT_SURVEY_DRAW_ATTR in finalized_person.attrs:
+                    summary = us_retirement_contributions_summary(outcome)
+                    kernel_receipt = {
+                        **kernel_receipt,
+                        "survey_draw": summary["survey_draw"],
+                        "survey_joint_participation": summary[
+                            "survey_joint_participation"
+                        ],
+                        "workplace_share_among_traditional_ira_contributors": summary[
+                            "workplace_share_among_traditional_ira_contributors"
+                        ],
+                    }
                 removals = finalized_person.attrs.get(
                     US_RETIREMENT_WORKPLACE_REMOVALS_ATTR
                 )

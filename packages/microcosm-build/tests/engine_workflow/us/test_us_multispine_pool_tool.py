@@ -1296,8 +1296,8 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
 
 
 # 8 predates the PUF donor aging (microcosm#1248) and 9 the ACS humanitarian
-# immigration statuses (microcosm#767); version 10 carries both.
-@pytest.mark.parametrize("older_version", (8, 9))
+# immigration statuses (microcosm#767). Version 10 predates the joint draw.
+@pytest.mark.parametrize("older_version", (8, 9, 10))
 def test_pool_envelope_version_preserves_stacked_bank_identity_but_rejects_older(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -1353,7 +1353,7 @@ def test_pool_envelope_version_preserves_stacked_bank_identity_but_rejects_older
         )
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 10
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 11
     assert identity() == current_identity
     current_store = pool_tool._PoolStageCheckpointStore(
         checkpoint_root,

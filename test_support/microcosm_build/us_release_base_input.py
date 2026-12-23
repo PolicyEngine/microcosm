@@ -40,6 +40,7 @@ from microcosm.build.us_runtime.retirement_contributions import (
     with_us_retirement_contribution_inputs,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_retirement_contributions import retirement_donor
 from test_support.paths import paths_for
 
 TEST_PATHS = paths_for("microcosm-build")
@@ -364,7 +365,10 @@ def base_stage(stage: str) -> Callable[[Frame], Frame]:
     """The stage as the base builder calls it (seed and target year only)."""
 
     function = STAGES[stage][2]
-    return lambda frame: function(frame, seed=SEED, time_period=PERIOD)
+    inputs = (
+        {"donor": retirement_donor()} if stage == "retirement_contributions" else {}
+    )
+    return lambda frame: function(frame, seed=SEED, time_period=PERIOD, **inputs)
 
 
 def release_stage(
@@ -408,6 +412,8 @@ def release_stage(
     if call.on_base_h5_path is False:
         return lambda frame: frame
     keywords = _replay_keywords(call, function.__name__)
+    if stage == "retirement_contributions":
+        keywords["donor"] = retirement_donor()
     return lambda frame: function(frame, **keywords)
 
 

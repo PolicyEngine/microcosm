@@ -20,7 +20,7 @@ shared declared transfer plan, which the pool lane shares.
 - **Donor channel.** The ASEC observation role carries the measured values:
   ``weeks_unemployed`` is ASEC ``LKWEEKS``
   (:mod:`~microcosm.build.us_runtime.weeks_unemployed`), and the deferrals
-  are the measured ``RETCB_VAL`` split by the archived shares
+  use the account mix assigned to each ASEC ``RETCB_VAL``
   (:mod:`~microcosm.build.us_runtime.retirement_contributions`). Tax-file
   copies keep the traditional IRA and self-employed pension deductions.
   Their weeks, workplace plans and Roth IRA amounts come from predictions.

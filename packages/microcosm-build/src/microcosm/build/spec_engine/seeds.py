@@ -934,6 +934,21 @@ _LEGACY_SITES = (
         reset_boundary="fresh_generator_per_tail_stage",
     ),
     _site(
+        "retirement_contributions_cps_joint_draw",
+        "build_model",
+        value_source="run_request.build_model_seed",
+        default=0,
+        seed_material=("build_model_seed",),
+        consumption_order=(
+            "sorted_age_wage_self_employment_cells",
+            "sorted_donor_id_and_person_id",
+            "donor_permutation_then_recipient_permutation",
+            "stable_sort_by_total_contributions",
+            "donor_weight_cdf_at_recipient_weighted_midpoints",
+        ),
+        draw_condition="positive_reported_retirement_contributions",
+    ),
+    _site(
         "torch_calibration_reseed",
         "calibration",
         value_source="run_request.build_model_seed",
@@ -1024,6 +1039,7 @@ LEGACY_V1_SITES = tuple(
     not in {
         "puf_rental_carriers",
         "survey_rental_line_26",
+        "retirement_contributions_cps_joint_draw",
         "child_disability_donor_draw",
         "child_disability_tie_draw",
         "immigration_arrival_year_draw",
@@ -1058,6 +1074,8 @@ _DIRECT_KERNEL_MODULES_V1_1 = tuple(
             "microcosm.build.us_runtime.aca_take_up",
             "microcosm.build.us_runtime.acs_local_immigration",
             "microcosm.build.us_runtime.child_disability_donor",
+            "microcosm.build.us_runtime.joint_retirement",
+            "microcosm.build.us_runtime.scf_retirement",
         )
     )
 )
