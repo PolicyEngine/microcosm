@@ -98,8 +98,11 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # Child support, disability benefits and prior-year income taking their
+    # predictors from us/source_stages.json moves it again through the seed
+    # protocol: the check is in source_runtime. No draw changes.
     assert first.spec_sha256 == (
-        "b6753a1283dfaa9421996d69c5023c694be8a132174cff5d71fc0f15e7f6c441"
+        "fe39a132c0a3be652e43b6af1c88dfa456e652bc80afc7607e7b93de3c0a47f9"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
