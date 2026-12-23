@@ -24,6 +24,7 @@ import pytest
 from scipy import sparse
 
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.us_runtime import snap_fill_asset_propensity as snap_fill
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.h5_io import (
@@ -810,6 +811,34 @@ def test_sampled_materialize_never_loads_the_whole_staging_frame(
         module, monkeypatch, small_staging, tmp_path / "checkpoint", fraction
     )
     assert whole_loads == []
+
+
+def test_materialize_loads_every_person_column_the_snap_fill_can_read(module) -> None:
+    """The SNAP fill picks its income columns by the names the person table
+    has, and counts an optional group with no column there as zero. So a
+    column the file stores but the run doesn't load would lower a unit's
+    income without the ``KeyError`` that reading an unloaded column raises
+    (tracker task 3.1 · 7)."""
+
+    components = set(snap_fill.SOCIAL_SECURITY_COMPONENTS)
+    reported_components = {f"{name}_reported" for name in components}
+    optional = {
+        column for group in snap_fill._SNAP_FILL_OLDER_BASE_GROUPS for column in group
+    }
+    stored = {*snap_fill.SNAP_FILL_PERSON_INPUT_COLUMNS, *optional, *components}
+    income = {
+        *snap_fill.us_snap_fill_income_columns(stored),
+        *snap_fill.us_snap_fill_income_columns(stored | reported_components),
+    }
+    # Both names of each component, and every optional group, are in the check.
+    assert optional | components | reported_components <= income
+
+    can_read = {
+        *income,
+        *snap_fill.SNAP_FILL_PERSON_INPUT_COLUMNS,
+        *snap_fill.SNAP_FILL_LIQUID_ASSET_COLUMNS,
+    }
+    assert can_read - set(module._materialize_columns()["person"]) == set()
 
 
 #: The entries of materialize's two checks on the staging frame.
