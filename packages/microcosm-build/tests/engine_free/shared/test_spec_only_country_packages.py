@@ -11,6 +11,7 @@ import pytest
 from microcosm.build.country_spec import ALLOWED_COUNTRY_RESOURCE_KINDS
 from microcosm.build.spec_engine import GENERATED_LOCK_FILENAMES, load_yaml12
 from test_support.paths import paths_for
+from tools import build_be_transport_graph
 
 _TEST_PATHS = paths_for("microcosm-build")
 
@@ -579,6 +580,190 @@ def test__given_untyped_aggregate_fact_key_list__then_entrypoint_shapes_are_reje
     assert expected in offenders
 
 
+FACT_KEY = "ledger.aggregate_fact.v2:" + "a1" * 12
+ENTRYPOINT = "dotted.module:callable"
+
+
+def _offenders(payload: object, location: str = "graph") -> list[str]:
+    offenders: list[str] = []
+    _collect_executable_content(payload, location, offenders)
+    return offenders
+
+
+def _nested_text(value: object, depth: int) -> str:
+    text = json.dumps(value)
+    for _ in range(depth - 1):
+        text = json.dumps({"text": text})
+    return text
+
+
+@pytest.mark.parametrize("depth", [1, 2, 4])
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"aggregate_fact_key": FACT_KEY},
+        {"ledger_fact_key": FACT_KEY},
+        {"fact_key": "microcosm.derived_fact.some_source.v1:" + "a1" * 12},
+        {"ledger_selector": {"aggregate_fact_key": [FACT_KEY]}},
+        _partition_fact_key_roster(),
+        _reconciliation_receipt(),
+    ],
+    ids=["aggregate", "ledger", "derived", "selector_list", "partition", "receipt"],
+)
+def test__given_a_fact_key_in_its_field_in_json_text__then_it_is_data(
+    document, depth
+) -> None:
+    assert _offenders({"references": _nested_text(document, depth)}) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            json.dumps({"note": FACT_KEY}), "<json>.note", id="fact_key_elsewhere"
+        ),
+        pytest.param(
+            json.dumps({FACT_KEY: 1}), f"<json>.{FACT_KEY}", id="fact_key_as_key"
+        ),
+        pytest.param(
+            json.dumps({"rows": [{"note": ENTRYPOINT}]}),
+            "<json>.rows[0].note",
+            id="value",
+        ),
+        pytest.param(json.dumps([ENTRYPOINT]), "<json>[0]", id="list"),
+        pytest.param(f" \n{json.dumps([ENTRYPOINT])}", "<json>[0]", id="whitespace"),
+        pytest.param(
+            json.dumps({ENTRYPOINT: 1}), f"<json>.{ENTRYPOINT}", id="entrypoint_key"
+        ),
+        pytest.param(
+            '{"dotted.module\\u003acallable": 1}',
+            f"<json>.{ENTRYPOINT}",
+            id="escaped_key",
+        ),
+        pytest.param(
+            '{"note": "dotted.module\\u003acallable"}',
+            "<json>.note",
+            id="escaped_value",
+        ),
+        pytest.param(json.dumps({"loader": 1}), "<json>.loader", id="executable_key"),
+        pytest.param(
+            _nested_text({"note": ENTRYPOINT}, 2),
+            "<json>.text<json>.note",
+            id="nested",
+        ),
+        pytest.param(
+            '{"note": "dotted.module\\u003acallable", "note": 1}',
+            "<json>",
+            id="duplicate_key",
+        ),
+        pytest.param(
+            '{"rows": [{"note": 1, "note": 2}]}', "<json>", id="inner_duplicate_key"
+        ),
+        pytest.param('{"note": NaN}', "<json>", id="nan"),
+        pytest.param('{"note": -Infinity}', "<json>", id="infinity"),
+        pytest.param(_nested_text({}, 5), "<json>.text" * 4 + "<json>", id="too_deep"),
+        pytest.param("[" * 200_000 + "]" * 200_000, "<json>", id="recursion"),
+        pytest.param(
+            '{"n": %s, "loader": 1}' % ("9" * 5_000), "<json>.loader", id="long_integer"
+        ),
+        pytest.param(
+            r'{"note": "\b.dotted:callable"}', "<json>", id="only_the_raw_text_matches"
+        ),
+        pytest.param(
+            json.dumps({"note": f'"{FACT_KEY}" :/' + "/"}).replace("//", r"\/\/"),
+            "<json>",
+            id="escaped_url",
+        ),
+        pytest.param(
+            json.dumps({"fact_key": "ledger.module:callable"}),
+            "<json>.fact_key",
+            id="loose_fact_key",
+        ),
+        pytest.param(f"{{{ENTRYPOINT}", "", id="not_json"),
+        pytest.param(json.dumps(ENTRYPOINT), "", id="plain_json_string"),
+    ],
+)
+def test__given_json_text__then_what_it_holds_is_refused(text, expected) -> None:
+    assert f"graph.references{expected}" in _offenders({"references": text})
+
+
+@pytest.mark.parametrize(
+    "text", ["12", '"text"', "[not json", "{}", '{"a": [1, null]}']
+)
+def test__given_harmless_text__then_it_passes(text) -> None:
+    assert _offenders({"references": text}) == []
+
+
+@pytest.mark.parametrize(
+    ("location", "payload", "expected"),
+    [
+        # Each of these fields is exempt in a file, by its place there.
+        (
+            "graph",
+            {"virtual_resources": [json.dumps({"module": ENTRYPOINT})]},
+            "graph.virtual_resources[0]<json>.module",
+        ),
+        (
+            "graph",
+            json.dumps(
+                {"x/release_input_coverage_manifest.json.columns": {"entry": 1}}
+            ),
+            "graph<json>.x/release_input_coverage_manifest.json.columns.entry",
+        ),
+        (
+            "graph",
+            {"ledger_selector": json.dumps({"aggregate_fact_key": [FACT_KEY]})},
+            "graph.ledger_selector<json>.aggregate_fact_key[0]",
+        ),
+    ],
+    ids=["virtual_resource", "coverage_column", "selector_list"],
+)
+def test__given_json_text__then_rules_about_a_place_in_a_file_do_not_apply(
+    location, payload, expected
+) -> None:
+    assert expected in _offenders(payload, location)
+
+
+@pytest.mark.parametrize(
+    ("row", "refused"),
+    [
+        ({"ledger_selector": {"aggregate_fact_key": FACT_KEY}}, False),
+        ({"note": FACT_KEY}, True),
+    ],
+    ids=["own_field", "other_field"],
+)
+def test__given_belgian_comparison_nodes__then_only_misplaced_fact_keys_are_refused(
+    row, refused
+) -> None:
+    documents = {
+        resource: {
+            "country": "be",
+            "schema_version": 1,
+            "hierarchy": {"target_labels": {"made_up": "A made-up total"}},
+            "target_references": [
+                {
+                    "name": f"{resource}_made_up",
+                    "entity": "person",
+                    "measure": "made_up",
+                    "metadata": {"activation_status": "active"},
+                    **row,
+                }
+            ],
+        }
+        for resource in build_be_transport_graph.COMPARISON_NODES
+    }
+    nodes = build_be_transport_graph.comparison_nodes(
+        documents, {"schema_version": 1, "resources": {}}
+    )
+    assert len(nodes) == len(documents)
+    assert all(FACT_KEY in node["params"]["references"] for node in nodes)
+    assert _offenders({"nodes": nodes}) == [
+        f"graph.nodes[{index}].params.references<json>.target_references[0].note"
+        for index in range(len(nodes))
+        if refused
+    ]
+
+
 def _collect_executable_content(
     value: object,
     location: str,
@@ -586,10 +771,21 @@ def _collect_executable_content(
     *,
     resource_path: str | None = None,
     ancestry: tuple[str | int, ...] = (),
+    text_depth: int = 0,
 ) -> None:
+    """Collect the location of each executable key and entry-point-shaped string.
+
+    ``text_depth`` counts the JSON strings around ``value``. Inside one, only the
+    fact-key fields are exempt, and object keys are read as text too.
+    """
+    in_text = text_depth > 0
     if isinstance(value, dict):
         for key, child in value.items():
             child_location = f"{location}.{key}"
+            if in_text:
+                _collect_executable_content(
+                    key, child_location, offenders, text_depth=text_depth
+                )
             declared_kernel_loader = (
                 key == "loader"
                 and isinstance(child, str)
@@ -602,17 +798,21 @@ def _collect_executable_content(
                 location=location,
                 resource_path=resource_path,
                 ancestry=ancestry,
+                in_text=in_text,
             )
             if (
                 _is_executable_key(key)
                 and not declared_kernel_loader
                 and not compiler_identity_field
-                and not _is_release_input_column_key(key=key, location=location)
+                and (
+                    in_text
+                    or not _is_release_input_column_key(key=key, location=location)
+                )
             ):
                 offenders.append(child_location)
             if (
                 compiler_identity_field
-                or _is_fact_key_field(key=key, value=child)
+                or _is_fact_key_field(key=key, value=child, in_text=in_text)
                 or _is_partition_fact_key_roster(key=key, value=child, parent=value)
                 or _is_reconciliation_raw_fact_keys(key=key, value=child, parent=value)
             ):
@@ -623,6 +823,7 @@ def _collect_executable_content(
                 offenders,
                 resource_path=resource_path,
                 ancestry=(*ancestry, key),
+                text_depth=text_depth,
             )
     elif isinstance(value, list):
         for index, child in enumerate(value):
@@ -632,9 +833,68 @@ def _collect_executable_content(
                 offenders,
                 resource_path=resource_path,
                 ancestry=(*ancestry, index),
+                text_depth=text_depth,
             )
-    elif isinstance(value, str) and _looks_like_python_entrypoint(value):
-        offenders.append(location)
+    elif isinstance(value, str):
+        if value.lstrip(_JSON_WHITESPACE).startswith(("{", "[")):
+            _collect_json_text(value, location, offenders, text_depth=text_depth)
+        elif _looks_like_python_entrypoint(value):
+            offenders.append(location)
+
+
+_JSON_WHITESPACE = " \t\n\r"
+_MAX_JSON_TEXT_DEPTH = 4
+
+
+def _collect_json_text(
+    text: str,
+    location: str,
+    offenders: list[str],
+    *,
+    text_depth: int,
+) -> None:
+    """Scan a string that may hold a JSON object or list, as text and as data.
+
+    The text is read as any other string is, except that whole fact keys are set
+    aside. The parsed value then decides whether each one is in its own field.
+    Text this function can't read in full is refused. The scan of the parsed
+    value starts with no path, so no rule about a place in a file applies to it.
+    """
+    lossy: list[str] = []
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            lossy.append("duplicate key")
+        return result
+
+    inside = f"{location}<json>"
+    try:
+        # ``parse_int=str`` reads integers too long for ``int``.
+        parsed = json.loads(
+            text, object_pairs_hook=unique, parse_constant=lossy.append, parse_int=str
+        )
+    except json.JSONDecodeError:
+        if _looks_like_python_entrypoint(text):
+            offenders.append(location)
+        return
+    except RecursionError:
+        offenders.append(inside)
+        return
+    if lossy or text_depth >= _MAX_JSON_TEXT_DEPTH:
+        offenders.append(inside)
+        return
+    if _looks_like_python_entrypoint(_QUOTED_FACT_KEY.sub("", text)):
+        offenders.append(inside)
+    try:
+        # ``://`` excuses a string. Escapes must not add one the text lacks.
+        if "://" not in text and "://" in json.dumps(parsed, ensure_ascii=False):
+            offenders.append(inside)
+        _collect_executable_content(
+            parsed, inside, offenders, text_depth=text_depth + 1
+        )
+    except RecursionError:
+        offenders.append(inside)
 
 
 def _country_package_roots() -> list[Path]:
@@ -711,20 +971,30 @@ _FACT_KEY_NAMESPACES = (
 )
 
 
-def _is_fact_key_field(*, key: str, value: object) -> bool:
+#: A whole fact key. Inside JSON text the fact-key fields admit nothing looser.
+_FACT_KEY = (
+    r"(?:ledger|microcosm\.(?:derived|semantic)_fact)\.[a-z0-9_]+\.v\d+:[0-9a-f]{24}"
+)
+#: One as a whole JSON string. A nested string's closing quote is escaped.
+_QUOTED_FACT_KEY = re.compile(rf'(?<="){_FACT_KEY}(?=\\*")')
+
+
+def _is_fact_key_field(*, key: str, value: object, in_text: bool = False) -> bool:
     """Admit consumer-fact identifiers in their published ``namespace:id`` shape.
 
     Chronicle keys its facts ``ledger.aggregate_fact.v2:<id>`` and Microcosm's
     derived facts (microcosm#1240) follow the same shape under the owned
     ``microcosm.derived_fact.`` and ``microcosm.semantic_fact.`` namespaces. They are opaque identifiers the
     compiler matches by prefix, never entrypoints; only the named key fields
-    with a known namespace are admitted.
+    with a known namespace are admitted. Inside JSON text the value must also be
+    one whole fact key.
     """
 
     return (
         key in _FACT_KEY_FIELDS
         and isinstance(value, str)
         and value.startswith(_FACT_KEY_NAMESPACES)
+        and (not in_text or re.fullmatch(_FACT_KEY, value) is not None)
     )
 
 
@@ -838,6 +1108,7 @@ def _is_compiler_identity_field(
     location: str,
     resource_path: str | None = None,
     ancestry: tuple[str | int, ...] = (),
+    in_text: bool = False,
 ) -> bool:
     """Admit inert legacy-identity fields inside the typed compiler surface.
 
@@ -845,7 +1116,9 @@ def _is_compiler_identity_field(
     the imputation IR carries its historical ``module``/``callable`` labels.
     They are data consumed by the constants adapter, never country entrypoints:
     only a node's schema-bound virtual-resource record may contain them.  The
-    narrow location check preserves this test's refusal everywhere else.
+    narrow location check preserves this test's refusal everywhere else. Inside
+    JSON text only the fact identities are admitted: the other fields belong to
+    a place in a file.
     """
 
     virtual_resource_label = (
@@ -892,6 +1165,8 @@ def _is_compiler_identity_field(
         )
         and len(set(value)) == len(value)
     )
+    if in_text:
+        return ledger_fact_identity
     # A concept mapping's ``module`` names the RuleSpec file that scopes one
     # binding. ``ConceptMapping.from_dict`` reads that field and the transport
     # kernels select bindings by it, so a packaged mapping has to spell it so.
