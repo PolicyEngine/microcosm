@@ -61,10 +61,11 @@ def _total_income(person: pd.DataFrame) -> np.ndarray:
 @dataclass
 class _Group:
     # Each pair is an amount and the weight still to match at that amount.
-    remaining: list[tuple[float, float]]
+    # Weights are exact, so that rounding never decides a tie.
+    remaining: list[tuple[float, Fraction]]
     extra: float
     receivers: list[int] = field(default_factory=list)
-    excess: float = 0.0
+    excess: Fraction = Fraction(0)
 
 
 def _match_level(
@@ -91,11 +92,8 @@ def _match_level(
         by_limit = later[np.argsort(-caps[later])].tolist()
     ranked_limits = caps.tolist()
     skipped = []
-    # The weight after each draw, added up from the end. Taking each match off
-    # one running total would leave rounding error as large as a small weight.
-    after = [*accumulate((width for _, width in reversed(line)), initial=0.0)][-2::-1]
-    # The last place settled exactly, and the exact weight left from there.
-    settled = None, 0
+    # The weight after each draw, added up from the end.
+    after = [*accumulate((width for _, width in reversed(line)), initial=0)][-2::-1]
     cursor = 0
     i = 0
     while i < len(line) and (ready or cursor < len(by_limit)):
@@ -115,17 +113,11 @@ def _match_level(
             rank = heappop(ready)
 
         row = int(candidates[rank])
-        weight = float(weights[row])
+        weight = Fraction(float(weights[row]))
         # A whole return must bring us closer to the drawn weight. Leave a tie
         # for widening. Deciding before the walk keeps refusals cheap.
-        left, over = first + after[i], group.excess
-        gaps = weight - left, weight - 2 * (left - over)
-        if min(map(abs, gaps)) <= 1e-9 * (weight + left):
-            # The running sums are rounded. Settle a close call exactly.
-            if settled[0] != (i, first):
-                settled = (i, first), sum(Fraction(width) for _, width in line[i:])
-            left, over = settled[1], Fraction(over)
-        if weight > left and weight >= 2 * (left - over):
+        left = first + after[i]
+        if weight > left and weight >= 2 * (left - group.excess):
             if clip:
                 # A lighter return further down may still fit.
                 continue
@@ -136,20 +128,20 @@ def _match_level(
         while i < len(line):
             value, width = line[i]
             if width > needed:
-                dollars += value * needed
+                dollars += value * float(needed)
                 line[i] = (value, width - needed)
-                needed = 0.0
+                needed = Fraction(0)
                 break
-            dollars += value * width
+            dollars += value * float(width)
             needed -= width
             i += 1
             if needed == 0:
                 break
         group.excess += needed
-        premium = min(amount, dollars / weight)
+        premium = min(amount, dollars / float(weight))
         if clip and premium > ranked_limits[rank]:
             premium = ranked_limits[rank]
-            group.extra += dollars - premium * weight
+            group.extra += dollars - premium * float(weight)
         moved[row] = premium
         group.receivers.append(row)
     group.remaining = skipped + line[i:]
@@ -210,7 +202,11 @@ def _move(
             capped = capped[np.argsort(ids[capped])]
             groups[band, status] = _Group(
                 list(
-                    zip(drawn[donors].tolist(), weights[donors].tolist(), strict=True)
+                    zip(
+                        drawn[donors].tolist(),
+                        map(Fraction, weights[donors].tolist()),
+                        strict=True,
+                    )
                 ),
                 float(((drawn[capped] - kept[capped]) * weights[capped]).sum()),
             )
@@ -257,7 +253,7 @@ def _move(
             _spread_extra(rows, moved, weights, limits, largest, group.extra)
         # A skipped stretch can offset an overshoot in this group only.
         unfilled = sum(width for _, width in group.remaining)
-        excess += max(0.0, group.excess - unfilled)
+        excess += float(max(0, group.excess - unfilled))
     return moved, excess
 
 

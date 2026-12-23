@@ -80,7 +80,6 @@ from microcosm.build.donor_aging import (
 )
 from microcosm.build.us_runtime.education_tuition import (
     AOTC_TOTAL,
-    EDUCATION_TOTALS,
     LLC_TOTAL,
 )
 from microcosm.build.us_runtime.puf_source_agi import source_year_puf_layout
@@ -92,7 +91,10 @@ from microcosm.build.us_runtime.puf_source_schedule_e import (
     processed_puf_tax_unit_partnership_s_corp_income,
     source_year_puf_partnership_s_corp_income,
 )
-from microcosm.build.us_runtime.puf_support import PUF_SE_HEALTH_DEDUCTION
+from microcosm.build.us_runtime.puf_support import (
+    PUF_PLACED_DRAWS,
+    PUF_SE_HEALTH_DEDUCTION,
+)
 from microcosm.build.us_runtime.target_aging import TargetProjectionFactors
 
 __all__ = [
@@ -871,10 +873,8 @@ class UsPufDonorAging:
             plan=self.plan,
             columns=columns,
             disclosure_records=np.arange(len(frame)) < self.regular_count,
-            # Placement drops some returns' tuition and the finished file shows
-            # the rest, so the donors' level could give one return away.
             withheld_columns=[
-                column for column in EDUCATION_TOTALS if column in columns
+                column for column in PUF_PLACED_DRAWS if column in columns
             ],
         )
         aged = aged.drop(columns=helper_columns)

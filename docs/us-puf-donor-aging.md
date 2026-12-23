@@ -245,10 +245,13 @@ return). The host keeps the full amounts.
 
 Both national build paths draw `tax_unit.puf_se_health_deduction` last.
 This preserves every earlier draw in the chain. The usual bounds and
-donor-level pin apply. The capital gains transfer keeps the recipient's
-health deduction. The fiscal refresh reads the temporary column to set
-person premiums and removes it before export. The engine computes the
-deduction from those premiums and the holder's earnings limit.
+donor-level pin apply. Their records and the donor-aging receipt withhold its
+levels, factors and carrier rates, as they do for the education draws: the
+build moves premiums between returns and the finished file shows where they
+ended up. The capital gains transfer keeps the recipient's health deduction.
+The fiscal refresh reads the temporary column to set person premiums and
+removes it before export. The engine computes the deduction from those
+premiums and the holder's earnings limit.
 
 ### Rent and royalties in the national base
 

@@ -602,24 +602,33 @@ def test_education_uses_unscaled_credit_and_checks_only_the_deduction(
     table["puf_aotc_credit_total"] = 3_390.0
     summary: dict[str, object] = {}
     aged = aging.apply(table, columns=_DEFAULT_OUTPUTS, donor_build_summary=summary)
-    # Placement drops some tuition later, so its level stays out of the receipt.
+    # Placement drops some tuition and premiums later, so their levels stay out
+    # of the receipt.
     receipt = summary[US_PUF_DONOR_AGING_SUMMARY_KEY]
     assert receipt["withheld_columns"] == [
         "puf_aotc_credit_total",
         "puf_llc_tuition_total",
+        PUF_SE_HEALTH_DEDUCTION,
     ]
     legs = {group["group"]: group["legs"][0] for group in receipt["groups"]}
-    tuition = legs["puf_llc_tuition_total"]
-    assert (aged["puf_llc_tuition_total"][:_REGULAR] > 0).sum() >= 10
-    for name in ("weighted_carriers", "donor_level_before", "donor_level_after"):
-        assert tuition[name] is None
-        assert legs["charitable_cash"][name] > 0
-    assert tuition["factor"] > 0
-    assert all(
-        level[name] is None
-        for level in tuition["gross"].values()
-        for name in ("weighted_carriers", "level_before", "level_after")
-    )
+    for column, group in (
+        ("puf_llc_tuition_total", "puf_llc_tuition_total"),
+        (PUF_SE_HEALTH_DEDUCTION, "self_employed_health_insurance"),
+    ):
+        hidden = legs[group]
+        assert (aged[column][:_REGULAR] > 0).sum() >= 10
+        for name in ("weighted_carriers", "donor_level_before", "donor_level_after"):
+            assert hidden[name] is None
+            assert legs["charitable_cash"][name] > 0
+        assert all(
+            level[name] is None
+            for level in hidden.get("gross", {}).values()
+            for name in ("weighted_carriers", "level_before", "level_after")
+        )
+    assert legs["puf_llc_tuition_total"]["gross"]
+    assert legs["puf_llc_tuition_total"]["factor"] > 0
+    # An anchored factor is the published level over the donors' own.
+    assert legs["self_employed_health_insurance"]["factor"] is None
     np.testing.assert_array_equal(
         aged["puf_aotc_credit_total"][:_REGULAR],
         source["E87521"][:_REGULAR],

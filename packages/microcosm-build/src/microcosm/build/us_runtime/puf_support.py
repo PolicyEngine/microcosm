@@ -540,6 +540,11 @@ PUF_TAX_DETAIL_NATIONAL_TAX_UNIT_OUTPUTS = (
     PUF_SE_HEALTH_DEDUCTION,
 )
 
+# The build moves these draws between returns and drops the columns. The
+# finished file shows where they ended up, so a receipt that gave their level
+# could give one return's draw away.
+PUF_PLACED_DRAWS = (*EDUCATION_TOTALS, PUF_SE_HEALTH_DEDUCTION)
+
 _EDUCATION_INCOME = (
     "employment_income_before_lsr",
     "self_employment_income_before_lsr",
@@ -2745,7 +2750,7 @@ def finalize_us_puf_tax_detail_predictions(
                 pd.to_numeric(donor["weight"], errors="coerce").fillna(0.0).sum()
             ),
         }
-        if output in EDUCATION_TOTALS:
+        if output in PUF_PLACED_DRAWS:
             record = disclosed_share_bound(record)
         tail_bound_diagnostics.append(record)
 
@@ -5988,11 +5993,9 @@ def _pin_puf_arm_levels_to_donor(
             tax_unit_weight,
             donor_values,
             donor_weights,
-            # Placement drops some returns' tuition and the finished file shows
-            # the rest, so the arm's level could give one return away.
             disclosure_records=(
                 np.zeros(len(donor), dtype=bool)
-                if set(EDUCATION_TOTALS).intersection(members)
+                if set(PUF_PLACED_DRAWS).intersection(members)
                 else disclosure_records
             ),
         )

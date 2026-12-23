@@ -18,9 +18,11 @@ from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.puf_support as puf_support_module
 from microcosm.build.us_runtime.puf_support import (
+    PUF_SE_HEALTH_DEDUCTION,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE,
+    PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE,
     PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     clone_us_frame_for_puf_support,
@@ -427,6 +429,38 @@ def test_finalize_sets_every_unit_to_the_donor_level_per_carrier() -> None:
             assert receipt["withheld"] is (name == _SIGNED)
         assert records[name]["outputs"] == list(members)
         assert records[name]["entity"] == entity
+
+
+@pytest.mark.parametrize("output", [_TAX_UNIT_OUTPUT, PUF_SE_HEALTH_DEDUCTION])
+def test_records_hide_the_level_of_a_draw_that_the_build_moves_later(output) -> None:
+    # Both columns hold the same draws. The finished file shows the first one.
+    # The build moves the second between returns and drops it.
+    frame = _two_person_frame()
+    records: list[dict[str, object]] = []
+    finalized = finalize_us_puf_tax_detail_predictions(
+        frame,
+        _donor().rename(columns={_TAX_UNIT_OUTPUT: output}),
+        _predictions(frame)[[_TAX_UNIT_OUTPUT]].set_axis([output], axis=1),
+        person_outputs=(),
+        tax_unit_outputs=(output,),
+        tail_bound_diagnostics=records,
+    )
+    assert (_arm_rows(finalized, "tax_unit")[output] > 0).sum() == 12
+    hidden = output == PUF_SE_HEALTH_DEDUCTION
+    [bound, pin] = records
+    assert bound["rule"] == PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE
+    assert pin["rule"] == PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE
+    amounts = [value for key, value in bound.items() if "mass" in key or "draw" in key]
+    assert len(amounts) == 4
+    leg = pin["legs"]["positive"]
+    assert leg["status"] == "pinned"
+    assert leg["withheld"] is hidden
+    amounts += [
+        leg["factor"],
+        leg["arm_over_donor_level_before"],
+        leg["arm_carrier_rate"],
+    ]
+    assert all((amount is None) is hidden for amount in amounts)
 
 
 def test_finalize_scales_each_leg_by_one_factor_and_leaves_the_asec_arm() -> None:

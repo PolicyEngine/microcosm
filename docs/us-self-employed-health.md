@@ -61,8 +61,8 @@ the current amount. It gets the mean over its own weight, which can span
 several draws. Skip stretches no return can carry and retry them in the
 next search. Take a last return that crosses the end only if it reduces
 the gap in weighted returns. Divide the remaining dollars over its full
-weight. A tie waits for the next search. A close call adds up the remaining
-draws' weights exactly, so that rounding decides nothing.
+weight. A tie waits for the next search. The build adds weights exactly, so
+rounding never decides a tie.
 
 After all searches, try the remaining stretches on open returns in order
 of decreasing limit. Go past a return whose weight is too large for what is

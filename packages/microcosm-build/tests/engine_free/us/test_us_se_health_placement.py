@@ -444,6 +444,9 @@ def test_last_pass_goes_past_a_return_that_is_too_heavy():
 class _CountedLine(list):
     reads = 0
 
+    def __init__(self, line):
+        super().__init__((amount, Fraction(width)) for amount, width in line)
+
     def __getitem__(self, key):
         self.reads += 1
         return super().__getitem__(key)
@@ -487,8 +490,7 @@ def test_last_pass_refuses_returns_at_twice_the_line_at_one_look_each(step):
     group, moved = _last_pass(line, 2.0 * n + step * np.arange(n), np.full(n, 500.0))
     assert not moved.any()
     assert len(group.remaining) == n
-    # The first return is a close call, so the line is added up once.
-    assert line.reads == n + 2
+    assert line.reads == n + 1
 
 
 def test_long_line_leaves_the_last_small_draw_its_exact_weight():
@@ -496,7 +498,7 @@ def test_long_line_leaves_the_last_small_draw_its_exact_weight():
     # return of nearly twice its weight still comes closer than no return.
     n = 50_000
     group, moved = _last_pass(
-        [(1000.0, 250.3)] * n + [(1000.0, 1.0)],
+        _CountedLine([(1000.0, 250.3)] * n + [(1000.0, 1.0)]),
         [*np.full(n, 250.3), 1.99999, 1.0],
         [*np.full(n, 900.0), 800.0, 700.0],
     )
@@ -518,17 +520,17 @@ def test_running_sums_do_not_turn_a_tie_into_a_match(limit):
     assert receipt["puf_tax_detail"]["not_placed"] == pytest.approx(_counts(1.5, 1500))
 
 
-def test_a_close_call_adds_the_line_up_once():
-    # Every return ties at the same place, so one exact sum serves them all.
-    n = 500
-    widths = [0.3, 0.4, 0.2, 0.6] * (n // 4)
-    assert sum(map(Fraction, widths)) == 187.5
-    line = _CountedLine([(1000.0, width) for width in widths])
-    group, moved = _last_pass(line, np.full(n, 375.0), np.full(n, 500.0))
-    assert len(group.remaining) == n
-    assert not moved.any()
-    # One look for each return, the exact sum and the final slice.
-    assert line.reads == n + 2
+def test_a_tie_stays_a_tie_after_part_of_a_draw_is_matched():
+    # The first return takes 0.1 of the 0.4 and leaves 0.4 in all. The second
+    # weighs twice that. In floats 0.4 - 0.1 + 0.1 is a hair over 0.4, which
+    # would let it in.
+    assert Fraction(0.4 - 0.1) + Fraction(0.1) > Fraction(0.4)
+    person = _people([0, 0, 1000, 750])
+    result, receipt = _place(
+        person, _returns([1000] * 2 + [0] * 2, [0.4, 0.1, 0.1, 0.8])
+    )
+    assert result[_PREMIUMS_OUTPUT].tolist() == [0, 0, 1000, 0]
+    assert receipt["puf_tax_detail"]["not_placed"] == pytest.approx(_counts(0.4, 400))
 
 
 def test_refuses_a_receipt_that_places_more_than_was_drawn(monkeypatch):
