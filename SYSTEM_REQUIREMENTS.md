@@ -1,277 +1,277 @@
-# Microcosm: system requirements for local builds
+# System requirements
 
-**Status:** measured 2026-06-15. Numbers are wall-clock and peak-RSS readings
-from the benchmark in the appendix, run against the workspace at this revision.
-Re-run it on a new machine to refresh the certificate — these are operating
-figures, not guarantees.
+What a machine needs to run Microcosm's US builds, to work on the library and
+to read a published dataset.
 
-This document answers one question: **what does a machine need to develop and
-build microcosm locally?** It separates the cheap paths (edit the library, run
-the contract suite, consume a published population) from the expensive ones
-(impute donor stages, calibrate a national pool), because they have very
-different footprints and a single "recommended spec" hides that.
+The build figures come from real full-size builds, through the
+[per-stage cost model](docs/stage-cost-model.md)
+(`packages/microcosm-build/src/microcosm/build/stage_cost_model.json`). Each
+figure is a step's newest reading, and the tables name the run, the commit and
+the date. Nearly all were read on one Mac (Apple M5 Max, 18 cores, 128 GB).
+Memory is counted in GiB (1,073,741,824 bytes), as the build prints it; a
+"32 GB machine" has 32 GiB.
 
-## TL;DR
+**In short:**
 
-The binding resource is **RAM**, and there are two distinct memory ceilings:
-the **calibration compile** (scales with `targets × records`) and the **SCF
-wealth imputation** (~15 GB, single-threaded). Disk is ~18 GB for a full build
-setup. CPU core count barely matters — the slowest stage (QRF imputation) is
-single-threaded, so single-core speed dominates.
+- **32 GB** is the smallest machine for the US national dataset, from its base
+  to its certification.
+- **128 GB** is needed for the US local-area dataset, by the readings of
+  17 and 18 December 2026. Changes that lower its memory have merged since, and
+  no full build has measured them yet.
+- **16 GB** is enough to work on the library and to read the published national
+  dataset's stored variables, but not to build a dataset ([What a 16 GB machine
+  would take](#what-a-16-gb-machine-would-take)), nor to calculate net income
+  for every household in it.
 
-| Machine RAM | What it can do |
-|---|---|
-| **16 GB** | Edit the library, run the full contract suite (11 GB peak), load and analyze a published microcosm population (~9 GB). **Cannot** run a national calibration build. Fine for a *consumer/contributor*, not a *builder*. |
-| **32 GB** | Floor for building. Imputation stages and calibration up to ~300k records × ~3,700 targets (17 GB). Full-county calibration (6,288 targets) will swap. |
-| **48 GB** | Comfortable end-to-end local build at the matched-N / small generate-big scale (≤300k pool, full county targets, 29 GB peak) with headroom. **Recommended.** |
-| **64 GB+** | Headroom for bigger pools, but the 1M→3M generate-big rungs need cloud regardless (see [the cliffs](#where-the-cliffs-are)). |
+## Which US builds fit which machine
 
-**Recommended laptop:** MacBook Pro 14", M-series **Pro** (or Max), **48 GB**
-unified memory, **1 TB** SSD. Rationale in [Hardware notes](#hardware-notes).
+A build plans to use 75% of the machine's memory, its memory budget, and leaves
+the rest to the system and other programs ([The memory
+setting](#the-memory-setting) changes that share). A build fits a machine here
+when each of its steps, run with one worker process, stays within that budget.
 
-## What "building microcosm" involves
+| Machine | Budget | Base | National release | Certification | Local-area staging | Local-area release |
+|---|---|---|---|---|---|---|
+| 16 GB | 12 GiB | No: 19 of 23 steps are recorded above it | No: 16 of 48 steps are above it | No: its comparison with a published build needs about 12.7 to 15.5 GiB | No | No |
+| 32 GB | 24 GiB | Yes | Yes, with 1 worker for target compilation and 5 to 9 for the input runs | Yes, with 4 workers | No | No |
+| 64 GB | 48 GiB | Yes | Yes, with 5 workers for target compilation and up to 13 for the input runs | Yes, with 10 workers | Yes | No: `materialize` needs 52.4 GiB |
+| 128 GB | 96 GiB | Yes | Yes, with 13 workers for target compilation and up to 17 for the input runs | Yes, with 17 workers | Yes | Yes |
 
-A US build is two heavy phases over a sampling Frame, plus loaders:
+How the table counts:
 
-1. **Imputation** (`microcosm.fit`) — donor stages attach variables onto the pool
-   with regime-gated, sequentially-chained, weighted-bootstrap quantile-regression
-   forests: SCF wealth (~27 targets, the heavy one), SIPP tips/vehicles, CPS-ORG
-   labor inputs, MEPS-IC premiums, prior-year ASEC income, ACS rent. Each stage
-   is a QRF fit on a donor (tens of thousands of rows) then a predict onto the
-   national pool. The US stages are declared in `US_SOURCE_MANIFEST`
-   (`microcosm.build.us`); the heavy primitive each one drives is `microcosm.fit`,
-   which is what the imputation benchmark below measures directly.
-2. **Calibration** (`microcosm.calibrate`) — compile targets (national + county
-   control totals) into a sparse constraint matrix over the pool's weight
-   vector, then optimize log-weights with torch Adam (capped weighted MAPE),
-   optionally with L0 generate-big-then-prune. See
-   `packages/microcosm-calibrate/src/microcosm/calibrate/solve.py`.
-3. **Loaders** (`microcosm.data`) — pull a published population artifact from the
-   Hugging Face Hub and return it as a policyengine engine dataset.
+- **Memory of a step.** The most that the build's own process and one worker
+  process held at one moment (`one_worker_peak`). Runs from before that figure
+  existed give the largest of each, added up, which is at most a little more.
+  Runs that recorded neither give the whole process tree, which for those
+  steps is one process.
+- **Certification's comparison.** It runs two large processes, the certifying
+  one and one that scores the published build, and the workers. Its range is an
+  estimate: both processes at their peaks (11.8 GiB), or two minutes in
+  (10.6 GiB), plus one worker of 2.1 to 3.7 GiB. These peaks may not coincide.
+  With both processes loaded and few workers or none, the build held 7.8 to
+  9.2 GiB, so with one worker it may need only 11 to 13 GiB. The build's plan
+  doesn't count the second process.
+- **Workers.** The counts are the pooled-stage planner's, which plans each
+  measured figure 25% higher. It never starts more workers than the machine's
+  cores less one, so the counts above need 10 cores at 32 GB, 14 at 64 GB and
+  18 at 128 GB. Fewer cores or workers make a build slower, not smaller than
+  the figures here.
+- **Linux.** A Linux worker's memory is read as resident plus swapped memory
+  and can be about 0.7 GiB higher (an estimate). No US build has run on a
+  Linux machine with less than 112 GiB.
 
-The heavy primitives (`microcosm.fit`, `microcosm.calibrate`) are live and measured
-below at build scale; the US source-stage wiring is currently a declared manifest
-being ported in, so the end-to-end build footprint is the projection of these
-primitive measurements onto the survey source artifacts above.
+## The largest steps of each build
 
-## Measured footprint
-
-All figures on the reference machine (Apple M5 Max, 128 GB, macOS 26.5.1;
-Python 3.14.4, torch 2.12.0, numpy 2.4.6, scipy 1.17.1, pandas 3.0.3,
-scikit-learn 1.8.0; BLAS = Accelerate). Peak RSS is `ru_maxrss`, each run in its
-own process.
-
-### Disk
-
-| Item | Size |
-|---|---|
-| Workspace `.venv` (core stack: torch, sklearn, scipy, pandas, policyengine-us) | 1.0 GB |
-| US survey source artifacts (ASEC/PUF/SCF/ACS h5 — external build inputs, cached locally) | 14 GB |
-| Hugging Face hub cache (published artifacts + donors) | 3.3 GB |
-| **Total for a full local build setup** | **~18 GB** |
-
-512 GB is sufficient; 1 TB is comfortable once multiple build outputs and dataset
-vintages accumulate.
-
-### Dev / test loop — `uv sync --all-packages && uv run pytest`
-
-| Suite | Peak RSS | Notes |
+| Build | Step | Main process plus one worker |
 |---|---|---|
-| Full contract suite | **11.3 GB**, 82 s | dominated by the two below |
-| `microcosm-data` only | 9.1 GB | loads a published US population (national h5 + policyengine-us) |
-| `microcosm-frame` only | 3.8 GB | the policyengine-us adapter test |
-| `microcosm-calibrate` / `-fit` / `-build` | < 0.5 GB each | pure-library contract tests |
+| Base | `source_construction` | 18.9 GiB |
+| | the 16 steps from `capital_gains_tail_transfer` to `education_inputs_post_clone`, which share one process | up to 15.7 GiB |
+| | `pre_clone_enrichment` | 15.4 GiB |
+| National release | `spm_independence_role` | 18.9 GiB |
+| | `target_compilation` | 18.3 GiB |
+| | `medicaid_take_up` | 15.3 GiB |
+| Certification | `comparison` | about 12.7 to 15.5 GiB (estimate) |
+| | `reform_coverage_smoke` | 7.5 GiB |
+| | `reform_validation` | 6.9 GiB |
+| Local-area staging | `build_multispine` | 39.7 GiB |
+| | `local_inputs` | 39.7 GiB |
+| | `audit_inputs` | 33.5 GiB |
+| Local-area release | `materialize` | 52.4 GiB |
+| | `calibrate` | 17.8 GiB |
+| | `finalize` | 9.5 GiB |
 
-Editing only the kernel/fit/calibrate logic and running *those* suites is a
-sub-gigabyte workflow. The 11 GB peak is real but comes entirely from the data
-loader and the rules-engine adapter, which a pure-library change can skip.
+The model also gives the base's `household_location_assignment` 15.7 GiB. That
+reading covers 30 seconds that began in the step before it. The step's own
+process held at most 4.2 GiB, beside the 2.3 GiB of the build's main process.
 
-### Imputation — `microcosm.fit.RegimeGatedQRF` (single-threaded)
+The runs these readings come from:
 
-Donor 30k rows, 8 predictors, predicting onto a 75k pool:
+| Build | Run | Commit | Date |
+|---|---|---|---|
+| Base | `us-puf-support-base-20261216T170234Z-a450d5dd` | `36d85b031` | 16 December 2026 |
+| National release | `populace-us-2024-1ed085d-eb4962373c8b-20261216T000342Z` | `eb4962373` | 16 December 2026 |
+| Certification | `populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z-certify` | `36d85b031` | 16 December 2026 |
+| Local-area staging | `us-acs-multispine-staging-20261217T100857Z-3c31e490` | `3ec7eab74` | 17 December 2026 |
+| Local-area `materialize` | `us-acs-local-release-20261218T181840Z-908f759f` | `15dab735d` | 18 December 2026 |
+| Local-area `calibrate` | `us-acs-local-release-20261219T013439Z-d45bee59` | `15dab735d` | 19 December 2026 |
+| Local-area `finalize` | `us-acs-local-release-20261219T042621Z-c14f4e89` | `15dab735d` | 19 December 2026 |
 
-| Targets (stage analogue) | Peak RSS | Wall |
-|---|---|---|
-| 1 (SIPP tips, ACS rent) | 1.1 GB | 15 s |
-| 5 (CPS-ORG labor) | 3.6 GB | 83 s |
-| 27 (SCF wealth) | **~15 GB** | **> 30 min** |
+## The memory setting
 
-Cost grows **super-linearly in chained targets** — each target joins the
-predictor set for the next, and the quantile forests retain training samples for
-quantile prediction. The SCF wealth stage is the single most demanding step of a
-build, on both memory and wall-clock, and it runs on **one core** (it does not
-parallelize across the machine).
-
-### Calibration — `microcosm.calibrate.calibrate`
-
-County-style sparse system (per-county count + income-sum control totals plus
-national anchors), `epochs=256`, `max_weight_ratio=10`:
-
-| Pool × targets | Matrix | Peak RSS | Wall | Within 10% |
-|---|---|---|---|---|
-| 75k × 3,704 | sparse CSR | 4.5 GB | 5 s | 100% |
-| 300k × 3,704 | sparse CSR | 17 GB | 20 s | 100% |
-| 300k × 6,288 | sparse CSR | 29 GB | 23 s | 100% |
-| 75k × 3,704 (forced dense) | dense | 5.6 GB | 8 s | 100% |
-| 150k × 3,704 (L0 prune) | sparse CSR | 8.7 GB | 52 s | 91% |
-
-The solver is sparse and fast. But peak RAM is set by the **compile** step, not
-the solve: `build_constraint_matrix` materializes one dense row per target into a
-Python list and `np.vstack`s them before compressing to CSR, so
-
-> **peak RAM ≈ 2 × n_targets × n_records × 8 bytes** (the row list + the vstack copy)
-
-which the table matches (300k × 6,288 → 2·6288·3e5·8 ≈ 28 GB). The forced-dense
-run's +1 GB over sparse confirms the solver docstring's own estimate (a
-3,704 × 75k dense float32 tensor ≈ 1.1 GB). The L0 generate-big-then-prune path
-costs **~5–6× the wall time** of a single solve (it searches the penalty across
-several full optimizations) and trades a few points of target fit for the record
-budget.
-
-## Where the cliffs are
-
-- **Calibration past ~300k records locally.** Because compile RAM is
-  `2 × targets × records × 8 B`, a full-county (6,288-target) calibration extrapolates
-  to **~94 GB at 1M records** and **~280 GB at 3M** — the charter's generate-big
-  rungs (300k → 3M → 30M) are **not feasible on any laptop** with today's
-  compiler. They belong on a large cloud box, *or* the compiler should build the
-  CSR incrementally (see [Follow-up](#follow-up)). Local builds realistically
-  mean a pool of **≤300k records**, which 48 GB handles with the full county
-  target set.
-- **Dense calibration at scale.** Forcing the dense path is fine nationally
-  (+1 GB) but fatal at 3M records (~44 GB just for the matrix tensor); the
-  automatic sparse switch (`_SPARSE_MIN_CELLS`, `_SPARSE_DENSITY_CUTOFF`) keeps
-  this from biting in normal use.
-- **SCF imputation memory.** ~15 GB for the 27-target stage is independent of the
-  calibration ceiling and lands on a single core; it is the reason 16 GB cannot
-  run a build even though no calibration is running yet.
-
-Since the phases run **sequentially**, the end-to-end build peak is the *max* of
-the stage peaks (~29 GB at 300k × 6,288), not their sum — which is why 48 GB is
-the comfortable target rather than something larger.
-
-## Hardware notes
-
-- **RAM (48 GB).** Clears the 29 GB full-county calibration peak and the 15 GB
-  SCF fit with headroom, and never swaps during a ≤300k build. 32 GB is a usable
-  floor (it covers everything except full-county calibration, which swaps); 16 GB
-  is consumer-only. Unified memory is soldered on Apple Silicon — this is the one
-  spec that cannot be fixed later, so it is where to spend.
-- **Chip (M-Pro or M-Max).** The wall-clock bottleneck (SCF QRF) is
-  single-threaded, so high **single-core** performance matters more than core
-  count; the Pro/Max tiers also bring the memory bandwidth the calibration SpMM
-  uses (torch took 6 threads here). The base-M **Air is fanless and will thermal-
-  throttle** on the 30-minute SCF fit — the Pro chassis's active cooling is worth
-  it for anyone running builds, not just tests.
-- **Storage (1 TB).** 14 GB of source data + caches + build outputs and multiple
-  dataset vintages; 512 GB works, 1 TB is comfortable.
-- **Cloud for the asymptote.** Generate-big beyond ~300k records is a cloud
-  workload by design; a laptop is for development and small/matched-N builds.
-
-## Follow-up
-
-The calibration compile densifying to `n_targets × n_records` before compressing
-to sparse is the one avoidable ceiling here: building the CSR incrementally
-(accumulate `data`/`indices`/`indptr` per row, or `scipy.sparse.vstack` of
-per-row sparse rows) would cut compile RAM by ~`n_records×` and move the 1M–3M
-rungs within reach of a large box. Tracked as a `microcosm-calibrate` improvement;
-the existing sparse-path tests cover the equivalence this must preserve.
-
-## Appendix: reproduction
-
-Environment certificate: Apple M5 Max, 128 GB, macOS 26.5.1 (arm64); Python
-3.14.4; torch 2.12.0, numpy 2.4.6, scipy 1.17.1, pandas 3.0.3, scikit-learn
-1.8.0. Measure peak RSS with `ru_maxrss` (bytes on macOS, KB on Linux), one
-config per process.
-
-**Disk / dev loop:**
+`MICROCOSM_MEMORY_BUDGET`, or a build command's option `--memory-budget`, sets
+the memory that a build may plan to use: a share of the machine's memory, such
+as `0.75`, or an amount, such as `28GiB`. The default is `0.75`: 24 GiB on a
+32 GB machine and 12 GiB on a 16 GB one. The national build's driver reads it
+from `tools/route_a/route_a.env`.
 
 ```bash
-du -sh .venv                              # core venv
-du -sh <survey-source-cache>/storage      # external ASEC/PUF/SCF/ACS h5 inputs (~14 GB)
-/usr/bin/time -l .venv/bin/python -m pytest -q                # full suite peak RSS
-for p in packages/*/; do /usr/bin/time -l .venv/bin/python -m pytest "$p" -q; done
+export MICROCOSM_MEMORY_BUDGET=28GiB
 ```
 
-**Calibration** — drives the real `calibrate()` over a county-style sparse
-system; `MODE` ∈ `sparse|dense|l0`:
+- **No step of the national dataset needs more than the default on a 32 GB
+  machine.** The largest needs 18.9 GiB of the 24.
+- **A larger budget starts more workers.** On a 32 GB machine, target
+  compilation gets 1 worker in 24 GiB and 2 in 28 GiB, and certification 4 and
+  5. The rest of the machine then has 4 GiB, so close other programs first.
+- **The national build stops at the budget.** Its driver, Route A
+  (`tools/route_a/supervise.py`), ends any stage whose processes together hold
+  more than the budget.
+- **The local-area commands don't stop at the budget.** They print it and record
+  it. For staging it changes nothing else: two limits of its own, 30 GB each,
+  refuse the join of the two surveys and the file write when their estimated
+  memory is higher (`POPULACE_ACS_POOL_PEAK_LIMIT_BYTES` and
+  `POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES`). For the release, the budget sets
+  how many workers `materialize` starts and each worker's memory limit.
 
-```python
-# bench_calibrate.py  N_HOUSEHOLDS N_TARGETS MODE [EPOCHS]
-import json, resource, sys, time
-import numpy as np, pandas as pd
-from microcosm.calibrate import Target, TargetSet, calibrate
-from microcosm.calibrate import solve as _solve
-from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+## What a 16 GB machine would take
 
-def peak_gb():
-    r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return (r if sys.platform == "darwin" else r * 1024) / 1024**3
+A 16 GB machine's budget is 12 GiB. By the December 2026 builds, 42 of the 93
+steps of the full-size US builds need more than that with one worker process.
+Running fewer workers doesn't help them: in most, one process holds the memory.
+The table groups the steps by what holds it.
 
-n_hh, n_t, mode = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
-epochs = int(sys.argv[4]) if len(sys.argv) > 4 else 256
-n_cty = max(1, n_t // 2)
-if mode == "dense":
-    _solve._SPARSE_MIN_CELLS = 10**18
-rng = np.random.default_rng(0)
-income = rng.lognormal(10.7, 0.8, n_hh); county = rng.integers(0, n_cty, n_hh)
-ids = np.arange(n_hh, dtype="int64")
-frame = Frame(
-    {"person": pd.DataFrame({"person_id": ids, "person_household_id": ids}),
-     "household": pd.DataFrame({
-         "household_id": ids,
-         "household_count": np.ones(n_hh),
-         "income": income,
-         "county": county,
-     })},
-    EntitySchema(group_entities=("household",)),
-    {"household": Weights(values=np.full(n_hh, 150.0), kind=WeightKind.DESIGN)})
-pop, inc = n_hh * 150.0, float(income.sum()) * 150.0
-mask = lambda c: (lambda f, c=c: f.table("household")["county"].to_numpy() == c)
-ts = [Target("pop", "household", measure="household_count", value=pop * 1.05),
-      Target("income", "household", measure="income", value=inc * 1.05)]
-for c in np.unique(county):
-    if len(ts) >= n_t: break
-    ts.append(Target(f"pop_c{c}", "household", measure="household_count",
-                     value=pop / n_cty * 1.05, filter=mask(c)))
-    if len(ts) >= n_t: break
-    ts.append(Target(f"inc_c{c}", "household", measure="income",
-                     value=inc / n_cty * 1.05, filter=mask(c)))
-kw = dict(epochs=epochs, max_weight_ratio=10.0, seed=0)
-if mode == "l0": kw.update(target_records=int(n_hh * 0.6), budget_iters=6)
-t = time.time(); r = calibrate(frame, TargetSet(ts), **kw); dt = time.time() - t
-print(json.dumps({"pool": n_hh, "targets": r.problem.n_targets, "mode": mode,
-                  "format": r.options["matrix_format"], "wall_s": round(dt, 1),
-                  "peak_gb": round(peak_gb(), 2), "within10": round(r.fraction_within_10pct, 3)}))
-```
+| Steps | How many | Main process plus one worker | Changes needed | Run time with one worker |
+|---|---|---|---|---|
+| Base: reading the surveys | 2 | 15.4 to 18.9 GiB | Not known, at least 2 | The same: no workers |
+| Base: steps that share one process | 17 | 12.1 to 15.7 GiB | 2 | The same: no workers |
+| National release: copies of the person table | 13 | 12.9 to 18.9 GiB | 2 | 6 to 8 minutes for each of the three that use workers, against about 2 |
+| National release: checking the written file | 2 | 14.9 to 15.2 GiB | 1 | The same: no workers |
+| National release: `target_compilation` | 1 | 18.3 GiB | 2 more | About 72 minutes, against 18 |
+| Certification: `comparison` | 1 | About 12.7 to 15.5 GiB (estimate) | 1 | About 37 hours, against 5. With the scoring before it, about 56 against 8 |
+| Local-area staging: the joined surveys | 4 | 28.3 to 39.7 GiB (older) | At least 3 | About 2 hours, against 25 minutes |
+| Local-area release: `materialize` | 1 | 52.4 GiB (older) | 0 to 2 | About 10 hours, against 6 |
+| Local-area release: `calibrate` | 1 | 17.8 GiB (older) | 2 | The same: no workers |
 
-**Imputation** — drives the real `RegimeGatedQRF` (donor → fit → predict):
+That is at least 10 changes for the national dataset (base, release and
+certification) and at least 5 more for the local-area one.
 
-```python
-# bench_fit.py  N_DONOR N_RECEIVER N_TARGETS [N_PREDICTORS]
-import json, resource, sys, time
-import numpy as np, pandas as pd
-from microcosm.fit import RegimeGatedQRF
-from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+- **The changes** come from reading the code and from small measurements of
+  parts of it, on 24 December 2026. None has been tried in a build.
+- **The run times** are estimates: each step's CPU time in its December build,
+  on the 18-core Mac, as if one process did it all.
+- **"Older"** marks a reading from before the December changes that lower the
+  local-area builds' memory.
+- **Peaks from different moments.** The figures add the main process's peak to
+  a worker's, so a step whose peaks don't coincide needs less.
 
-def peak_gb():
-    r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return (r if sys.platform == "darwin" else r * 1024) / 1024**3
+File names below are in `packages/microcosm-build/src/microcosm/build/` unless
+they start with `tools/` or `packages/`.
 
-nd, nr, nt = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
-npred = int(sys.argv[4]) if len(sys.argv) > 4 else 8
-rng = np.random.default_rng(0)
-preds = [f"x{i}" for i in range(npred)]; tgts = [f"y{j}" for j in range(nt)]
-X = rng.normal(size=(nd, npred)); Y = X @ rng.normal(size=(npred, nt)) + rng.normal(scale=0.3, size=(nd, nt))
-dp = pd.DataFrame({p: X[:, i] for i, p in enumerate(preds)})
-for j, tt in enumerate(tgts): dp[tt] = Y[:, j]
-dp.insert(0, "person_id", np.arange(nd, dtype=np.int64)); dp["person_record_id"] = dp["person_id"]
-donor = Frame({"person": dp, "record": pd.DataFrame({"record_id": dp["person_id"]})},
-              EntitySchema(group_entities=("record",)),
-              {"person": Weights(values=rng.uniform(50, 5000, nd), kind=WeightKind.DESIGN)})
-recv = pd.DataFrame({p: rng.normal(size=nr) for p in preds})
-t = time.time(); fit = RegimeGatedQRF(seed=0).fit(donor, preds, tgts); tf = time.time() - t
-t = time.time(); _ = fit.predict(recv); tp = time.time() - t
-print(json.dumps({"donor": nd, "recv": nr, "targets": nt, "fit_s": round(tf, 1),
-                  "predict_s": round(tp, 1), "peak_gb": round(peak_gb(), 2)}))
-```
+### National dataset
+
+- **Base: reading the surveys** (`source_construction`,
+  `pre_clone_enrichment`). What holds the memory isn't known. The tables that
+  these steps are known to build held at most 3.6 GiB when built alone. A
+  measurement of each function's memory has to come first.
+- **Base: steps that share one process** (`capital_gains_tail_transfer`,
+  `capital_gain_distributions`, `qbi_reconciliation`, `wic_post_clone`,
+  `housing_assistance`, `prior_year_income_post_clone`,
+  `child_support_post_clone`, `disability_benefits_post_clone`,
+  `workers_compensation_post_clone`, `weeks_unemployed_post_clone`,
+  `childcare_post_clone`, `adult_care_post_clone`,
+  `energy_subsidy_post_clone`, `retirement_contributions_post_clone`,
+  `retirement_distributions_post_clone` and `education_inputs_post_clone`).
+  They run one after another in one process (`ONE_PROCESS_STEPS` in
+  `tools/build_us_puf_support_base.py`), which keeps memory that earlier steps
+  used. The changes: give the steps their own processes again, and copy the
+  tables once less in the first one (`_clone_and_transfer` in
+  `us_runtime/puf_capital_gains_tail.py`). The group's 17th step,
+  `household_location_assignment`, needs no change: its reading includes the
+  end of the step before it.
+- **National release: copies of the person table** (`non_sch_d_cgd_repair`,
+  `retirement_contribution_inputs`, `immigration_inputs`, `take_up_inputs`,
+  `hours_worked_inputs`, `snap_take_up_inputs`, `relationship_inputs`,
+  `spm_independence_role`, `scf_wealth_inputs`, `source_inputs`,
+  `medicaid_take_up`, `other_health_insurance_inputs` and `ecps_parity_gate`, a
+  check of the input columns against a reference dataset).
+  The person table has about 885,000 rows and takes about 2 GiB. Most of these
+  steps copy all of it two or three times to use a few columns, and the process
+  keeps part of that memory for the steps after them. The changes: stop the
+  whole-table copies in `source_runtime.py` (`read_table`, `run_source_stage`),
+  and give each step only the columns that it reads and writes.
+- **National release: checking the written file** (`export_dataset`,
+  `write_calibration_npz`). `export_dataset` reads the whole file back twice
+  while it still holds the tables that it wrote (`_write_and_verify` in
+  `packages/microcosm-frame/src/microcosm/frame/adapters/policyengine_us.py`),
+  and `write_calibration_npz` starts with that memory. The change: read the
+  file back once, one table at a time.
+- **National release: `target_compilation`.** The main process holds the
+  build's tables and the published facts that the targets come from, up to
+  13.2 GiB, and one worker needs 5.1. In 12 GiB the planner starts no worker,
+  and the main process does the work itself. After the changes for the person
+  table, two more might be enough: drop the published facts after their last
+  use, and keep the build's tables on disk while the workers run.
+- **Certification: `comparison`.** One process scores the published dataset
+  while the certifying process still holds the whole new one, which it read for
+  a few columns (`population_structure_holdout_from_h5` in
+  `us_runtime/population_structure_holdout.py`). The change: read that file in
+  parts and keep only those columns.
+
+### Local-area dataset
+
+- **Staging** (`build_multispine`, `local_inputs`, `audit_inputs`, `export`).
+  The base dataset and the American Community Survey are joined into tables
+  that stay in memory until the file is written (`_combined_tables` in
+  `us_runtime/base_pool.py`). Changes since the reading should bring this to 21
+  to 27 GiB (an estimate). For 12 GiB, each column would go to the file as it
+  is joined, the later steps would read only their columns back, and the survey
+  would be loaded in parts.
+- **Release: `materialize`.** It held every column of the staging file. It no
+  longer does, and may need only about 13 GiB (a rough estimate); the next
+  build will show. What is left is to build the target matrix without a second
+  copy (`tools/us_acs_local_cd_surface.py`) and to stop keeping every row's
+  text columns (`us_runtime/h5_io.py`).
+- **Release: `calibrate`.** It writes the calibrated file while it still holds
+  the solver's data (`do_calibrate` in `tools/build_us_acs_local_release.py`).
+  It would release that data first, and write every table one column at a time,
+  as it does the person table.
+
+## Disk
+
+| What | Size | Where the figure comes from |
+|---|---|---|
+| Python environment, without a country engine | 0.9 GB | `uv sync --all-packages`, 24 December 2026 |
+| The same with policyengine-us | 1.2 GB | `uv sync --all-packages --extra us`, 24 December 2026 |
+| Base build | about 50 GB: 44 GB of checkpoints, a 2.35 GB dataset and about 2.4 GB of inputs | [Modal runbook](docs/us-modal-stage-runbook.md), and the 16 December build, whose disk lost 48 GB of free space |
+| National release | 3.8 GB, and 45 GiB free to start | 16 December build; Route A's admission check |
+| Certification | 4.0 GB, and 45 GiB free to start | 16 December certification; Route A's admission check |
+| Local-area staging | a file of about 10.7 GB, and the SIPP 2023 file it reads, 3.73 GB | [Modal runbook](docs/us-modal-stage-runbook.md) |
+| Local-area `materialize` | up to 44 GB while it runs | 18 December build, the most free space its disk lost |
+| Local-area `calibrate` and `package` | 15.8 GB and 13.7 GB | 19 December builds, the most free space the disk lost |
+| Published national dataset | 0.8 GB | [Hugging Face](https://huggingface.co/datasets/policyengine/populace-us), 24 December 2026 |
+| Published local-area dataset | 9.8 GB for the current build, 13.7 GB for the newest | The same |
+
+The free space that a disk loses counts every program on the machine, so those
+figures are upper bounds. Route A also stops a stage once less than 20 GiB
+stays free for three minutes.
+
+## Working on the library and reading a published dataset
+
+A 16 GB machine is enough to work on the library and to read the file's stored
+variables, but not to calculate net income for every household in it.
+
+- **Tests.** CI runs every test on
+  [GitHub's standard Linux runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+  which have 4 cores and 16 GB. While you develop, run the tests you changed,
+  one by one.
+- **Reading the national dataset.** Loading the current file
+  (`populace-us-2024-spm-20260915`, 57,240 households) and reading one stored
+  variable, employment income, held at most 3.6 GiB and took 84 seconds.
+- **Calculating with it.** Calculating `household_net_income` for the whole file
+  passed 20 GiB, where the measurement stopped it. A run left to finish took 15
+  minutes and reached 92 GiB, most of it compressed or on disk, on a 32 GB Mac
+  that was short of memory. Both used policyengine-us 2.2.1, the version that
+  the file is certified with, on 24 December 2026. The engine copies the whole
+  simulation for some tax credits. Newer versions haven't been measured.
+- **The local-area dataset** is about twelve times larger on disk. Its memory
+  hasn't been measured for this page.
+
+UK builds aren't covered here: the [cost model](docs/stage-cost-model.md) has
+their entries once a build has reported, and a full-size UK household build
+compares the machine's memory with what it needs when it starts.
+
+## Refreshing this page
+
+The figures above are copied by hand from the cost model. When a refresh of the
+model moves a step above or below 12, 24 or 28 GiB, update the tables here in
+the same pull request ([Refreshing it](docs/stage-cost-model.md#refreshing-it)).

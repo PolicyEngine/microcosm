@@ -410,6 +410,10 @@ its old one, and no entry is ever removed. The tool prints each figure that
 moved, then rewrites the model file in place for review and a commit. It only
 reads the collector.
 
+When a refresh moves a step above or below 12, 24 or 28 GiB, update the tables
+in [`SYSTEM_REQUIREMENTS.md`](../SYSTEM_REQUIREMENTS.md) in the same pull
+request.
+
 After the figures that moved, and in a dry run too, it prints which steps
 need more than 28 GiB with one worker, the US build memory project's limit
 for a step to fit a 32 GB machine (tracker task 3.1 · 2). For the model as refreshed, it lists
