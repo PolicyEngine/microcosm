@@ -64,7 +64,7 @@ from test_support.microcosm_build.us_fiscal_refresh_builder import (
     ssi_prior_final_artifact_payload as _ssi_prior_final_artifact_payload,
 )
 from test_support.microcosm_build.us_national_gate_battery import (
-    armed_national_gate_battery,
+    open_national_check_run,
 )
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
@@ -2861,10 +2861,10 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
         scf_2025_full_extract=Path("p25i6.dta"),
     )
     fit_path = tmp_path / "release" / "us_scf_education_debt_fit.json"
-    with armed_national_gate_battery(
+    with open_national_check_run(
         builder,
         tmp_path / "out",
-        at_phase="national.assembled",
+        at_stage="national.scf_education_debt",
         scf_education_debt=True,
     ):
         staged = builder._with_scf_education_debt_stage(
@@ -2888,12 +2888,12 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
             failures=("constant column",),
         ),
     )
-    # The gate battery stops the build at the stage's entry.
+    # The check run stops the build at the stage.
     with (
-        armed_national_gate_battery(
+        open_national_check_run(
             builder,
             tmp_path / "out",
-            at_phase="national.assembled",
+            at_stage="national.scf_education_debt",
             scf_education_debt=True,
         ),
         pytest.raises(
@@ -3441,36 +3441,33 @@ def test_cli_result_names_the_build_and_its_publication_commands(
     assert builder.main.__annotations__["return"] in {None, "None"}
 
 
-def _national_battery_gate(entry_id: str) -> str:
-    """The gate the national gate battery's binding calls for ``entry_id``."""
+def _national_entry_gate(entry_id: str) -> str:
+    """The gate the binding of ``entry_id``'s check calls."""
 
-    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+    from microcosm.build.us_runtime.battery_bindings import (
+        US_CHECK_SPECS,
+        us_part_manifest,
+    )
 
     (entry,) = [
         entry for entry in us_part_manifest("national").gates if entry.id == entry_id
     ]
-    (spec,) = [
-        spec
-        for spec in us_gate_specs("national")
-        if spec.check == entry.parameters["check"]
-    ]
-    return spec.gate
+    return US_CHECK_SPECS[entry.gate].gate
 
 
 def test_frozen_support_selection_is_followed_by_weeks_unemployed_regate() -> None:
     builder = _load_builder_module()
     source = Path(builder.__file__).read_text(encoding="utf-8")
 
-    # The tail checks and the regate are gate battery sites (microcosm#1585
-    # item 11): each evaluates its entry, whose binding calls the gate.
-    assert _national_battery_gate("us_national_capital_gains_tail_presence") == (
+    # The tail checks and the regate each run their own stage
+    # (microcosm#1585 item 11), whose entry's binding calls the gate.
+    assert _national_entry_gate("us_national_capital_gains_tail_presence") == (
         "tool:assert_puf_capital_gains_tail_survives_selection"
     )
-    assert _national_battery_gate("us_national_capital_gains_tail_retention") == (
+    assert _national_entry_gate("us_national_capital_gains_tail_retention") == (
         "tool:assert_puf_capital_gains_tail_survives_selection"
     )
-    assert _national_battery_gate("us_national_weeks_unemployed_post_selection") == (
+    assert _national_entry_gate("us_national_weeks_unemployed_post_selection") == (
         "tool:us_weeks_unemployed_signal_gate"
     )
     base_load = source.index(
@@ -3479,7 +3476,7 @@ def test_frozen_support_selection_is_followed_by_weeks_unemployed_regate() -> No
     tail_presence = (
         re.compile(
             r"capital_gains_tail_presence = _national_tail_survival\(\s*"
-            r'"us_national_capital_gains_tail_presence"'
+            r'"national\.capital_gains_tail_presence"'
         )
         .search(source, base_load)
         .start()
@@ -3487,15 +3484,13 @@ def test_frozen_support_selection_is_followed_by_weeks_unemployed_regate() -> No
     selection = source.index("base_frame, selection_report = select_frozen_support(")
     tail_retention = (
         re.compile(
-            r'_national_tail_survival\(\s*"us_national_capital_gains_tail_retention"'
+            r'_national_tail_survival\(\s*"national\.capital_gains_tail_retention"'
         )
         .search(source, selection)
         .start()
     )
     regate = (
-        re.compile(
-            r'_national_frame_gate\(\s*"us_national_weeks_unemployed_post_selection"'
-        )
+        re.compile(r'_national_check\(\s*"national\.weeks_unemployed_post_selection"')
         .search(source, selection)
         .start()
     )
@@ -7258,8 +7253,8 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
     at the certified tier (microcosm#1585 item 11, PR 4a). A premise failure
     is recorded too, once the H5 is written, as a failure of the written
     artifact that no tier certifies (review of #1672). Neither mints a
-    manifest. Either way the gate battery blocks at the terminal phase on the
-    verdict's entry, and its message comes first.
+    manifest. Either way the check run stops at the stage of the verdict's
+    entry, and its message comes first.
     """
 
     with pytest.raises(RuntimeError) as abort:
@@ -7267,7 +7262,10 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
 
     block, separator, batched = str(abort.value).partition("\nRelease gates failed: ")
     assert separator, str(abort.value)
-    assert block.startswith("Gate battery blocked at phase 'national.end' (report: ")
+    stage = (
+        "national.stored_inputs" if mode == "stored_input_refused" else "national.end"
+    )
+    assert block.startswith(f"Checks stopped the build at stage {stage!r} (results: ")
     assert captured["stored_input_gate_stages"] == ["export frame"]
     assert not (release_dir / "release_manifest.json").exists()
     assert not (release_dir / "build_manifest.json").exists()
@@ -8163,14 +8161,17 @@ def _run_green_register_release(
         builder.main()
         record = json.loads((out / builder.US_BUILD_RECORD_FILENAME).read_text())
         assert record["terminal_gate_failures"] == []
-        # The battery's report carries the failure and why it was let through.
+        # The check results carry the failure and why it was let through.
         assert "informational_checks" not in record["sample"]
         assert record["sample"]["size_dependent_lines"] == []
-        report = json.loads(
-            (out / "gate_battery/us_national.gate_battery_report.json").read_text()
-        )
-        assert report["reduced_build"]["sample_fraction"] == 0.05
-        verdict = report["gates"]["us_national_infant_support"]
+        (part,) = json.loads((out / "check_results.json").read_text())["parts"]
+        assert part["run"]["reduced_build"]["sample_fraction"] == 0.05
+        (verdict,) = [
+            outcome
+            for stage in part["stages"]
+            for outcome in stage["outcomes"]
+            if outcome["entry"] == "us_national_infant_support"
+        ]
         assert verdict["status"] == "failed"
         assert verdict["failures"] == [INFANT_SUPPORT_REASON]
         assert verdict["reduced_build_record"]["classification"] == "size_dependent"
@@ -9958,8 +9959,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "gate": {"passed": True},
         },
     )
+    from microcosm.build.us_runtime import hours_worked as hours_worked_module
+
+    # The ``us_hours_worked_signal`` binding calls the function on its own
+    # module, not on the tool.
     monkeypatch.setattr(
-        builder,
+        hours_worked_module,
         "us_hours_worked_signal_gate",
         lambda frame: builder.GateResult(
             name="hours_worked_signal",
@@ -11405,10 +11410,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "mark_build_incomplete",
             ]
         if terminal_mode == "spm_missing_pool":
-            # The gate battery stops the build at the stage's entry
+            # The check run stops the build at the check's stage
             # (microcosm#1585 item 11), with its message.
             assert message.startswith(
-                "Gate battery blocked at phase 'national.assembled' (report: "
+                "Checks stopped the build at stage "
+                "'national.spm_independence_role' (results: "
             )
             assert message.endswith(
                 "\n  - [us_national_spm_independence_role] person columns "
@@ -11425,11 +11431,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert captured["spm_stage_calls"] == (
             [] if prepared_pool else [{"seed": 0, "time_period": builder.PERIOD}]
         )
-        # The gate battery's block leads the refusal (microcosm#1585 item 11):
-        # the phase it stopped at, each blocking entry's lines and its
-        # report. The batched lines follow it, as before.
+        # The check run's block leads the refusal (microcosm#1585 item 11):
+        # the stage it stopped at, each blocking entry's lines and its
+        # results. The batched lines follow it, as before.
         block, separator, batched = message.partition("\nRelease gates failed: ")
-        assert block.startswith("Gate battery blocked at phase "), message
+        assert block.startswith("Checks stopped the build at stage "), message
         assert separator, message
         message = "Release gates failed: " + batched
         if terminal_mode == "puf_tail":
@@ -15961,9 +15967,9 @@ def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() ->
         for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name == "_main"
     )
-    entry = "us_national_immigration_composition_export"
+    stage = "national.immigration_composition_export"
 
-    def calls_naming_the_entry(helper: str) -> list[ast.Call]:
+    def calls_naming_the_stage(helper: str) -> list[ast.Call]:
         return [
             node
             for node in ast.walk(main_fn)
@@ -15971,12 +15977,13 @@ def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() ->
             and getattr(node.func, "id", None) == helper
             and node.args
             and isinstance(node.args[0], ast.Constant)
-            and node.args[0].value == entry
+            and node.args[0].value == stage
         ]
 
-    # The battery evaluates the recheck at the delivered weights, in the
-    # terminal batch, like every other export-frame entry.
-    (site,) = calls_naming_the_entry("_national_batched_gate")
+    # The run checks the recheck at the delivered weights as its own stage,
+    # which waits for the end of the build like every other export-frame
+    # check.
+    (site,) = calls_naming_the_stage("_national_waiting_check")
     assert ast.unparse(site.args[1]) == (
         "EvidenceContext(frame=export_frame, artifacts={'time_period': PERIOD})"
     )
@@ -15986,10 +15993,18 @@ def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() ->
         if isinstance(node, ast.Call)
         and getattr(node.func, "id", None) == "us_immigration_composition_gate"
     ]
-    # The release checks read the verdict only when the battery blocks on the
-    # entry; the diagnostics and manifests record the measured verdict.
-    (enforced,) = calls_naming_the_entry("_national_enforced")
-    assert ast.unparse(enforced.args[1]) == "final_immigration_gate"
+    # The release checks read the verdict only when its entry blocks; the
+    # diagnostics and manifests record the measured verdict.
+    (enforced,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "enforced_final_immigration_gate"
+    ]
+    assert ast.unparse(enforced.value) == (
+        "None if final_immigration_gate is None "
+        "else immigration_composition_export.enforced"
+    )
     # The release checks' parts (beside the target registry) take the
     # enforced verdict and the build record's gates (beside the SSI delivery
     # result) the measured one; the dry run grades the pre-solve verdict.
@@ -17008,8 +17023,15 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
     assert failures == []
 
 
-def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize(
+    ("key", "variable"),
+    [
+        ("us_aca_take_up", "takes_up_aca_if_eligible"),
+        ("us_medicaid_take_up", "takes_up_medicaid_if_eligible"),
+    ],
+)
+def test_build_manifests_and_staging_wire_take_up_artifact(
+    monkeypatch, tmp_path, key, variable
 ) -> None:
     from microcosm.data.contract import (
         _check_local_artifact_hashes,
@@ -17017,41 +17039,41 @@ def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
     )
 
     builder = _load_builder_module()
-    assert "us_aca_take_up" in builder.US_STAGING_RESULT_FILES
-    assert "us_aca_take_up.json" in builder.US_CERTIFICATION_OUTPUT_FILES
+    filename = f"{key}.json"
+    assert key in builder.US_STAGING_RESULT_FILES
+    assert filename in builder.US_CERTIFICATION_OUTPUT_FILES
+    assert builder.US_CERTIFICATION_CHECK_FILES[key] == filename
 
-    # When us_aca_take_up.json is absent (e.g. legacy build record without
-    # take_up.aca), _build_manifests succeeds and omits the artifact cleanly.
+    # When certification wrote no such report (e.g. a legacy build record
+    # without take_up.aca), _build_manifests succeeds and omits the artifact.
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
-        builder, monkeypatch, tmp_path / "without_aca", coverage={}
+        builder, monkeypatch, tmp_path / "without_report", coverage={}
     )
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
     )
     manifest_without = json.loads((release_dir / "release_manifest.json").read_text())
-    assert "us_aca_take_up" not in manifest_without["artifacts"]
+    assert key not in manifest_without["artifacts"]
 
-    # When us_aca_take_up.json is written during certification, _build_manifests
-    # pins its SHA-256 and contract/publication helpers recognize it.
+    # When certification wrote the report, _build_manifests pins its SHA-256
+    # and the contract and publication helpers recognize it.
     release_id2, release_dir2, artifact_root2 = _gate_evidence_release_dir(
-        builder, monkeypatch, tmp_path / "with_aca", coverage={}
+        builder, monkeypatch, tmp_path / "with_report", coverage={}
     )
-    aca_path = release_dir2 / "us_aca_take_up.json"
-    aca_path.write_text(
-        '{"schema_version": 1, "variable": "takes_up_aca_if_eligible"}\n'
-    )
+    report_path = release_dir2 / filename
+    report_path.write_text(f'{{"schema_version": 1, "variable": "{variable}"}}\n')
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id2, release_dir2, artifact_root2)
     )
     manifest_with = json.loads((release_dir2 / "release_manifest.json").read_text())
-    assert manifest_with["artifacts"]["us_aca_take_up"] == {
+    assert manifest_with["artifacts"][key] == {
         "kind": "diagnostics",
-        "path": "us_aca_take_up.json",
+        "path": filename,
         "repo_id": builder.REPO_ID,
         "revision": release_id2,
-        "sha256": hashlib.sha256(aca_path.read_bytes()).hexdigest(),
+        "sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
     }
-    assert "us_aca_take_up.json" in _declared_artifacts_in_build_directory(release_dir2)
+    assert filename in _declared_artifacts_in_build_directory(release_dir2)
     failures: list[str] = []
     _check_release_manifest(manifest_with, release_id2, failures)
     _check_local_artifact_hashes(release_dir2, manifest_with, failures)
@@ -20561,10 +20583,10 @@ def test_main_runs_cross_register_and_take_up_contract_preflights() -> None:
         "assert_take_up_treatments_consistent",
     ):
         assert preflight in called, f"main() no longer calls {preflight}"
-    # The register-consistency preflight is a gate battery site (microcosm#1585
-    # item 11): main evaluates its entry, whose binding calls the gate.
-    assert "us_national_register_consistency" in code.co_consts
-    assert _national_battery_gate("us_national_register_consistency") == (
+    # The register-consistency preflight is a stage (microcosm#1585 item 11):
+    # main runs it, and its entry's binding calls the gate.
+    assert "national.register_consistency" in code.co_consts
+    assert _national_entry_gate("us_national_register_consistency") == (
         "tool:us_register_consistency_gate"
     )
 
@@ -21939,12 +21961,12 @@ def _record_qrf_tail(
     sample=None,
     size_dependent_lines=None,
 ):
-    """The terminal tail check, under the run's gate battery: ``allow`` is
-    the run's --allow-qrf-tail-concentration, which waives the entry, and
+    """The tail check at the end of the build, under the run's check run:
+    ``allow`` is the run's --allow-qrf-tail-concentration, which waives the entry, and
     ``sample`` a sample build's, whose let-through lines
     ``size_dependent_lines`` collects."""
     recorder = _RecordingTelemetry()
-    with armed_national_gate_battery(
+    with open_national_check_run(
         builder, tmp_path / "out", allow_qrf_tail_concentration=allow, sample=sample
     ):
         register_failures = builder._record_qrf_tail_concentration_gate(
@@ -21983,7 +22005,7 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
     failures: list[str] = []
     recorder = _RecordingTelemetry()
 
-    with armed_national_gate_battery(builder, tmp_path / "out"):
+    with open_national_check_run(builder, tmp_path / "out"):
         register_failures = builder._record_qrf_tail_concentration_gate(
             export,
             base_frame=base,
@@ -23092,18 +23114,18 @@ def test_the_esi_anchor_feed_check_passes_on_the_banked_series(tmp_path) -> None
     facts = _b4923c_facts(
         {2023: 923_195_000_000, 2024: 977_034_000_000, 2025: 1_027_929_000_000}
     )
-    with armed_national_gate_battery(builder, tmp_path / "out"):
+    with open_national_check_run(builder, tmp_path / "out"):
         assert builder._check_us_esi_anchor_against_feed(facts) == []
 
 
 def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees(tmp_path) -> None:
-    """A revised or missing B4923C fact stops a release build: the gate
-    battery blocks on the entry, with the flags that waive it."""
+    """A revised or missing B4923C fact stops a release build at the check's
+    stage, with the flags that waive it."""
     builder = _load_builder_module()
     # BEA's pre-revision 2024 value, and no 2025 fact.
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
     with (
-        armed_national_gate_battery(builder, tmp_path / "out"),
+        open_national_check_run(builder, tmp_path / "out"),
         pytest.raises(
             RuntimeError, match=re.escape("[us_national_esi_anchor_feed]")
         ) as stopped,
@@ -23122,7 +23144,7 @@ def test_a_waived_esi_anchor_feed_mismatch_stays_on_the_record(
     """A diagnostic flag lets the build go on; the difference is recorded."""
     builder = _load_builder_module()
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    with armed_national_gate_battery(
+    with open_national_check_run(
         builder,
         tmp_path / "out",
         allow_unpinned_feed=allow_unpinned_feed,
@@ -23328,13 +23350,13 @@ def test__spm_composition_report__frame_without_spm_units__raises_for_the_adviso
         builder._spm_composition_report(frame)
 
 
-def _names_entry(call, entry_id: str) -> bool:
-    """Whether ``call``'s first argument is the gate battery entry ``entry_id``."""
+def _names_stage(call, stage: str) -> bool:
+    """Whether ``call``'s first argument is the stage ``stage``."""
 
     import ast
 
     return bool(call.args) and (
-        isinstance(call.args[0], ast.Constant) and call.args[0].value == entry_id
+        isinstance(call.args[0], ast.Constant) and call.args[0].value == stage
     )
 
 
@@ -23342,9 +23364,9 @@ def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
     """Pin the WIRING, not just the helper.
 
     Every other test here calls ``_spm_composition_gate_failures`` directly, so
-    deleting its site from ``_main()`` would leave them all green while the
-    release stopped refusing anything. The site evaluates the gate battery's
-    ``us_national_spm_composition`` entry, whose binding calls the gate
+    deleting its call from ``_main()`` would leave them all green while the
+    release stopped refusing anything. The call runs the
+    ``national.spm_composition`` stage, whose entry's binding calls the gate
     (microcosm#1585 item 11). This is the same AST ordering idiom
     ``test_release_h5_write_sits_between_batched_raise_and_smoke`` uses, and it
     pins the three properties the placement exists for: the gate is evaluated
@@ -23380,8 +23402,8 @@ def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
                 if isinstance(func, ast.Attribute)
                 else getattr(func, "id", None)
             )
-            if name == "_national_batched_gate" and _names_entry(
-                node, "us_national_spm_composition"
+            if name == "_national_waiting_check" and _names_stage(
+                node, "national.spm_composition"
             ):
                 gate_calls.append(node.lineno)
             elif name == "write_dataset":
@@ -23458,16 +23480,15 @@ def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None
     assert not [
         node
         for node in ast.walk(certify)
-        if isinstance(node, ast.Call)
-        and _names_entry(node, "us_national_spm_composition")
+        if isinstance(node, ast.Call) and _names_stage(node, "national.spm_composition")
     ]
     skipped_lines = guarded_lines(source)
     gate_calls = [
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", None) == "_national_batched_gate"
-        and _names_entry(node, "us_national_spm_composition")
+        and getattr(node.func, "id", None) == "_national_waiting_check"
+        and _names_stage(node, "national.spm_composition")
     ]
     assert gate_calls and not skipped_lines.intersection(gate_calls), (
         "--skip-reform-validation must not disable the SPM composition gate; "
@@ -24051,9 +24072,7 @@ def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch(tmp_path) -> None:
         "mismatches": [],
     }
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    with armed_national_gate_battery(
-        builder, tmp_path / "out", allow_unpinned_feed=True
-    ):
+    with open_national_check_run(builder, tmp_path / "out", allow_unpinned_feed=True):
         dry_run.esi_anchor_feed_mismatches = builder._check_us_esi_anchor_against_feed(
             facts
         )
@@ -25326,7 +25345,7 @@ def test_a_rerun_into_an_out_awaiting_certification_stops_before_any_work(
 ) -> None:
     """main refuses an --out holding a build awaiting certification with its
     first refusals, before the base download, any output directory or the
-    gate battery's report, and leaves the build as it was (review of #1672)."""
+    check results, and leaves the build as it was (review of #1672)."""
     builder = _load_builder_module()
     path, _ = _build_record_fixture(builder, tmp_path)
     out = path.parent
@@ -26805,7 +26824,7 @@ def test_each_release_solve_reads_the_stored_target_rows() -> None:
 def test_a_sample_run_lets_through_the_entries_the_survey_found_size_dependent() -> (
     None
 ):
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
     declared = {
         entry.id: entry
@@ -27177,20 +27196,20 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
     tmp_path: Path,
 ) -> None:
     """--allow-qrf-tail-concentration keeps the tail check's failure off the
-    build's failures; the sample build's battery report still names its
+    build's failures; the sample build's check results still name its
     verdict and why the build went on past it."""
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_build_m_values())
 
     for allow in (False, True):
         failures: list[str] = []
-        with armed_national_gate_battery(
+        with open_national_check_run(
             builder,
             tmp_path / "out",
             sample={"households": 3000, "fraction": 0.05},
             sample_receipt=tmp_path / "sample_receipt.json",
             allow_qrf_tail_concentration=allow,
-        ) as battery:
+        ) as check_run:
             builder._record_qrf_tail_concentration_gate(
                 frame,
                 base_frame=frame,
@@ -27203,7 +27222,7 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
                 ),
                 size_dependent_lines=[],
             )
-            outcome = battery.outcome("us_national_qrf_tail_concentration")
+            outcome = check_run.outcome("us_national_qrf_tail_concentration")
         payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
 
         assert failures == [], allow
@@ -27219,7 +27238,7 @@ def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
     leaves unchecked. Its mismatch follows the tail check's entry: a sample
     build records the line with that entry's reason, and a full build fails
     on the same line."""
-    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_dispersed_values())

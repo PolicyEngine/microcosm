@@ -16,10 +16,16 @@ of the flag on every ACS SPM unit. Donor rows keep the take-up the national gave
 - **Engine pre-pass.** The domain is the national stage's: an SPM unit with a
   positive share of 2024's twelve months with ``snap_if_takes_up > 0``, which
   counts by its weight times that share. The caller supplies the share as a
-  callable over a view of whole households (the builder owns the simulations
-  and their household batching). The stage calls it first on the donor
-  households, then on the ACS households. Every engine input of the ACS view
-  is filled by then: the flag itself holds the engine-free draw, which
+  callable (the builder owns the simulations and their household batching),
+  which the stage hands a mask over the frame's persons and the SPM-unit
+  columns to set, none here: the caller builds the view of those persons'
+  households that the engine runs on
+  (:func:`~microcosm.build.us_runtime.take_up_engine_view.take_up_engine_view`).
+  The stage calls it first for the donor households, then for the ACS
+  households, and selects the ACS rows for the state assignment only once the
+  second call has returned, so it holds no copy of any rows while the engine
+  runs (tracker task 3.1 · 5). Every engine input of the ACS rows is filled
+  by then: the flag itself holds the engine-free draw, which
   ``snap_if_takes_up`` does not read, and SSI, Medicaid and ACA take-up hold
   their stages' assignments.
 - **Residual targets.** The donor H5's flags were drawn against the full FNS
@@ -103,6 +109,7 @@ from microcosm.build.us_runtime.snap_state_take_up import (
     with_us_snap_state_take_up,
 )
 from microcosm.build.us_runtime.snap_take_up import US_SNAP_TAKE_UP_OUTPUT_COLUMN
+from microcosm.build.us_runtime.take_up_engine_view import placed_by_id
 from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
@@ -162,8 +169,10 @@ _OFF_DOMAIN_SHARE_BASIS = (
     "unit's draw is divided by its fill propensity before it is held against "
     "the full rate, so the share need not equal the rate"
 )
-#: SPM-unit-aligned month shares over a view of whole households.
-SnapMonthShare = Callable[[Frame], np.ndarray]
+#: The engine callable: given a mask over the frame's persons, which marks
+#: whole households, and the SPM-unit columns to set on them by ID, the month
+#: share of each of those persons' SPM units, indexed by ``spm_unit_id``.
+SnapMonthShare = Callable[[np.ndarray, Mapping[str, pd.Series]], pd.Series]
 
 
 def _flags(values: pd.Series) -> tuple[np.ndarray, np.ndarray]:
@@ -301,20 +310,16 @@ def _acs_draw_keys(frame: Frame, units: np.ndarray) -> np.ndarray:
 
 
 def _month_share(
-    function: SnapMonthShare, view: Frame, *, units: np.ndarray, label: str
+    function: SnapMonthShare, persons: np.ndarray, *, units: np.ndarray, label: str
 ) -> np.ndarray:
-    """The callable's month shares for the view's SPM units, checked."""
+    """The callable's month shares for the masked persons' SPM units, in the
+    order of ``units``, checked."""
 
-    if not np.array_equal(view.table("spm_unit")["spm_unit_id"].to_numpy(), units):
-        raise ValueError(
-            f"The {label} engine view does not preserve the SPM-unit order."
-        )
-    values = np.asarray(function(view), dtype=np.float64)
-    if values.shape != (len(units),):
-        raise ValueError(
-            f"The engine pre-pass returned {values.shape} {label} month share(s) "
-            f"for {len(units)} SPM unit(s)."
-        )
+    values = placed_by_id(
+        function(persons, {}),
+        units,
+        label=f"The engine pre-pass's {label} month shares",
+    ).astype(np.float64)
     if not np.isfinite(values).all() or (values < 0).any() or (values > 1).any():
         raise ValueError(
             f"The engine pre-pass returned {label} month shares outside [0, 1]."
@@ -404,7 +409,6 @@ def with_acs_local_snap_take_up(
     fill_propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
     fill_propensity_source: Mapping[str, object] | None = None,
     reviewed_income_nulls: Collection[str] = (),
-    prepare_engine_view: Callable[[Frame], Frame] | None = None,
 ) -> tuple[Frame, dict[str, Any]]:
     """Assign the ACS SPM units' SNAP take-up with the national state stage.
 
@@ -423,10 +427,12 @@ def with_acs_local_snap_take_up(
         state_targets: FNS FY2024 average-monthly households by state
             (``state_fips``, ``target``), the ``usda_snap`` rows the release
             calibrates to.
-        benefit_month_share: Returns, for every SPM unit of the view it is
-            given, in the view's SPM-unit order, the share of 2024's twelve
-            months with a positive ``snap_if_takes_up``: first for the donor
-            households (their stored flags), then for the ACS households.
+        benefit_month_share: Given a boolean mask over the frame's persons
+            and the SPM-unit columns to set (none), returns the share of
+            2024's twelve months with a positive ``snap_if_takes_up`` of each
+            of those persons' SPM units, as a Series indexed by
+            ``spm_unit_id``: first for the donor households (their stored
+            flags), then for the ACS households.
         fill_propensity: The donor release's fill propensity
             (:func:`~microcosm.build.us_runtime.snap_fill_asset_propensity.snap_fill_asset_propensity_from_record`):
             the joint income-by-asset table, or the asset-only factors of a
@@ -439,10 +445,6 @@ def with_acs_local_snap_take_up(
             for ``is_household_head``). With a joint propensity, a null on an
             ACS person in any other such column is refused, and the receipt
             records the nulls read as that default, by column.
-        prepare_engine_view: Returns the frame ``benefit_month_share`` is
-            given in place of a view, with the same SPM units in the same
-            order. It is called once for each view, and the view it is given
-            is then freed.
 
     Returns:
         The frame with the ACS units' flags assigned, and a JSON-ready
@@ -452,9 +454,10 @@ def with_acs_local_snap_take_up(
         ValueError: If the frame is not US-schema, a tag or column is missing,
             a flag is incomplete, an ACS household or SPM unit holds a donor
             person, an ACS unit lacks what its draw key reads, the targets
-            are malformed, the engine callable returns misaligned values, or,
-            with a joint propensity, an ACS person carries a null income input
-            outside ``reviewed_income_nulls``.
+            are malformed, the engine callable returns other SPM units than
+            it was asked for or a share outside [0, 1], or, with a joint
+            propensity, an ACS person carries a null income input outside
+            ``reviewed_income_nulls``.
     """
 
     if frame.schema != US_SCHEMA:
@@ -501,24 +504,18 @@ def with_acs_local_snap_take_up(
 
     # The donor rows' pooled part of each state's count (microcosm#1060
     # review): their stored flag times their month share times their weight.
-    # The donor view is freed before the ACS view is built.
     donor_share = np.zeros(int(donor.sum()), dtype=np.float64)
     if donor.any():
-        view = frame.select(~acs_persons)
-        if prepare_engine_view is not None:
-            view = prepare_engine_view(view)
         donor_share = _month_share(
             benefit_month_share,
-            view,
+            ~acs_persons,
             units=spm_unit.loc[donor, "spm_unit_id"].to_numpy(),
             label="donor",
         )
-        del view
     donor_part = _state_sums(
         state[donor], np.where(flags[donor], weights[donor] * donor_share, 0.0)
     )
 
-    # ACS inputs read from the frame, not from the view the engine is given.
     reported, reported_present = _flags(spm_unit.loc[acs, _REPORTED])
     keys = _acs_draw_keys(frame, acs)
     acs_state = state[acs]
@@ -537,10 +534,9 @@ def with_acs_local_snap_take_up(
         )
     residuals = pd.DataFrame(residual_rows)
 
-    view = frame.select(acs_persons)
-    if prepare_engine_view is not None:
-        view = prepare_engine_view(view)
-    acs_share = _month_share(benefit_month_share, view, units=acs_ids, label="ACS")
+    acs_share = _month_share(
+        benefit_month_share, acs_persons, units=acs_ids, label="ACS"
+    )
     domain = acs_share > 0
     month_weight = acs_weights * acs_share
     # Each state's full rate, for its ACS units outside the domain: its count
@@ -564,7 +560,7 @@ def with_acs_local_snap_take_up(
     for code in pd.unique(acs_state):
         full_rates.setdefault(str(code), 0.0)
     assigned_view, diagnostics = with_us_snap_state_take_up(
-        view,
+        frame.select(acs_persons),
         is_snap_eligible=domain,
         state_fips=acs_state,
         state_targets=residuals,
@@ -582,7 +578,7 @@ def with_acs_local_snap_take_up(
     if not np.array_equal(assigned_table["spm_unit_id"].to_numpy(), acs_ids):
         raise ValueError("The SNAP state stage reordered the ACS SPM units.")
     assigned = assigned_table[_COLUMN].to_numpy(dtype=bool)
-    del view, assigned_view, assigned_table
+    del assigned_view, assigned_table
 
     final = flags.copy()
     final[acs] = assigned

@@ -708,19 +708,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             del compiled, surface
         # As in R2, assign take-up on the whole frame before the AGI chunks.
         frame, _ = release._with_local_take_up(frame, seed=args.seed)
+        # One context for both take-up steps' engine runs, with no request
+        # to plan a pool: every run computes its batches in this process
+        # (tracker task 3.1 · 5).
+        take_up_engine = release._TakeUpEngineRuns(
+            summary_path=summary_path, hh_chunk=args.hh_chunk
+        )
         frame, _ = release._with_local_ssi_medicaid_take_up(
-            frame,
-            seed=args.seed,
-            targets=ssi_medicaid,
-            summary_path=summary_path,
-            hh_chunk=args.hh_chunk,
+            frame, seed=args.seed, targets=ssi_medicaid, engine=take_up_engine
         )
         frame, _ = release._with_local_aca_take_up(
-            frame,
-            seed=args.seed,
-            targets=aca,
-            summary_path=summary_path,
-            hh_chunk=args.hh_chunk,
+            frame, seed=args.seed, targets=aca, engine=take_up_engine
         )
     households = frame.table("household")
     agi, engine = household_agi(

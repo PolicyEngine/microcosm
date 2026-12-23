@@ -15,9 +15,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from microcosm.build.country_spec import ALLOWED_GATE_FUNCTIONS, GatesManifest
+from microcosm.build.check_registry import shared_check_bindings
+from microcosm.build.country_spec import GatesManifest
 from microcosm.build.transport.gate_bindings import (
-    TRANSPORT_GATE_REGISTRY,
     _measurement_prefit,
     required_gate_parameters,
 )
@@ -26,6 +26,9 @@ from test_support.microcosm_build.reference_intervals import (
     TOY_PREFIT_EVIDENCE,
     prefit_gate_entry,
 )
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 BANDS = 12
 TABLE = "toy_coarse"
@@ -246,7 +249,7 @@ def test_missing_evidence_refuses_each_way():
 
 
 def test_the_binding_takes_every_threshold_from_gates_json():
-    binding = TRANSPORT_GATE_REGISTRY["measurement_prefit"]
+    binding = SHARED_BINDINGS["measurement_prefit"]
     assert required_gate_parameters(binding) == frozenset(
         {
             "tables",
@@ -281,8 +284,9 @@ def test_a_country_without_the_entry_gets_no_gate():
 
 
 def test_a_gates_json_entry_naming_the_gate_loads():
-    """Ruling R2C-12: the loader admits ``measurement_prefit``."""
-    assert "measurement_prefit" in ALLOWED_GATE_FUNCTIONS
+    """Ruling R2C-12: the loader admits ``measurement_prefit``, a check the
+    shared checks bind."""
+    assert "measurement_prefit" in SHARED_BINDINGS
     entry = prefit_gate_entry()
     manifest = GatesManifest.from_mapping(
         {**_MANIFEST_HEADER, "checks": [entry]}, country="toy"

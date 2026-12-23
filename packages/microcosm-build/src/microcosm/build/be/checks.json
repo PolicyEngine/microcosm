@@ -70,7 +70,7 @@
         "allow_engine_optional": false
       },
       "evidence_absent_blocks": true,
-      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. be.evidence.input_closure feeds closure evidence to be.gates.terminal alongside the donor receipt. A gap or a frame_missing root fails the gate. With allow_engine_optional false, the gate names and fails on every engine-optional input it finds."
+      "notes": "Authenticate the exact pinned donor artifact and close every declared Frame/Axiom input. be.evidence.input_closure feeds closure evidence to be.gates.terminal alongside the donor receipt. A gap or a frame_missing root fails the gate. With allow_engine_optional false, the gate names and fails on every engine-optional input it finds."
     },
     {
       "id": "demographics_vs_statbel",
@@ -100,7 +100,6 @@
       "criticality": "release_blocking",
       "parameters": {
         "formula_owned_columns": [
-          "belgium_family_benefits_eligibility_gated_monthly_amount",
           "belgium_lgaf_selected_monthly_indexed_amount",
           "brussels_family_benefits_article_7_base_monthly_amount",
           "brussels_family_benefits_article_9_social_supplement_monthly_amount",

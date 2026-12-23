@@ -3,6 +3,7 @@
 # ruff: noqa: F403, F405
 import json
 
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.uk_runtime.household_lineage import GEOGRAPHIC_FOLD_EVIDENCE
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from test_support.microcosm_build.uk_geographic_clones import with_geographic_clones
@@ -236,7 +237,7 @@ def test_downstream_capital_coherence_picks_up_redrawn_anchor() -> None:
         for gate in load_country_spec("uk").gates.gates
         if gate.id == "uk_uc_capital_coherence"
     )
-    verdict = UK_GATE_REGISTRY["column_implication"].evaluate(
+    verdict = check_bindings("uk")["uk_column_implication"].evaluate(
         EvidenceContext(frame=coherent.frame),
         gate.parameters,
     )

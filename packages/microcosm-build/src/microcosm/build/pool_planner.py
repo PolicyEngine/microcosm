@@ -69,14 +69,14 @@ starts (tracker task 2.6 · 4). While the cost model holds no pooled reading
 for them, their plans are those of the formulas they replace.
 
 The local-area release tool's pools of its ``materialize`` stage
-(:data:`LOCAL_AREA_STAGES`, tracker task 3.1 · 2) plan when they start in the
-same way: its matrix chunks, the SSI and Medicaid take-up step's engine runs
-and the SNAP take-up step's (microcosm#1712 part B), which the national
-build's December SSI, Medicaid eligibility and SNAP eligibility runs name.
-They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after
-two units, and with no room for one worker run in the build process. They
-are kept apart from :data:`STAGES_PLANNED_WHEN_THEY_START`, which is keyed
-by name, because the take-up stages' names are the national input runs'.
+(:data:`LOCAL_AREA_STAGES`, tracker tasks 3.1 · 2 and 3.1 · 5) plan when they
+start in the same way: its matrix chunks, and the take-up steps' engine runs,
+which the national build's December SSI, Medicaid eligibility, ACA
+source-input and SNAP eligibility runs name. They read
+``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after two units, and
+with no room for one worker run in the build process. They are kept apart from
+:data:`STAGES_PLANNED_WHEN_THEY_START`, which is keyed by name, because the
+take-up stages' names are the national input runs'.
 
 The national release build's stages are defined here too:
 :data:`POST_EXPORT_SCORING`, certification's post-export scoring;
@@ -496,7 +496,8 @@ def _local_area_stage(
 #: for runs of more than 5,000 households, twice post-export scoring's
 #: measured 5,000-household figure (Anthony, 7 December 2026), and 8 GiB from
 #: 2,001 to 5,000; the cost model keeps two batch bands, so the planner keeps
-#: two figures.
+#: two figures. The ACA step's runs take the same figures (tracker task
+#: 3.1 · 5).
 _LOCAL_TAKE_UP_WORKER_PEAK_BYTES: Final = {
     _SMALL_BATCHES: 6 * _GIB,
     _LARGE_BATCHES: 16 * _GIB,
@@ -508,11 +509,11 @@ _LOCAL_TAKE_UP_INTERIM_SOURCE: Final = (
 )
 
 #: The local-area release tool's pools, by stage name: ``materialize``'s
-#: matrix chunks, then the SSI and Medicaid take-up step's engine runs and
-#: the SNAP take-up step's (microcosm#1712 part B), which the national
-#: build's runs of the same pass name. Kept apart from
-#: :data:`STAGES_PLANNED_WHEN_THEY_START`, which holds those names for the
-#: national runs, and from :data:`POOLED_STAGES`.
+#: matrix chunks, then the take-up steps' engine runs (the SSI and Medicaid
+#: step's, since tracker task 3.1 · 5 the ACA step's, and the SNAP step's,
+#: microcosm#1712 part B), which the national build's runs of the same pass
+#: name. Kept apart from :data:`STAGES_PLANNED_WHEN_THEY_START`, which holds
+#: those names for the national runs, and from :data:`POOLED_STAGES`.
 LOCAL_AREA_STAGES: Final[Mapping[str, PooledStage]] = {
     stage.name: stage
     for stage in (
@@ -537,6 +538,13 @@ LOCAL_AREA_STAGES: Final[Mapping[str, PooledStage]] = {
         _local_area_stage(
             "medicaid_eligibility",
             "the local-area Medicaid eligibility run",
+            "household batch",
+            interim_worker_peak_bytes=_LOCAL_TAKE_UP_WORKER_PEAK_BYTES,
+            interim_source=_LOCAL_TAKE_UP_INTERIM_SOURCE,
+        ),
+        _local_area_stage(
+            "aca_source_inputs",
+            "the local-area ACA source-input run",
             "household batch",
             interim_worker_peak_bytes=_LOCAL_TAKE_UP_WORKER_PEAK_BYTES,
             interim_source=_LOCAL_TAKE_UP_INTERIM_SOURCE,

@@ -26,7 +26,7 @@ def test_the_local_part_is_the_declared_six_entry_end_battery() -> None:
 def test_local_area_support_parameters_pin_both_grains_and_all_floors() -> None:
     entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
     area_support = entries["uk_local_area_support"]
-    assert area_support.gate == "area_support"
+    assert area_support.gate == "uk_area_support"
     assert dict(area_support.parameters) == {
         "crosswalk_resource": "local_area_crosswalk.json",
         "geography_levels": ("constituency", "local_authority"),
@@ -42,7 +42,7 @@ def test_local_target_fit_parameters_pin_the_bound_and_its_own_register() -> Non
     # gate only, never on the national target-fit register.
     entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
     target_fit = entries["uk_local_target_fit"]
-    assert target_fit.gate == "target_fit"
+    assert target_fit.gate == "uk_target_fit"
     assert dict(target_fit.parameters) == {
         "surface": "local_candidate",
         "max_abs_relative_error": 0.25,

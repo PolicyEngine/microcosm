@@ -39,7 +39,11 @@ from microcosm.build.uk_runtime.take_up_contract import (
     UKTakeUpContract,
     load_uk_take_up_contract,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 FRS_TAKE_UP_OUTPUT_COLUMNS = (
     "would_claim_child_benefit",
@@ -405,14 +409,15 @@ class UKFRSTakeUpStageTransform:
         }
 
 
+@fragmentation_warnings_silenced()
 def add_frs_take_up(
     frame: Frame,
     *,
     contract: UKTakeUpContract,
     population_policy: UKTakeUpPopulationPolicy,
 ) -> Frame:
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
     anchors = aggregate_person_reported_to_benunit(person, benunit)
     uc_age_eligible = uc_age_eligible_benunits(person, benunit, population_policy)
     derived = derive_frs_take_up(
@@ -436,7 +441,7 @@ def add_frs_take_up(
     result = uk_national_frame(
         person=person,
         benunit=benunit,
-        household=frame.table("household").copy(),
+        household=frame.table("household"),
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
         household_weights=frame.weights_for("household").values,

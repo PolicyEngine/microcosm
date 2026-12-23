@@ -133,7 +133,7 @@ from microcosm.build.uk_runtime.uc_capital_coherence import (
     _boolean_values,
     _household_to_benunit_weights,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.rules import assert_rules_engine_country
 
 CHILD_BENEFIT_TAKE_UP_STAGE_NAME = "child_benefit_take_up"
@@ -470,9 +470,9 @@ def redraw_child_benefit_take_up(
 
     validate_uk_national_frame(frame)
     assert_rules_engine_country(engine, "uk")
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
+    household = frame.table("household")
     for table, columns, label in (
         (
             person,

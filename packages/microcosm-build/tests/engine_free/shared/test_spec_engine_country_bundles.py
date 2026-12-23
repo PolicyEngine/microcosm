@@ -42,7 +42,7 @@ _TEST_PATHS = paths_for("microcosm-build")
         ),
         (
             "be",
-            2026,
+            2025,
             {
                 "household.commune_nis",
                 "household.community_code",
@@ -268,19 +268,23 @@ def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> Non
     assert not spec.release_contract.licence_restricted
     assert spec.release_contract.public_artifacts == ()
     assert {row.path for row in spec.resource_rows if row.kind == "legacy_json"} == {
+        "additional_tax_rates.json",
         "axiom_input_closure.json",
         "axiom_rules_bindings.json",
         "calibration_bindings.json",
         "calibration_settings.json",
         "chronicle_feed.json",
         "concept_mapping.json",
+        "diagnostic_references.json",
         "donor_profile.json",
+        "earnings_bands.json",
         "checks.json",
         "geography_assignment.json",
         "geography_spine.json",
         "holdout_references.json",
         "mass_references.json",
         "money_normalization.json",
+        "money_normalization_hold_fixed.json",
         "precal_references.json",
         "quantile_surfaces.json",
         "receipt_contract.json",

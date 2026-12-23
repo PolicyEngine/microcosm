@@ -1,0 +1,43 @@
+name: US engine check (test copy)
+
+# Test-only branches named us-check-*: lint, the wheel check and a named list
+# of tests. Never merged.
+on:
+  push:
+    branches: ["us-check-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  named-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync --all-packages --locked --extra us
+      - run: uv run --no-sync ruff check .
+      - if: ${{ !cancelled() }}
+        run: |
+          mapfile -t tests < .github/us-check/tests.txt
+          uv run --no-sync pytest "${tests[@]}" -n 4 --dist loadfile --tb=short -p no:cacheprovider
+  wheels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: tools/build_and_inspect_wheels.sh
