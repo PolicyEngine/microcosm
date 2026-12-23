@@ -82,7 +82,8 @@ _EXPECTED_POOL_ABSENT_STATEMENTS = (
     ),
     (
         "base_frame = with_us_retirement_contribution_inputs(base_frame"
-        ", seed=args.seed, time_period=PERIOD)"
+        ", seed=args.seed, time_period=PERIOD"
+        ", scf_full_extract=args.scf_full_extract)"
     ),
     (
         "base_frame = with_us_immigration_inputs(base_frame, seed=args.seed"

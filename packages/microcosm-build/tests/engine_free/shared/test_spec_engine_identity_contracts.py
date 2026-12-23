@@ -191,7 +191,7 @@ def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 83
+    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 84
     assert [binding.site for binding in bindings] == [
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     ]
@@ -216,6 +216,9 @@ def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
         SeedSiteOwnerKind.PIPELINE_OPERATION,
     }
     assert by_site["primary_qrf_fit_draw"].owners[0].id == "primary_puf_qrf"
+    assert by_site["retirement_contributions_cps_joint_draw"].owners[0].id == (
+        "retirement_contributions"
+    )
     for site in ("survey_rental_line_26", "puf_rental_carriers"):
         assert by_site[site].owners[0].id == "puf_tax_detail"
     assert by_site["puf_clone_attachment"].owners[0].id == (
@@ -278,6 +281,7 @@ def test_historical_legacy_v1_spine_with_joint_calibration_site_still_resolves(
         not in {
             "child_disability_donor_draw",
             "child_disability_tie_draw",
+            "retirement_contributions_cps_joint_draw",
             "survey_rental_line_26",
             "puf_rental_carriers",
         }

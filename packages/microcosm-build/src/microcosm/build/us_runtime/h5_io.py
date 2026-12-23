@@ -276,13 +276,15 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # split by earnings. Earlier checkpoints must rebuild on resume, because
 # no other field of this identity changes with these rules.
 # 8: Earlier finalization clipped long-term capital losses on the copies.
-US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 8
+# 9: Survey totals use one SCF contributor's proportions. The copy model
+# learns its three predictions from those amounts.
+US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 9
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps
 # require an explicit publication-compatibility review. Versions 6 (#767) and 7
 # (#2105, #2242) change stage values, not the publication's reading contract.
-# Version 8 also changes only the amounts stored.
-_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6, 7, 8})
+# Versions 8 and 9 also change only the amounts stored.
+_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6, 7, 8, 9})
 _LEGACY_REQUIRED_STAGE_RECEIPTS = frozenset({"impute", "derive", "seed", "simulate"})
 _STACKED_ONLY_MANIFEST_FIELDS = frozenset(
     {

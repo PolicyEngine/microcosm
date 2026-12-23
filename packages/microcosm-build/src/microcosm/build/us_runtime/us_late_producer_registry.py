@@ -67,6 +67,9 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_LEAVES,
 )
+from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS,
+)
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_OVERLAP_OWNERSHIP_TARGETS,
     US_LATE_RETIREMENT_PUF_TARGETS,
@@ -942,7 +945,9 @@ _source_input_inventories = {
     ),
     "with_us_retirement_contribution_inputs": _inventory(
         "with_us_retirement_contribution_inputs",
-        *_raw_person_requirements(("RETCB_VAL", "WSAL_VAL", "SEMP_VAL")),
+        # Common inputs include age, person ID and weight. The execution
+        # config binds the SCF file and draw parameters through the stage spec.
+        *_raw_person_requirements(US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS),
         *_COMMON_ROLE_AWARE_INPUTS,
         *(
             _single(

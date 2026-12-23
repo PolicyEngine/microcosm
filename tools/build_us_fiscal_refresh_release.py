@@ -2058,7 +2058,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional path to the Federal Reserve SCF 2022 full public Stata "
             "extract (p22i6.dta) used for household auto-loan balance and "
-            "interest. When omitted, scf2022s.zip is downloaded and its member "
+            "interest and for the survey half's retirement accounts. When "
+            "omitted, scf2022s.zip is downloaded and its member "
             "p22i6.dta is cached. The file must match the member "
             "us_runtime/scf_auto_loans.py pins; any other is refused."
         ),
@@ -22969,6 +22970,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             base_frame,
             seed=args.seed,
             time_period=PERIOD,
+            scf_full_extract=args.scf_full_extract,
         )
     _national_check(
         "national.retirement_contributions",

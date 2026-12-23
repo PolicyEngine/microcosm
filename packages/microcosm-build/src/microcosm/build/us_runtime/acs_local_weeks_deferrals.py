@@ -20,7 +20,7 @@ shared declared transfer plan, which the pool lane shares.
 - **Donor channel.** The ASEC observation role carries the measured values:
   ``weeks_unemployed`` is ASEC ``LKWEEKS``
   (:mod:`~microcosm.build.us_runtime.weeks_unemployed`), and the deferrals
-  are the measured ``RETCB_VAL`` split by the archived shares
+  use the account mix assigned to each ASEC ``RETCB_VAL``
   (:mod:`~microcosm.build.us_runtime.retirement_contributions`). Tax-file
   copies keep the traditional IRA and self-employed pension deductions.
   Their weeks, workplace plans and Roth IRA amounts come from predictions.
@@ -77,7 +77,9 @@ from microcosm.build.us_runtime.acs_transfer import (
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.retirement_contributions import (
+    US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS,
     postprocess_us_retirement_contribution_predictions,
+    retirement_participation,
 )
 from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHANNEL
 from microcosm.build.us_runtime.weeks_unemployed import (
@@ -189,7 +191,9 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
 
     Refuses only a donor without the ASEC role or without a column, which the
     pass cannot fit; missing and negative cells are recorded, not refused
-    (the transfer fits on complete donor rows).
+    (the transfer fits on complete donor rows). A donor built before the joint
+    retirement draw has nobody with only a workplace plan, which
+    ``retirement_participation`` shows.
     """
 
     try:
@@ -211,8 +215,16 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
     weights = np.asarray(donor.resolve_weights("person").values, dtype=np.float64)
     weeks = _amounts(person, ACS_LOCAL_WEEKS_UNEMPLOYED_COLUMN)
     uc = _amounts(person, _UNEMPLOYMENT_COMPENSATION)
+    accounts = [c for c in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS if c in person]
     return {
         "channel": channel,
+        "retirement_participation": (
+            retirement_participation(
+                {column: _amounts(person, column) for column in accounts}, weights
+            )
+            if len(accounts) == len(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
+            else None
+        ),
         "person_rows": int(len(person)),
         "columns": {
             column: _summary(_amounts(person, column), weights) for column in needed

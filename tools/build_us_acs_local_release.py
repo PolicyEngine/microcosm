@@ -11168,7 +11168,7 @@ def finalize_reviewed_limitations(
                 "(microcosm#1689). weeks_unemployed and the traditional and "
                 "Roth 401(k) and Roth IRA deferrals come from a separate local "
                 "QRF pass on the donor's ASEC observation role (measured "
-                "LKWEEKS, and RETCB_VAL split by the archived shares), run after "
+                "LKWEEKS and the account mix assigned to RETCB_VAL), run after "
                 "the shared transfer so the weeks read its "
                 "unemployment_compensation, with the donor's own "
                 "post-processing: weeks 0 without UC, 401(k) deferrals 0 "

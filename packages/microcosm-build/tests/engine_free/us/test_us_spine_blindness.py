@@ -218,6 +218,7 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "farm_business_income.py",
     "form_4952.py",
     "housing_inputs.py",
+    "joint_retirement.py",
     "medicare_take_up.py",
     "multispine_pool.py",
     "other_health_insurance.py",
@@ -600,6 +601,7 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # SCF 2025 federal student loan inputs (microcosm#1073); a donor-model
         # stage shaped like scf_auto_loans.
         "scf_education_debt.py",
+        "scf_retirement.py",  # Extracts SCF donors before matching people.
         "scf_wealth.py",
         # Reads the December rows of the SIPP person file once for the five
         # SIPP donor builders; reads no frame and treats no population.
@@ -4322,8 +4324,9 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # puf_support.py (#2105). 94 adds scf_education_debt.py and
         # sipp_vehicles.py, whose rule names h5_io.py copies onto a written H5,
         # and scf_auto_loans.py, whose reference-person rule the first one uses.
-        assert len(runtime_graph) == 94, (
-            f"{tool.name} must reach the pinned 94-module runtime graph; "
+        # 96 includes the SCF retirement reader and the joint donor draw.
+        assert len(runtime_graph) == 96, (
+            f"{tool.name} must reach the pinned 96-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

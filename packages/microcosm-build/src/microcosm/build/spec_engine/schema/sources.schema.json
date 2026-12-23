@@ -2977,28 +2977,34 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
-      "dc_share_of_remainder": {
-       "type": "number"
+      "age_breaks": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 1
+      },
+      "donor_table": {
+       "const": "scf_retirement"
       },
       "kind": {
        "const": "derive_retirement_contributions"
       },
       "roth_dc_share": {
-       "type": "number"
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
       },
-      "se_pension_share": {
-       "type": "number"
-      },
-      "traditional_ira_share": {
-       "type": "number"
+      "seed_from_build_config": {
+       "const": true
       }
      },
      "required": [
-      "dc_share_of_remainder",
+      "age_breaks",
+      "donor_table",
       "kind",
       "roth_dc_share",
-      "se_pension_share",
-      "traditional_ira_share"
+      "seed_from_build_config"
      ]
     },
     {

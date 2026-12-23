@@ -90,7 +90,11 @@ pinned 2023 IRS SOI Table 1.4 gives the self-employed pension total without
 a count of returns. It has no IRA deduction line. Neither amount has an
 anchor per claimant. The source checks use `E03300` for the pension and
 `E03150` for the traditional IRA. Tax-file copies keep both aged draws.
-The survey split still supplies all five accounts on the original records.
+On original ASEC rows the [retirement stage](us-multispine-operator-ordering.md)
+scales one SCF contributor's account mix to the reported total. Only
+proportions are used. The 2021 IRA and 2022 workplace amounts are not aged.
+The forest learns from these survey rows and fills the two workplace
+amounts and the Roth IRA on copies.
 
 A signed leg ages a record's profit and its loss by one factor. Schedule C and
 rent and royalty take it from Historic Table 2's net of income less loss.
@@ -148,7 +152,7 @@ share are joint units. The pin runs before the CPS Social Security restore
 A leg that the arm lacks stays as it is, and the receipt records it. The
 primary PUF execution config (schema 9) requires signed long-term gains.
 The late-resource check rejects older stacked configurations. Published
-two-spine pools with materializer versions 3 through 8 remain readable.
+two-spine pools with materializer versions 3 through 9 remain readable.
 The pin matches positive and negative levels separately for each term.
 
 When matching a tail donor to a host, the build estimates the host's

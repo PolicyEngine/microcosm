@@ -1370,9 +1370,10 @@ for fn in (fetch_asec_2023_weeks_unemployed_source, fetch_scf_2022_summary_extra
     print(fn.__name__, paths[fn.__name__], flush=True)
 print(json.dumps(paths, indent=1))
 '
-  # Non-fatal here. Of these, the base reads only the LKWEEKS archive, and it
-  # fetches that one itself, so a failure here recurs there. The release stage
-  # below requires the prefetch to pass.
+  # Non-fatal here. Of these, the base reads the LKWEEKS archive and the full
+  # SCF extract (for retirement accounts), and it fetches both itself, so a
+  # failure here recurs there. The release stage below requires the prefetch
+  # to pass.
   if ! ( run_stage prefetch 0 ); then
     rm -f "$RUN_ROOT/ROUTE_A_FAILED"
     log "prefetch failed (see $RUN/prefetch-sup/run.log); the base proceeds and the release retries the prefetch"
