@@ -477,7 +477,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # weights move in their last bits and loss histories by at most
             # 1e-5 of their largest value, which Anthony accepted on
             # 2026-12-22.
-            "spec_sha256": '45ead595583cca3d5d77e8adad38f43f5d4291feeaed0a3bc1580fc9e5a0323e',
+            "spec_sha256": 'f793b809a0783805c5ca87bb8cea0b924c01594ea4386186b8689a249d842f19',
         },
     }
 

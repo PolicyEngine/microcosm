@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: e726c9cc0101e3aebc7c1f5012aff72199e9e4f0151ba6a029f11af3359c991a
+  sha256: e5c0985a95eefc809b86035d3faa26b942c52bbb0ba8925112868f435e109bfb
 stage_manifest:
   version: 1
   country: us

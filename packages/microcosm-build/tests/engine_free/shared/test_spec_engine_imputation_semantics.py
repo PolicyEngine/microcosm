@@ -99,10 +99,10 @@ def test_imputation_projector_matches_live_plans_and_graph_receipts(
     for key, expected in live.items():
         assert canonical_json_bytes(projected[key]) == canonical_json_bytes(expected)
     assert projected["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        '15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905'
+        '399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8'
     )
     assert projected["overlap_ownership"]["sha256"] == (
-        '29572f0b36704f71fbadd839d807dfd6105c0bbfdbf4d41befd3d141091477bd'
+        'f32b049bb0bda019c83a96cb1747ff5a933bd618907f786b253baf941072ec85'
     )
 
 

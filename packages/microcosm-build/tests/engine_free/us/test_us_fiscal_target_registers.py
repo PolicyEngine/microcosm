@@ -64,7 +64,7 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "f370947937e42910236f244b206676ec91a21f637813a324eda2d4a172858f8f"
+        "6a840647f398f48bff1c5b7fc91eaa73d461729c31754f4a1ef4cd68942fe562"
     ),
     # The returns with itemized deductions joined it with microcosm#1731
     # (7f1b84c2... before), beside the signed measures of microcosm#1228, and
@@ -72,13 +72,13 @@ PINNED_REGISTERS = {
     # merge of main with microcosm#2121 (bb0e67fa... before; ba5b252b... on
     # main).
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "fc0683d485d3abfec5a2910e930d0b808aa6538bd97250dedd28743a080b1887"
+        "84550ef7eda9c388c21232f91af8605930408aeff277eb4537d97fbfb8d09d4d"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "67f2f5c198c150d8a2822b58cbab213decc9796b87372fa3466b44fcc1460b59"
+        "79a2a7292625c066137a99efd5ae9244a829229acc93212d0f5cc79a78af4841"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
-        "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
+        "a5a2c8154207b01bcb519d89435868a28e85f18b9318bce532cc92647dc1d808"
     ),
     # The literal of microcosm#1539's draft, declared in the file.
     ("fiscal_targets", "SOI_DIFFERENCE_CONCEPTS"): (
@@ -220,24 +220,24 @@ PINNED_REGISTERS = {
 #: set.
 PINNED_COMPILES = {
     "unaged": (
-        34_806,
-        "47fe84a8ad99",
-        "3a0e1b73a0eafab4c8379c4d635884a5bc1306697ad7498be09a766fcd891de5",
+        34_824,
+        "268849de4147",
+        "5ca63c6c1b1c234ef740fc4edb94b1e437bbe41a99e2055e048fc998e6cc865c",
     ),
     "aged": (
-        34_806,
-        "2074d4412486",
-        "cea045d3810dd241b5a9c52588cd49bde5a99a18f195a2ddabcf62f618b59396",
+        34_824,
+        "f20c050d53bb",
+        "5cd67928da8bf83441b5a522c12a3f7d083d81d0969ea46155147881fa18e7ba",
     ),
     "unaged_student_loans": (
-        34_936,
-        "10cf0bf1e87c",
-        "959a23eb556545c92ecc3bee438f292ea256fe56884e91cde45298538e3a99eb",
+        34_954,
+        "83516f403d30",
+        "b38f6253ba54993877c0b1dbae85a7d6650cdc222e1ce4c6c54d0cf150f4c04e",
     ),
     "aged_student_loans": (
-        34_936,
-        "5b8dc8e7bc04",
-        "879ff67376d2741d3a2255b9defe1e77c592927f8e7bbcb606891ad5b74c73db",
+        34_954,
+        "a905e99ddd3a",
+        "1682b979fada57eafae85af8fd8d37f4fdd6f302b15d36f4cbdba009559ef959",
     ),
 }
 COMPILE_FLAGS = {

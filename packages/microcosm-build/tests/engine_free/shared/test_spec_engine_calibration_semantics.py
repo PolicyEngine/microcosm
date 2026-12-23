@@ -31,7 +31,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 ROOT = _TEST_PATHS.repository
 US_ROOT = ROOT / "packages/microcosm-build/src/microcosm/build/us"
 CANONICAL_LEGACY_PROJECTION_SHA256 = (
-    '1635a06a00f590bb178e30376989746841aaed20514ec6009811c4e834f63a02'
+    'c7d9d64c530737e6be2417b1047a8c9736bfe6a4cf55e708be86018854bec770'
 )
 
 
