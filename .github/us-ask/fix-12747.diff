@@ -1,0 +1,281 @@
+diff -ru a/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py b/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py	2026-12-23 08:59:32
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py	2026-12-23 08:59:32
+@@ -42,7 +42,7 @@
+ from __future__ import annotations
+ 
+ from collections.abc import Callable, Iterable, Iterator
+-from contextlib import contextmanager
++from contextlib import contextmanager, nullcontext
+ from dataclasses import dataclass
+ from types import MethodType
+ from typing import Any
+@@ -248,6 +248,11 @@
+     rebinds it to the copy. Either way, rebind the parent's original method
+     to each child before it can create its own branches. Retained branches
+     are released even if a formula detached them.
++
++    A formula can empty a temporary branch once it has read it
++    (PolicyEngine/policyengine-us#12747), so keeping the branch doesn't keep
++    what it computed. Core's ``count_calculations`` records which formulas ran
++    in the engine and in every branch made here, and the check reads both.
+     """
+ 
+     retained: list[object] = []
+@@ -294,10 +299,13 @@
+         retain(getattr(current, "baseline", None), parent=current)
+ 
+     retain(simulation)
+-    # engine_known_periods walks this attribute.
+-    simulation._target_materialization_branches = retained
++    count_calculations = getattr(simulation, "count_calculations", nullcontext)
+     try:
+-        yield
++        with count_calculations() as counts:
++            # engine_known_periods reads these attributes.
++            simulation._target_materialization_branches = retained
++            simulation._target_materialization_counts = counts
++            yield
+     finally:
+         for current, original, had_instance_method in originals.values():
+             if had_instance_method:
+@@ -305,9 +313,13 @@
+             else:
+                 del current.get_branch
+         for current in retained:
+-            # Core's shallow clone also copies the retained-list reference.
+-            if "_target_materialization_branches" in vars(current):
+-                del current._target_materialization_branches
++            # Core's shallow clone also copies these references.
++            for name in (
++                "_target_materialization_branches",
++                "_target_materialization_counts",
++            ):
++                if name in vars(current):
++                    delattr(current, name)
+             if current is not simulation:
+                 release_engine_simulation(current)
+ 
+@@ -324,7 +336,8 @@
+ 
+     The check reads the periods the engine, its live branches, the branches
+     :func:`record_engine_branches` kept and a reform engine's ``baseline``
+-    hold for each population-aggregate variable. ``work`` names the pass and
++    hold for each population-aggregate variable, and the formulas core counted
++    in them, including in a branch emptied since. ``work`` names the pass and
+     ``remedy`` ends the message; it continues "here one household batch
+     instead of the pool, ...".
+     """
+diff -ru a/packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py b/packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py
+--- a/packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py	2026-12-23 08:59:32
++++ b/packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py	2026-12-23 08:59:32
+@@ -10,6 +10,7 @@
+ from __future__ import annotations
+ 
+ import gc
++from contextlib import contextmanager
+ from types import SimpleNamespace
+ 
+ import numpy as np
+@@ -90,6 +91,40 @@
+         return branch
+ 
+ 
++class _CountingEngine(_StandInEngine):
++    """Counts the formulas it and its branches ran, as policyengine-core does,
++    and can be emptied, as policyengine-us empties a finished branch."""
++
++    def __init__(self, formulas=None) -> None:
++        super().__init__()
++        self.populations = {"person": object()}
++        self.formulas = [] if formulas is None else formulas
++
++    @contextmanager
++    def count_calculations(self):
++        yield SimpleNamespace(to_dict=lambda: {"formulas": list(self.formulas)})
++
++    def get_holder(self, variable):
++        if not self.populations:
++            raise AttributeError("tax_benefit_system")
++        return super().get_holder(variable)
++
++    def get_branch(self, name):
++        branch = _CountingEngine(self.formulas)
++        self.branches[name] = branch
++        return branch
++
++    def compute(self, variable) -> None:
++        self.known_periods[variable] = ["2024"]
++        self.formulas.append(
++            {"variable": variable, "period": "2024", "formula_runs": 1}
++        )
++
++    def empty(self) -> None:
++        self.known_periods = {}
++        self.populations = {}
++
++
+ @pytest.fixture
+ def released(monkeypatch):
+     """Record each engine ``checked_batch_engine`` releases, in order."""
+@@ -264,6 +299,43 @@
+     # and the batch engine itself was released after the check.
+     assert released == [branch, engine]
+     assert "get_branch" not in vars(engine)
++
++
++@pytest.mark.parametrize(
++    ("variable", "refused"), [(AGGREGATE, True), ("medicaid_enrolled", False)]
++)
++def test_checked_engine_reads_a_branch_emptied_before_the_check(
++    released, variable, refused
++) -> None:
++    """policyengine-us empties a temporary branch once a formula has read it
++    (PolicyEngine/policyengine-us#12747). A batch whose emptied branch computed
++    an aggregate is still refused, and any other batch still passes."""
++    engine = _CountingEngine()
++
++    def batch():
++        with checked_batch_engine(
++            engine,
++            refuse_population_aggregates=True,
++            batch=1,
++            batches=2,
++            work=WORK,
++            remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
++        ):
++            branch = engine.get_branch("temporary")
++            branch.compute(variable)
++            del engine.branches["temporary"]
++            branch.empty()
++
++    if refused:
++        with pytest.raises(ValueError, match=rf"batch 1/2 computed {AGGREGATE}@2024"):
++            batch()
++    else:
++        batch()
++
++    assert len(released) == 2
++    assert not [
++        name for name in vars(engine) if name.startswith("_target_materialization")
++    ]
+ 
+ 
+ def test_checked_engine_passes_a_household_local_batch_and_releases_it(
+diff -ru a/packages/microcosm-data/src/microcosm/data/us_engine_variables.py b/packages/microcosm-data/src/microcosm/data/us_engine_variables.py
+--- a/packages/microcosm-data/src/microcosm/data/us_engine_variables.py	2026-12-23 08:59:32
++++ b/packages/microcosm-data/src/microcosm/data/us_engine_variables.py	2026-12-23 08:59:32
+@@ -60,9 +60,24 @@
+     the release tool's target materialization records, and a ``reform=``
+     engine's ``baseline``, each engine once. An undefined variable raises
+     from ``get_holder``.
++
++    From PolicyEngine/policyengine-us#12747, a formula empties a temporary
++    branch once it has read it, so a recorded branch can hold nothing by the
++    time of the walk. What such a branch computed comes from
++    ``_target_materialization_counts``, policyengine-core's count of the
++    formulas each engine ran, which outlives the branch. An emptied branch
++    without that count raises: nothing would say what it computed.
+     """
+ 
+     known: set[tuple[str, str]] = set()
++    counts = getattr(simulation, "_target_materialization_counts", None)
++    if counts is not None:
++        watched = frozenset(variables)
++        known.update(
++            (record["variable"], record["period"])
++            for record in counts.to_dict()["formulas"]
++            if record["variable"] in watched and record["formula_runs"] > 0
++        )
+     stack = [simulation]
+     seen: set[int] = set()
+     while stack:
+@@ -70,11 +85,19 @@
+         if id(current) in seen:
+             continue
+         seen.add(id(current))
+-        for variable in variables:
+-            known.update(
+-                (variable, str(period))
+-                for period in current.get_holder(variable).get_known_periods()
+-            )
++        # Never the engine asked about: emptied, it must not pass as clean.
++        if current is not simulation and getattr(current, "populations", None) == {}:
++            if counts is None:
++                raise RuntimeError(
++                    "An engine's branch was emptied before it was checked, and "
++                    "no count of the formulas it ran was kept."
++                )
++        else:
++            for variable in variables:
++                known.update(
++                    (variable, str(period))
++                    for period in current.get_holder(variable).get_known_periods()
++                )
+         branches = getattr(current, "branches", None)
+         if isinstance(branches, dict):
+             stack.extend(branches.values())
+diff -ru a/packages/microcosm-data/tests/engine_free/shared/test_us_engine_variables.py b/packages/microcosm-data/tests/engine_free/shared/test_us_engine_variables.py
+--- a/packages/microcosm-data/tests/engine_free/shared/test_us_engine_variables.py	2026-12-23 08:59:32
++++ b/packages/microcosm-data/tests/engine_free/shared/test_us_engine_variables.py	2026-12-23 08:59:32
+@@ -161,3 +161,60 @@
+     }
+     with pytest.raises(KeyError):
+         engine_known_periods(root, (*aggregates, "undefined"))
++
++
++def _emptied_engine():
++    """A branch as policyengine-us leaves it: nothing held, and no holder to ask."""
++
++    def get_holder(name):
++        raise AttributeError("tax_benefit_system")
++
++    return SimpleNamespace(get_holder=get_holder, populations={}, branches={})
++
++
++def _counts(*records):
++    """Core's report of the formulas an engine and its branches ran."""
++    names = ("variable", "period", "branch", "formula_runs")
++    formulas = [dict(zip(names, record, strict=True)) for record in records]
++    return SimpleNamespace(to_dict=lambda: {"formulas": formulas, "caches": []})
++
++
++def test_engine_known_periods_reads_an_emptied_branch_from_the_count() -> None:
++    """A branch emptied after a formula read it still counts what it computed
++    (PolicyEngine/policyengine-us#12747), and its own live branches are walked."""
++    from microcosm.data.us_engine_variables import engine_known_periods
++
++    aggregates = ("household_income_decile", "medicaid_slcsp_state_denominator")
++    emptied = _emptied_engine()
++    emptied.branches["kept"] = _engine(
++        aggregates, {"medicaid_slcsp_state_denominator": [2023]}
++    )
++    root = _engine(
++        aggregates,
++        {},
++        _target_materialization_branches=[emptied],
++        _target_materialization_counts=_counts(
++            ("household_income_decile", "2024", "temporary", 1),
++            # Asked for and answered from what the branch inherited.
++            ("medicaid_slcsp_state_denominator", "2024", "temporary", 0),
++            ("income_tax", "2024", "temporary", 1),
++        ),
++    )
++
++    assert engine_known_periods(root, aggregates) == {
++        ("household_income_decile", "2024"),
++        ("medicaid_slcsp_state_denominator", "2023"),
++    }
++
++
++def test_engine_known_periods_refuses_an_emptied_engine_it_cannot_read() -> None:
++    """Without the count nothing says what an emptied branch computed, and an
++    emptied engine never passes for one that computed nothing."""
++    from microcosm.data.us_engine_variables import engine_known_periods
++
++    aggregates = ("household_income_decile",)
++    root = _engine(aggregates, {}, branches={"temporary": _emptied_engine()})
++    with pytest.raises(RuntimeError, match="emptied before it was checked"):
++        engine_known_periods(root, aggregates)
++    with pytest.raises(AttributeError):
++        engine_known_periods(_emptied_engine(), aggregates)
