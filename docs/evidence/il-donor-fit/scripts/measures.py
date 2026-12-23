@@ -1,0 +1,191 @@
+"""Household columns for each published total, and support by source household."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from microcosm.build.transport.weight_quality import aggregate_source_weights
+
+AGE_BANDS = [f"{a}-{a + 4}" for a in range(0, 85, 5)] + ["85+"]
+CHILD_CELLS = ("1", "2", "3", "4", "5", "6+")
+
+
+def _count_mask(counts: np.ndarray, label: str) -> np.ndarray:
+    if label.endswith("+"):
+        return counts >= int(label[:-1])
+    return counts == int(label)
+
+
+def household_columns(
+    data: dict[str, np.ndarray], wage: np.ndarray, plan: dict
+) -> dict[str, np.ndarray]:
+    """One column per count or sum in the plan; medians are not sums."""
+
+    n = len(data["hh_source"])
+
+    def people(mask, values=None):
+        weights = None if values is None else values[mask]
+        return np.bincount(data["p_hh"][mask], weights=weights, minlength=n).astype(
+            float
+        )
+
+    def families(mask, values=None):
+        weights = None if values is None else values[mask]
+        return np.bincount(data["u_hh"][mask], weights=weights, minlength=n).astype(
+            float
+        )
+
+    age, sexes = data["p_age"], {"men": ~data["p_female"], "women": data["p_female"]}
+    out: dict[str, np.ndarray] = {}
+    for sex, is_sex in sexes.items():
+        for band in AGE_BANDS:
+            low = 85 if band == "85+" else int(band.split("-")[0])
+            high = 200 if band == "85+" else low + 5
+            out[f"people.{sex}.{band}"] = people(is_sex & (age >= low) & (age < high))
+    size = np.bincount(data["p_hh"], minlength=n)
+    for label in ("1", "2", "3", "4", "5", "6", "7+"):
+        out[f"households.size.{label}"] = _count_mask(size, label).astype(float)
+    children = data["u_children"]
+    for label in (*CHILD_CELLS, "6", "7+"):
+        out[f"families.children.{label}"] = families(_count_mask(children, label))
+    out["families.children_total"] = families(children > 0, children.astype(float))
+    couple = data["u_couple"]
+    out["families.type.lone_parent_youngest_0_17"] = families((children > 0) & ~couple)
+    out["families.type.couple_youngest_0_17"] = families((children > 0) & couple)
+    out["families.type.couple_no_children"] = families(
+        couple & ~data["u_child_at_home"]
+    )
+    for sex, is_sex in sexes.items():
+        for row in plan["wage_bands_nis_a_year"]:
+            upper = np.inf if row["upper"] is None else row["upper"]
+            out[f"employees.{sex}.{row['band']}"] = people(
+                is_sex & (wage > row["lower"]) & (wage <= upper)
+            )
+        out[f"wages.{sex}"] = people(is_sex & (wage > 0), wage)
+    own = (data["p_self_usd"] != 0) & (age >= 17)
+    out["workers.self_employed"] = people(own)
+    out["workers.all_workers"] = people(own | (wage > 0))
+    return out
+
+
+def family_wages(data: dict[str, np.ndarray], wage: np.ndarray) -> dict:
+    """Wages and earner counts of the head and partner of each family."""
+
+    n, adult = len(data["u_hh"]), ~data["p_child"]
+    unit = data["p_unit"]
+    return {
+        "wage": np.bincount(unit[adult], weights=wage[adult], minlength=n),
+        "earners": np.bincount(unit[adult & (wage > 0)], minlength=n),
+    }
+
+
+def kish(values: np.ndarray) -> float:
+    total = values.sum()
+    return float(total**2 / np.square(values).sum()) if total > 0 else 0.0
+
+
+def cell_support(
+    source: np.ndarray, column: np.ndarray, weights: np.ndarray
+) -> dict[str, float]:
+    """Counts and effective size with each source household's copies merged."""
+
+    rows = column != 0
+    if not rows.any():
+        return {
+            "rows": 0,
+            "source_households": 0,
+            "effective_source_households": 0.0,
+            "largest_source_share": None,
+            "estimate": 0.0,
+        }
+    merged = aggregate_source_weights((weights * column)[rows], source[rows])
+    return {
+        "rows": int(rows.sum()),
+        "source_households": int(len(merged)),
+        "effective_source_households": round(kish(merged), 1),
+        "largest_source_share": float(merged.max() / merged.sum()),
+        "estimate": float(merged.sum()),
+    }
+
+
+def family_cells(
+    data: dict[str, np.ndarray],
+    wage: np.ndarray,
+    weights: np.ndarray,
+    average: float,
+) -> list[dict]:
+    """Families by children and parents' wages, with ``average`` NIS a month."""
+
+    money = family_wages(data, wage)
+    unit_weight = weights[data["u_hh"]]
+    source = data["hh_source"][data["u_hh"]]
+    rows = []
+    for label in (*CHILD_CELLS, "7+"):
+        mask = _count_mask(data["u_children"], label)
+        total = unit_weight[mask].sum()
+        month = money["wage"] / 12
+        parts = {
+            "all": mask,
+            "no_parent_with_wages": mask & (money["earners"] == 0),
+            "one_parent_with_wages": mask & (money["earners"] == 1),
+            "two_parents_with_wages": mask & (money["earners"] == 2),
+            "parents_wages_up_to_average_wage": mask & (month > 0) & (month <= average),
+            "parents_wages_1_to_2_average_wages": mask
+            & (month > average)
+            & (month <= 2 * average),
+            "parents_wages_above_2_average_wages": mask & (month > 2 * average),
+            "lone_parent": mask & ~data["u_couple"],
+        }
+        for name, chosen in parts.items():
+            support = cell_support(source, chosen.astype(float), unit_weight)
+            rows.append(
+                {
+                    "children": label,
+                    "cell": name,
+                    **support,
+                    "share_of_families": float(support["estimate"] / total),
+                    "mean_parents_wages_nis_a_month": float(
+                        np.average(month[chosen], weights=unit_weight[chosen])
+                    )
+                    if chosen.any()
+                    else None,
+                }
+            )
+    return rows
+
+
+def weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
+    order = np.argsort(values, kind="stable")
+    cumulative = np.cumsum(weights[order])
+    return float(values[order][np.searchsorted(cumulative, cumulative[-1] / 2)])
+
+
+def median_wages(
+    data: dict[str, np.ndarray], wage: np.ndarray, weights: np.ndarray
+) -> dict[str, float]:
+    earner, person_weight = wage > 0, weights[data["p_hh"]]
+    groups = {
+        "total": earner,
+        "men": earner & ~data["p_female"],
+        "women": earner & data["p_female"],
+    }
+    return {
+        f"median_wage.{name}": weighted_median(wage[mask], person_weight[mask]) / 12
+        for name, mask in groups.items()
+    }
+
+
+def weight_quality(source: np.ndarray, weights: np.ndarray) -> dict[str, float]:
+    merged = aggregate_source_weights(weights, source)
+    positive = merged[merged > 0]
+    median = float(np.median(positive))
+    return {
+        "source_households": int(len(merged)),
+        "source_household_ess": kish(merged),
+        "max_over_positive_median": float(merged.max() / median),
+        "p99_over_positive_median": float(np.quantile(positive, 0.99) / median),
+        "share_of_source_households_above_5_medians": float(
+            (positive > 5 * median).mean()
+        ),
+        "total_households": float(merged.sum()),
+    }
