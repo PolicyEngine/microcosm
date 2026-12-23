@@ -7,7 +7,9 @@ plans and the Roth IRA. Tax records supply the other two amounts.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -57,12 +59,14 @@ __all__ = [
     "US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS",
     "US_RETIREMENT_CONTRIBUTION_REQUIRED_SOURCE_COLUMNS",
     "US_RETIREMENT_CONTRIBUTION_STAGE_NAME",
+    "US_RETIREMENT_COPY_TRAINING_ATTR",
     "US_RETIREMENT_SURVEY_DRAW_ATTR",
     "US_RETIREMENT_WORKPLACE_REMOVALS_ATTR",
     "clear_retirement_draws_for_ira",
     "derive_us_retirement_contributions_from_manifest",
     "impute_us_retirement_contributions_to_puf_support_from_manifest",
     "postprocess_us_retirement_contribution_predictions",
+    "retirement_participation",
     "us_retirement_contributions_signal_gate",
     "us_retirement_contributions_stage_spec",
     "us_retirement_contributions_summary",
@@ -89,6 +93,7 @@ _PUF_PREDICTED_COLUMNS = tuple(
     for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
     if column not in US_LATE_RETIREMENT_PUF_TARGETS
 )
+US_RETIREMENT_COPY_TRAINING_ATTR = "retirement_copy_training"
 US_RETIREMENT_SURVEY_DRAW_ATTR = "retirement_survey_draw"
 US_RETIREMENT_WORKPLACE_REMOVALS_ATTR = "retirement_workplace_removals"
 _PUF_PREDICTORS: tuple[str, ...] = (
@@ -462,6 +467,14 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
     result = copy_for_pandas_writes(frame)
     for column in _PUF_PREDICTED_COLUMNS:
         result.loc[puf_mask, column] = predictions[column].to_numpy(dtype=np.float64)
+    # The forest predicts an account from few holders when few rows have it.
+    result.attrs[US_RETIREMENT_COPY_TRAINING_ATTR] = {
+        "rows": len(training),
+        "rows_with_account": {
+            column: int((training[column] > 0).sum())
+            for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+        },
+    }
     result.attrs[US_RETIREMENT_WORKPLACE_REMOVALS_ATTR] = (
         clear_retirement_draws_for_ira(
             result,
@@ -674,8 +687,14 @@ def with_us_retirement_contribution_inputs(
     seed: int,
     time_period: int,
     donor: pd.DataFrame | None = None,
+    scf_full_extract: str | Path | None = None,
 ) -> Frame:
-    """Split survey totals and fill three inputs beside the two tax deductions."""
+    """Split survey totals and fill three inputs beside the two tax deductions.
+
+    The stage draws again on every call, so a frame that already holds the five
+    amounts still needs ``RETCB_VAL``. ``scf_full_extract`` names a local copy
+    of the pinned survey file, which is otherwise fetched and cached.
+    """
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US retirement contributions require the US schema.")
@@ -715,7 +734,8 @@ def with_us_retirement_contribution_inputs(
                 if op.kind == "derive_retirement_contributions"
             )
             donor = load_scf_retirement_donor(
-                roth_dc_share=derive.parameters["roth_dc_share"]
+                roth_dc_share=derive.parameters["roth_dc_share"],
+                full_extract=scf_full_extract,
             )
         tables["scf_retirement"] = donor
     output = run_source_stage(
@@ -749,12 +769,51 @@ def with_us_retirement_contribution_inputs(
                 f"person for {column!r}."
             )
         person[column] = aligned[column].array
-    for key in (US_RETIREMENT_SURVEY_DRAW_ATTR, US_RETIREMENT_WORKPLACE_REMOVALS_ATTR):
+    for key in (
+        US_RETIREMENT_SURVEY_DRAW_ATTR,
+        US_RETIREMENT_COPY_TRAINING_ATTR,
+        US_RETIREMENT_WORKPLACE_REMOVALS_ATTR,
+    ):
         if key in output.attrs:
             person.attrs[key] = output.attrs[key]
         else:
             person.attrs.pop(key, None)
     return frame.replace_tables(person=person)
+
+
+def retirement_participation(
+    contributions: Mapping[str, np.ndarray], weights: np.ndarray
+) -> dict[str, float]:
+    """Weight of people with only IRAs, only workplace plans, and both."""
+
+    paid = {
+        column: np.nan_to_num(np.asarray(contributions[column], dtype=np.float64)) > 0
+        for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS[:4]
+    }
+    ira = (
+        paid["traditional_ira_contributions_desired"]
+        | paid["roth_ira_contributions_desired"]
+    )
+    workplace = (
+        paid["traditional_401k_contributions_desired"]
+        | paid["roth_401k_contributions_desired"]
+    )
+    return {
+        "ira_only": float(weights[ira & ~workplace].sum()),
+        "workplace_only": float(weights[workplace & ~ira].sum()),
+        "both": float(weights[ira & workplace].sum()),
+    }
+
+
+def _holder_share(
+    weights: np.ndarray, holders: np.ndarray, workplace: np.ndarray
+) -> float | None:
+    """Weighted share of ``holders`` who also pay into a workplace plan."""
+
+    denominator = weights[holders].sum()
+    if denominator <= 0:
+        return None
+    return float(weights[holders & workplace].sum() / denominator)
 
 
 def us_retirement_contributions_summary(frame: Frame) -> dict[str, object]:
@@ -805,33 +864,31 @@ def us_retirement_contributions_summary(frame: Frame) -> dict[str, object]:
         combined, source, rtol=1e-9, atol=1e-6
     )
     traditional = contributions["traditional_ira_contributions_desired"] > 0
-    ira = traditional | (contributions["roth_ira_contributions_desired"] > 0)
     workplace = (contributions["traditional_401k_contributions_desired"] > 0) | (
         contributions["roth_401k_contributions_desired"] > 0
     )
     # Predictions on copies cannot supply a missing survey participation group.
     direct = reconciliation_mask if "RETCB_VAL" in person else ~copies
-    participation = {
-        name: float(weights[direct & mask].sum())
-        for name, mask in {
-            "ira_only": ira & ~workplace,
-            "workplace_only": workplace & ~ira,
-            "both": ira & workplace,
-        }.items()
+    participation = retirement_participation(contributions, weights * direct)
+    # A later pool step clears workplace draws on ACS people with an IRA, so
+    # their shares say nothing about the survey draw.
+    roth = contributions["roth_ira_contributions_desired"] > 0
+    overlap = {
+        kind: {
+            half: _holder_share(weights, rows & holders, workplace)
+            for half, rows in (
+                ("survey", direct),
+                ("copies", copies),
+                ("other", ~direct & ~copies),
+            )
+        }
+        for kind, holders in (("traditional_ira", traditional), ("roth_ira", roth))
     }
-    overlap = {}
-    for half, rows in (("survey", ~copies), ("copies", copies)):
-        holders = rows & traditional
-        denominator = weights[holders].sum()
-        overlap[half] = (
-            float(weights[holders & workplace].sum() / denominator)
-            if denominator > 0
-            else None
-        )
     return {
         "survey_draw": person.attrs.get(US_RETIREMENT_SURVEY_DRAW_ATTR),
         "survey_joint_participation": participation,
-        "workplace_share_among_traditional_ira_contributors": overlap,
+        "workplace_share_among_ira_contributors": overlap,
+        "copy_training": person.attrs.get(US_RETIREMENT_COPY_TRAINING_ATTR),
         "workplace_removals": person.attrs.get(US_RETIREMENT_WORKPLACE_REMOVALS_ATTR),
         "nonzero_shares": {
             column: _share(values) for column, values in contributions.items()
@@ -875,7 +932,10 @@ def us_retirement_contributions_signal_gate(frame: Frame) -> GateResult:
     failures: list[str] = []
     for group, weight in summary["survey_joint_participation"].items():
         if weight <= 0:
-            failures.append(f"No positive-weight survey rows in group {group}.")
+            failures.append(
+                f"No positive-weight survey rows in group {group}. A pool or base "
+                "built before the joint retirement draw must be rebuilt."
+            )
     if summary["allocation_mismatch_rows"]:
         failures.append("Survey contributions do not add up to RETCB_VAL.")
     low, high = summary["nonzero_share_band"]

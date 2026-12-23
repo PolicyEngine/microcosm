@@ -2475,9 +2475,10 @@ def _run_source_operator_chain(
                         "survey_joint_participation": summary[
                             "survey_joint_participation"
                         ],
-                        "workplace_share_among_traditional_ira_contributors": summary[
-                            "workplace_share_among_traditional_ira_contributors"
+                        "workplace_share_among_ira_contributors": summary[
+                            "workplace_share_among_ira_contributors"
                         ],
+                        "copy_training": summary["copy_training"],
                     }
                 removals = finalized_person.attrs.get(
                     US_RETIREMENT_WORKPLACE_REMOVALS_ATTR

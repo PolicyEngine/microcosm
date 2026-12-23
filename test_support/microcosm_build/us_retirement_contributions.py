@@ -8,8 +8,13 @@ from microcosm.build.us_runtime.scf_retirement import (
 )
 
 
-def retirement_donor(*, roth_dc_share: float = 0.15) -> pd.DataFrame:
-    """Cover the age groups, earnings types and two exclusions with one table."""
+def retirement_donor(
+    *, roth_dc_share: float = 0.15, full_extract: object = None
+) -> pd.DataFrame:
+    """Cover the age groups, earnings types and two exclusions with one table.
+
+    It stands in for ``load_scf_retirement_donor`` and reads no file.
+    """
 
     common = dict.fromkeys(SCF_RETIREMENT_SOURCE_COLUMNS, 0.0)
     common.update(yy1=1, x42001=500, x8021=1, x4106=1, x8022=35)

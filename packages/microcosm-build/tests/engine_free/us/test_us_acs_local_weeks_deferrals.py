@@ -428,11 +428,33 @@ def test_the_pass_leaves_every_earlier_draw_unchanged(monkeypatch, tmp_path) -> 
 # ---------------------------------------------------------------------------
 
 
+def test_the_donor_receipt_shows_who_has_only_a_workplace_plan() -> None:
+    donor = _support_donor()
+    person = donor.table("person")
+    for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS:
+        person[column] = 0.0
+    person.loc[:2, _TRADITIONAL_401K] = 500.0
+    person.loc[2:3, _ROTH_IRA] = 200.0
+    # A missing cell and a tax copy add nobody.
+    person.loc[4, _ROTH_401K] = np.nan
+    person.loc[60:, _ROTH_401K] = 1.0
+    summary = require_acs_local_weeks_deferrals_donor(
+        donor.replace_tables(person=person)
+    )
+    assert summary["retirement_participation"] == {
+        "ira_only": 100.0,
+        "workplace_only": 200.0,
+        "both": 100.0,
+    }
+
+
 def test_a_donor_without_a_column_or_the_asec_role_is_refused() -> None:
     donor = _support_donor()
     summary = require_acs_local_weeks_deferrals_donor(donor)
     assert summary["channel"] == "asec"
     assert summary["columns"][_WEEKS]["positive_rows"] > 0
+    # The mix of accounts needs all five, which this small donor lacks.
+    assert summary["retirement_participation"] is None
     tables = {entity: donor.table(entity) for entity in donor.entities}
     tables["person"] = tables["person"].drop(columns=[_ROTH_IRA])
     reduced = Frame(

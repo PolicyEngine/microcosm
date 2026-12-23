@@ -10,6 +10,8 @@ when both tax types are held. One type keeps the full amount even at zero
 balance. Keogh and self-employed main-job payments go to the pension input.
 
 Only two plans have details. Exclude incomplete responses and extra plans.
+The receipt counts exclusions by rule. The public file reports partners and
+contractors as self-employed. A rollover IRA counts as traditional.
 The workplace inputs include employee payments to account plans such as
 403(b) and 457 plans. The Roth share is a proxy within those payments.
 Defined benefits and employer contributions are outside the measured total.
@@ -18,6 +20,8 @@ https://www.federalreserve.gov/econres/files/codebk2022.txt
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -82,6 +86,13 @@ SCF_RETIREMENT_SOURCE_COLUMNS = tuple(
             for suffix in _PLAN_SUFFIXES
         )
     )
+)
+SCF_RETIREMENT_EXCLUSIONS = (
+    "age_sex_or_weight",
+    "main_job",
+    "more_than_two_plans",
+    "ira_answer",
+    "plan_answer",
 )
 _DC_PLAN_TYPES = {2, 5, 6, 21, 22, 25}
 _DB_PLAN_TYPES = {1, 7, 8, 30}
@@ -170,7 +181,7 @@ def extract_scf_retirement_donor(
     if raw[["y1", "yy1"]].isna().any().any() or raw[["y1", "yy1"]].duplicated().any():
         raise ValueError("SCF family/implicate keys must be unique and complete.")
     records = []
-    excluded = 0
+    excluded = dict.fromkeys(SCF_RETIREMENT_EXCLUSIONS, 0)
     people = 0
     for _, row in raw.iterrows():
         for person, fields in enumerate(_PERSON_FIELDS):
@@ -178,24 +189,26 @@ def extract_scf_retirement_donor(
             if person == 1 and age == 0:
                 continue
             people += 1
-            if (
-                not np.isfinite(age)
-                or age <= 0
-                or sex not in {1, 2}
-                or job not in {0, 1, 2}
-                or plans not in {0, 1, 2}
-                or not np.isfinite(row["x42001"])
-                or row["x42001"] <= 0
-            ):
-                excluded += 1
-                continue
             ira = _ira_components(row, fields)
             dc = sum(
                 _plan_amount(row, prefix, hours, weeks)
                 for prefix in _PLAN_PREFIXES[person]
             )
-            if not np.isfinite(ira).all() or not np.isfinite(dc):
-                excluded += 1
+            # Each person counts once, under the first rule that applies.
+            failed = {
+                "age_sex_or_weight": not np.isfinite(age)
+                or age <= 0
+                or sex not in {1, 2}
+                or not np.isfinite(row["x42001"])
+                or row["x42001"] <= 0,
+                "main_job": job not in {0, 1, 2},
+                "more_than_two_plans": plans not in {0, 1, 2},
+                "ira_answer": not np.isfinite(ira).all(),
+                "plan_answer": not np.isfinite(dc),
+            }
+            rule = next((name for name, applies in failed.items() if applies), None)
+            if rule is not None:
+                excluded[rule] += 1
                 continue
             se = ira[2] + (dc if job == 2 else 0.0)
             employer = dc if job != 2 else 0.0
@@ -236,16 +249,23 @@ def extract_scf_retirement_donor(
         "ira_tax_type_method": "balance shares for owners of both types",
         "ira_keogh_mixed_owners": "excluded when contributions are pooled",
         "roth_dc_share": roth_dc_share,
-        "excluded_person_implicates": excluded,
+        "excluded_person_implicates": sum(excluded.values()),
+        "excluded_person_implicates_by_rule": excluded,
         "source_person_implicates": people,
     }
     return donor
 
 
-def load_scf_retirement_donor(*, roth_dc_share: float) -> pd.DataFrame:
-    """Use the same verified 2022 file and cache as the auto loan stage."""
+def load_scf_retirement_donor(
+    *, roth_dc_share: float, full_extract: str | Path | None = None
+) -> pd.DataFrame:
+    """Use the same verified 2022 file and cache as the auto loan stage.
+
+    ``full_extract`` names a local copy. It must match the same pin.
+    """
 
     raw = read_scf_2022_full_extract(
-        fetch_scf_2022_full_extract(), list(SCF_RETIREMENT_SOURCE_COLUMNS)
+        fetch_scf_2022_full_extract() if full_extract is None else full_extract,
+        list(SCF_RETIREMENT_SOURCE_COLUMNS),
     )
     return extract_scf_retirement_donor(raw, roth_dc_share=roth_dc_share)

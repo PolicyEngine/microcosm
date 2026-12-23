@@ -338,14 +338,21 @@ us_immigration_composition_gate
    It counts respondents and spouses separately. Each of the five survey
    imputations gets one fifth of its survey weight. Zero weights, unusable
    answers and pooled contributions from mixed IRA and Keogh owners are
-   excluded. An account balance alone cannot establish a contribution.
+   excluded, and the receipt counts each reason. The public file reports
+   partners and contractors as self-employed. An account balance alone
+   cannot establish a contribution.
 
    The stage matches age groups split at 35, 50 and 65 and the presence
    of wages and self-employment income. It widens age first, then earnings
    type. A workplace deferral always requires wages. A self-employed
    pension requires self-employment income. The stage stops if no donor
-   qualifies. Within a group it matches weighted ranks of contribution
-   totals. It sorts IDs before using the build seed to break ties.
+   qualifies. The SCF describes one main job, so no donor has both kinds of
+   earnings. A person who has both draws from every donor in their age
+   group. Within a group the stage matches weighted ranks of contribution
+   totals. It sorts IDs before using the build seed to break ties. A
+   person's mix therefore depends on who else is in the file. A national
+   build on fewer households than its base can give someone a different mix.
+   Each person's total stays the same.
 
    SCF IRA contributions cover 2021. Workplace contributions cover 2022,
    with a prior amount for variable or stopped contributions. Only the
@@ -357,15 +364,18 @@ us_immigration_composition_gate
    The signal check requires positive survey weight for IRA only,
    workplace only and both. Either IRA type counts. Workplace means
    either 401(k) input. The receipt gives the person-weighted share of
-   traditional IRA contributors with a workplace contribution in each
-   half. A missing denominator gives a null share.
+   traditional IRA contributors, and of Roth IRA contributors, who also
+   pay into a workplace plan. It reports survey rows, copies and other rows
+   apart. A missing denominator gives a null share.
 
    On copies, the primary PUF draw supplies
    the traditional IRA and self-employed pension deductions. Later copies
    inherit both amounts from clone 1. The callback checks their bytes.
    The same five-target quantile regression forest learns from the new
    survey amounts, so its predictions can change. It supplies only the
-   two 401(k) amounts and the Roth IRA on copies. When the tax unit
+   two 401(k) amounts and the Roth IRA on copies. Many contributors now
+   have no IRA, so the receipt also counts the training rows with each
+   account. When the tax unit
    has an IRA deduction, the callback clears both workplace plans for its
    head and spouse. This keeps a predicted plan from reducing the deduction
    again. It also clears the Roth IRA of the person who holds the deduction,

@@ -417,13 +417,18 @@ def release_stage(
     return lambda frame: function(frame, **keywords)
 
 
+_FILE_FLAGS = {"scf_full_extract": "args.scf_full_extract"}
+
+
 def _replay_keywords(call: StageCall, name: str) -> dict[str, object]:
     """Keyword arguments for replaying ``call`` on one frame, or refuse.
 
     The call must read ``x = stage(x, seed=args.seed, time_period=PERIOD, ...)``
     with every other keyword a constant: one positional argument, the frame it
     assigns back to, and the build's seed and period. The module must bind
-    ``PERIOD`` once, to the period the tests replay.
+    ``PERIOD`` once, to the period the tests replay. A keyword in
+    ``_FILE_FLAGS`` may pass its flag, and the replay drops it: the tests
+    supply the table that the flag's file would hold.
     """
 
     statement = ast.parse(call.statement).body[0]
@@ -449,6 +454,10 @@ def _replay_keywords(call: StageCall, name: str) -> dict[str, object]:
                     f"{ast.unparse(keyword.value)}; the tests replay "
                     f"{expected[keyword.arg]}."
                 )
+        elif keyword.arg in _FILE_FLAGS and (
+            ast.unparse(keyword.value) == _FILE_FLAGS[keyword.arg]
+        ):
+            continue
         elif keyword.arg is not None and isinstance(keyword.value, ast.Constant):
             keywords[keyword.arg] = keyword.value.value
         else:

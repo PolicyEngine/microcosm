@@ -1177,6 +1177,8 @@ US_PUF_SUPPORT_BASE_RERUN = replace(
 # This pool has no income-2022 education archive, so the 2023 ASEC archive
 # that the tool still reads in every mode for LKWEEKS is an input of its own,
 # staged only to seed the tool's cache (the same file and pin as above).
+# The base also reads the full 2022 SCF extract for retirement accounts. It
+# isn't seeded: the container downloads it and checks its pinned hash.
 LKWEEKS_ARCHIVE_SEED = HomeSeed(
     input="asec_weeks_unemployed_zip",
     path=ASEC_2023_ARCHIVE_SEED.path,

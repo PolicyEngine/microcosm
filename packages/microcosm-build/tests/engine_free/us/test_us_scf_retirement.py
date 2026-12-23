@@ -119,16 +119,33 @@ def test_defined_benefit_plans_do_not_create_employee_deferrals():
     assert donor.traditional_401k_contributions_desired.iloc[0] == 0
 
 
+def _excluded(donor: pd.DataFrame) -> dict[str, int]:
+    receipt = donor.attrs["scf_retirement"]
+    by_rule = receipt["excluded_person_implicates_by_rule"]
+    assert tuple(by_rule) == scf.SCF_RETIREMENT_EXCLUSIONS
+    assert receipt["excluded_person_implicates"] == sum(by_rule.values())
+    return {rule: count for rule, count in by_rule.items() if count}
+
+
 @pytest.mark.parametrize(
-    "changes", [dict(x11043=14), dict(x4201=3), dict(x11001=-7), dict(x11042=-2)]
+    ("changes", "rule"),
+    [
+        (dict(x11043=14), "plan_answer"),
+        (dict(x4201=3), "more_than_two_plans"),
+        (dict(x11001=-7), "plan_answer"),
+        (dict(x11042=-2), "plan_answer"),
+        (dict(x4106=5), "main_job"),
+        # A person counts once, under the first rule that applies.
+        (dict(x4106=5, x4201=3, x6792=-1), "main_job"),
+    ],
 )
-def test_unusable_workplace_observation_excludes_whole_tuple(changes):
+def test_unusable_workplace_observation_excludes_whole_tuple(changes, rule):
     good = _ira(y1=11)
     bad = _ira(y1=21, x4201=1, x11001=2, x11040=1, x11042=100, x11043=2)
     bad.update(changes)
     donor = scf.extract_scf_retirement_donor(pd.DataFrame([good, bad]))
     assert list(donor.donor_id) == ["11:1:0"]
-    assert donor.attrs["scf_retirement"]["excluded_person_implicates"] == 1
+    assert _excluded(donor) == {rule: 1}
 
 
 def test_stopped_or_variable_contributions_use_observed_prior_year_amount():
@@ -152,7 +169,7 @@ def test_mixed_ira_keogh_contributors_are_excluded_but_pure_keogh_retained():
     assert list(donor.donor_id) == ["21:1:0"]
     assert donor.self_employed_pension_contributions_desired.iloc[0] == 5_000
     assert donor.traditional_ira_contributions_desired.iloc[0] == 0
-    assert donor.attrs["scf_retirement"]["excluded_person_implicates"] == 1
+    assert _excluded(donor) == {"ira_answer": 1}
 
 
 def test_duplicate_source_identity_and_invalid_roth_share_refuse():
@@ -175,7 +192,7 @@ def test_zero_weight_and_invalid_ira_answers_exclude_the_entire_person():
     donor = scf.extract_scf_retirement_donor(raw)
     assert list(donor.donor_id) == ["4:1:0"]
     assert donor.traditional_ira_contributions_desired.iloc[0] == 2_000
-    assert donor.attrs["scf_retirement"]["excluded_person_implicates"] == 3
+    assert _excluded(donor) == {"age_sex_or_weight": 1, "ira_answer": 2}
     assert donor.attrs["scf_retirement"]["source_person_implicates"] == 4
 
 
@@ -185,16 +202,23 @@ def test_shared_cache_and_reader_supply_only_the_declared_columns(monkeypatch):
     assert scf.fetch_scf_2022_full_extract is scf_auto_loans.fetch_scf_2022_full_extract
     assert scf.read_scf_2022_full_extract is scf_auto_loans.read_scf_2022_full_extract
     cached = object()
+    named = "p22i6.dta"
     monkeypatch.setattr(scf, "fetch_scf_2022_full_extract", lambda: cached)
+    paths = []
 
     def read(path, columns):
-        assert path is cached
+        paths.append(path)
         assert columns == list(scf.SCF_RETIREMENT_SOURCE_COLUMNS)
         return pd.DataFrame([_employer()])
 
     monkeypatch.setattr(scf, "read_scf_2022_full_extract", read)
     donor = scf.load_scf_retirement_donor(roth_dc_share=0.25)
     assert donor.roth_401k_contributions_desired.iloc[0] == 1_300
+    monkeypatch.setattr(
+        scf, "fetch_scf_2022_full_extract", lambda: pytest.fail("No fetch is needed.")
+    )
+    scf.load_scf_retirement_donor(roth_dc_share=0.25, full_extract=named)
+    assert paths == [cached, named]
 
 
 def test_shared_reader_checks_the_same_bytes_it_parses(monkeypatch):

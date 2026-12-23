@@ -18,6 +18,9 @@ from microcosm.build.source_runtime import (
 )
 from microcosm.build.spec_engine import load_schema_registry
 from microcosm.build.us_runtime import scf_auto_loans
+from microcosm.build.us_runtime.multispine_pool import (
+    run_multispine_post_clone_source_operator,
+)
 from microcosm.build.us_runtime.puf_support import (
     clone_us_frame_for_puf_support,
     finalize_us_puf_tax_detail_predictions,
@@ -30,6 +33,7 @@ from microcosm.build.us_runtime.retirement_contributions import (
     us_retirement_contributions_summary,
     with_us_retirement_contribution_inputs,
 )
+from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from microcosm.fit import QRF
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_release_base_input import asec_frame
@@ -281,10 +285,15 @@ def test_with_inputs_materializes_signal_and_preserves_reported_total() -> None:
     assert audit["donor"]["ira_contribution_year"] == 2021
     assert audit["seed"] == 0
     assert audit["fallback_cells"] == 1
-    assert gate.details["workplace_share_among_traditional_ira_contributors"] == {
-        "survey": pytest.approx(1 / 3),
-        "copies": None,
+    assert gate.details["workplace_share_among_ira_contributors"] == {
+        "traditional_ira": {
+            "survey": pytest.approx(1 / 3),
+            "copies": None,
+            "other": None,
+        },
+        "roth_ira": {"survey": 1.0, "copies": None, "other": None},
     }
+    assert gate.details["copy_training"] is None
 
 
 def test_stacked_gate_validates_physical_source_and_reconciles_direct_role() -> None:
@@ -305,6 +314,33 @@ def test_stacked_gate_validates_physical_source_and_reconciles_direct_role() -> 
     stacked = stacked.replace_tables(person=person)
     with pytest.raises(SourceRuntimeError, match="RETCB_VAL"):
         us_retirement_contributions_summary(stacked)
+
+
+def test_overlap_keeps_people_without_survey_totals_apart():
+    # The fourth person comes from the ACS and holds only an IRA.
+    summary = us_retirement_contributions_summary(_stacked_frame())
+    assert summary["workplace_share_among_ira_contributors"] == {
+        "traditional_ira": {
+            "survey": 0.5,
+            "copies": pytest.approx(1 / 3),
+            "other": 0.0,
+        },
+        "roth_ira": {"survey": 1.0, "copies": 1.0, "other": None},
+    }
+
+
+def test_loader_reads_the_named_survey_file(monkeypatch):
+    seen = {}
+
+    def load(**options):
+        seen.update(options)
+        return retirement_donor()
+
+    monkeypatch.setattr(module, "load_scf_retirement_donor", load)
+    with_us_retirement_contribution_inputs(
+        _frame(), seed=7, time_period=2024, scf_full_extract="p22i6.dta"
+    )
+    assert seen == {"roth_dc_share": 0.15, "full_extract": "p22i6.dta"}
 
 
 def _tax_draw(*, joint: bool = False) -> Frame:
@@ -710,16 +746,73 @@ def test_only_survey_rows_enter_draw_and_every_copy_cell_survives_derivation():
         )
 
 
+def _pool_half(first_id: int, *, survey: bool) -> Frame:
+    person = _person_source()
+    frame = _frame()
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    person["PERIDNUM"] = pd.array(list("ABCD"), dtype="string")
+    if not survey:
+        person[["RETCB_VAL", "WSAL_VAL", "SEMP_VAL"]] = np.nan
+        person["PERIDNUM"] = pd.array([pd.NA] * 4, dtype="string")
+    tables["person"] = person
+    for table in tables.values():
+        for column in table.columns[table.columns.str.endswith("_id")]:
+            table[column] += first_id
+    return Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")})
+
+
+def test_pool_receipt_carries_the_survey_draw(qrf):
+    pool = assemble_spines(
+        {"asec": _pool_half(0, survey=True), "acs": _pool_half(10**6, survey=False)},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    pool = clone_us_frame_for_puf_support(pool)
+    person = pool.table("person")
+    copies = person["person_support_clone_index"].gt(0)
+    for column in (IRA, PENSION):
+        person[column] = np.where(copies, 50.0, np.nan)
+    result = run_multispine_post_clone_source_operator(
+        pool.replace_tables(person=person), "with_us_retirement_contribution_inputs"
+    )
+    (operator,) = result.receipt["suboperators"]
+    receipt = operator["kernel_receipt"]
+    assert receipt["survey_draw"]["donor"]["excluded_person_implicates_by_rule"]
+    assert set(receipt["survey_joint_participation"]) == {
+        "ira_only",
+        "workplace_only",
+        "both",
+    }
+    assert min(receipt["survey_joint_participation"].values()) > 0
+    overlap = receipt["workplace_share_among_ira_contributors"]
+    assert overlap["traditional_ira"]["survey"] == pytest.approx(1 / 3)
+    # Every copy draws an IRA deduction, and the draw clears its workplace plans.
+    assert overlap["traditional_ira"]["copies"] == 0.0
+    assert receipt["copy_training"]["rows"] == 4
+    assert receipt["copy_training"]["rows_with_account"][ROTH_IRA] == 1
+    json.dumps(receipt)
+
+
 def test_overlap_uses_person_weights_within_each_half_and_only_workplace_plans(qrf):
     frame = _tax_draw(joint=True)
     result = with_us_retirement_contribution_inputs(frame, seed=7, time_period=2024)
     summary = us_retirement_contributions_summary(result)
     # Three survey holders have weights 2, 2 and 5. The first has only a
     # pension beside the IRA. The second has both employee plans.
-    assert summary["workplace_share_among_traditional_ira_contributors"] == {
+    assert summary["workplace_share_among_ira_contributors"]["traditional_ira"] == {
         "survey": pytest.approx(2 / 9),
         "copies": 0.0,
+        "other": None,
     }
+    # The forest learned from the four survey people.
+    training = qrf["training"]
+    assert summary["copy_training"] == {
+        "rows": 4,
+        "rows_with_account": {
+            column: int((training[column] > 0).sum())
+            for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+        },
+    }
+    assert summary["copy_training"]["rows_with_account"][ROTH_IRA] == 1
     assert summary["source_reconciliation_rows"] == 4
     assert summary["allocation_mismatch_rows"] == 0
     assert summary["survey_draw"]["donor"]["excluded_person_implicates"] == 2
@@ -737,9 +830,10 @@ def test_overlap_uses_person_weights_within_each_half_and_only_workplace_plans(q
     # changes the denominator for traditional IRAs alone.
     person.loc[3, [IRA, ROTH_IRA]] = [0.0, 1.0]
     changed = us_retirement_contributions_summary(result.replace_tables(person=person))
-    assert changed["workplace_share_among_traditional_ira_contributors"] == {
+    assert changed["workplace_share_among_ira_contributors"]["traditional_ira"] == {
         "survey": pytest.approx(1 / 2),
         "copies": pytest.approx(2 / 7),
+        "other": None,
     }
     assert changed["survey_joint_participation"]["ira_only"] == 7
 
@@ -759,7 +853,8 @@ def test_survey_gate_needs_each_joint_group_even_if_copies_supply_it(group):
         person.loc[2, WORKPLACE] = 0.0
     gate = us_retirement_contributions_signal_gate(frame.replace_tables(person=person))
     assert not gate.passed
-    assert any(group in failure for failure in gate.failures)
+    (failure,) = [failure for failure in gate.failures if group in failure]
+    assert failure.endswith("must be rebuilt.")
     assert gate.details["allocation_mismatch_rows"] == 0
 
 
