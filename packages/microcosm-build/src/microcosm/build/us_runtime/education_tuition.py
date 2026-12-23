@@ -45,6 +45,7 @@ _MOVE_TOTALS = (
     "displaced_credit",
     "moved_credit",
     "unplaced_credit",
+    "unplaced_returns",
     "weighted_students_in",
     "weighted_students_out",
 )
@@ -128,20 +129,28 @@ def _whole_students(
     held = np.zeros(len(weight))
     total = 0.0
     for k, limit in enumerate(most):
-        nearest = np.floor((goal[k] - total) / weight[k] + 0.5 + 1e-9)
-        held[k] = min(max(nearest, 0.0), limit)
+        short = goal[k] - total
+        fewer = np.floor(short / weight[k])
+        # One more student wins if it lands at least as near.
+        more = (fewer + 1) * weight[k] - short <= short - fewer * weight[k]
+        held[k] = min(max(fewer + more, 0.0), limit)
         total += weight[k] * held[k]
     return held
 
 
 def _move_credit(
     units: pd.DataFrame, students: np.ndarray, *, seed: int
-) -> tuple[np.ndarray, list[dict[str, float | int]]]:
-    """Match displaced returns by income and filing type within one half."""
+) -> tuple[np.ndarray, np.ndarray, list[dict[str, float | int]]]:
+    """Match displaced returns by income and filing type within one half.
+
+    Returns each return's credit, the number of students who share it and the
+    receipt of the moves.
+    """
     credit = units[AOTC_TOTAL].to_numpy(dtype=float)
     weight = units["weight"].to_numpy(dtype=float)
     capacity = _CREDIT_LIMIT * np.where(units["separate"], 0, students)
     placed = np.minimum(credit, capacity)
+    holding = credit_student_counts(placed)
     excess = credit - placed
     band = np.searchsorted(_INCOME_CUTS, units["total_income"], side="right")
     joint = units["joint"].to_numpy(dtype=bool)
@@ -190,7 +199,8 @@ def _move_credit(
         count = float(weight[donors].sum())
         # Only use an oversized return after trying every band and filing
         # type. A tiny shortfall on an existing sample stays unplaced.
-        if not selected and dollars > 0:
+        oversized = not selected and dollars > 0
+        if oversized:
             spare = order[available[order]]
             if len(spare):
                 nearest = spare[np.argmin(abs(weight[spare] - count))]
@@ -217,9 +227,8 @@ def _move_credit(
                 weight[donors], credit_student_counts(excess[donors]), boundaries
             ) * min(1.0, receiver_weight / count)
             held = _whole_students(goal[1:], w, capacity[recipients] / _CREDIT_LIMIT)
-            if not held.any():
-                # Only the oversized return above gets here.
-                held[-1] = 1
+            if oversized:
+                held = np.ones(1)
             caps = _CREDIT_LIMIT * held
             amounts = np.minimum(shares, caps)
             remaining = dollars - w @ amounts
@@ -233,9 +242,11 @@ def _move_credit(
                     break
                 remaining = updated
             placed[recipients] = amounts
+            holding[recipients] = np.where(amounts > 0, held, 0)
         used = [i for i in selected if placed[i] > 0]
         receiver_weight = float(weight[used].sum())
         moved = float(weight[used] @ placed[used])
+        unplaced = max(0.0, dollars - moved)
         records.append(
             {
                 "income_band": b,
@@ -247,16 +258,32 @@ def _move_credit(
                 "weighted_students_in": float(
                     weight[donors] @ credit_student_counts(excess[donors])
                 ),
-                "weighted_students_out": float(
-                    weight[used] @ credit_student_counts(placed[used])
-                ),
+                "weighted_students_out": float(weight[used] @ holding[used]),
                 "receiver_weight": receiver_weight,
                 "moved_credit": moved,
-                "unplaced_credit": max(0.0, dollars - moved),
+                "unplaced_credit": unplaced,
+                # The returns whose credit this is. Less than a cent is rounding.
+                "unplaced_returns": len(donors) if unplaced >= 0.01 else 0,
                 "weight_difference": receiver_weight - count,
             }
         )
-    return placed, records
+    return placed, holding, records
+
+
+def _too_few(*counts: int) -> bool:
+    return any(0 < count < RECEIPT_MIN_RECORDS for count in counts)
+
+
+def disclosed_share_bound(record: dict[str, object]) -> dict[str, object]:
+    """Return the share bound's record without any one return's credit or tuition.
+
+    The largest draw is one return's. The clipped dollars go too when fewer
+    returns than the floor were clipped.
+    """
+    hidden = ["largest_weighted_draw_before", "largest_weighted_draw_after"]
+    if _too_few(record["clipped_row_count"]):
+        hidden += ["clipped_mass_before", "clipped_mass_after"]
+    return {**record, **dict.fromkeys(hidden)}
 
 
 def disclosed_placement(
@@ -265,16 +292,16 @@ def disclosed_placement(
     """Return the receipt without any figure on fewer returns than the floor.
 
     One small group hides every group, because the others and the total would
-    give it away by subtraction. The total stays if it passes the floor itself.
-    The credit before placement stays unless a few returns kept theirs, which
-    the total would give away in the same way.
+    give it away by subtraction. The total stays if the returns behind each of
+    its amounts pass the floor, those with unplaced credit included. The credit
+    before placement goes with the total, and when a few returns kept theirs:
+    set beside the finished amounts, it would give either away.
     """
 
-    def small(*counts: int) -> bool:
-        return any(0 < count < RECEIPT_MIN_RECORDS for count in counts)
-
     def withhold(row: dict[str, object]) -> bool:
-        return small(row["displaced_returns"], row["receiving_returns"])
+        return _too_few(
+            row["displaced_returns"], row["receiving_returns"], row["unplaced_returns"]
+        )
 
     result = dict(receipt)
     moves = receipt["aotc_moves"]
@@ -287,11 +314,12 @@ def disclosed_placement(
         total = None
         result["unplaced_aotc_credit"] = None
     result["aotc_moves_total"] = total
-    if small(result.pop("kept_aotc_returns")):
+    kept = result.pop("kept_aotc_returns")
+    if total is None or _too_few(kept):
         before = {"withheld": True, "donor": None, "copies": None}
     result["aotc_before_placement"] = before
     for kind in ("separate_llc", "unplaced_llc"):
-        withheld = small(receipt[f"{kind}_returns"])
+        withheld = _too_few(receipt[f"{kind}_returns"])
         result[f"{kind}_withheld"] = withheld
         if withheld:
             for name in ("returns", "weight", "tuition"):
@@ -317,7 +345,10 @@ def place_education_tuition(
             "Education needs unique people linked to the selected returns."
         )
     enrollment = people["is_full_time_college_student"]
-    if not enrollment.isin([True, False]).all():
+    # isin([True, False]) would also take the numbers 0 and 1.
+    if enrollment.isna().any() or pd.api.types.infer_dtype(
+        enrollment, skipna=False
+    ) not in {"boolean", "empty"}:
         raise ValueError("Education needs a known college student flag.")
     student = enrollment.to_numpy(dtype=bool)
     ages = pd.to_numeric(people["age"], errors="raise").to_numpy(dtype=float)
@@ -328,15 +359,14 @@ def place_education_tuition(
     weights = units["weight"].to_numpy(dtype=float)
     kept = (units[AOTC_TOTAL].to_numpy(dtype=float) > 0) & (weights > 0)
     kept &= (students > 0) & ~units["separate"].to_numpy(dtype=bool)
-    credit, moves = _move_credit(units, students, seed=seed)
-    needed = credit_student_counts(credit)
+    credit, holding, moves = _move_credit(units, students, seed=seed)
     ordered = np.lexsort((ids, ages, unit))
     ordered = ordered[student[ordered]]
     rank = np.arange(len(ordered)) - np.repeat(students.cumsum() - students, students)
-    holders = ordered[rank < needed[unit[ordered]]]
+    holders = ordered[rank < holding[unit[ordered]]]
     aotc = np.zeros(len(people), dtype=bool)
     aotc[holders] = True
-    share = credit[unit[holders]] / needed[unit[holders]]
+    share = credit[unit[holders]] / holding[unit[holders]]
     tuition = np.zeros(len(people))
     tuition[holders] = np.minimum(share, 2_000) + 4 * np.maximum(share - 2_000, 0)
 

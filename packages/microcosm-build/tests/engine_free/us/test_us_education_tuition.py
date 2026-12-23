@@ -16,7 +16,9 @@ from microcosm.build.us_runtime.education_tuition import (
     LLC_TOTAL,
     TUITION,
     _receivers,
+    _whole_students,
     disclosed_placement,
+    disclosed_share_bound,
     place_education_tuition,
 )
 from microcosm.build.us_runtime.education_tuition import (
@@ -52,6 +54,10 @@ def _units(credit, tuition=0, weight=1, income=30_000, joint=False, separate=Fal
         },
         index=np.arange(1, len(credit) + 1),
     )
+
+
+def credit_by_unit(units):
+    return units[AOTC_TOTAL]
 
 
 def _people(units, students, ages=20, roles="HEAD"):
@@ -324,6 +330,48 @@ def test_mixed_credits_keep_the_donors_total_of_students():
     assert group["unplaced_credit"] == 12_500
 
 
+def test_a_receiver_shares_its_credit_among_the_students_chosen_for_it():
+    # The donor holds ten weighted students, so the one receiver takes two.
+    # Its $2,250 would fit one student, but that would leave six.
+    units = _units([2_700, 0], weight=[5, 6])
+    people = _people([1, 2, 2], [False, True, True])
+    placed, receipt = place_education_tuition(people, units, seed=2)
+    assert placed[TUITION].tolist() == [0, 1_125, 1_125]
+    (group,) = receipt["aotc_moves"]
+    assert group["weighted_students_in"] == 10
+    assert group["weighted_students_out"] == 12
+    assert group["moved_credit"] == pytest.approx(13_500)
+
+
+def test_the_last_heavy_return_takes_one_student():
+    units = _units([10_000, 0], weight=[1, 2.5])
+    people = _people([1, 2, 2], [False, True, True])
+    placed, receipt = place_education_tuition(people, units, seed=2)
+    assert placed[TUITION].tolist() == [0, 4_000, 0]
+    (group,) = receipt["aotc_moves"]
+    assert group["weighted_students_out"] == 2.5
+    assert group["moved_credit"] == 6_250
+    assert receipt["unplaced_aotc_credit"] == 3_750
+
+
+@pytest.mark.parametrize(
+    "goal,weight,expected",
+    [
+        # Two and a half of the second are as near as three: round up.
+        ([3.0], [1.2], [3]),
+        # Three are a hair further away than two.
+        ([3.0], [1.2000000001], [2]),
+        # Donors that end where a receiver does add nothing to the next.
+        ([2.0, 2.0, 4.0], [1.0, 1.0, 1.0], [2, 0, 2]),
+        # A weight too small to change the running total.
+        ([1.0, 1.0 + 1e-17, 2.0], [1.0, 1e-17, 1.0], [1, 0, 1]),
+    ],
+)
+def test_whole_students_land_nearest_the_goal(goal, weight, expected):
+    held = _whole_students(np.array(goal), np.array(weight), np.full(len(goal), 3.0))
+    assert held.tolist() == expected
+
+
 @pytest.mark.parametrize("seed", range(5))
 def test_rounding_adds_half_of_one_return_at_most(seed):
     draw = np.random.default_rng(seed)
@@ -335,7 +383,12 @@ def test_rounding_adds_half_of_one_return_at_most(seed):
     placed, receipt = place_education_tuition(people, units, seed=seed)
     (group,) = receipt["aotc_moves"]
     extra = group["weighted_students_out"] - group["weighted_students_in"]
-    assert extra <= weight.max() / 2
+    holders = (placed[TUITION] > 0).groupby(people["person_tax_unit_id"]).sum()
+    received = holders.index[(holders > 0) & (credit_by_unit(units) == 0)]
+    assert extra <= units.loc[received, "weight"].max() / 2 + 1e-9
+    assert group["weighted_students_out"] == pytest.approx(
+        units["weight"] @ holders.reindex(units.index)
+    )
     assert group["moved_credit"] + group["unplaced_credit"] == pytest.approx(
         group["displaced_credit"]
     )
@@ -404,6 +457,37 @@ def test_one_small_group_hides_every_group_but_not_the_total():
     assert shown["aotc_moves_total"]["displaced_credit"] == 27_500
     assert shown["unplaced_aotc_credit"] == 0
     assert not {25_000, 2_500, 1, 10} & set(_numbers(shown))
+
+
+def test_one_return_that_found_no_place_hides_the_total():
+    # Ten returns move in full. The total less what moved is the credit of the
+    # one that found no receiver.
+    full = _receipt([10, 1], [10, 0])
+    assert [row["unplaced_returns"] for row in full["aotc_moves"]] == [0, 1]
+    shown = disclosed_placement(full, _BEFORE)
+    assert shown["aotc_moves"] is None and shown["aotc_moves_total"] is None
+    assert shown["unplaced_aotc_credit"] is None
+    assert shown["aotc_before_placement"]["withheld"]
+    assert "kept_aotc_returns" not in shown
+
+
+@pytest.mark.parametrize("clipped,shown", [(0, True), (9, False), (10, True)])
+def test_share_bound_record_leaves_out_one_returns_draw(clipped, shown):
+    record = {
+        "output": AOTC_TOTAL,
+        "clipped_row_count": clipped,
+        "clipped_mass_before": 5.0,
+        "clipped_mass_after": 4.0,
+        "largest_weighted_draw_before": 1_700.0,
+        "largest_weighted_draw_after": 1_700.0,
+        "recipient_count": 40,
+    }
+    result = disclosed_share_bound(record)
+    assert result["largest_weighted_draw_before"] is None
+    assert result["largest_weighted_draw_after"] is None
+    assert result["clipped_mass_before"] == (5.0 if shown else None)
+    assert result["clipped_mass_after"] == (4.0 if shown else None)
+    assert result["clipped_row_count"] == clipped and result["recipient_count"] == 40
 
 
 @pytest.mark.parametrize(

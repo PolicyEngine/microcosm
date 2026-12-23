@@ -35,6 +35,7 @@ from microcosm.build.us_runtime.education_tuition import (
     LLC_TOTAL,
 )
 from microcosm.build.us_runtime.puf_support import (
+    PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE,
     _credit_before_placement,
     _sparsify_tax_unit_output_to_donor_positive_rate,
     finalize_us_puf_tax_detail_predictions,
@@ -534,6 +535,16 @@ def test_placement_survives_education_and_preserves_survey(policy):
         absent_cells=policy,
     )
     assert records[-1]["unplaced_aotc_credit"] == 0
+    # The bound's own record would show the one draw that carries each total.
+    bounds = {
+        row["output"]: row
+        for row in records
+        if row["rule"] == PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE
+    }
+    for name in EDUCATION_TOTALS:
+        assert bounds[name]["recipient_count"] == 100
+        assert bounds[name]["largest_weighted_draw_before"] is None
+        assert bounds[name]["largest_weighted_draw_after"] is None
     finished = with_us_education_inputs(placed, seed=73, time_period=2024)
     for entity in finished.entities:
         assert set(EDUCATION_TOTALS).isdisjoint(finished.table(entity).columns)
@@ -810,7 +821,7 @@ def test_only_the_retiring_pool_reads_a_missing_student_flag_as_no(missing):
     for policy, source in (("preserve_nulls", frame), ("legacy_zero_fill", base)):
         with pytest.raises(ValueError, match="known college student flag"):
             finalize(policy, source)
-    for wrong in (2, "True"):
+    for wrong in (2, 1, 0.0, "True"):
         broken = flags.copy()
         broken.iloc[2] = wrong
         with pytest.raises(ValueError, match="known college student flag"):

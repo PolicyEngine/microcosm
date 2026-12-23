@@ -96,7 +96,7 @@ def test_constant_derived_domain_counts_are_complete(
     }
     assert target_counts == {
         "gap_fill_stacked_spine": 51,
-        "primary_puf_qrf": 66,
+        "primary_puf_qrf": 65,
         "late_producer_dag": 74,
     }
     assert "primary_effective_predictor_tuples" not in imputation["chaining"]
@@ -115,7 +115,7 @@ def test_constant_derived_domain_counts_are_complete(
         for stage in ("primary_puf_qrf", "late_producer_dag")
     }
     assert modeled_output_scopes == {
-        "primary_puf_qrf": {"puf_clone": 66},
+        "primary_puf_qrf": {"puf_clone": 65},
         "late_producer_dag": {"whole_pool": 74},
     }
     assert all(
@@ -127,7 +127,7 @@ def test_constant_derived_domain_counts_are_complete(
 
     producer_graph = imputation["producer_graph"]
     assert len(producer_graph["nodes"]) == 38
-    assert len(producer_graph["ownership_matrix"]) == 18
+    assert len(producer_graph["ownership_matrix"]) == 60
     assert (
         not {
             "edges",
@@ -147,7 +147,7 @@ def test_constant_derived_domain_counts_are_complete(
     primary_node = next(
         node for node in producer_graph["nodes"] if node["id"] == "primary_puf_qrf"
     )
-    assert len(primary_node["outputs"]) == 36
+    assert len(primary_node["outputs"]) == 43
     assert (
         sum(
             len(node["outputs"])
@@ -156,7 +156,7 @@ def test_constant_derived_domain_counts_are_complete(
         )
         == 0
     )
-    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 94
+    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 103
     compiled_schedule = project_imputation_legacy_payloads(
         imputation,
         sources_document=sources,
@@ -224,14 +224,14 @@ def test_constant_derived_domain_counts_are_complete(
         for step in local_steps
     )
     assert all(step["kernel"].startswith("kernel:") for step in take_up_steps)
-    assert len(battery["metric_registry"]) == 144
+    assert len(battery["metric_registry"]) == 146
     assert len(battery["joint_metric_registry"]) == 1
     assert "metric_counts" not in battery
     assert "declared_surface" not in battery
     assert "completeness" not in battery
     battery_views = derive_battery_registry_views(battery)
     assert battery_views["metric_counts"] == {
-        "boolean_incidence": 56,
+        "boolean_incidence": 58,
         "categorical_tvd": 4,
         "monetary_sign_separated": 84,
     }

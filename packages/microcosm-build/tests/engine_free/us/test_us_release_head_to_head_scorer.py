@@ -1301,15 +1301,15 @@ def test_canonical_battery_contract_matches_production_registries() -> None:
 
     single = len(module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY)
     joint = len(module.CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY)
-    assert single == 144
+    assert single == 146
     assert joint == 1
     assert len(contract) == single + joint
-    assert sum(len(row["metric_legs"]) for row in contract.values()) == 397
+    assert sum(len(row["metric_legs"]) for row in contract.values()) == 399
     assert (
         sum(row["metric"] == "monetary_sign_separated" for row in contract.values())
         == 84
     )
-    assert sum(row["metric"] == "boolean_incidence" for row in contract.values()) == 56
+    assert sum(row["metric"] == "boolean_incidence" for row in contract.values()) == 58
     assert sum(row["metric"] == "categorical_tvd" for row in contract.values()) == 5
     assert (
         "person/source_operator_immigration/"

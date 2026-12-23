@@ -66,14 +66,14 @@ def test_us_compiles_exact_stage_dag_and_lossless_producer_graph(
     assert len(graph.waves) == 6
     assert len(graph.order) == 38
     assert len(set(graph.order)) == 38
-    assert len(graph.ownership_matrix) == 18
-    assert graph.compiled_output_count == 231
+    assert len(graph.ownership_matrix) == 60
+    assert graph.compiled_output_count == 242
     assert graph.schedule_sha256 == US_SCHEDULE_SHA256
     assert sha256_json(graph.schedule_wire()) == US_SCHEDULE_SHA256
 
     authored = graph.authored
     assert authored is not None
-    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 94
+    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 103
     assert compiled_us.stage_dag.edges == graph.edges
     assert compiled_us.stage_dag.waves == graph.waves
     assert compiled_us.stage_dag.order == graph.order
@@ -88,7 +88,7 @@ def test_us_ownership_matrix_is_cell_closed(compiled_us: CompiledSpecIR) -> None
         (row["entity"], row["target"], row["origin"], row["clone_index"])
         for row in rows
     }
-    assert len(cell_keys) == len(rows) == 18
+    assert len(cell_keys) == len(rows) == 60
     for row in rows:
         final = [
             action["producer"]
