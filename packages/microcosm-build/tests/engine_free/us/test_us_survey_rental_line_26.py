@@ -660,10 +660,10 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
         "load_asec_education_assistance_sources",
         "load_asec_public_assistance_type_sources",
         "load_asec_pension_sources",
-        "_puf_tax_unit_donor_from_h5",
         "_puf_e01000_reconciliation_basis",
     ):
         monkeypatch.setattr(builder, name, lambda *args, **kwargs: None)
+    monkeypatch.setattr(builder, "_checked_puf_donor", lambda args: (None, {}))
     for name in (
         "derive_us_cps_carried_inputs",
         "with_us_prior_year_income_inputs",

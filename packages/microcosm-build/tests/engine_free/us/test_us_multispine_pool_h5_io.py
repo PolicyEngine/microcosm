@@ -2035,6 +2035,22 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
                 if (declared_input["entity"], declared_input["column"])
                 != ("spm_unit", "@effective:spm_unit_tenure_type")
             ]
+        if row.get("producer") == "source:with_us_retirement_contribution_inputs":
+            # Schema 16 read neither of the tax record's retirement deductions.
+            # Today's contract names each twice: as an input, and as an output
+            # of the primary fit.
+            deductions = {
+                f"{prefix}{column}"
+                for column in (
+                    late_producer_registry_module.US_LATE_RETIREMENT_PUF_TARGETS
+                )
+                for prefix in ("", "@effective:")
+            }
+            row["declared_inputs"] = [
+                declared_input
+                for declared_input in row["declared_inputs"]
+                if declared_input["column"] not in deductions
+            ]
         source_config_receipt = row["available_input_receipts"].get(source_config_key)
         if not isinstance(source_config_receipt, dict):
             continue

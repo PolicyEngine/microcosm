@@ -1430,6 +1430,10 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     )
 
     monkeypatch.setattr(builder, "derive_us_cps_carried_inputs", add_age)
+    # These synthetic arguments carry no facts to age a tax-record donor with.
+    monkeypatch.setattr(
+        builder, "_checked_puf_donor", lambda _args: (None, {"tail_preflight": {}})
+    )
     identity_transforms = (
         "with_us_prior_year_income_inputs",
         "with_us_relationship_inputs",
