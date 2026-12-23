@@ -272,8 +272,9 @@ def test_a_reading_s_memory_with_one_worker_is_read_written_and_merged() -> None
     assert (moved.before.value, moved.after.value) == (29 * GIB, 31 * GIB)
 
 
-#: The December 2026 national build's runs whose pools the packaged model
-#: reads (tracker task 4.1 · 1). Both ran with batches of 2,000 households.
+#: The December 2026 runs whose pools the packaged model reads (tracker task
+#: 4.1 · 1), a certification and a release of two different national builds.
+#: Both ran with batches of 2,000 households.
 POOLED_CERTIFICATION_RUN = (
     "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z-certify"
 )

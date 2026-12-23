@@ -378,9 +378,10 @@ same task moved the file to version 3, after tracker task 3.2 · 1 moved it to
 version 2.
 
 **Ten runs of 15 to 19 December 2026**, read by tracker task 4.1 · 1 (24
-December 2026). They are the newest reading of each of the 100 full-size steps
-that the refresh tool lists. Each ran on code with every change of the US build
-memory project's stages 1 and 2 (`4ad327887` is the last of them):
+December 2026). Nine of them hold the newest reading of each of the 100
+full-size steps that the refresh tool lists, which leaves out dry runs; the
+tenth is a dry run. Each ran on code with every change of the US build memory
+project's stages 1 and 2 (`4ad327887` is the last of them):
 
 | Run | What it is | Commit | Started (UTC) |
 |---|---|---|---|
@@ -420,7 +421,7 @@ builds use. The planner plans each 25% higher:
 Only post-export scoring plans its main process from this file. The other
 pools plan when they start, from the build process's footprint then.
 
-A figure is the largest of the three readings kept, so for a step that a
+A figure is the largest of the readings kept, up to three, so for a step that a
 change made smaller it can still be an earlier build's: `target_compilation`
 keeps its 76.4 GiB of 27 November beside the 31.3 GiB of 16 December.
 
@@ -523,20 +524,23 @@ or `--run-file` when one of these is among them:
   runs, and the steps after calibration would look smaller than a full build's.
   To recognise one:
   - the start event of the release run's `calibrating` stage has
-    `default_dataset_method` `l0_refit`, where a full build's has
-    `dense_no_l0`;
+    `default_dataset_method` `l0_refit`, or `exact_k_sampford_refit` for a
+    build of an exact number of households, where a full build's has
+    `dense_no_l0` or `full_pool_refit`;
   - the release manifest's `default_dataset` record has `"sparse": true`;
   - the certification run has the release's run ID with `-certify` added, and
     its scoring progress counts far fewer batches: a full build of 345,942
     households has 173 batches of 2,000.
+
+  For example, the national release
+  `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z` (`l0_refit`) and
+  its certification were left out of the December refresh. They ran before
+  that merge, on its branch, and on code without any stage 2 change.
 - **A run on older code** than the newest reading: it started later, so it
   becomes the newest reading, and the list of steps above 28 GiB shows memory
   that a later change has already removed. Compare its commit with the change:
   `gh api repos/PolicyEngine/microcosm/compare/<change>...<commit> --jq
-  .behind_by` prints 0 when the commit holds it. For example, the national
-  release `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z` and its
-  certification, on code without any stage 2 change, were left out of the
-  December refresh.
+  .behind_by` prints 0 when the commit holds it.
 - **A check of one change** that nobody used as a build, such as the four
   `cow-check-2-2-6-…` base runs of 14 December 2026.
 

@@ -600,8 +600,10 @@ footprint when compilation starts, the base and JCT reform household
 waiting and the workers' caps within the memory budget, and for an input run
 the release process's footprint when the run starts, 1 GiB for the run's
 results and the workers' caps. A count set in the variable is not held to the
-budget, with each worker capped at W (one worker's planned peak: 6 GiB, or
-the cost model's measured figure plus 25%) or more, so it can plan past it.
+budget, with each worker capped at W (one worker's planned peak: the cost
+model's measured figure plus 25%, at 2,000-household batches 6.4 GiB for
+compilation and 1.6 to 2.9 GiB for an input run) or more, so it can plan past
+it.
 Target compilation starts no more workers than units may run at once (10 at
 2,000-household batches), whatever the count; an input run starts as many
 workers as the count, up to its number of household batches, so a count above
@@ -688,18 +690,18 @@ At 2,000-household batches and the default memory budget:
   about 12.5 GiB, and the driver then refuses a run that would certify before
   its first stage. But certification's comparison with the national release
   runs a second large process beside the same workers, which the planner does
-  not count: the two peaked at up to 10.6 GiB together in its first two
-  minutes on 16 December, more than a 12.5 GiB machine's budget of 9.4 GiB, so
-  the supervisor would stop the stage hours in. On 16 GiB, the two and one
-  worker can reach about the whole 12 GiB budget.
-- On Linux, check the plan that certification prints. The measured figures come
-  from a Mac, and a worker may need about 0.7 GiB more on Linux (an estimate).
-  If the plan caps each worker below about 4.4 GiB, set
-  `MICROCOSM_POST_EXPORT_WORKERS` to ⌊(budget − 5.4 GiB) ÷ 4.4 GiB⌋. That
-  happens on many machines below about 96 GiB with 16 cores (not on 32 GiB),
-  and at 128 GiB with 32 cores. The release's pools have the same limit, set
-  with `MICROCOSM_BUILD_ENGINE_WORKERS`; see "Worker counts on Linux" in
-  `docs/us-release-build-rule.md`.
+  not count. On 16 December the two held 9.2 GiB at the last reading before the
+  comparison's workers started, and a 12.5 GiB machine's budget is 9.4 GiB, so
+  there the supervisor would stop the stage hours in.
+- For the same reason some machines need fewer workers than the planner
+  chooses. Work out ⌊(budget − 8.4 GiB) ÷ 3.7 GiB⌋, at least one. On Linux
+  divide by 4.4 GiB: the measured figures come from a Mac, and a worker may
+  need about 0.7 GiB more there (an estimate). If the plan that certification
+  prints has more workers, set `MICROCOSM_POST_EXPORT_WORKERS` to this count:
+  2 in place of 3 on 24 GiB, and on Linux 3 in place of 4 on 32 GiB. "Workers
+  for the comparison" in `docs/us-release-build-rule.md` lists more sizes, and
+  "Worker counts on Linux" there says when the release's own pools need fewer
+  workers, and which count of `MICROCOSM_BUILD_ENGINE_WORKERS` suits them all.
 
 Each worker's cap is (memory budget − the certifying process's planned peak) ÷
 workers, at least one worker's planned peak, so the certifying process's

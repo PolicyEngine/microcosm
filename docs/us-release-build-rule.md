@@ -995,14 +995,12 @@ stops certification.
     18.7 GiB (larger batches). The smallest machine for certification is
     still 16 GiB. The planner counts one large process beside the workers,
     and the comparison runs two: the certifying process, and the scoring
-    tool's own, which loads each build. In the comparison's first two
-    minutes on 16 December they peaked at 5.7 and 4.9 GiB, up to 10.6 GiB
-    together without the workers, and a 12.5 GiB machine's budget is 9.4
-    GiB: Route A would stop certification there, hours in. A 16 GiB machine
-    has no memory to spare either: once a build's household files are
-    written the two processes hold about 8.4 GiB, and with the largest
-    comparison worker measured (3.68 GiB) that is about its 12 GiB budget. On
-    32 GiB, with 4 such workers, it is about 23.1 of 24 GiB.
+    tool's own, which loads each build. On 16 December the two held 9.2 GiB
+    at the last reading before the comparison's workers started. A 12.5 GiB
+    machine's budget is 9.4 GiB, so there the first worker would take
+    certification past it, and Route A would stop certification hours in.
+    "Workers for the comparison" below gives the count that a larger machine
+    has room for.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the planner gives, even when they do not fit
     within the budget; `serial`: every pass in the certifying process, as
@@ -1158,34 +1156,63 @@ stops certification.
     if it did, and the report of every pool the scorer ran
     (worker starts, failed attempts, peak worker memory). That record is run
     metadata, outside every output comparison (decision 1.1 · 1).
+  - Workers for the comparison: once a build's household files are written,
+    the comparison's two large processes hold about 8.4 GiB (16 and 17
+    December), and the planner plans 5.4 GiB for one. So on some machines the
+    planned workers can take the comparison past the budget, and Route A then
+    stops certification. The count that fits is ⌊(budget − 8.4 GiB) ÷ w⌋, at
+    least one, where w is the most memory a comparison worker needs: 3.7 GiB
+    on a Mac (3.68 GiB is the largest measured), and 4.4 GiB on Linux (see
+    the next point). Where the plan has more workers, set
+    `MICROCOSM_POST_EXPORT_WORKERS` to this count. With batches of 2,000
+    households and the default budget:
+
+    | Machine | Planned | Fits on a Mac | Fits on Linux |
+    |---|---|---|---|
+    | 16 GiB | 1 | 1 | 1 |
+    | 18 GiB | 2 | 1 | 1 |
+    | 24 GiB | 3 | 2 | 2 |
+    | 32 GiB | 4 | 4 | 3 |
+    | 64 GiB, 16 cores | 10 | 10 | 9 |
+    | 128 GiB, 18 cores | 17 | 17 | 17 |
+    | 128 GiB, 32 cores | 22 | 22 | 19 |
+
+    The count is cautious: it puts every worker at its largest at the same
+    time. In the December comparison, 8 workers and the two processes held at
+    most 27.6 GiB, where this sum gives 37.8 GiB. A 16 GiB machine has
+    little to spare: one worker at its largest takes the comparison to about
+    the whole 12 GiB budget. So can loading the second build, when the
+    scoring tool reaches 6.2 GiB beside a certifying process of up to 5.7
+    GiB.
   - Worker counts on Linux: the measured figures come from a Mac. On Linux
     a worker's memory is read differently (resident plus swapped memory),
     and may be about 0.7 GiB higher (an estimate). A unit whose worker goes
-    over its cap twice stops certification or the build. So on Linux, when
-    the printed plan caps a worker below its measured figure plus 0.7 GiB,
-    set fewer workers: `MICROCOSM_POST_EXPORT_WORKERS` for certification,
-    `MICROCOSM_BUILD_ENGINE_WORKERS` for target compilation and the input
-    runs.
+    over its cap twice stops certification or the build. So on Linux a worker
+    needs a cap of its measured figure plus 0.7 GiB.
     - Certification needs about 4.4 GiB per worker, because its largest
-      measured worker is the comparison's, 3.68 GiB. With batches of 2,000
-      households the planner gives less on many machines below about 96 GiB
-      with 16 cores, such as 10 workers at 4.26 GiB on 64 GiB, though not on
-      32 GiB (4 workers at 4.66 GiB), and at 128 GiB with 32 cores (22
-      workers at 4.12 GiB). Set ⌊(budget − 5.4 GiB) ÷ 4.4 GiB⌋ workers there:
-      9 and 20.
+      measured worker is the comparison's, 3.68 GiB (a reform pass reached
+      3.21 GiB in December). The Linux counts above give each worker at
+      least that.
     - Target compilation's cap is never below 6.4 GiB, above the 5.8 GiB it
-      needs. An input run can get too little on a machine with many cores for
-      its memory: SNAP eligibility's 8 workers at about 2.0 GiB on 32 GiB with
-      16 cores, where each needs about 2.3 GiB. 5 workers fit every input run
-      there. The measured figures are in
-      [`docs/stage-cost-model.md`](stage-cost-model.md).
-  - Where the interim figures come from (only those for batches of more than
-    2,000 households are still used): 1.4 · 6 set 5 GiB per worker and 3 GiB
-    for the certifying process from reform passes over 2,000-household
-    batches (about 3.5-4.7 GiB over two). In the export probe at the release
-    tool's default of 5,000 households per batch (28 November, a 12%
-    subsample of a published file), one reform pass, the smoke's
-    `state_income_tax@2024` reform, reached 5.93 GiB in a worker, and the
+      needs.
+    - An input run can get too little on a machine with many cores for its
+      memory: SNAP eligibility's 8 workers at about 2.0 GiB on 32 GiB with
+      16 cores, where each needs about 2.3 GiB. `MICROCOSM_BUILD_ENGINE_WORKERS`
+      sets fewer, but for target compilation too, and a count set by hand is
+      not held to the budget: 5 workers would suit SNAP eligibility there,
+      and would plan target compilation at 43.8 GiB against a 24 GiB budget.
+      So set the count that target compilation gets by itself, about
+      ⌊(budget − 11.9 GiB) ÷ 6.4 GiB⌋: 1 on 32 GiB and 5 on 64 GiB, or
+      `serial` where it comes to 0. The input runs then take longer. The
+      measured figures are in [`docs/stage-cost-model.md`](stage-cost-model.md).
+  - Where post-export scoring's interim figures come from (of these, only
+    those for batches of more than 2,000 households are still used): 1.4 · 6
+    set 5 GiB per worker and 3 GiB for the certifying process from reform
+    passes over 2,000-household batches in November (about 3.5-4.7 GiB over
+    two; the December certification's largest was 3.21 GiB). In the export
+    probe at the release tool's default of 5,000 households per batch (28
+    November, a 12% subsample of a published file), one reform pass, the
+    smoke's `state_income_tax@2024` reform, reached 5.93 GiB in a worker, and the
     certifying process's footprint was 4.05 GiB when the workers started;
     Anthony raised the figures to 8 GiB and 6 GiB. That probe measured 24 of
     the 108 reform units; reform validation's did not run, because its
