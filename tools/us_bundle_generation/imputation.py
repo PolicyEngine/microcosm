@@ -2146,13 +2146,14 @@ def _assert_invariants(
         "gap_fill_stacked_spine": (13, 51),
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
-        "primary_puf_qrf": (1, 65),
-        "late_producer_dag": (19, 72),
+        # Two education totals replaced the tuition target.
+        "primary_puf_qrf": (1, 66),
+        "late_producer_dag": (19, 74),
     }
     expected_dtypes = {
         "gap_fill_stacked_spine": {"bool": 20, "float": 30, "int": 1},
-        "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
-        "late_producer_dag": {"bool": 17, "float": 52, "int": 1, "str": 2},
+        "primary_puf_qrf": {"bool": 8, "float": 56, "int": 2},
+        "late_producer_dag": {"bool": 19, "float": 52, "int": 1, "str": 2},
     }
     for stage, (family_count, target_count) in expected.items():
         rows = by_stage.get(stage, [])

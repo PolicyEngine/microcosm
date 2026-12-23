@@ -293,41 +293,153 @@ def test_light_receivers_do_not_turn_one_student_into_two():
     assert group["unplaced_credit"] == pytest.approx(25_000)
 
 
-@pytest.mark.parametrize("credit,students,lost", [(2_549, 1, 49), (2_551, 2, 0)])
-def test_two_percent_line_between_one_and_two_students(credit, students, lost):
+@pytest.mark.parametrize("credit,students", [(2_500, 1), (2_501, 2)])
+def test_a_credit_above_one_student_limit_needs_two(credit, students):
     people = _people([1, 2, 2], [False, True, True])
     placed, receipt = place_education_tuition(people, _units([credit, 0]), seed=2)
     assert (placed[TUITION] > 0).sum() == students
-    assert receipt["unplaced_aotc_credit"] == pytest.approx(lost)
+    assert receipt["unplaced_aotc_credit"] == pytest.approx(0)
 
 
-def test_receipt_withholds_figures_from_fewer_than_ten_returns():
-    def place(count, receivers, weight):
-        units = _units(
-            [2_500] * count + [0] * receivers + [0] * count,
-            tuition=[0] * (count + receivers) + [900] * count,
-            weight=[weight] * count + [1] * receivers + [1] * count,
-            separate=[False] * (count + receivers) + [True] * count,
-        )
-        students = [False] * count + [True] * receivers + [False] * count
-        return place_education_tuition(_people(units.index, students), units, seed=2)
+def test_mixed_credits_keep_the_donors_total_of_students():
+    # The donors hold 9 + 20 + 36 = 65 weighted students. Rounding each
+    # return by itself gave these three returns 80.
+    units = _units([2_500, 5_000, 7_500, 0, 0, 0], weight=[9, 10, 12, 10, 10, 10])
+    people = _people([1, 2, 3, *np.repeat([4, 5, 6], 3)], [False] * 3 + [True] * 9)
+    placed, receipt = place_education_tuition(people, units, seed=2)
+    (group,) = receipt["aotc_moves"]
+    assert group["weighted_students_in"] == 65
+    assert group["weighted_students_out"] == 60
+    assert sorted(
+        (placed[TUITION] > 0).groupby(people["person_tax_unit_id"]).sum()
+    ) == [
+        0,
+        0,
+        0,
+        1,
+        2,
+        3,
+    ]
+    assert group["moved_credit"] == 150_000
+    assert group["unplaced_credit"] == 12_500
 
-    _, full = place(10, 10, 1)
-    shown = disclosed_placement(full)
+
+@pytest.mark.parametrize("seed", range(5))
+def test_rounding_adds_half_of_one_return_at_most(seed):
+    draw = np.random.default_rng(seed)
+    weight = draw.uniform(1, 40, 120)
+    credit = draw.choice([700, 2_500, 4_100, 7_500], 20)
+    units = _units([*credit, *([0] * 100)], weight=weight)
+    size = np.r_[np.ones(20, dtype=int), draw.integers(1, 4, 100)]
+    people = _people(np.repeat(units.index, size), np.repeat(np.arange(120) > 19, size))
+    placed, receipt = place_education_tuition(people, units, seed=seed)
+    (group,) = receipt["aotc_moves"]
+    extra = group["weighted_students_out"] - group["weighted_students_in"]
+    assert extra <= weight.max() / 2
+    assert group["moved_credit"] + group["unplaced_credit"] == pytest.approx(
+        group["displaced_credit"]
+    )
+    holds = (placed[TUITION] > 0).groupby(people["person_tax_unit_id"]).any()
+    assert group["receiver_weight"] == pytest.approx(weight @ holds.to_numpy())
+
+
+def _receipt(displaced, receivers, kept=0, weight=1.0, separate=0):
+    """Place credits from several income bands and return the full receipt."""
+    credit, income, students, separates, weights = [], [], [], [], []
+
+    def add(count, amount, level, student, alone=False, size=1.0):
+        credit.extend([amount] * count)
+        income.extend([level] * count)
+        students.extend([student] * count)
+        separates.extend([alone] * count)
+        weights.extend([size] * count)
+
+    for level, (out, into) in enumerate(zip(displaced, receivers, strict=True)):
+        cut = 10_000 + 25_000 * level
+        add(out, 2_500, cut, False, size=weight)
+        add(into, 0, cut, True)
+    add(kept, 2_500, 600_000, True)
+    add(separate, 0, 600_000, False, alone=True)
+    units = _units(
+        credit,
+        tuition=[900 if x else 0 for x in separates],
+        weight=weights,
+        income=income,
+        separate=separates,
+    )
+    return place_education_tuition(_people(units.index, students), units, seed=2)[1]
+
+
+_BEFORE = {"withheld": False, "donor": {"weighted_returns": 11.0}, "copies": {}}
+
+
+def _numbers(value):
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [x for item in value for x in _numbers(item)]
+    number = isinstance(value, int | float) and not isinstance(value, bool)
+    return [value] if number else []
+
+
+def test_receipt_shows_groups_and_total_when_every_group_has_ten_returns():
+    full = _receipt([10, 12], [10, 12], kept=10, separate=10)
+    shown = disclosed_placement(full, _BEFORE)
+    assert shown["aotc_moves"] == full["aotc_moves"]
+    assert not shown["aotc_moves_withheld"]
+    assert shown["aotc_moves_total"]["displaced_returns"] == 22
+    assert shown["aotc_moves_total"]["displaced_credit"] == 55_000
+    assert shown["aotc_before_placement"] == _BEFORE
     assert not shown["separate_llc_withheld"] and shown["separate_llc_returns"] == 10
-    assert shown["aotc_moves"] == [{**full["aotc_moves"][0], "withheld": False}]
-    assert shown["unplaced_aotc_credit"] == full["unplaced_aotc_credit"]
-    for count, receivers, weight in ((9, 10, 1), (10, 5, 0.5)):
-        _, full = place(count, receivers, weight)
-        shown = disclosed_placement(full)
-        (row,) = shown["aotc_moves"]
-        assert row.pop("withheld") and row.pop("income_band") == 1
-        assert row.pop("joint") is False and set(row.values()) == {None}
-        assert shown["separate_llc_withheld"] == (count < 10)
-        assert (shown["separate_llc_tuition"] is None) == (count < 10)
-        assert (shown["unplaced_aotc_credit"] is None) == (count < 10)
-        assert not shown["unplaced_llc_withheld"]
-        assert shown["unplaced_llc_returns"] == 0
+    assert "kept_aotc_returns" not in shown
+
+
+def test_one_small_group_hides_every_group_but_not_the_total():
+    # Ten returns in one band and one in another. Showing the ten beside the
+    # total would give away the one by subtraction.
+    full = _receipt([10, 1], [10, 1])
+    assert [row["displaced_returns"] for row in full["aotc_moves"]] == [10, 1]
+    shown = disclosed_placement(full, _BEFORE)
+    assert shown["aotc_moves_withheld"] and shown["aotc_moves"] is None
+    assert shown["aotc_moves_total"]["displaced_credit"] == 27_500
+    assert shown["unplaced_aotc_credit"] == 0
+    assert not {25_000, 2_500, 1, 10} & set(_numbers(shown))
+
+
+@pytest.mark.parametrize(
+    "displaced,receivers,weight",
+    [([9], [10], 1.0), ([4, 5], [9, 9], 1.0), ([10], [5], 0.5)],
+)
+def test_a_small_total_is_withheld_too(displaced, receivers, weight):
+    shown = disclosed_placement(
+        _receipt(displaced, receivers, weight=weight, separate=9), _BEFORE
+    )
+    assert shown["aotc_moves"] is None and shown["aotc_moves_total"] is None
+    assert shown["aotc_moves_withheld"] and shown["aotc_moves_total_withheld"]
+    assert shown["unplaced_aotc_credit"] is None
+    assert shown["separate_llc_withheld"] and shown["separate_llc_tuition"] is None
+    assert not shown["unplaced_llc_withheld"] and shown["unplaced_llc_returns"] == 0
+
+
+@pytest.mark.parametrize("kept,hidden", [(0, False), (3, True), (10, False)])
+def test_credit_before_placement_hides_when_few_returns_keep_theirs(kept, hidden):
+    # The credit before placement less the credit moved is the credit kept.
+    shown = disclosed_placement(_receipt([10], [10], kept=kept), _BEFORE)
+    assert shown["aotc_before_placement"]["withheld"] is hidden
+    assert (shown["aotc_before_placement"]["donor"] is None) is hidden
+
+
+def test_returns_without_weight_do_not_count_toward_the_floor():
+    units = _units(
+        [2_500] * 10 + [0] * 10,
+        tuition=[900] * 10 + [0] * 10,
+        weight=[1] * 9 + [0] + [1] * 10,
+    )
+    full = place_education_tuition(
+        _people(units.index, [False] * 10 + [True] * 10), units, seed=2
+    )[1]
+    assert full["aotc_moves"][0]["displaced_returns"] == 9
+    assert disclosed_placement(full, _BEFORE)["aotc_moves_total"] is None
 
 
 def test_swap_must_fit_the_weight_budget():
@@ -343,12 +455,16 @@ def test_swap_must_fit_the_weight_budget():
     assert chosen.tolist() == [0, 1]
 
 
-def test_spare_dollars_cannot_add_a_student_to_another_share():
+def test_a_later_return_takes_the_students_an_earlier_one_cannot_hold():
+    # The donors hold three weighted students. The heavier return has one
+    # student only, so the lighter one stands in for the rest.
     units = _units([2_500, 5_000, 0, 0], weight=[1, 1, 1.5, 0.5])
     people = _people([1, 2, 3, 4, 4, 4], [False, False, True, True, True, True])
     placed, receipt = place_education_tuition(people, units, seed=2)
-    assert placed[TUITION].tolist() == [0, 0, 4_000, 4_000, 4_000, 0]
-    assert receipt["unplaced_aotc_credit"] == 1_250
+    assert placed[TUITION].tolist() == [0, 0, 4_000, 4_000, 4_000, 4_000]
+    (group,) = receipt["aotc_moves"]
+    assert group["weighted_students_in"] == group["weighted_students_out"] == 3
+    assert receipt["unplaced_aotc_credit"] == 0
 
 
 @pytest.mark.parametrize("next_weight", [1, 4])

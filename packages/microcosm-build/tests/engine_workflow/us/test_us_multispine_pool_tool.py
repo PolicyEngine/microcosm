@@ -130,7 +130,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 72,
+            "target_count": 74,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -477,7 +477,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # weights move in their last bits and loss histories by at most
             # 1e-5 of their largest value, which Anthony accepted on
             # 2026-12-22.
-            "spec_sha256": 'db077347dbbbdc86ef637db2fb9233a2adb23e9ff5e0b4502a6a5df6ecbaa056',
+            "spec_sha256": "db077347dbbbdc86ef637db2fb9233a2adb23e9ff5e0b4502a6a5df6ecbaa056",
         },
     }
 
@@ -1066,7 +1066,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
         assert set(resource_rows[producer]) == (
             stacked_spine_module._late_contract_available_input_keys(contract)
         )
-    assert pool_code["primary_qrf_checkpoint_schema_version"] == 6
+    assert pool_code["primary_qrf_checkpoint_schema_version"] == 7
     assert pool_code["puf_capital_gains_tail_manifest_schema_version"] == 2
     assert pool_code["puf_capital_gains_tail_support_contract"] == (
         pool_tool.puf_capital_gains_tail_support_contract_identity()

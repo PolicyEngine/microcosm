@@ -815,7 +815,7 @@ def test_primary_qrf_chain_legacy_doctrine_defaults_remain_loadable(
         n_estimators=2,
         seed=3,
     )
-    assert manifest["schema_version"] == PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION
+    assert manifest["schema_version"] == PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION == 7
     assert "require_complete_recipient_predictors" not in manifest
     assert "absent_cells" not in manifest
     assert "recipient_predictor_universe" not in manifest

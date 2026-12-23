@@ -37,6 +37,17 @@ EDUCATION_FACTS = (
 )
 _INCOME_CUTS = (25_000, 50_000, 100_000, 200_000, 500_000)
 _CREDIT_LIMIT = 2_500.0
+_MOVE_TOTALS = (
+    "displaced_returns",
+    "receiving_returns",
+    "displaced_weight",
+    "receiver_weight",
+    "displaced_credit",
+    "moved_credit",
+    "unplaced_credit",
+    "weighted_students_in",
+    "weighted_students_out",
+)
 
 
 def credit_student_counts(credit: np.ndarray) -> np.ndarray:
@@ -96,6 +107,33 @@ def _receivers(
     return chosen
 
 
+def _running_total(
+    weight: np.ndarray, amount: np.ndarray, boundaries: np.ndarray
+) -> np.ndarray:
+    """Return the weighted total of the sorted amounts up to each boundary."""
+    return np.interp(
+        boundaries, np.r_[0, weight.cumsum()], np.r_[0, (weight * amount).cumsum()]
+    )
+
+
+def _whole_students(
+    goal: np.ndarray, weight: np.ndarray, most: np.ndarray
+) -> np.ndarray:
+    """Give each return the student count that keeps the running total nearest.
+
+    ``goal`` is the donors' running total of weighted students at the end of
+    each return. The final total is above the goal by half of one return at
+    most. It can fall further below where the returns have too few students.
+    """
+    held = np.zeros(len(weight))
+    total = 0.0
+    for k, limit in enumerate(most):
+        nearest = np.floor((goal[k] - total) / weight[k] + 0.5 + 1e-9)
+        held[k] = min(max(nearest, 0.0), limit)
+        total += weight[k] * held[k]
+    return held
+
+
 def _move_credit(
     units: pd.DataFrame, students: np.ndarray, *, seed: int
 ) -> tuple[np.ndarray, list[dict[str, float | int]]]:
@@ -123,7 +161,9 @@ def _move_credit(
     groups = {}
     for b in range(len(_INCOME_CUTS) + 1):
         for j in (False, True):
-            donors = np.flatnonzero((band == b) & (joint == j) & (excess > 0))
+            donors = np.flatnonzero(
+                (band == b) & (joint == j) & (excess > 0) & (weight > 0)
+            )
             if len(donors):
                 groups[b, j] = (donors, [])
     for other_type in (False, True):
@@ -167,19 +207,20 @@ def _move_credit(
             ]
             w = weight[recipients]
             boundaries = np.r_[0, w.cumsum()] * (count / receiver_weight)
-            cumulative = np.interp(
-                boundaries,
-                np.r_[0, weight[donors].cumsum()],
-                np.r_[0, (weight[donors] * excess[donors]).cumsum()],
+            shares = (
+                np.diff(_running_total(weight[donors], excess[donors], boundaries)) / w
             )
             # Fix the number of students before spreading spare dollars.
-            # Count them from what the donors held. Lighter receivers get
-            # larger shares, and those must not turn one student into two.
-            # Allow a 2% mismatch at each full credit boundary.
-            shares = np.diff(cumulative) / w
-            held = shares * min(1.0, receiver_weight / count)
-            needed = credit_student_counts(held / 1.02)
-            caps = np.minimum(capacity[recipients], _CREDIT_LIMIT * needed)
+            # Receivers that weigh less in total stand in for that part of the
+            # donors only.
+            goal = _running_total(
+                weight[donors], credit_student_counts(excess[donors]), boundaries
+            ) * min(1.0, receiver_weight / count)
+            held = _whole_students(goal[1:], w, capacity[recipients] / _CREDIT_LIMIT)
+            if not held.any():
+                # Only the oversized return above gets here.
+                held[-1] = 1
+            caps = _CREDIT_LIMIT * held
             amounts = np.minimum(shares, caps)
             remaining = dollars - w @ amounts
             while remaining > 1e-7 and (amounts < caps).any():
@@ -192,20 +233,22 @@ def _move_credit(
                     break
                 remaining = updated
             placed[recipients] = amounts
-        moved = float(weight[selected] @ placed[selected])
+        used = [i for i in selected if placed[i] > 0]
+        receiver_weight = float(weight[used].sum())
+        moved = float(weight[used] @ placed[used])
         records.append(
             {
                 "income_band": b,
                 "joint": j,
                 "displaced_returns": len(donors),
-                "receiving_returns": len(selected),
+                "receiving_returns": len(used),
                 "displaced_weight": count,
                 "displaced_credit": dollars,
                 "weighted_students_in": float(
                     weight[donors] @ credit_student_counts(excess[donors])
                 ),
                 "weighted_students_out": float(
-                    weight[selected] @ credit_student_counts(placed[selected])
+                    weight[used] @ credit_student_counts(placed[used])
                 ),
                 "receiver_weight": receiver_weight,
                 "moved_credit": moved,
@@ -216,26 +259,37 @@ def _move_credit(
     return placed, records
 
 
-def disclosed_placement(receipt: dict[str, object]) -> dict[str, object]:
-    """Blank every figure that rests on fewer returns than the receipt floor."""
+def disclosed_placement(
+    receipt: dict[str, object], before: dict[str, object]
+) -> dict[str, object]:
+    """Return the receipt without any figure on fewer returns than the floor.
 
-    def small(count: int) -> bool:
-        return 0 < count < RECEIPT_MIN_RECORDS
+    One small group hides every group, because the others and the total would
+    give it away by subtraction. The total stays if it passes the floor itself.
+    The credit before placement stays unless a few returns kept theirs, which
+    the total would give away in the same way.
+    """
+
+    def small(*counts: int) -> bool:
+        return any(0 < count < RECEIPT_MIN_RECORDS for count in counts)
+
+    def withhold(row: dict[str, object]) -> bool:
+        return small(row["displaced_returns"], row["receiving_returns"])
 
     result = dict(receipt)
-    moves = []
-    for row in receipt["aotc_moves"]:
-        withheld = small(row["displaced_returns"]) or small(row["receiving_returns"])
-        moves.append(
-            {
-                name: None if withheld and name not in ("income_band", "joint") else x
-                for name, x in row.items()
-            }
-            | {"withheld": withheld}
-        )
-    result["aotc_moves"] = moves
-    if small(sum(row["displaced_returns"] for row in receipt["aotc_moves"])):
+    moves = receipt["aotc_moves"]
+    total = {name: sum(row[name] for row in moves) for name in _MOVE_TOTALS}
+    result["aotc_moves_withheld"] = any(map(withhold, moves))
+    if result["aotc_moves_withheld"]:
+        result["aotc_moves"] = None
+    result["aotc_moves_total_withheld"] = withhold(total)
+    if withhold(total):
+        total = None
         result["unplaced_aotc_credit"] = None
+    result["aotc_moves_total"] = total
+    if small(result.pop("kept_aotc_returns")):
+        before = {"withheld": True, "donor": None, "copies": None}
+    result["aotc_before_placement"] = before
     for kind in ("separate_llc", "unplaced_llc"):
         withheld = small(receipt[f"{kind}_returns"])
         result[f"{kind}_withheld"] = withheld
@@ -271,6 +325,9 @@ def place_education_tuition(
         raise ValueError("Education needs a finite age for every college student.")
     ids = people["person_id"].to_numpy()
     students = np.bincount(unit[student], minlength=len(units))
+    weights = units["weight"].to_numpy(dtype=float)
+    kept = (units[AOTC_TOTAL].to_numpy(dtype=float) > 0) & (weights > 0)
+    kept &= (students > 0) & ~units["separate"].to_numpy(dtype=bool)
     credit, moves = _move_credit(units, students, seed=seed)
     needed = credit_student_counts(credit)
     ordered = np.lexsort((ids, ages, unit))
@@ -297,7 +354,8 @@ def place_education_tuition(
     unplaced[returns] = False
     # Separate filers keep their tuition but cannot claim either credit.
     separate_llc = (lifetime > 0) & units["separate"].to_numpy(dtype=bool)
-    weights = units["weight"].to_numpy(dtype=float)
+    unplaced &= weights > 0
+    separate_llc &= weights > 0
     outputs = pd.DataFrame(
         {
             TUITION: tuition,
@@ -309,6 +367,7 @@ def place_education_tuition(
     return outputs, {
         "aotc_moves": moves,
         "unplaced_aotc_credit": sum(row["unplaced_credit"] for row in moves),
+        "kept_aotc_returns": int(kept.sum()),
         "separate_llc_returns": int(separate_llc.sum()),
         "separate_llc_weight": float(weights[separate_llc].sum()),
         "separate_llc_tuition": float(weights[separate_llc] @ lifetime[separate_llc]),

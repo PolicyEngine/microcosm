@@ -40,6 +40,10 @@ from microcosm.build.us_runtime.puf_support import (
     finalize_us_puf_tax_detail_predictions,
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
+from microcosm.build.us_runtime.support_provenance import (
+    spine_source_id_column,
+    support_source_id_column,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 TIME_PERIOD = 2024
@@ -756,24 +760,42 @@ def test_separate_filing_status_reaches_placement():
     assert records[-1]["separate_llc_tuition"] is None
 
 
+def _with_raw_source_ids(frame):
+    return frame.replace_tables(
+        **{
+            entity: frame.table(entity).assign(
+                **{
+                    spine_source_id_column(entity): frame.table(entity)[
+                        support_source_id_column(entity)
+                    ]
+                }
+            )
+            for entity in frame.entities
+        }
+    )
+
+
 @pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
 def test_only_the_retiring_pool_reads_a_missing_student_flag_as_no(missing):
+    # An assembled pool carries raw source IDs. The base builder's table
+    # doesn't, and has no other step that fills the flag.
     rows = [
         {"age": 20, "tax_unit_role_input": "HEAD", "is_full_time_college_student": True}
         for _ in range(2)
     ]
     frame = clone_us_frame_for_puf_support(_us_frame(rows, household_weights=[2.0] * 2))
     people = frame.table("person")
-    flags = people["is_full_time_college_student"].astype(object)
+    student = "is_full_time_college_student"
+    flags = people[student].astype(object)
     flags.iloc[2] = missing
-    people["is_full_time_college_student"] = flags
-    frame = frame.replace_tables(person=people)
+    base = frame.replace_tables(person=people.assign(**{student: flags}))
+    frame = _with_raw_source_ids(base)
     predictions = pd.DataFrame(
         {AOTC_TOTAL: [2_500.0, 0.0], LLC_TOTAL: [0.0, 0.0]},
         index=frame.table("tax_unit").index[2:],
     )
 
-    def finalize(policy):
+    def finalize(policy, frame=frame):
         return finalize_us_puf_tax_detail_predictions(
             frame,
             predictions.assign(weight=1.0),
@@ -785,8 +807,19 @@ def test_only_the_retiring_pool_reads_a_missing_student_flag_as_no(missing):
             absent_cells=policy,
         )
 
-    with pytest.raises(ValueError, match="known college student flag"):
-        finalize("preserve_nulls")
+    for policy, source in (("preserve_nulls", frame), ("legacy_zero_fill", base)):
+        with pytest.raises(ValueError, match="known college student flag"):
+            finalize(policy, source)
+    for wrong in (2, "True"):
+        broken = flags.copy()
+        broken.iloc[2] = wrong
+        with pytest.raises(ValueError, match="known college student flag"):
+            finalize(
+                "legacy_zero_fill",
+                frame.replace_tables(
+                    person=frame.table("person").assign(**{student: broken})
+                ),
+            )
     placed = finalize("legacy_zero_fill").table("person")
     # The person with no flag can't hold the credit, so it moves to the other.
     assert placed["qualified_tuition_expenses"].iloc[2:].tolist() == [0, 4_000]

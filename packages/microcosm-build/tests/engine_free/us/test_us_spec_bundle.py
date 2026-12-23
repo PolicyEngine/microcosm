@@ -96,11 +96,11 @@ def test_constant_derived_domain_counts_are_complete(
     }
     assert target_counts == {
         "gap_fill_stacked_spine": 51,
-        "primary_puf_qrf": 65,
-        "late_producer_dag": 72,
+        "primary_puf_qrf": 66,
+        "late_producer_dag": 74,
     }
     assert "primary_effective_predictor_tuples" not in imputation["chaining"]
-    assert len(derive_primary_effective_predictor_tuples(imputation)) == 65
+    assert len(derive_primary_effective_predictor_tuples(imputation)) == 66
     itemization_batches = [
         family for family in families if "puf_tax_itemization__batch_" in family["id"]
     ]
@@ -115,8 +115,8 @@ def test_constant_derived_domain_counts_are_complete(
         for stage in ("primary_puf_qrf", "late_producer_dag")
     }
     assert modeled_output_scopes == {
-        "primary_puf_qrf": {"puf_clone": 65},
-        "late_producer_dag": {"whole_pool": 72},
+        "primary_puf_qrf": {"puf_clone": 66},
+        "late_producer_dag": {"whole_pool": 74},
     }
     assert all(
         "output_coverage_scope" not in target

@@ -140,20 +140,28 @@ full-time college students, youngest first, breaking ties by person ID.
 Split evenly. A share through $2,000 equals tuition. Above $2,000 each
 additional dollar represents four dollars of tuition. A shortage leaves
 at most $2,500 per student on the return.
-Every person needs a known student flag. Only the retiring two-spine pool,
-which fills it for ACS people after the draw, reads a missing flag as no.
+Every person needs a known student flag. The retiring two-spine pool fills it
+for ACS people after the draw, so there a missing flag reads as no. Any other
+value stops the build, and so does a missing flag on any other route.
 
 Move the excess to student returns with zero credit. First match joint
 status and signed return income within bands cut at $25,000, $50,000,
 $100,000, $200,000 and $500,000. Try neighboring bands before relaxing
 joint status. The build seed orders receivers by stable tax unit ID.
 Skip separate filers. Try wider groups before taking a return more than
-twice the remaining weight. Set the student count from the average credit
-the donors held over the same weight, with a 2% allowance. Lighter
-receivers get larger shares, but those never add a student. Cap the
-credit at $2,500 per student. The receipt reports weighted students before
-and after the move, unplaced credit and tuition, and tuition on separate
-returns. It withholds figures that rest on fewer than ten returns.
+twice the remaining weight. Sort both sides and give each receiver the whole
+number of students that keeps the running weighted total nearest to the
+donors' own. The move then adds half of one receiver at most. It loses more
+when the receivers have too few students, or weigh less in total than the
+donors. One exception remains: when no other return is left, a single heavy
+one takes one student. Cap the credit at $2,500 per student and leave the rest
+unplaced.
+
+The receipt reports weighted students before and after the move, unplaced
+credit and tuition, and tuition on separate returns. A figure needs ten
+returns with a weight. If one group has fewer, the receipt leaves out every
+group and gives the total alone, if that has ten. It leaves out the credit
+before placement when one to nine returns kept theirs.
 
 Place all Lifetime Learning tuition on the youngest remaining full-time
 student, else the head, else the spouse. Never use a holder of American

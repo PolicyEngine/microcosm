@@ -85,6 +85,14 @@ def test_source_overlap_finalizer_keeps_education_facts_on_copies() -> None:
         for broken in (changed, after.drop(columns=fact)):
             with pytest.raises(ValueError, match=f"{fact} changed on copies"):
                 finalize(before, broken, operator_name=operator)
+        # Text and numbers are not facts, even where they read as true.
+        for wrong in ("True", 1):
+            changed = after.astype({fact: object})
+            changed.loc[row, fact] = wrong
+            with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+                finalize(before, changed, operator_name=operator)
+        with pytest.raises(ValueError, match=f"{fact} changed on copies"):
+            finalize(before.drop(columns=fact), after, operator_name=operator)
 
 
 def test_postclone_chain_receipts_education_tuition_passthrough_noop() -> None:

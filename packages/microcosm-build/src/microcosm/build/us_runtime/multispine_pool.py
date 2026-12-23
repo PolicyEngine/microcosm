@@ -2872,16 +2872,16 @@ def _finalize_source_overlap_output(
         )
         copies = before.loc[clone > 0]
         kept = after.set_index(person_id).loc[copies[person_id]]
-        for fact in EDUCATION_FACTS:
-            if fact not in copies or copies.empty:
-                continue
+        for fact in EDUCATION_FACTS if len(copies) else ():
             if (
-                fact not in kept
-                or copies[fact].isna().any()
-                or kept[fact].isna().any()
-                or not np.array_equal(
-                    copies[fact].to_numpy(dtype=bool), kept[fact].to_numpy(dtype=bool)
+                any(
+                    fact not in table
+                    or table[fact].isna().any()
+                    or not _is_physical_boolean_series(table[fact])
+                    for table in (copies, kept)
                 )
+                or copies[fact].astype(bool).tolist()
+                != kept[fact].astype(bool).tolist()
             ):
                 raise ValueError(
                     f"US education overlap target person.{fact} changed on copies."
