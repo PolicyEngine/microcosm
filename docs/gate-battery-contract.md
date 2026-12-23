@@ -491,10 +491,12 @@ accounting. The full build's graph evaluates every UK stage except the
 spine's and the three that run outside it: its preflight node
 `national.preflight`, and its end node `calibration.end`, `national.end`,
 `local.end` and `local_diagnostic.end` in declared order, writing one stage
-report per stage. Each node runs each stage in a check run of its own and
-saves it as its output `check_results_<part>`; the local-area build finishes
-its four parts with them after the graph and writes one part file each
-(2.1 · 2). Three local entries, `uk_local_target_fit`,
+report per stage. The end node runs each stage in a check run of its own and
+saves it as its output `check_results_<part>`; the preflight node, whose key
+the dense solve's holds, evaluates its stage outside any check run, and the
+build saves that stage from the report's outcomes after the graph
+(`graph_check_runs.saved_stage_from_outcomes`). The local-area build
+finishes its four parts with them and writes one part file each (2.1 · 2). Three local entries, `uk_local_target_fit`,
 `uk_local_per_family_fit` and `uk_local_area_support`, apply under the run
 condition `uk_local_targets_selected`: a build whose target selection holds
 no local targets records them `not_applicable`, and every build evaluates

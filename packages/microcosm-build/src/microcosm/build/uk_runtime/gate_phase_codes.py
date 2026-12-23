@@ -226,16 +226,20 @@ def uk_terminal_only_code_hash() -> str:
     to one of these modules re-keys the calibrated gates and what follows
     them, and re-solves too wherever a node upstream of the solve hashes the
     module, as a spine stage, a target or problem kernel, a population kernel
-    or the dense solve itself does for most of them. Ten never re-solve, on
-    any line: ``high_value_home_gates``, ``microcosm.diagnostics``' catalogs
-    and schema, ``calibrate.hierarchy_labels``, the target loss attribution,
+    or the dense solve itself does for most of them. Nine never re-solve, on
+    any line: ``high_value_home_gates``, ``microcosm.diagnostics``' catalogs,
+    ``calibrate.hierarchy_labels``, the target loss attribution,
     ``input_mass_policy``, ``cgt_projection``, ``source_runtime``,
     ``cut_reference`` and ``reference_surface``. ``uk_runtime.diagnostics``
     re-solves only the national line, whose problem kernel hashes it.
     ``calibration_run`` and ``release_certification`` re-solve only on a
-    bound spine, whose kernel hashes both, and eleven that upstream of the
-    solve only the spine's stage and gate nodes hash re-solve only in the
-    in-graph build (``donor_aging``, the shared
+    bound spine, whose kernel hashes both, and ``microcosm.build.trace`` on
+    a bound spine and in the in-graph build, whose spine check nodes hash it
+    too. Fifteen that upstream of the solve only the spine's stage and check
+    nodes hash re-solve only in the in-graph build (the shared check runner
+    and the check-results file model the calibrated stages save through:
+    ``check_run``, ``graph_check_runs``, ``microcosm.diagnostics``'
+    ``check_results`` and schema, 2.1 · 2; ``donor_aging``, the shared
     ``microcosm.build.donor_aging`` and ``donor_aging_declaration``,
     ``etb_services``, ``etb_vat``, ``frs_take_up``, ``hmrc_capital_gains``,
     ``household_lineage``, ``source_lineage``, ``take_up_contract``,
@@ -258,14 +262,19 @@ def uk_terminal_only_code_hash() -> str:
       a disclosure fix between two builds that must reuse the solve belongs
       in ``high_value_home_gates`` alone. ``calibrate.geography_constants``,
       which the preflight's ledger parity reads, is in the kernel's hash too;
+    - the check runs the calibrated stages run in, and the saved stages they
+      return (``check_run``, ``graph_check_runs``,
+      ``microcosm.diagnostics.check_results`` and ``schema``, and the trace
+      record a run keeps, ``microcosm.build.trace``; 2.1 · 2): the source
+      preflight evaluates its stage outside any check run, and the build
+      records its outcomes into the part after the graph;
     - the calibration diagnostics the calibrated node publishes as schema 9:
       ``uk_runtime.diagnostics``, with its consumption drift
       (``domestic_energy_targets``, ``energy_pricing``, ``etb_vat``,
       ``lcfs_consumption``) and label choices (``local_authority_input``,
       ``calibrate.hierarchy_labels``); ``microcosm.calibrate``'s
       diagnostics, target loss attribution and solve; and
-      ``microcosm.diagnostics``' catalogs (its schema module is in the
-      kernel's hash, since both phases' check runs save through it, 2.1 · 2);
+      ``microcosm.diagnostics``' catalogs and schema;
     - the solved problem and result it decodes (``microcosm.calibrate``'s
       artifacts, matrix and monetary binding), the frame it rebuilds
       (``graph_population``), the area-support summary (``local_rowwise``),
@@ -308,11 +317,14 @@ def uk_terminal_only_code_hash() -> str:
     import microcosm.calibrate.monetary_binding as monetary_binding
     import microcosm.calibrate.solve as calibrate_solve
     import microcosm.diagnostics.catalogs as diagnostics_catalogs
+    import microcosm.diagnostics.check_results as check_results
+    import microcosm.diagnostics.schema as diagnostics_schema
     import microcosm.frame.materialize as frame_materialize
     from microcosm.frame import table_copies as frame_table_copies
     from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
     from .. import (
+        check_run,
         chronicle_epoch,
         declared_registers,
         donor_aging_declaration,
@@ -320,6 +332,7 @@ def uk_terminal_only_code_hash() -> str:
         input_mass_policy,
         reviewed_exclusions,
         source_lineage,
+        trace,
     )
     from .. import donor_aging as shared_donor_aging
     from . import (
@@ -336,6 +349,7 @@ def uk_terminal_only_code_hash() -> str:
         etb_vat,
         frs_take_up,
         geography_ladder,
+        graph_check_runs,
         graph_population,
         high_value_home_gates,
         hmrc_capital_gains,
@@ -365,6 +379,11 @@ def uk_terminal_only_code_hash() -> str:
         receipt_counts,
         high_value_home_gates,
         diagnostics_catalogs,
+        diagnostics_schema,
+        check_run,
+        graph_check_runs,
+        check_results,
+        trace,
         hierarchy_labels,
         diagnostics,
         calibrate_diagnostics,

@@ -955,41 +955,30 @@ class UKFullGateKernel(KernelBase):
         # hands a UK run, and the shared gates' evaluators; and what both
         # phases' gates compute through, among it the release input coverage
         # manifest, the target surfaces and their expected sets, and the
-        # register loaders (terminal_gates). The parts of the check file each
-        # run evaluates come from gate_battery (part_manifest), and each stage
-        # runs in a check run of the node's own and returns its saved file
-        # (check_run, graph_check_runs, check_results, with the trace record
-        # the run keeps and the file model's shared types, trace and
-        # diagnostics_schema; 2.1 · 2). What only one
+        # register loaders (terminal_gates). What only one
         # phase computes through is that phase's own code, a node param that
         # run checks
         # (UK_FULL_GATE_PHASE_CODE, in gate_phase_codes, which this hash
         # leaves out), so the preflight's own key, and with it the dense
         # solve's, carries none of the terminal phase's; an edit to one of
         # those still re-solves wherever a node upstream of the solve hashes
-        # it (gate_phase_codes.uk_terminal_only_code_hash).
+        # it (gate_phase_codes.uk_terminal_only_code_hash). Only the
+        # calibrated phase runs its stages in check runs of its own (2.1 · 2),
+        # so the shared check runner is that phase's own code, and an edit to
+        # it never re-keys the preflight or the solve.
         import microcosm.calibrate.geography_constants as geography_constants
         import microcosm.calibrate.hierarchy as calibrate_hierarchy
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.target as calibrate_target
         import microcosm.graph.canonical as canonical_encoder
-        from microcosm.diagnostics import check_constants, check_results
-        from microcosm.diagnostics import schema as diagnostics_schema
+        from microcosm.diagnostics import check_constants
 
-        from .. import (
-            check_registry,
-            check_run,
-            gate_battery,
-            gates,
-            stage_evidence,
-            trace,
-        )
+        from .. import check_registry, gate_battery, gates, stage_evidence
         from . import (
             battery_bindings,
             council_tax_constants,
             frs_area_draw_columns,
             full_gates,
-            graph_check_runs,
             graph_evidence,
             graph_targets,
             high_value_homes,
@@ -1008,11 +997,6 @@ class UKFullGateKernel(KernelBase):
                     "code": source_hash(
                         sys.modules[__name__],
                         gate_battery,
-                        check_run,
-                        graph_check_runs,
-                        check_results,
-                        trace,
-                        diagnostics_schema,
                         check_constants,
                         gates,
                         check_registry,
@@ -1055,25 +1039,22 @@ class UKFullGateKernel(KernelBase):
             )
 
         from ..check_registry import check_bindings
-        from ..country_spec import load_country_spec
         from ..gate_battery import (
             EvidenceContext,
             GatePhaseReport,
-            ReducedBuild,
+            evaluate_phase,
             gate_phase_report_payload,
-            part_manifest,
         )
         from ..stage_evidence import encode_stage_evidence
         from .battery_bindings import uk_area_support_below_floor
         from .full_gates import (
             build_full_gate_context,
-            uk_full_build_part_conditions,
+            uk_full_gate_conditions,
             uk_full_gate_manifest,
             uk_full_gate_scope_receipt,
         )
         from .gate_phase_codes import require_current_phase_code
         from .geography_ladder import load_uk_oa_ladder
-        from .graph_check_runs import NODE_RUN_RELEASE_ID, run_stage_in_node
         from .local_rowwise import uk_ladder_area_support_summary
         from .reference_surface import load_uk_reference_surface
         from .release_certification import rehydrate_uk_fit_weight_records
@@ -1286,39 +1267,61 @@ class UKFullGateKernel(KernelBase):
         else:
             raise ValueError(f"Unknown full gate phase {phase!r}.")
         # Every stage of the node's step, in declared order, without stopping
-        # between them: the build decides on all of them together. Each runs
-        # in a check run of the node's own, under the settings every run of
-        # its part states, and its saved results are the node's
-        # ``check_results_<part>``, which the build carries into the part it
-        # finishes after the graph (graph_check_runs; 2.1 · 2).
+        # between them: the build decides on all of them together.
         registry = check_bindings("uk")
-        declared = load_country_spec("uk").gates
-        fraction = float(context.params["sample_fraction"])
         reports: list[GatePhaseReport] = []
         for stage in full_gate_step_stages(gates, phase):
-            part = stage.split(".", 1)[0]
-            result, saved = run_stage_in_node(
-                part_manifest(declared, part),
-                part,
-                stage,
-                release_id=NODE_RUN_RELEASE_ID,
-                release_candidate=bool(context.params["release_candidate"]),
-                reduced_build=(
-                    ReducedBuild(sample_fraction=fraction) if fraction < 1.0 else None
-                ),
-                synthetic_smoke=False,
-                conditions=uk_full_build_part_conditions(
+            if phase == "end":
+                # Each calibrated stage runs in a check run of the node's own,
+                # under the settings every run of its part states, and its
+                # saved results are the node's ``check_results_<part>``, which
+                # the build carries into the part it finishes after the graph
+                # (graph_check_runs; 2.1 · 2).
+                from ..country_spec import load_country_spec
+                from ..gate_battery import ReducedBuild, part_manifest
+                from .full_gates import uk_full_build_part_conditions
+                from .graph_check_runs import NODE_RUN_RELEASE_ID, run_stage_in_node
+
+                part = stage.split(".", 1)[0]
+                fraction = float(context.params["sample_fraction"])
+                result, saved = run_stage_in_node(
+                    part_manifest(load_country_spec("uk").gates, part),
                     part,
-                    selection,
-                    household_base_from_file=bool(
-                        context.params["household_base_from_file"]
+                    stage,
+                    release_id=NODE_RUN_RELEASE_ID,
+                    release_candidate=bool(context.params["release_candidate"]),
+                    reduced_build=(
+                        ReducedBuild(sample_fraction=fraction)
+                        if fraction < 1.0
+                        else None
                     ),
-                ),
-                evidence=evidence,
-                registry=registry,
-            )
-            reports.append(GatePhaseReport(stage, tuple(result.outcomes.values())))
-            output_artifacts[check_results_artifact(part)] = saved
+                    synthetic_smoke=False,
+                    conditions=uk_full_build_part_conditions(
+                        part,
+                        selection,
+                        household_base_from_file=bool(
+                            context.params["household_base_from_file"]
+                        ),
+                    ),
+                    evidence=evidence,
+                    registry=registry,
+                )
+                reports.append(GatePhaseReport(stage, tuple(result.outcomes.values())))
+                output_artifacts[check_results_artifact(part)] = saved
+            else:
+                # The source preflight evaluates its stage outside any check
+                # run, so its key, and the dense solve's, holds none of the
+                # check runner's code; the build records the stage's outcomes
+                # into its part after the graph (2.1 · 2).
+                reports.append(
+                    evaluate_phase(
+                        gates,
+                        phase=stage,
+                        context=evidence,
+                        registry=registry,
+                        conditions=uk_full_gate_conditions(selection),
+                    )
+                )
         stage_reports = tuple(reports)
         payload = {
             "schema_version": FULL_GATE_DOCUMENT_SCHEMA_VERSION,
@@ -1415,9 +1418,6 @@ def append_uk_full_gate_nodes(
         "review_date": str(review_date),
         "sample_fraction": sample_fraction,
         "release_candidate": release_candidate,
-        # A household base the build binds from a file carries its
-        # provenance; a spine request composes its own (2.1 · 2).
-        "household_base_from_file": spine_provenance is not None,
         "gate_manifest": canonical_json(
             _gates_binding_payload(uk_full_gate_manifest())
         ).decode(),
@@ -1482,10 +1482,7 @@ def append_uk_full_gate_nodes(
             "preflight_code": UK_FULL_GATE_PHASE_CODE["preflight"](),
         },
         artifact_inputs=common,
-        artifact_outputs=(
-            ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),
-            *check_results_outputs("preflight"),
-        ),
+        artifact_outputs=(ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),),
         description="Validate complete source/reference registries and spine stage ownership before dense calibration.",
     )
     prerequisite = ArtifactInput(
@@ -1536,6 +1533,10 @@ def append_uk_full_gate_nodes(
             **gate_params,
             "phase": "end",
             "end_code": UK_FULL_GATE_PHASE_CODE["end"](),
+            # The conditions its check runs state: a household base the build
+            # binds from a file carries its provenance; a spine request
+            # composes its own (2.1 · 2).
+            "household_base_from_file": spine_provenance is not None,
         },
         artifact_inputs=(
             *common,

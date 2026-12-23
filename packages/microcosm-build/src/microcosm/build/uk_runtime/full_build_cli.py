@@ -1373,6 +1373,74 @@ def _node_saved_stages(
     ]
 
 
+def _local_part_settings(
+    args: argparse.Namespace, gate_document: Mapping[str, Any], part: str
+) -> dict[str, Any]:
+    """The settings every run of the local-area build's ``part`` states: the
+    release-candidate setting, sampling and target selection ``gate_document``
+    records, and whether the household base came from a file."""
+
+    from microcosm.build.gate_battery import ReducedBuild
+
+    from .full_gates import uk_full_build_part_conditions
+
+    fraction = float(gate_document["sample_fraction"])
+    return {
+        "release_candidate": bool(gate_document["release_candidate"]),
+        "reduced_build": (
+            ReducedBuild(sample_fraction=fraction) if fraction < 1.0 else None
+        ),
+        "synthetic_smoke": False,
+        "conditions": uk_full_build_part_conditions(
+            part,
+            gate_document["selection_receipt"],
+            household_base_from_file=args.input_h5 is not None,
+        ),
+    }
+
+
+def _recorded_preflight_stages(
+    args: argparse.Namespace,
+    *,
+    posture: UKRowwisePosture,
+    preflight_report: bytes,
+) -> list[tuple[str, bytes]]:
+    """The source preflight's stages, saved from the outcomes its report
+    holds, in declared order.
+
+    The preflight node evaluates its stage outside any check run, so its key,
+    which the dense solve's holds, has none of the check runner's code; the
+    build records the outcomes after the graph instead (2.1 · 2).
+    """
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import part_manifest
+
+    from .graph_check_runs import saved_stage_from_outcomes
+    from .graph_terminal import decode_full_gate_report
+
+    document = json.loads(preflight_report)
+    reports, _ = decode_full_gate_report(document)
+    declared = load_country_spec("uk").gates
+    saved: list[tuple[str, bytes]] = []
+    for report in reports:
+        part = report.phase.split(".", 1)[0]
+        saved.append(
+            (
+                report.phase,
+                saved_stage_from_outcomes(
+                    part_manifest(declared, part),
+                    part,
+                    report.phase,
+                    report.outcomes,
+                    release_id=posture.release_id,
+                    **_local_part_settings(args, document, part),
+                ),
+            )
+        )
+    return saved
+
+
 def _finish_local_parts(
     args: argparse.Namespace,
     *,
@@ -1386,12 +1454,12 @@ def _finish_local_parts(
     and write each part file under ``args.out``.
 
     ``calibration`` carries the household-base stage the preparation saved
-    (``household_base_save_path``); each stage of ``node_stages``, the bytes a
-    check node saved it as, goes to its part in run order. Every part is
-    finished in a run that enforces, in the settings the check nodes ran
-    under, which ``gate_document`` records (its release-candidate setting,
-    sampling and target selection): a stage saved in other settings is
-    recorded as missing evidence. A blocking stage stops its part, which the
+    (``household_base_save_path``); each stage of ``node_stages``, the bytes
+    the calibrated check node or the source preflight's recording
+    (:func:`_recorded_preflight_stages`) saved it as, goes to its part in run
+    order. Every part is finished in a run that enforces, in the settings
+    every run of it states (:func:`_local_part_settings`): a stage saved in
+    other settings is recorded as missing evidence. A blocking stage stops its part, which the
     part file records; the build's export decision stays the gate report's
     (``full_gates.classify_full_gate_outcomes``), so this never raises for
     it.
@@ -1402,9 +1470,8 @@ def _finish_local_parts(
 
     from microcosm.build.check_run import StageBlockedError
     from microcosm.build.country_spec import load_country_spec
-    from microcosm.build.gate_battery import ReducedBuild, part_manifest
+    from microcosm.build.gate_battery import part_manifest
 
-    from .full_gates import uk_full_build_part_conditions
     from .graph_check_runs import finish_part
     from .household_base_checks import HOUSEHOLD_BASE_PART, HOUSEHOLD_BASE_STAGE
 
@@ -1413,7 +1480,6 @@ def _finish_local_parts(
     }
     for stage_name, saved in node_stages:
         carried.setdefault(stage_name.split(".", 1)[0], []).append((stage_name, saved))
-    fraction = float(gate_document["sample_fraction"])
     declared = load_country_spec("uk").gates
     written: dict[str, Path] = {}
     for part, stages in carried.items():
@@ -1427,16 +1493,7 @@ def _finish_local_parts(
                 release_id=posture.release_id,
                 results_path=results_path,
                 carried=stages,
-                release_candidate=bool(gate_document["release_candidate"]),
-                reduced_build=(
-                    ReducedBuild(sample_fraction=fraction) if fraction < 1.0 else None
-                ),
-                synthetic_smoke=False,
-                conditions=uk_full_build_part_conditions(
-                    part,
-                    gate_document["selection_receipt"],
-                    household_base_from_file=args.input_h5 is not None,
-                ),
+                **_local_part_settings(args, gate_document, part),
             )
         except StageBlockedError:
             pass
@@ -2916,8 +2973,8 @@ def _execute_full_build(
         preflight, store, "uk.full.gates.preflight", "gate_report"
     )
     _, admission = decode_full_gate_report(preflight_bytes)
-    preflight_stages = _node_saved_stages(
-        preflight, store, "uk.full.gates.preflight", "preflight"
+    preflight_stages = _recorded_preflight_stages(
+        args, posture=posture, preflight_report=preflight_bytes
     )
     if not admission["artifact_permitted"]:
         # Refused before solving: a gate block at stage ``national.preflight``,

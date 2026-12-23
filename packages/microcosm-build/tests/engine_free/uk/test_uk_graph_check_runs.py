@@ -166,23 +166,35 @@ def test_a_stage_recorded_from_outcomes_finishes_as_an_evaluated_one(
     stage evaluated in a node's run does: the two part files hold the same
     stage rows."""
     manifest, registry = _spine_part()
-    stage = manifest.phases[0]
-    result, evaluated = _node_stage(manifest, registry, stage)
-    recorded = _recorded_stage(manifest, stage, tuple(result.outcomes.values()))
+    first = manifest.phases[0]
+    evaluated = {}
+    for stage in manifest.phases:
+        result, saved = _node_stage(manifest, registry, stage)
+        evaluated[stage] = (result, saved)
+    recorded = _recorded_stage(
+        manifest, first, tuple(evaluated[first][0].outcomes.values())
+    )
     (part,) = json.loads(recorded)["parts"]
     assert (part["finished"], part["run"]["mode"]) == (False, "report")
+    assert [row["stage"] for row in part["stages"] if row["status"] != "pending"] == [
+        first
+    ]
     rows = {}
-    for name, saved in (("evaluated", evaluated), ("recorded", recorded)):
+    for name, first_saved in (
+        ("evaluated", evaluated[first][1]),
+        ("recorded", recorded),
+    ):
+        carried = [
+            (stage, first_saved if stage == first else saved)
+            for stage, (_, saved) in evaluated.items()
+        ]
         results_path = tmp_path / f"{name}.check_results.json"
-        _finish(manifest, registry, results_path, [(stage, saved)])
+        _finish(manifest, registry, results_path, carried)
         document = json.loads(results_path.read_text(encoding="utf-8"))
         CheckResultsV1.model_validate(document)
         (finished,) = document["parts"]
         rows[name] = finished["stages"]
     assert rows["recorded"] == rows["evaluated"]
-    assert [row["stage"] for row in rows["recorded"] if row["status"] != "pending"] == [
-        stage
-    ]
 
 
 def test_recording_refuses_outcomes_that_are_not_the_stages_entries() -> None:

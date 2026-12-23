@@ -1569,8 +1569,9 @@ _BUILD_PARTS = {
 def test_uk_dense_build_writes_its_parts(tmp_path, monkeypatch):
     """The local-area build finishes its four parts after the graph (2.1 · 2):
     ``calibration`` with the household-base stage its preparation saved and
-    the calibrated check node's ``calibration.end``, ``national`` with both
-    check nodes' stages, ``local`` and ``local_diagnostic``. Each part file is
+    the calibrated check node's ``calibration.end``, ``national`` with the
+    source preflight's stage, recorded from its report's outcomes, and the
+    calibrated node's, ``local`` and ``local_diagnostic``. Each part file is
     written beside the dataset, finished in a run that enforces, every stage
     passed, and listed in the candidate manifest's outputs with its SHA-256
     and size."""
@@ -5116,7 +5117,9 @@ def test_a_gate_block_closes_the_staging_run_as_blocked(tmp_path, monkeypatch):
 def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkeypatch):
     """Refused before solving, the run closes ``blocked`` at ``national.preflight``
     with the refusing gate, and its Logbook receipts resolve in the preflight
-    gate document."""
+    gate document. The ``national`` part file records the refusal: the
+    preflight's outcomes, recorded from its report (2.1 · 2), stop the part
+    at that stage with the refusing entry failed."""
     pytest.importorskip("tables")
     gate = "uk_target_surface_local_default_2025"
     staging_dir = tmp_path / "staging-bundle"
@@ -5147,6 +5150,20 @@ def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkey
     assert receipt.endswith(f"#/stage_reports/0/outcomes/{index}")
     outcome = stage_report["outcomes"][index]
     assert outcome["id"] == gate and row.gate_verdicts[gate]["verdict"] == "failed"
+    (national,) = json.loads((out / f"{STEM}.national.check_results.json").read_text())[
+        "parts"
+    ]
+    assert (national["finished"], national["stopped_at"]) == (
+        True,
+        "national.preflight",
+    )
+    (preflight,) = [
+        stage for stage in national["stages"] if stage["stage"] == "national.preflight"
+    ]
+    failed = {
+        row["entry"] for row in preflight["outcomes"] if row["status"] == "failed"
+    }
+    assert failed == {gate}
 
 
 def _check_document(upstream: dict[str, list[str]], own: dict[str, list[str]]) -> dict:
