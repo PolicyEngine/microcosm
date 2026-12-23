@@ -3655,6 +3655,48 @@ def _legacy_late_transfer_execution_contract_identity(
     return contract
 
 
+#: The tail controls sealed in attested schema-9 pools, version 2. They used the
+#: percentile alone and named no loss limits. Written out in full, because those
+#: pools don't change when today's controls gain a key or a column.
+_LEGACY_SCHEMA_9_TAIL_CONTROLS: Mapping[str, object] = {
+    "schema_version": 2,
+    "selection_quantile": 0.995,
+    "selection_comparison": "strictly_greater_than",
+    "reference_quantile": 0.999,
+    "recipient_capital_gains_topcode": 1_999_998.0,
+    "positive_mass_five_x_target": 1_270_900_000_000.0,
+    "worsening_share_tolerance": 1e-9,
+    "ordered_recipient_agi_proxy_columns": [
+        "employment_income_before_lsr",
+        "self_employment_income_before_lsr",
+        "taxable_interest_income",
+        "qualified_dividend_income",
+        "non_qualified_dividend_income",
+        "short_term_capital_gains",
+        "long_term_capital_gains_before_response",
+    ],
+    "ordered_joint_vector_columns": [
+        "short_term_capital_gains",
+        "long_term_capital_gains_before_response",
+        "long_term_capital_gains_on_collectibles",
+        "non_sch_d_capital_gains",
+        "unrecaptured_section_1250_gain",
+    ],
+    "recipient_owned_candidate_overlap": [
+        "domestic_production_ald",
+        "first_home_mortgage_balance",
+        "first_home_mortgage_origination_year",
+        "health_savings_account_ald",
+        "second_home_mortgage_balance",
+        "second_home_mortgage_origination_year",
+    ],
+    "top_k": 100,
+    "max_top_share": 0.75,
+    "min_nonzero_records": 500,
+    "reviewed_exclusions": {},
+}
+
+
 def _legacy_tail_support_contract() -> dict[str, object]:
     """Keep the minimum label sealed in attested schema-9 pools."""
 
@@ -6323,18 +6365,10 @@ def _validate_late_resource_binding(
         tail_inputs = puf_capital_gains_tail_execution_inputs_identity()
         support_contract = puf_capital_gains_tail_support_contract_identity()
         if legacy_worker_authentication is not None:
-            # Only attested schema-9 scoring reads the version 2 controls. They
-            # used the percentile alone and named no loss limits. Checkpoint
-            # resume always checks the current controls.
+            # Only attested schema-9 scoring reads the version 2 controls.
+            # Checkpoint resume always checks the current ones.
             support_contract = _legacy_tail_support_contract()
-            controls = tail_inputs["concentration_gate"]
-            for added in (
-                "selection_rule",
-                "recipient_net_capital_loss_limit",
-                "recipient_separate_net_capital_loss_limit",
-            ):
-                controls.pop(added)
-            controls["schema_version"] = 2
+            tail_inputs["concentration_gate"] = _LEGACY_SCHEMA_9_TAIL_CONTROLS
         expected_tail_keys = {
             "enabled",
             "seed",
