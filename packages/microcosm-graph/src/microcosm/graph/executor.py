@@ -2661,12 +2661,13 @@ def _settle_failed_run(
     A :class:`~microcosm.frame.SharedColumnChangedError` evicts everything the
     run wrote too, whether ``Frame.replace_tables`` raised it while a step's
     result was stored, a kernel's ``Frame`` raised it, or the end-of-run
-    comparison raised it after the sources were settled: nodes that ran after
-    the raw write computed from the changed memory and stored their results
-    under the keys a clean run computes. A run that leaves by any other error
-    before that comparison makes it here first, on the populations it still
-    holds, before the sources are re-derived: a raw write found there, or a
-    comparison that cannot finish, evicts everything the run wrote.
+    comparison raised it: nodes that ran after the raw write computed from the
+    changed memory and stored their results under the keys a clean run
+    computes. A run that leaves by any other error before its sources are
+    settled, including one stopped during the end-of-run comparison, is
+    compared here first, on the populations it still holds, before the
+    sources are re-derived: a raw write found there, or a comparison that
+    cannot finish, evicts everything the run wrote.
     """
 
     written = set(written)
@@ -2683,11 +2684,10 @@ def _settle_failed_run(
         return
     if run_sources.settled:
         return
-    changed = _shared_memory_change(run_sources)
-    if changed:
-        _evict_and_note(
-            store, written, error, reason=changed, derived_from="the changed memory"
-        )
+    change = _shared_memory_change(run_sources)
+    if change is not None:
+        reason, derived_from = change
+        _evict_and_note(store, written, error, reason=reason, derived_from=derived_from)
         return
     moved: list[str] = []
     unverified = ""
@@ -2720,16 +2720,17 @@ def _settle_failed_run(
     )
 
 
-def _shared_memory_change(run_sources: _RunSources) -> str:
+def _shared_memory_change(run_sources: _RunSources) -> tuple[str, str] | None:
     """Compare the populations a failing run holds with their shared digests.
 
     Returns why the run's writes cannot stay -- a raw write into memory the
-    populations share, or a comparison that could not finish -- or ``""``
-    when every population still matches.
+    populations share, or a comparison that could not finish -- and what work
+    that could not be evicted may be derived from, or ``None`` when every
+    population still matches.
     """
 
     if run_sources.populations is None:
-        return ""
+        return None
     try:
         for population in tuple(run_sources.populations.values()):
             population.frame.check_shared_columns()
@@ -2738,13 +2739,17 @@ def _shared_memory_change(run_sources: _RunSources) -> str:
             f"column {column!r} of table {table!r}"
             for table, column in changed.changed_columns
         )
-        return f"a raw write changed memory its populations share, in {columns}"
+        return (
+            f"a raw write changed memory its populations share, in {columns}",
+            "the changed memory",
+        )
     except BaseException as comparison_error:
         return (
             "its populations' shared memory could not be compared "
-            f"({type(comparison_error).__name__}: {comparison_error})"
+            f"({type(comparison_error).__name__}: {comparison_error})",
+            "memory a raw write may have changed",
         )
-    return ""
+    return None
 
 
 def _evict_and_note(
@@ -2814,7 +2819,8 @@ def run_graph(
     write made before a column was first shared, such as one into the column
     a node just wrote, becomes its recorded value and is not found. The
     comparison costs about a second per GiB of the kept populations' shared
-    columns; a run that keeps no population compares nothing.
+    columns; a run that succeeds and keeps no population compares nothing,
+    while a failing run compares every population it still holds.
 
     The private population observer exposes a detached snapshot of each node's
     admitted population, design anchors included, to an integrating verifier.
@@ -3371,6 +3377,24 @@ def _execute_graph(
         # pass holds them.
         del updated, result, opaque
 
+    # Populations share the memory of the columns and weight vectors a step
+    # leaves alone. Their tables refuse item writes, but ``np.<ufunc>.at`` and
+    # private attributes still reach that memory, so each kept population is
+    # compared with the digests recorded when frames began sharing it, once,
+    # before any leaves the run. A write into a population the run did not
+    # keep is found too where a kept one shares the memory. A digest is
+    # recorded when a column is first shared, so a write made before that,
+    # such as one into the column the observed node just wrote, is not found.
+    # With no population kept, nothing is compared here.
+    #
+    # A refusal evicts everything the run wrote, in _settle_failed_run, as one
+    # raised while a step's result is stored does. This comes before the run
+    # settles its sources below, so a run stopped here for another reason, an
+    # interrupt or a MemoryError, is compared again in _settle_failed_run on
+    # the populations it still holds, as a run that fails earlier is.
+    for population in populations.values():
+        population.frame.check_shared_columns()
+
     # Every source is re-derived in full, cache bypassed, before any caller
     # receives a manifest. This closes the two cases a stat signature cannot
     # decide -- a rewrite that leaves every field of that signature identical,
@@ -3428,23 +3452,6 @@ def _execute_graph(
                 " the changed source."
             )
         raise NodeRejected(refusal)
-
-    # Populations share the memory of the columns and weight vectors a step
-    # leaves alone. Their tables refuse item writes, but ``np.<ufunc>.at`` and
-    # private attributes still reach that memory, so each kept population is
-    # compared with the digests recorded when frames began sharing it, once,
-    # before any leaves the run. A write into a population the run did not
-    # keep is found too where a kept one shares the memory. A digest is
-    # recorded when a column is first shared, so a write made before that,
-    # such as one into the column the observed node just wrote, is not found.
-    # With no population kept, nothing is compared.
-    #
-    # A refusal evicts everything the run wrote, in _settle_failed_run, as one
-    # raised while a step's result is stored does. A run that fails before
-    # reaching this point is compared there instead, on the populations it
-    # still holds.
-    for population in populations.values():
-        population.frame.check_shared_columns()
 
     return RunManifest(
         country=compiled.graph.country,
