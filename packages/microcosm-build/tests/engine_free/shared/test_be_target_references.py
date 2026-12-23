@@ -10,6 +10,7 @@ from __future__ import annotations
 import collections
 import copy
 import functools
+import gzip
 import itertools
 import json
 import math
@@ -100,6 +101,14 @@ PARKED_ACCOUNTS = (
     "eurostat_household_current_taxes_paid",
 )
 WAGE_DIAGNOSTIC = "fpb_gross_wages_and_salaries"
+PEOPLE_DIAGNOSTIC = "rsz_people_with_pay"
+PAY_DIAGNOSTIC = "rsz_pay"
+# Every linear combination, written by hand: each measure it adds and its weight.
+# RSZ publishes pay in thousands of euros.
+COMBINATIONS = {
+    PEOPLE_DIAGNOSTIC: {"employed_workers": 1},
+    PAY_DIAGNOSTIC: {"ordinary_remuneration": 1000, "premiums": 1000},
+}
 _DEMOGRAPHY_NAMES = tuple(
     f"statbel_population_by_region_sex_age__{region}__{sex}__{age}"
     for region, sex, age in itertools.product(
@@ -135,6 +144,8 @@ GENERATED = (
     "reference_profiles.json",
     SURFACES,
     "money_normalization.json",
+    "money_normalization_hold_fixed.json",
+    generator.EARNINGS_RESOURCE,
 )
 BELGIAN_LEVELS = {"country": {"BE"}, "nuts1": {"BE1", "BE2", "BE3"}}
 # B1's schema-2 profile required these; schema 1 can't, so this package test does.
@@ -223,11 +234,35 @@ def _parsed(rows, hierarchy):
     )
 
 
+def _combined(row):
+    """Whether a row is a weighted sum that reads only through its operands."""
+
+    return row.get("value_operation") == "linear_combination"
+
+
 def _selectors(row):
-    """The base selector (with any geography overlay), then each operand."""
+    """The base selector (with any geography overlay), then each operand.
+
+    A linear combination has no base. Its own selector holds what its operands
+    share and reads nothing by itself, so only the operands come out, each laid
+    over that selector.
+    """
 
     base = dict(row["ledger_selector"])
     operands = row.get("value_operands", [])
+    if _combined(row):
+        for operand in operands:
+            own = {
+                key: value
+                for key, value in operand.items()
+                if key not in {"weight", "label", "expected_member_count"}
+            }
+            pins = {
+                **base.get("dimension_values", {}),
+                **own.get("dimension_values", {}),
+            }
+            yield {**base, **own, **({"dimension_values": pins} if pins else {})}
+        return
     for operand in operands:
         if operand.get("role") == "base":
             base.update(
@@ -257,13 +292,16 @@ def _row_cells(row):
     combination of them, so the cells are their product. The vocabulary can't
     pair a record set with a dimension value, so for a wage class the product
     holds its 24 cells and 24 that no fact fills: a superset, never a miss.
+    A selector that names no record set names no cell: only the part that a
+    linear combination's operands share may do that, and _unpinned refuses it
+    anywhere else.
     """
 
     cells = set()
     for selector in _selectors(row):
         pins = selector.get("dimension_values", {})
         names = sorted(pins)
-        for record_set in _listed(selector["record_set_id"]):
+        for record_set in _listed(selector.get("record_set_id", [])):
             for area in _listed(selector["geography_id"]):
                 for members in itertools.product(*(_listed(pins[n]) for n in names)):
                     cells.add(
@@ -352,16 +390,31 @@ def _unpinned(row):
     member count; geography_id may be a list too, and no other field. The feed
     audit stays the proof: these shapes catch hand edits, and a roster's
     members bind to no listed key without the artifact.
+
+    A linear combination needs an operand. Each may read a roster, with its own
+    member count, but names one record set.
     """
 
+    combined = _combined(row)
+    if combined and not row.get("value_operands"):
+        return True
     for index, selector in enumerate(_selectors(row)):
+        may_list = combined or index == 0
+        declared = (
+            row["value_operands"][index].get("expected_member_count")
+            if combined
+            else _declared_members(row)
+        )
         pins = selector.get("dimension_values") or {}
         rosters = [value for value in pins.values() if isinstance(value, list)]
         members = [member for value in pins.values() for member in _listed(value)]
-        lists = {"geography_id", "record_set_id"} if index == 0 else {"geography_id"}
+        lists = {"geography_id"}
+        if index == 0 and not combined:
+            lists.add("record_set_id")
         record_sets = selector.get("record_set_id")
         if (
             set(selector) - _SELECTOR_FIELDS
+            or not record_sets
             or any(value is None or value == "" for value in selector.values())
             or not isinstance(selector.get("dimensions"), list)
             or set(pins) != set(selector["dimensions"])
@@ -373,8 +426,8 @@ def _unpinned(row):
                 if key not in {"dimensions", "dimension_values"}
             )
             or (isinstance(record_sets, list) and not _distinct_texts(record_sets))
-            or (len(rosters) > 1 and (index > 0 or _declared_members(row) is None))
-            or not (selector.get("aggregate_fact_key") or (index == 0 and rosters))
+            or (len(rosters) > 1 and (not may_list or declared is None))
+            or not (selector.get("aggregate_fact_key") or (may_list and rosters))
         ):
             return True
     return False
@@ -396,8 +449,25 @@ def _miscounted(row, entry):
     member count it declares and the number of keys its entry lists. The
     resolver refuses a short read at compile time; this refuses the
     declaration, or an entry that dropped or gained a member, in CI.
+
+    A linear combination counts per operand. No two operands may name one cell,
+    and together they name as many cells as the entry lists operand facts.
     """
 
+    if _combined(row):
+        named = 0
+        for operand, selector in zip(
+            row["value_operands"], _selectors(row), strict=True
+        ):
+            pins = selector.get("dimension_values") or {}
+            rosters = [value for value in pins.values() if isinstance(value, list)]
+            count = math.prod(len(roster) for roster in rosters)
+            if operand.get("expected_member_count", None if rosters else 1) != count:
+                return True
+            named += count
+        return len(_row_cells(row)) != named or (
+            entry is not None and len(set(_keys(entry["operand_facts"]))) != named
+        )
     pins = row["ledger_selector"].get("dimension_values") or {}
     rosters = [value for value in pins.values() if isinstance(value, list)]
     if not rosters:
@@ -414,7 +484,8 @@ def _pin_violations(documents, factors, listed):
     A digest ties an entry to its selectors but not to the keys it lists, so a
     selector rewritten with a recomputed digest would keep its old keys. Roster
     selectors name no key: their entries must list as many keys as the rosters
-    name cells, and only the feed audit proves which facts they are.
+    name cells, and only the feed audit proves which facts they are. A linear
+    combination has no base, so its entry lists none.
     """
 
     violations = []
@@ -437,8 +508,10 @@ def _pin_violations(documents, factors, listed):
                 for key in _listed(operand["aggregate_fact_key"])
             }
             if (
-                base is not None and _keys(entry["base_facts"]) != [base]
-            ) or not operands <= set(_keys(entry["operand_facts"])):
+                (base is not None and _keys(entry["base_facts"]) != [base])
+                or (_combined(row) and entry["base_facts"])
+                or not operands <= set(_keys(entry["operand_facts"]))
+            ):
                 violations.append(("pin", row["name"]))
     for factor in factors["factors"]:
         declaration = factor["declaration"]
@@ -454,6 +527,28 @@ def _pin_violations(documents, factors, listed):
             violations.append(("pin", name))
         if listed[name]["reference_set"] != "factor_context":
             violations.append(("relabelled", name))
+    return violations
+
+
+def _weight_violations(documents):
+    """Linear combinations whose measures or weights aren't the reviewed ones."""
+
+    violations = []
+    for document in documents.values():
+        for row in document["target_references"]:
+            reviewed = COMBINATIONS.get(row["name"])
+            if not _combined(row):
+                if reviewed is not None:
+                    violations.append(("weight", row["name"]))
+                continue
+            weights = {
+                (selector["source_measure_id"], operand["weight"])
+                for operand, selector in zip(
+                    row["value_operands"], _selectors(row), strict=True
+                )
+            }
+            if weights != set((reviewed or {}).items()):
+                violations.append(("weight", row["name"]))
     return violations
 
 
@@ -628,7 +723,12 @@ def _fitted_diagnostic_columns(documents):
 
 
 def _undecided_label(name):
-    """Who decides a reference row that no recorded decision covers yet."""
+    """Who decides a reference row that no recorded decision covers yet.
+
+    The label is about the row, not the column it measures. The three pay
+    diagnostics measure columns that wait for d4552, but the Belgium session
+    decides which rows are compared. Their reasons name d4552.
+    """
 
     if name.startswith(f"{generator.WAGE_CONTRACT}__"):
         return "pending_d4552"
@@ -787,7 +887,7 @@ def test_documents_are_value_free_uniquely_named_and_registered():
     assert {"chronicle_feed.json", *GENERATED} <= set(spec.resources)
     for name in GENERATED:
         payload = _document(name)
-        if name == "money_normalization.json":
+        if name.startswith("money_normalization"):
             # donor_money_period.value is the shared schema's year, not an observation.
             assert _carried_value_keys(payload) == {"value"}
             assert not _carried_value_keys(
@@ -833,8 +933,12 @@ def test_undecided_rows_say_who_decides_them():
     assert labels == {
         "pending_d4552": 5,
         "pending_d4553": 26 + 1,
-        "pending_session_decision": 48,
+        "pending_session_decision": 50,
     }
+    for name in (WAGE_DIAGNOSTIC, *COMBINATIONS):
+        metadata = _named(_documents(), name)["metadata"]
+        assert metadata["method_card_status"] == "pending_session_decision"
+        assert "It waits for Max's answer to d4552" in metadata["parking_reason"]
     # d3517 is closed, so no surface may say it still asks something.
     assert "d3517" not in json.dumps(_document(SURFACES))
 
@@ -856,7 +960,7 @@ def test_counts_by_family_and_reference_set():
         "target_references.json": 58,
         "precal_references.json": 565 + 5 + 26,
         "holdout_references.json": 8,
-        "diagnostic_references.json": 1,
+        "diagnostic_references.json": 3,
     }
     assert inventory["precal_references.json"]["by_family"] == {
         "geography_support": 565,
@@ -878,7 +982,8 @@ def test_counts_by_family_and_reference_set():
         "household_accounts": 4,
     }
     assert inventory["diagnostic_references.json"]["by_family"] == {
-        "household_accounts": 1
+        "household_accounts": 1,
+        "wages": 2,
     }
     for reference_set, name in SETS.items():
         rows = _rows(reference_set)
@@ -1004,16 +1109,21 @@ def test_compared_rows_name_their_measures():
         row["name"] for row in _rows("holdout") if row["name"] in PARKED_ACCOUNTS
     } == set(PARKED_ACCOUNTS)
     assert [(row["name"], row["measure"]) for row in _rows("diagnostic")] == [
-        (WAGE_DIAGNOSTIC, "employment_income")
+        (WAGE_DIAGNOSTIC, "employment_income"),
+        (PEOPLE_DIAGNOSTIC, "people_with_pay"),
+        (PAY_DIAGNOSTIC, "employment_income"),
     ]
 
 
 def test_compared_rows_read_their_reviewed_facts():
-    """Each row's source, concept, period and operation, written by hand."""
+    """Each row's source, concept, period and operation, written by hand.
+
+    The two linear combinations have their own test below.
+    """
 
     facts = {}
     for row in (*_rows("holdout"), *_rows("diagnostic")):
-        if row["name"] in PARKED_ACCOUNTS:
+        if row["name"] in PARKED_ACCOUNTS or _combined(row):
             continue
         selector = row["ledger_selector"]
         facts[row["name"]] = (
@@ -1055,6 +1165,238 @@ def test_compared_rows_read_their_reviewed_facts():
             *observed,
         ),
     }
+
+
+def test_combined_diagnostics_read_their_reviewed_facts():
+    """What the two RSZ rows add up, written by hand."""
+
+    documents = _documents()
+    rows = {
+        row["name"]: row
+        for document in documents.values()
+        for row in document["target_references"]
+        if _combined(row)
+    }
+    assert rows.keys() == COMBINATIONS.keys()
+    assert _weight_violations(documents) == []
+    # Only this document may weigh operands.
+    assert {
+        reference_set
+        for reference_set, document in documents.items()
+        if "linear_combination" in document["allowed_value_operations"]
+    } == {"diagnostic"}
+    for row in rows.values():
+        assert "expected_member_count" not in row
+        assert "record_set_id" not in row["ledger_selector"]
+        assert (row["period_match_policy"], row["assertion_policy"]) == (
+            "exact",
+            "observed_only",
+        )
+
+    people = rows[PEOPLE_DIAGNOSTIC]
+    assert people["period"] == "2025-Q1"
+    selectors = list(_selectors(people))
+    assert {
+        (
+            selector["source_name"],
+            selector["source_concept"],
+            selector["period_type"],
+            selector["period_value"],
+            selector["geography_level"],
+        )
+        for selector in selectors
+    } == {
+        (
+            "rsz_employment_daily_wage_class",
+            "rsz.employed_workers",
+            "quarter",
+            "2025-Q1",
+            "country",
+        )
+    }
+    assert all(
+        re.fullmatch(
+            r"rsz\.t7\.2025Q1\.[0-9a-f]{16}\.employed_workers",
+            selector["record_set_id"],
+        )
+        for selector in selectors
+    )
+    # One operand per pay class, sex and worker status, unknown pay included.
+    classes = [label for _, label, _, _ in generator.WAGE_CLASSES]
+    assert [
+        (
+            selector["dimension_values"]["rsz.daily_wage_class"],
+            selector["dimension_values"]["rsz.sex"],
+            selector["dimension_values"]["rsz.worker_status"],
+        )
+        for selector in selectors
+    ] == list(
+        itertools.product(
+            (*classes, "Onbekend-Inconnu"),
+            ("Man-Homme", "Vrouw-Femme"),
+            ("Ambtenaar-Fonctionnaire", "Arbeider-Ouvrier", "Bediende-Employé"),
+        )
+    )
+    # The full product of the four rosters is 1,368 cells, and 296 don't exist.
+    industries = {
+        industry
+        for selector in selectors
+        for industry in selector["dimension_values"]["rsz.nace2025_activity"]
+    }
+    assert len(selectors) * len(industries) == 1368
+    assert (
+        sum(operand["expected_member_count"] for operand in people["value_operands"])
+        == len(_row_cells(people))
+        == 1072
+    )
+    # Its class counts equal table 17's, but the tables share no fact.
+    assert people["metadata"]["reuses_inputs"] == []
+    assert "equal table 17's" in people["metadata"]["parking_reason"]
+
+    pay = rows[PAY_DIAGNOSTIC]
+    assert pay["period"] == 2025
+    assert [
+        (
+            selector["source_name"],
+            selector["source_concept"],
+            selector["period_value"],
+            selector["record_set_id"],
+            selector["dimension_values"],
+            selector["aggregate_fact_key"],
+        )
+        for selector in _selectors(pay)
+    ] == [
+        (
+            "rsz_annual_wages_key_figures",
+            f"rsz.annual_wages.{part}",
+            2025,
+            f"rsz.annual_wages.year2025.{part}",
+            {"rsz.annual_worker_type_sex": "total"},
+            f"ledger.aggregate_fact.v2:{key}",
+        )
+        for part, key in (
+            ("ordinary_remuneration", "3c1a0cfec5e2740c02758f98"),
+            ("premiums", "c330ad154075a5435a16a63f"),
+        )
+    ]
+    assert pay["metadata"]["reuses_inputs"] == [
+        "factor:rsz_ordinary_remuneration_cy2023_to_cy2025_observed",
+        "factor:rsz_ordinary_remuneration_cy2024_to_cy2025_observed",
+    ]
+    assert (
+        "Severance and simple departure holiday pay are left out"
+        in (pay["metadata"]["parking_reason"])
+    )
+    wages = _document("reference_inventory.json")["quantile_surfaces"]["wages"]
+    assert PEOPLE_DIAGNOSTIC in wages["t7_cross_check"]["use"]
+
+
+@pytest.mark.parametrize(
+    ("mutant", "name", "kind"),
+    [
+        ("drops_an_industry", PEOPLE_DIAGNOSTIC, "member_count"),
+        ("drops_an_industry_and_counts_it", PEOPLE_DIAGNOSTIC, "member_count"),
+        ("repeats_an_industry", PEOPLE_DIAGNOSTIC, "member_count"),
+        ("repeats_an_operand", PEOPLE_DIAGNOSTIC, "member_count"),
+        ("repeats_an_operand", PAY_DIAGNOSTIC, "member_count"),
+        ("drops_an_operand", PEOPLE_DIAGNOSTIC, "member_count"),
+        ("drops_an_operand", PAY_DIAGNOSTIC, "member_count"),
+        ("drops_a_member_count", PEOPLE_DIAGNOSTIC, "unpinned"),
+        ("unpins_the_sex", PEOPLE_DIAGNOSTIC, "unpinned"),
+        ("names_no_record_set", PEOPLE_DIAGNOSTIC, "unpinned"),
+        ("names_no_record_set", PAY_DIAGNOSTIC, "unpinned"),
+        ("lists_record_sets", PEOPLE_DIAGNOSTIC, "unpinned"),
+        ("has_no_operand", PAY_DIAGNOSTIC, "unpinned"),
+        ("pins_another_key", PAY_DIAGNOSTIC, "pin"),
+        ("entry_loses_a_fact", PEOPLE_DIAGNOSTIC, "member_count"),
+        ("entry_claims_a_base", PAY_DIAGNOSTIC, "pin"),
+    ],
+)
+def test_combined_row_mutants_are_caught(mutant, name, kind):
+    """Each break is refused even when its digest is recomputed."""
+
+    documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
+    row, entry = _named(documents, name), _entry(reads, name)
+    operands = row["value_operands"]
+    first = operands[0]
+    if mutant.startswith("drops_an_industry"):
+        first["dimension_values"]["rsz.nace2025_activity"].pop()
+        if mutant.endswith("counts_it"):
+            first["expected_member_count"] -= 1
+    elif mutant == "repeats_an_industry":
+        roster = first["dimension_values"]["rsz.nace2025_activity"]
+        roster.append(roster[0])
+        first["expected_member_count"] += 1
+    elif mutant == "repeats_an_operand":
+        operands.append(copy.deepcopy(first))
+    elif mutant == "drops_an_operand":
+        operands.pop()
+    elif mutant == "drops_a_member_count":
+        # An operand with two rosters must say how many cells they name.
+        del first["expected_member_count"]
+        first["dimension_values"]["rsz.sex"] = ["Man-Homme", "Vrouw-Femme"]
+    elif mutant == "unpins_the_sex":
+        del first["dimension_values"]["rsz.sex"]
+    elif mutant == "names_no_record_set":
+        del first["record_set_id"]
+    elif mutant == "lists_record_sets":
+        first["record_set_id"] = [first["record_set_id"], operands[1]["record_set_id"]]
+    elif mutant == "has_no_operand":
+        operands.clear()
+    elif mutant == "pins_another_key":
+        first["aggregate_fact_key"] = "ledger.aggregate_fact.v2:other"
+    elif mutant == "entry_loses_a_fact":
+        entry["operand_facts"].pop()
+    else:
+        entry["base_facts"].append(entry["operand_facts"][0])
+    entry["selector_sha256"] = generator.selector_digest(row)
+    violations = _read_violations(documents, _document("reference_aging.json"), reads)
+    assert (kind, name) in violations
+    assert ("digest", name) not in violations
+
+
+@pytest.mark.parametrize(
+    ("name", "index", "weight"),
+    [
+        (PAY_DIAGNOSTIC, 0, 1),
+        (PAY_DIAGNOSTIC, 1, 1),
+        (PEOPLE_DIAGNOSTIC, 7, 1000),
+        (PEOPLE_DIAGNOSTIC, 35, -1),
+    ],
+)
+def test_a_changed_weight_is_caught(name, index, weight):
+    documents, reads = copy.deepcopy(_documents()), _reads()
+    row = _named(documents, name)
+    row["value_operands"][index]["weight"] = weight
+    assert _weight_violations(documents) == [("weight", name)]
+    # The inventory's digest covers the weights too.
+    assert ("digest", name) in _read_violations(
+        documents, _document("reference_aging.json"), reads
+    )
+
+
+def test_a_combination_without_a_review_is_caught():
+    documents = copy.deepcopy(_documents())
+    _named(documents, PAY_DIAGNOSTIC)["name"] = "rsz_pay_v2"
+    _named(documents, PEOPLE_DIAGNOSTIC)["value_operation"] = "sum"
+    assert _weight_violations(documents) == [
+        ("weight", PEOPLE_DIAGNOSTIC),
+        ("weight", "rsz_pay_v2"),
+    ]
+
+
+def test_a_holdout_on_a_combined_cell_collides():
+    """A holdout may not read a cell that a combination adds up."""
+
+    for name in COMBINATIONS:
+        documents = copy.deepcopy(_documents())
+        selector = copy.deepcopy(next(_selectors(_named(documents, name))))
+        if name == PEOPLE_DIAGNOSTIC:
+            selector["dimension_values"]["rsz.nace2025_activity"] = "EA"
+        selector["aggregate_fact_key"] = "ledger.aggregate_fact.v2:member"
+        documents["holdout"]["target_references"][0]["ledger_selector"] = selector
+        (cell,) = _row_cells({"ledger_selector": selector})
+        assert ("holdout_read", cell) in _separation_violations(documents)
 
 
 @pytest.mark.parametrize(
@@ -1239,6 +1581,26 @@ def test_reuse_mutants_are_caught(mutant, kind):
     assert _reuse_violations(documents, reads) == [(kind, WAGE_DIAGNOSTIC)]
 
 
+@pytest.mark.parametrize("index", [0, 1])
+def test_rsz_pay_must_name_both_factors_it_shares(index):
+    documents = copy.deepcopy(_documents())
+    declared = _named(documents, PAY_DIAGNOSTIC)["metadata"]["reuses_inputs"]
+    assert len(declared) == 2
+    del declared[index]
+    assert _reuse_violations(documents, _reads()) == [("hidden_reuse", PAY_DIAGNOSTIC)]
+
+
+def test_people_with_pay_cannot_claim_the_wage_surface():
+    """Its counts equal T17's by class, but it shares no fact to name."""
+
+    documents = copy.deepcopy(_documents())
+    row = _named(documents, PEOPLE_DIAGNOSTIC)
+    row["metadata"]["reuses_inputs"].append(WAGE)
+    assert _reuse_violations(documents, _reads()) == [
+        ("false_reuse", PEOPLE_DIAGNOSTIC)
+    ]
+
+
 def test_a_declared_reuse_is_accepted():
     """A diagnostic may share a fact with an input, once it names that input."""
 
@@ -1261,8 +1623,10 @@ def test_no_active_row_fits_a_diagnostic_column():
         row = next(
             row for row in rows if row["metadata"]["activation_status"] == "active"
         )
-        kept, row["measure"] = row["measure"], "employment_income"
-        assert _fitted_diagnostic_columns(documents) == [row["name"]]
+        kept = row["measure"]
+        for column in ("employment_income", "people_with_pay"):
+            row["measure"] = column
+            assert _fitted_diagnostic_columns(documents) == [row["name"]]
         row["measure"] = kept
 
 
@@ -1647,7 +2011,8 @@ def test_row_cells_hold_every_member_a_selector_can_name(index, data):
     """Property: one record set, area and member of each roster is one cell."""
 
     rows = _all_rows()
-    selector = json.loads(rows[index % len(rows)])["ledger_selector"]
+    row = json.loads(rows[index % len(rows)])
+    selector = data.draw(st.sampled_from(list(_selectors(row))))
     single = {
         **selector,
         **{
@@ -1674,6 +2039,10 @@ def test_row_cells_expand_the_full_roster_product():
         assert len(_row_cells(row)) == 48
     for row in _surface_rows(_documents())["legal_pensions"]:
         assert len(_row_cells(row)) == 1
+    # A combination names each operand's cells and no cell without a fact.
+    documents = _documents()
+    assert len(_row_cells(_named(documents, PEOPLE_DIAGNOSTIC))) == 1072
+    assert len(_row_cells(_named(documents, PAY_DIAGNOSTIC))) == 2
     band = rows["statbel_a1_standin_declarations__10k_20k"]
     assert len(_row_cells({"ledger_selector": band["ledger_selector"]})) == 10
 
@@ -2378,12 +2747,17 @@ def test_every_rolled_row_uses_one_declared_fpb_row_at_its_periods():
 
 
 def test_no_operand_reads_a_projection():
-    """Every operand is a published observation, in every reference set."""
+    """Every operand is a published observation, in every reference set.
+
+    A linear combination's operands assert nothing. Its row's assertion policy,
+    checked last, lets the shared compiler read observations only.
+    """
 
     operands = [
         operand
         for reference_set in SETS
         for row in _rows(reference_set)
+        if not _combined(row)
         for operand in row.get("value_operands", ())
     ]
     # A base operand names no fact: the row's own selector does.
@@ -2555,6 +2929,157 @@ def test_a_missing_roster_member_refuses_compilation(name):
         compile_ledger_target_references(facts[1:], [reference], country="be")
 
 
+def _combination_facts(row):
+    """One made-up fact per cell of a combination, with its weight."""
+
+    weighted = []
+    for operand, selector in zip(row["value_operands"], _selectors(row), strict=True):
+        industries = selector["dimension_values"].get("rsz.nace2025_activity")
+        members = (
+            [("rsz.nace2025_activity", industry) for industry in industries]
+            if industries
+            else [None]
+        )
+        for member in members:
+            fact = _synthetic_fact(selector, len(weighted) + 1, member)
+            weighted.append((operand["weight"], fact))
+    return weighted
+
+
+@pytest.mark.parametrize("name", COMBINATIONS)
+def test_shared_compiler_weighs_each_operand_as_declared(name):
+    """Differential: the shared resolver against the exact weighted sum, in CI."""
+
+    documents = _documents()
+    hierarchy = documents["diagnostic"]["hierarchy"]
+    row = _executable(_named(documents, name))
+    weighted = _combination_facts(row)
+    facts = [fact for _, fact in weighted]
+    (reference,) = _parsed([row], hierarchy)
+    (spec,) = compile_ledger_target_references(facts, [reference], country="be").specs
+    assert spec.metadata["ledger_member_fact_count"] == str(len(facts))
+    assert spec.value == pytest.approx(
+        sum(weight * fact["value"] for weight, fact in weighted), rel=1e-12
+    )
+
+    with pytest.raises(ValueError, match="member is missing|matched no eligible"):
+        compile_ledger_target_references(facts[1:], [reference], country="be")
+    row["value_operands"].append(copy.deepcopy(row["value_operands"][0]))
+    (repeated,) = _parsed([row], hierarchy)
+    with pytest.raises(ValueError, match="must be disjoint"):
+        compile_ledger_target_references(facts, [repeated], country="be")
+
+
+_T17_FIXTURE = (
+    paths_for("microcosm-build").package
+    / "tests/fixtures/be_rsz_t17_daily_wage_2025q1_q4.jsonl.gz"
+)
+
+
+def _diagnostic_facts():
+    """Facts that rebuild the diagnostics without the feed, by row.
+
+    T17's cells are Belgium's own, from the pay map's fixture. The rest are made
+    up from the committed selectors: each T7 class's whole count sits in its
+    first cell.
+    """
+
+    with gzip.open(_T17_FIXTURE, "rt", encoding="utf-8") as lines:
+        t17 = [json.loads(line) for line in lines]
+    left = _by_class(
+        fact for fact in t17 if fact["period"]["value"] == generator.WAGE_PERIOD
+    )
+    rows = {row["name"]: row for row in _rows("diagnostic")}
+    people = [fact for _, fact in _combination_facts(rows[PEOPLE_DIAGNOSTIC])]
+    for fact in people:
+        fact["layout"]["record_set_spec_id"] = generator.WAGE_CROSS_CHECK_SPEC
+        fact["value"] = left.pop(fact["dimensions"][generator.WAGE_CLASS], 0)
+    pay = [fact for _, fact in _combination_facts(rows[PAY_DIAGNOSTIC])]
+    for fact, value in zip(pay, (171_074_878.6, 12_873_048), strict=True):
+        fact["observed_measure"]["unit"] = "EUR_thousands"
+        fact["source"] = {"source_sha256": generator.RSZ_SOURCE_SHA256}
+        fact["value"] = value
+    level = generator.FPB_DIRECT_LEVELS["household_account.gross_wages_and_salaries"]
+    wages = [
+        _synthetic_fact(
+            rows[WAGE_DIAGNOSTIC]["ledger_selector"],
+            int(level[generator.POLICY_YEAR]),
+        )
+    ]
+    for fact in (*people, *pay, *wages):
+        fact["semantic_fact_key"] = f"semantic:{fact['aggregate_fact_key']}"
+    return {
+        "t17": t17,
+        PEOPLE_DIAGNOSTIC: people,
+        PAY_DIAGNOSTIC: pay,
+        WAGE_DIAGNOSTIC: wages,
+    }
+
+
+def test_the_generator_rebuilds_its_diagnostics_without_the_feed():
+    document = _documents()["diagnostic"]
+    facts = _diagnostic_facts()
+    inventory = generator.Inventory(
+        [fact for group in facts.values() for fact in group]
+    )
+    rows, labels = generator.diagnostic_references(inventory)
+    assert {row["name"]: row["category_id"] for row in rows} == {
+        WAGE_DIAGNOSTIC: "fpb.household_account",
+        PEOPLE_DIAGNOSTIC: "onss.employment",
+        PAY_DIAGNOSTIC: "onss.wages",
+    }
+    assert generator.CATEGORIES["onss.employment"] == ("onss", "Employment counts")
+    assert generator.CATEGORIES["onss.wages"] == ("onss", "Wages")
+    assert rows == document["target_references"]
+    assert labels == document["hierarchy"]["target_labels"]
+    for row in rows:
+        listed = _entry(_reads(), row["name"])
+        entry = generator._resolved_row(inventory, row, "diagnostic")
+        assert entry["selector_sha256"] == listed["selector_sha256"]
+        assert len(entry["base_facts"]) == len(listed["base_facts"])
+        assert len(entry["operand_facts"]) == len(listed["operand_facts"])
+        if row["name"] != PEOPLE_DIAGNOSTIC:
+            # T7's cells carry no key in the row, so their keys here are made up.
+            assert entry["base_facts"] == listed["base_facts"]
+            assert entry["operand_facts"] == listed["operand_facts"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("drop_a_t7_cell", "T7's 2025-Q1 cells changed"),
+        ("move_a_t7_cell_to_another_record_set", "fill their roster product"),
+        ("add_a_worker_to_t7", "T7 and T17 disagree"),
+        ("project_a_t7_cell", "observed quarterly counts"),
+        ("publish_pay_in_euros", "thousands of euros"),
+        ("revise_the_premiums", "Reviewed RSZ operand changed for premiums 2025"),
+        ("revise_the_ordinary_total", "operand changed for ordinary_remuneration"),
+    ],
+)
+def test_a_changed_rsz_fact_refuses_the_diagnostics(change, message):
+    facts = _diagnostic_facts()
+    people, pay = facts[PEOPLE_DIAGNOSTIC], facts[PAY_DIAGNOSTIC]
+    if change == "drop_a_t7_cell":
+        people.pop()
+    elif change == "move_a_t7_cell_to_another_record_set":
+        people[-1]["layout"]["record_set_id"] = people[0]["layout"]["record_set_id"]
+    elif change == "add_a_worker_to_t7":
+        people[-1]["value"] += 1
+    elif change == "project_a_t7_cell":
+        people[-1]["assertion"] = "source_projection"
+    elif change == "publish_pay_in_euros":
+        pay[1]["observed_measure"]["unit"] = "EUR"
+    elif change == "revise_the_premiums":
+        pay[1]["value"] += 1
+    else:
+        pay[0]["value"] = 171_074_878.7
+    inventory = generator.Inventory(
+        [fact for group in facts.values() for fact in group]
+    )
+    with pytest.raises(ValueError, match=message):
+        generator.diagnostic_references(inventory)
+
+
 def test_rows_equal_to_the_fpb_level_declare_it():
     flagged = set()
     for reference_set in SETS:
@@ -2624,6 +3149,8 @@ def _synthetic_feed():
     }
     facts = {}
     for row in (*_rows("calibration"), *_rows("holdout"), *_rows("diagnostic")):
+        if _combined(row):
+            continue
         for selector in _selectors(row):
             record_set = selector["record_set_id"]
             members = [
@@ -2644,6 +3171,10 @@ def _synthetic_feed():
                     json.dumps([selector["geography_id"], fact["dimensions"]]),
                 )
                 facts[cell] = fact
+    # RSZ's rows need its own units, reviewed values and T17's class counts.
+    for name, group in _diagnostic_facts().items():
+        if name != WAGE_DIAGNOSTIC:
+            facts |= {(name, index): fact for index, fact in enumerate(group)}
     return facts
 
 
@@ -2747,8 +3278,8 @@ def test_the_money_status_says_who_settles_each_choice():
     status = _document("money_normalization.json")["status"]
     assert status == generator.MONEY_TEXT["status"]
     assert "awaiting Max" not in status
-    assert "are the Belgium session's to settle" in status
-    assert "open with Max in d4552" in status
+    assert "the Belgium session decided every choice here except pay" in status
+    assert "Pay is open with Max (d4552)" in status
 
 
 def test_band_edges_strictly_increase_and_partition_the_positive_range():
@@ -2841,17 +3372,26 @@ def test_band_edges_off_class_edges_refuse(bands):
             generator._band_members(A1_CLASSES)
 
 
-def test_ageing_factors_are_g8r2_diagnostics_whose_periods_match_declarations():
+def test_ageing_factors_are_g8r2_factors_whose_periods_match_declarations():
     context = _document("reference_aging.json")
     feed = chronicle_feed_identity(_document("chronicle_feed.json"))
     assert context["feed_identity"] == feed
     selected = validate_factor_context(context)
-    assert set(selected) == set(generator.RSZ_FACTORS)
+    # RSZ's pair only cross-checks. FPB's gross wages age the donor's money.
+    expected_factors = {
+        **{name: (*pair, "diagnostic") for name, pair in generator.RSZ_FACTORS.items()},
+        generator.FPB_WAGE_FACTOR: (
+            2024,
+            generator.FPB_WAGE_EXPECTED,
+            "money_normalization_input",
+        ),
+    }
+    assert set(selected) == set(expected_factors)
     for factor_id, entry in selected.items():
         declaration, receipt = entry["declaration"], entry["receipt"]
-        assert declaration["purpose"] == "diagnostic"
+        source_year, expected, purpose = expected_factors[factor_id]
+        assert declaration["purpose"] == purpose
         assert declaration["feed_identity"] == feed
-        source_year, expected = generator.RSZ_FACTORS[factor_id]
         assert declaration["source_period"] == source_year
         assert declaration["target_period"] == 2025
         for schedule, period in (
@@ -3093,7 +3633,7 @@ def test_reference_selection_exempts_all_parked_rows():
         "target_references": 40,
         "precal_references": 31,
         "holdout_references": 8,
-        "diagnostic_references": 1,
+        "diagnostic_references": 3,
     }
     for filename in SETS.values():
         exempt = {
@@ -3132,7 +3672,8 @@ def test_rsz_wage_rows_pin_the_parking_reason():
 
 def test_quantile_surfaces_stay_outside_the_graph():
     assert not (_SPEC / "currency_bridge.json").exists()
-    # Only the surface rows' metadata and the inventory name the band resource.
+    # Only the surface rows' metadata, the inventory and the annual bands, which
+    # no node reads while d4552 is open, name the band resource.
     readers = {
         path.name
         for path in _SPEC.glob("*.json")
@@ -3140,6 +3681,7 @@ def test_quantile_surfaces_stay_outside_the_graph():
     }
     assert readers == {
         "country_package.json",
+        generator.EARNINGS_RESOURCE,
         "precal_references.json",
         "reference_inventory.json",
     }
@@ -3298,6 +3840,9 @@ def test_check_mode_passes_and_refuses_a_stale_copy(artifact, tmp_path, monkeypa
     generator.main()
     for name in ("chronicle_feed.json", *GENERATED):
         (tmp_path / name).write_text((_SPEC / name).read_text())
+    # Outside the package folder the generator writes the pay runs there too.
+    scenarios = generator.PAY_SCENARIOS
+    (tmp_path / scenarios.name).write_text(scenarios.read_text())
     stale = _document("holdout_references.json")
     stale["description"] += " (edited)"
     (tmp_path / "holdout_references.json").write_text(generator._encode(stale))
@@ -3305,8 +3850,9 @@ def test_check_mode_passes_and_refuses_a_stale_copy(artifact, tmp_path, monkeypa
         "sys.argv",
         ["generate", "--artifact", "unused", "--check", "--out", str(tmp_path)],
     )
-    with pytest.raises(SystemExit, match="Stale generated resource"):
+    with pytest.raises(SystemExit, match="Stale generated resource") as error:
         generator.main()
+    assert str([str(tmp_path / "holdout_references.json")]) in str(error.value)
 
 
 def test_every_selector_resolves_to_one_fact_or_its_declared_set(
@@ -3315,6 +3861,8 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
     for name in SETS.values():
         document = _document(name)
         for row in document["target_references"]:
+            if _combined(row):
+                continue  # The next test compiles these.
             base = _matched(row["ledger_selector"], by_record_set)
             pins = row["ledger_selector"].get("dimension_values", {})
             rosters = [value for value in pins.values() if isinstance(value, list)]
@@ -3354,6 +3902,41 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
                 assert spec.value == math.fsum(float(fact["value"]) for fact in base)
             else:
                 assert spec.value == float(base[0]["value"])
+
+
+def test_combined_diagnostics_compile_to_their_reviewed_values(artifact, by_record_set):
+    document = _document(SETS["diagnostic"])
+    compiled = {}
+    for row in document["target_references"]:
+        if not _combined(row):
+            continue
+        facts = {}
+        for operand, selector in zip(
+            row["value_operands"], _selectors(row), strict=True
+        ):
+            matched = _matched(selector, by_record_set)
+            keys = {fact["aggregate_fact_key"] for fact in matched}
+            assert len(matched) == operand.get("expected_member_count", 1)
+            assert len(keys) == len(matched) and not keys & facts.keys()
+            assert all(generator._belgian(fact) for fact in matched)
+            facts |= {fact["aggregate_fact_key"]: fact for fact in matched}
+        (reference,) = _parsed([_executable(row)], document["hierarchy"])
+        (spec,) = compile_ledger_target_references(
+            facts.values(), [reference], country="be"
+        ).specs
+        compiled[row["name"]] = (len(row["value_operands"]), len(facts), spec.value)
+        if row["name"] == PEOPLE_DIAGNOSTIC:
+            # Every T7 cell of the quarter is read, once.
+            assert facts.keys() == {
+                fact["aggregate_fact_key"]
+                for fact in _quarter_cells(
+                    by_record_set, generator.WAGE_CROSS_CHECK_SPEC
+                )
+            }
+    assert compiled == {
+        PEOPLE_DIAGNOSTIC: (36, 1072, 4_133_126),
+        PAY_DIAGNOSTIC: (2, 2, pytest.approx(183_947_926_600, rel=1e-12)),
+    }
 
 
 def test_german_and_french_rows_are_refused_and_never_selected(artifact, by_record_set):
@@ -3397,6 +3980,8 @@ def test_resolved_sets_share_no_fact_and_holdouts_read_none(artifact, by_record_
     bases = {}
     for reference_set in SETS:
         for row in _rows(reference_set):
+            if _combined(row):
+                continue
             for fact in _matched(row["ledger_selector"], by_record_set):
                 bases.setdefault(fact["aggregate_fact_key"], set()).add(reference_set)
     assert all(len(sets) == 1 for sets in bases.values())
@@ -3408,10 +3993,12 @@ def test_resolved_reads_list_what_each_selector_resolves_to(artifact, by_record_
         for row in _rows(reference_set):
             entry = listed[row["name"]]
             selectors = list(_selectors(row))
-            base = _matched(selectors[0], by_record_set)
+            # A combination has operands only.
+            reads = 0 if _combined(row) else 1
+            base = _matched(selectors[0], by_record_set) if reads else []
             operands = [
                 fact
-                for selector in selectors[1:]
+                for selector in selectors[reads:]
                 for fact in _matched(selector, by_record_set)
             ]
             assert _keys(entry["base_facts"]) == sorted(
@@ -3644,7 +4231,7 @@ def test_a_changed_reviewed_operand_refuses_generation(artifact, table, key, per
 WAGE_WORKERS = [129_423, 1_283_577, 1_164_596, 1_013_336, 335_930]
 PENSION_TOTAL_KEY = "ledger.aggregate_fact.v2:f9dc8ab69a3b6cbcc0db3f68"
 # A test fixture for the open top band, never a Belgian method value: the
-# tail shape is d1902 choice 24 (wages), and no choice yet names the pension tail.
+# wage tail is choice 24 (needs d4552), and no choice yet names the pension tail.
 PARETO_FIXTURE = {"method": "pareto", "alpha": 2.0}
 
 

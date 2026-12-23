@@ -2,9 +2,11 @@
 
 The donor is synthetic and is pinned in memory so CREATE and the donor
 receipt kernel authenticate its bytes. The Chronicle input is a reduced
-artifact containing unchanged Belgian FPB and Statbel fact extracts. The
-engine-free run uses fake dense outputs, the committed input surface and
-byte-exact bound modules. It exercises graph wiring and closure evidence.
+artifact containing unchanged Belgian FPB, Statbel and Eurostat fact extracts.
+The exchange rate and the wage factor are re-declared for that artifact, so
+be.money.normalize runs. The engine-free run uses fake dense outputs, the
+committed input surface and byte-exact bound modules. It exercises graph wiring,
+money normalization and closure evidence.
 The receipt flags match the selectors because the fake grants every selected
 row entitlement. The real Brussels rules give the fixture's unenrolled
 20-year-olds zero entitlement.
@@ -18,6 +20,7 @@ import gzip
 import json
 import tarfile
 from copy import deepcopy
+from datetime import date
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -25,6 +28,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.ledger_artifact import (
+    chronicle_feed_identity,
+    load_ledger_consumer_artifact,
+)
+from microcosm.build.reference_factors import resolve_reference_factor
+from microcosm.build.transport import cli as cli_module
 from microcosm.build.transport.cli import prepare_transport_build, through
 from microcosm.build.transport.compose import load_transport_spec
 from microcosm.build.transport.evidence_contract import partition_counts
@@ -41,12 +50,40 @@ from test_support.microcosm_build.transport_population import (
     write_population_sources,
 )
 from test_support.paths import paths_for
+from tools import report_be_money
 
 _FIXTURES = paths_for("microcosm-build").tests / "fixtures"
 _SURFACE = paths_for("microcosm-frame").tests / "fixtures/axiom_input_surfaces/be.json"
 _CLOSURE_NODE = "be.evidence.input_closure"
 _BATTERY = "be.gates.terminal"
 _EXPORT = "be.export.prepare"
+_FPB_WAGES = "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed"
+# Raw donor columns the synthetic donor lacks, in dollars. They go to the first
+# person, the reference person of household 101. Each pair adds up to one money
+# column of 10,824 dollars either way: 10,000 euros at the 2024 rate.
+_RAW_MONEY = {
+    "self_employment_income_before_lsr": 8_000.0,
+    "sstb_self_employment_income_before_lsr": 2_824.0,
+    "farm_operations_income": -10_824.0,
+    "qualified_dividend_income": 10_000.0,
+    "non_qualified_dividend_income": 824.0,
+    "rental_income": -10_824.0,
+    "long_term_capital_gains_before_response": -12_000.0,
+    "short_term_capital_gains": 1_176.0,
+    "taxable_private_pension_income": 10_000.0,
+    "tax_exempt_private_pension_income": 824.0,
+    "real_estate_taxes": 10_824.0,
+}
+# The same amounts after conversion and ageing by 1.031993, in cents.
+_AGED_CENTS = {
+    ("person", "nonfarm_self_employment_income"): 1_031_993,
+    ("person", "farm_self_employment_income"): -1_031_993,
+    ("person", "dividend_income"): 1_031_993,
+    ("person", "rental_income"): -1_031_993,
+    ("person", "realized_capital_gains"): -1_031_993,
+    ("person", "private_pension_income"): 1_031_993,
+    ("household", "property_tax"): 1_031_993,
+}
 
 
 def _donor_tables(tables):
@@ -55,6 +92,8 @@ def _donor_tables(tables):
     people["A_ENRLW"] = 2
     people["A_FTPT"] = 0
     people["A_HSCOL"] = 0
+    for column, dollars in _RAW_MONEY.items():
+        people[column] = [dollars] + [0.0] * (len(people) - 1)
     copies = {entity: [] for entity in tables}
     # Both sexes occur in every age band across the deterministically assigned
     # regions. Copies 282 and 313 draw German-speaking communes and carry
@@ -101,6 +140,7 @@ def _fact_extracts(root, spec):
     facts += gzip.decompress(
         (_FIXTURES / "be_statbel_commune_population_2025.jsonl.gz").read_bytes()
     )
+    facts += (_FIXTURES / "be_money_rate_and_wages_2024_2025.jsonl").read_bytes()
     artifact = root / "chronicle"
     artifact.mkdir()
     (artifact / "consumer_facts.jsonl").write_bytes(facts)
@@ -120,7 +160,34 @@ def _fact_extracts(root, spec):
         manifest_sha256=sha256(manifest_bytes).hexdigest(),
     )
     _replace_resource(spec, "chronicle_feed", feed)
+    _redeclare_money(spec, artifact, feed)
     return artifact
+
+
+def _redeclare_money(spec, artifact, feed):
+    """Name the reduced feed in the rate and the wage factor, and nothing else.
+
+    Both documents name the feed their facts came from, and the kernel refuses
+    another. No node selects the two RSZ factors, so they keep the full feed.
+    """
+    identity = chronicle_feed_identity(feed)
+    money = spec["resources"]["money_normalization"]
+    money["rate"]["feed_identity"] = deepcopy(identity)
+    _replace_resource(spec, "money_normalization", money)
+    aging = spec["resources"]["reference_aging"]
+    aging["feed_identity"] = deepcopy(identity)
+    (wages,) = (
+        row for row in aging["factors"] if row["declaration"]["id"] == _FPB_WAGES
+    )
+    wages["declaration"]["feed_identity"] = deepcopy(identity)
+    facts = load_ledger_consumer_artifact(
+        artifact, feed_pin=feed, lexical_floats=True
+    ).facts
+    factor, wages["receipt"] = resolve_reference_factor(
+        wages["declaration"], facts, identity
+    )
+    assert factor == wages["operational_factor"]
+    _replace_resource(spec, "reference_aging", aging)
 
 
 def _extract_rulespec(root):
@@ -216,6 +283,43 @@ def fixture_inputs(tmp_path_factory):
     return (*_synthetic_inputs(root), root / "graph-store")
 
 
+def test_the_money_extract_is_three_recorded_artifact_lines():
+    path = _FIXTURES / "be_money_rate_and_wages_2024_2025.jsonl"
+    provenance = json.loads(path.with_name(path.name + ".provenance.json").read_text())
+    raw = path.read_bytes()
+    assert sha256(raw).hexdigest() == provenance["output_sha256"]
+    recorded = [
+        (row["sha256"], row["aggregate_fact_key"], row["period"], row["value"])
+        for row in provenance["lines"]
+    ]
+    facts = [(line, json.loads(line)) for line in raw.splitlines()]
+    assert recorded == [
+        (
+            sha256(line).hexdigest(),
+            fact["aggregate_fact_key"],
+            fact["period"]["value"],
+            fact["value"],
+        )
+        for line, fact in facts
+    ]
+    assert {fact["assertion"] for _, fact in facts} == {"observation"}
+    # The packaged files select these three facts and no other.
+    resources = load_transport_spec("be")["resources"]
+    (wages,) = (
+        row["declaration"]
+        for row in resources["reference_aging"]["factors"]
+        if row["declaration"]["id"] == _FPB_WAGES
+    )
+    selected = [
+        resources["money_normalization"]["rate"]["selector"],
+        *(slot["selector"] for slot in wages["source_schedule"]),
+        *(slot["selector"] for slot in wages["target_schedule"]),
+    ]
+    assert [row["aggregate_fact_key"] for row in selected] == [
+        fact["aggregate_fact_key"] for _, fact in facts
+    ]
+
+
 @pytest.mark.parametrize(
     "mutant",
     [
@@ -245,6 +349,9 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
         person["columns"].remove("belgium_lgaf_child_age_years")
     _replace_resource(spec, "transport_graph", graph)
 
+    # The wage factor is valid from 22 December 2026 to 30 June 2027, and a new
+    # run checks today's date.
+    monkeypatch.setattr(cli_module, "_today", lambda: date(2026, 12, 22))
     prepared = prepare_transport_build(spec, sources=sources)
     store = ContentStore(store_path, codecs=prepared.registry.codecs)
     manifest = run_graph(
@@ -314,6 +421,20 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
             # People on both sides of the cut-off, so neither side is empty.
             assert selected.any() and (domicile & ~selected).any(), community
         assert not people["belgium_lgaf_child_candidate"].any()
+        tables = manifest.populations["be.terminal"]
+        for (entity, column), cents in _AGED_CENTS.items():
+            table = tables.table(entity)
+            assert set(table[f"{column}_cents"]) == {0, cents}, column
+            assert set(table[column]) == {0.0, cents / 100}, column
+        # Pay stays in the donor's raw dollars until d4552 is answered.
+        assert set(people["employment_income"]) == {0, 10, 20, 30, 40, 50}
+        # The donor report reads a real frame: eleven money columns, and pay.
+        money = resources["money_normalization"]["columns"]
+        totals = report_be_money.frame_report(tables, money)["columns"]
+        assert len(totals) == 12
+        profit = totals["person.nonfarm_self_employment_income"]["all"]
+        loss = totals["person.farm_self_employment_income"]["all"]
+        assert profit["total"] == -loss["total"] > 0
         assert report["enforcement"]["artifact_permitted"] is False
         with pytest.raises(NodeRejectedError, match="blocking gate report"):
             run_graph(

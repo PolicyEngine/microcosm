@@ -17,9 +17,10 @@ status: >-
   adopted_d3517 for BE-MC6 (Max, 2026-12-07, d3517). Every parked reference row's
   method_card_status says who decides it: pending_d4552 (pay) and pending_d4553 (legal
   pensions and GRAPA) are open with Max, and pending_session_decision is the Belgium
-  session's. Money choices retain their proposal labels. The family-benefit receipt contract
-  satisfies activation preflight, and the method-card tripwire checks that every active
-  calibration reference has a ruling.
+  session's. The Belgium session decided the donor money choices on 22 December 2026, except
+  pay (d4552) and legal pensions (d4553). The family-benefit receipt contract satisfies
+  activation preflight, and the method-card tripwire checks that every active calibration
+  reference has a ruling.
   CREATE uses populace-us-cps-asec donor profile version 2. It retains rented_public_authority
   and tenure_wins, adopted under BE-MC8 and d1902, and adds enrolment staging. Blank study
   answers refuse: BE-MC8 allowed read_false for the earlier Build P donor only.

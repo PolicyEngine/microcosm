@@ -2141,6 +2141,183 @@
       ]
     },
     {
+      "id": "be.money.normalize",
+      "kernel": "money.normalize@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "nonfarm_self_employment_income",
+            "farm_self_employment_income",
+            "interest_income",
+            "dividend_income",
+            "rental_income",
+            "realized_capital_gains",
+            "private_pension_income",
+            "liquid_financial_assets"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "rent",
+            "mortgage_interest",
+            "property_tax"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "nonfarm_self_employment_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "farm_self_employment_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "interest_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "dividend_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "rental_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "realized_capital_gains",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "private_pension_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "liquid_financial_assets",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "household",
+          "column": "rent",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "household",
+          "column": "mortgage_interest",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "household",
+          "column": "property_tax",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "nonfarm_self_employment_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "farm_self_employment_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "interest_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "dividend_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "rental_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "realized_capital_gains_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "private_pension_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "liquid_financial_assets_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "rent_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "mortgage_interest_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "property_tax_cents",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "declaration": {
+          "resource": "money_normalization",
+          "path": [],
+          "encoding": "json"
+        },
+        "declaration_sha256": {
+          "resource": "money_normalization",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "factor_context": {
+          "resource": "reference_aging",
+          "path": [],
+          "encoding": "json"
+        },
+        "factor_context_sha256": {
+          "resource": "reference_aging",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "profile_selection": "{}"
+      }
+    },
+    {
       "id": "be.terminal",
       "kernel": "transport.boundary@1",
       "structural": "filter",
@@ -2743,6 +2920,8 @@
   },
   "pending_outputs": [
     "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
-    "The export projects no money columns while Belgian money methods remain pending."
+    "The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to 2025 euros inside the build only.",
+    "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
+    "Legal pensions wait for d4553."
   ]
 }
