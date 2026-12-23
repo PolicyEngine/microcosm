@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33739
+EXPECTED_AUTHORED_FIELD_COUNT = 33773
 EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 19572
-EXPECTED_CONFIGURATION_FIELD_COUNT = 53311
+EXPECTED_CONFIGURATION_FIELD_COUNT = 53345
 
 
 class FieldUsageError(AssertionError):
@@ -401,7 +401,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
-    "imputation_producer_graph": (24748, '48b1709e8ea755a70d8ff55b05c768d239d375c521ddc26abd966a9f1f598ee4'),
+    "imputation_producer_graph": (24781, '1785aa452ca782481d93c814ea31bfed409eaaefcb65d550664a17cace140cef'),
     "imputation_transfer_execution": (210, '993d5ca3b6d3b8442f2d61808cf43a4c0f9f4cba21067ea336bb8941c9830de9'),
     "imputation_waiver_records": (
         70,
@@ -453,7 +453,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (2075, '76958d97f329f1d69a325d703ed38f4183475127a8392c77fe74b1a39d1ea2a9'),
+    "source_stages": (2076, 'b7a148cd003e71d291e289f952c94741eb134c347524f62d4ddf89e746dc1ae9'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",

@@ -32,6 +32,9 @@ the new ``soi_difference_concepts`` register declares as tax before credits
 less the nonrefundable credits: the two measure maps take that concept and
 ``income_tax`` leaves the SOI variable map. The new register's digest is that
 of the literal microcosm#1539's draft held in ``fiscal_targets.py``.
+The net capital loss rows of Table 1.4 bind the engine's limited loss, which
+moves the two measure maps and the SOI variable map. CBO's gains row counts
+positive net gains by tax unit, which moves the direct targets.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -61,7 +64,7 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "a1e3fe73a5cca2f090e133d3518b8b788d92656855e897130d23b8056ea6e298"
+        "7cd544cc7ab9cf47d141ec822f3468da81225fef4c6abebdcdbdc87850f82718"
     ),
     # The returns with itemized deductions joined it with microcosm#1731
     # (7f1b84c2... before), beside the signed measures of microcosm#1228, and
@@ -69,10 +72,10 @@ PINNED_REGISTERS = {
     # merge of main with microcosm#2121 (bb0e67fa... before; ba5b252b... on
     # main).
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "45fb24e84c8d9d45d04928af37e9763c57ee74613efbc85e14bf5b0cf26427b3"
+        "e1c66459c9287afe8286c64a2dbca4954f02ebb4af1d8258b8994d02e7b5e167"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "47ccfc5f5112a7443b0edc87e2587fe3254fa30302e07893d7a0f4b1fcecd50e"
+        "026cb281ce12f063df9fcb388de2e1f3a3c988894da3c9c0fcbbee93ed2b7f4d"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
@@ -82,7 +85,7 @@ PINNED_REGISTERS = {
         "2eebf3b3be9806126eaaadf03687614a2cfab11157e2997ebe202410e35dc0e3"
     ),
     ("fiscal_targets", "DIRECT_LEDGER_TARGETS"): (
-        "c991f34caf1e9bde876777a2785f42f736b0331013ce0a72c4e25c627863e9e5"
+        "125bceddb650525cc89ae41552c5facdee67660b876a4e07c5df6aaa3e6766cc"
     ),
     ("fiscal_targets", "INDICATOR_LEDGER_TARGETS"): (
         "7fad4f1eea00c49b3624797bdad437c0861f222a60ce0b87897a4d112b856a75"

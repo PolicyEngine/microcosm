@@ -1148,7 +1148,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # it again, so checkpoints written before a tax unit's drawn totals went
         # to its head and spouse, or before property tax for CPS owner
         # households, rebuild on resume; pool_h5 and agreement remain unchanged.
-        "manifest": "40e1cb99114d4e9f85ea6e1425776a31a88fd3f7ca4725585085edf9424d5386",
+        # Legacy materializer version 8 moves it again, so checkpoints written
+        # before the copies kept long-term capital losses rebuild on resume. The
+        # late registry it binds also gains the tax record's two retirement
+        # deductions as inputs. pool_h5 and agreement remain unchanged.
+        "manifest": "89c587b8977860316bd499c9a2c819bf604e5281a0c6c15b6a2eb2597bdd3dc6",
     }
 
 

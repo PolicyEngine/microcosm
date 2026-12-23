@@ -37,10 +37,14 @@
       "person_source_id",
       "person_support_channel",
       "person_support_clone_index",
+      "charitable_cash_donations",
+      "charitable_non_cash_donations",
       "age",
       "SEMP",
       "long_term_capital_gains_before_response",
       "non_sch_d_capital_gains",
+      "short_term_capital_gains",
+      "long_term_capital_gains_on_collectibles",
       "schedule_d_capital_gain_distributions",
       "self_employment_income_before_lsr",
       "non_qualified_dividend_income",
@@ -69,9 +73,7 @@
       "takes_up_early_head_start_if_eligible",
       "takes_up_wic_if_eligible",
       "takes_up_csfp_if_eligible",
-      "takes_up_ak_permanent_fund_dividend_if_eligible",
-      "short_term_capital_gains",
-      "long_term_capital_gains_on_collectibles"
+      "takes_up_ak_permanent_fund_dividend_if_eligible"
     ],
     "spm_unit": [
       "spm_unit_id",
@@ -97,6 +99,7 @@
       "takes_up_co_premium_assistance_if_eligible",
       "takes_up_nm_premium_assistance_if_eligible",
       "puf_capital_gains_tail_transfer_applied",
+      "puf_capital_gains_tail_manifest_version",
       "puf_capital_gains_tail_donor_source_id",
       "puf_capital_gains_tail_donor_is_synthetic",
       "puf_capital_gains_tail_donor_filing_status_code",

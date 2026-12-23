@@ -1050,9 +1050,9 @@ Registry schema version 17 and execution-receipt contract version 4 bind the
 canonical input declarations, outputs, edges, waves, exact kind-specific
 virtual-resource bindings, content-hashed execution-row schema, and immutable
 transition authority version 2. The schedule SHA-256 is
-`0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926`;
+`15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905`;
 the full payload SHA-256 is
-`e81a44d2d8a34d2a57d42e458f27311da407718510d1c2e4cecfe154fb1370d3`.
+`abe4c2c7608190dc6a7cf8a58cad2e7b055795c83b327223150a386880a21cb6`.
 Reversing registry iteration produces those same bytes.
 
 The virtual-resource payload ledger is independently versioned: ACS-universe

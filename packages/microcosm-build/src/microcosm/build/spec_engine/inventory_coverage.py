@@ -410,16 +410,16 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": 'dc472f7c480cff040fda0cad2e03b32b85552c081fd9d3b1e9a6a39164746266',
+    "authority": '7c81a6dd71cf7c71e5b5c9072745dd9c626f0f642618df858b03e10dffa1859b',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": 'ac48ff84ae5cd066d27b4144a6dd7e574014396156b292e22ddbfb2fbc2c2689',
+    "full_checkpoint": 'f9c5a260f8ab67bd45094e775db9734616053100ef7e4406350830bfc67103ec',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
-    "graph_nodes": 'd3e6b40abae07f68947a1b180a705a7e4e13701f13cd6338d1e3b38f830c0544',
+    "graph_nodes": '40694d2d499517442934f96e5f01c13bca3f0ddf5319c7e216fed0233ec1298d',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": 'c479adc3fd15aa72d551a2089dee061944dee166d05a85eadef257a4612738bf',
-    "late_schedule": 'aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0',
-    "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
+    "late_resource_semantics": '83356b97eef2862d490db791a5f5dfd2eb1a2d4fc6e852a384a181eed09e1951',
+    "late_schedule": '15176582269e4aeb9641a3eb70b78f504e3baba4d85c3347b78164f112287905',
+    "ownership": '29572f0b36704f71fbadd839d807dfd6105c0bbfdbf4d41befd3d141091477bd',
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
     # source-year rows (no zero alias); the primary chain order is unchanged.
@@ -562,11 +562,11 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
-    "seed_map": '92985e690dbeddd2b03a9265848c10c759920289d3febc1fd0db71bd3d38a8a6',
-    "seed_protocol": 'de608ad8bf3ff1f535b31dd3c49e30f362782f09e4bd2a09e7f0ae5de6fe7478',
-    "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
+    "seed_map": '434211acf376567a9477331ee900c5db128e50ccb4a445e10c19addc5ad6d996',
+    "seed_protocol": '0477646116d0f13cb16bd6bfe8aec3a8c1d4cc5eb978aaca7454554c3173dd10',
+    "source_manifest": '5efb87ab973ccfd9779243e6c1fc6575f280c71c04679b63853a176d3fad3d35',
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
-    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
+    "tail": 'efb8753557e18ed562044265a2494508fced4b55dfc653f1627fd39317561b5a',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -632,7 +632,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "primary_targets": 65,
     "producer_authored_outputs": 94,
     "producer_compiled_outputs": 231,
-    "producer_inputs": 2756,
+    "producer_inputs": 2760,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
@@ -646,7 +646,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 939,
+    "tail_control_fields": 944,
     "take_up_pipeline_steps": 37,
     "take_up_programs": 24,
     "typed_artifacts": 84,
@@ -1216,7 +1216,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2756,
+            "input row count differs": input_count == 2760,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1224,7 +1224,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2756, "relation": "source rows preserved exactly"},
+        expected={"rows": 2760, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1615,7 +1615,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 939,
+            "tail terminal field count differs": tail_count == 944,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1643,7 +1643,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 939, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 944, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(
