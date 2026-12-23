@@ -90,9 +90,10 @@ def test_oregon_children_moved_from_separate_chip_to_medicaid_in_2024() -> None:
     ``chip_enrolled`` that a CMS CHIP row would bind. In Texas, which runs a
     separate CHIP, the same child is in ``chip_enrolled``.
     """
-    from policyengine_us import CountryTaxBenefitSystem, Simulation
+    from policyengine_us import Simulation
+    from policyengine_us.system import system
 
-    limits = CountryTaxBenefitSystem().parameters.gov.hhs.chip.child.income_limit
+    limits = system.parameters.gov.hhs.chip.child.income_limit
     assert limits("2023-12-31")["OR"] == pytest.approx(3.05)
     assert limits("2024-01-01")["OR"] == -math.inf
     assert "41" in _M_CHIP_STATE_FIPS

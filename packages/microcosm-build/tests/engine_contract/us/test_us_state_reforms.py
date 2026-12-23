@@ -13,12 +13,12 @@ def test_ks_hb2629_sets_every_filing_status_the_engine_has() -> None:
     head-of-household amount (policyengine-us 2.239.23). A bump that adds a
     status or separates the two amounts fails here, so the bill is read again.
     """
-    from policyengine_us import CountryTaxBenefitSystem
+    from policyengine_us.system import system
 
     (spec,) = (
         spec for spec in state_reform_specs(period=2026) if spec.id == "state.ks.hb2629"
     )
-    enacted = CountryTaxBenefitSystem().parameters.get_child(_KS_BASE_AMOUNT)
+    enacted = system.parameters.get_child(_KS_BASE_AMOUNT)
     base = {status: node("2026-01-01") for status, node in enacted.children.items()}
     reform = {
         path.removeprefix(f"{_KS_BASE_AMOUNT}."): amount

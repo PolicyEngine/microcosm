@@ -202,7 +202,7 @@ def test_mixed_segments_cannot_claim_the_same_scope_twice() -> None:
     with pytest.raises(
         SpecValidationError,
         match=(
-            "take_up/programs/12/segments/1/row_scope: duplicate mixed-ownership scope"
+            "take_up/programs/13/segments/1/row_scope: duplicate mixed-ownership scope"
         ),
     ):
         validate_take_up_semantics(take_up, sources_document=sources)

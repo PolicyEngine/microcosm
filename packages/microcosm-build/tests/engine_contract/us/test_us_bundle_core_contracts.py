@@ -23,7 +23,7 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
         "weeks": 1,
         "years": 1,
         "calendar_year": 2,
-        "boolean": 56,
+        "boolean": 57,
         "count": 28,
         "categorical": 9,
     }

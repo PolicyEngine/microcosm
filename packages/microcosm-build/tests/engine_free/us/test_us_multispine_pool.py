@@ -662,7 +662,7 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 150
+    assert len(surface) == len(by_name) == 151
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
@@ -671,7 +671,8 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
             "pool_transfer_target_families": 123,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
-            "load_take_up_contract": 22,
+            # takes_up_part_d_lis_if_eligible is the 23rd.
+            "load_take_up_contract": 23,
         }
     )
     assert by_name["bank_account_assets"] == PoolInputSurfaceEntry(

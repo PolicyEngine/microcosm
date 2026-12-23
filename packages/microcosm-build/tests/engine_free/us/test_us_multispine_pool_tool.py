@@ -1139,7 +1139,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # Legacy materializer version 6 (microcosm#767) moves it again, so
         # checkpoints written before the humanitarian immigration statuses
         # rebuild on resume; pool_h5 and agreement remain unchanged.
-        "manifest": "600c2d3f195a7d08cbb53c36c57f9260ce76f2f4ee4a725114ec487b3f851983",
+        # The policyengine-us 2.239.23 lock moves it again: the identity binds
+        # the take-up contract, which gains the Part D low-income subsidy flag
+        # and the engine's new version. pool_h5 and agreement are unchanged.
+        "manifest": "1ad848f072b222d4eca49ac9fb63760f5ccbe7b07a5fcbdf88af53d1d2dbecf7",
     }
 
 

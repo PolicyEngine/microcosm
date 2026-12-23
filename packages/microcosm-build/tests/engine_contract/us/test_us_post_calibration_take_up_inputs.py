@@ -17,8 +17,11 @@ On policyengine-us 2.239.23:
   income. That variable reads nothing while the COLA means test of
   ``gov.contrib.ssa.benefit_levers.cola`` is off, as it is in the release
   year. Without it the graph reaches no column written between the passes. The
-  graph reads no weight and no population aggregate. The reuse's digest
-  follows the full graph, so it reruns each household the stages write to.
+  graph reads no weight and no population aggregate. The reuse's list adds
+  three take-up flags (ACA, Medicaid and SNAP), which the engine reads only
+  through Virginia's test of a parent's own Medicaid coverage, behind the same
+  means test. The reuse's digest follows the full list, so it reruns each
+  household the stages write to.
 * Between the two Medicaid passes, the Medicaid and SNAP take-up stages' flags
   and three outputs of the other-health-insurance stage are inputs of
   ``is_medicaid_eligible``. ``takes_up_snap_if_eligible`` reaches it only
@@ -268,8 +271,18 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
     }
     stages = stages_between_ssi_passes(builder)
     assert _graph_nodes_written(closure, stages) == expected
-    assert (
-        _listed_columns_written(SSI_PASS_VARIABLE, stages, metadata_index) == expected
+    # The list also follows the engine's helpers. From 2.239.23 the one that
+    # finds the parents whose income is deemed to a child, called by
+    # ``medicaid_parental_medical_expense_share``, asks in Virginia whether
+    # each parent qualifies for Medicaid (``va_medicaid_parent_eligible``),
+    # and that calculation reads the three take-up flags.
+    assert _listed_columns_written(SSI_PASS_VARIABLE, stages, metadata_index) == (
+        expected
+        | {
+            "aca_marketplace": ("takes_up_aca_if_eligible",),
+            "medicaid_take_up": ("takes_up_medicaid_if_eligible",),
+            "snap_state_take_up": ("takes_up_snap_if_eligible",),
+        }
     )
 
     means_test = "social_security_cola_means_test_withheld"
@@ -279,6 +292,9 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
     )
     assert "adjusted_gross_income" not in reached
     assert all(not set(stage.columns) & reached for stage in stages)
+    # So does the formula whose helper reads the take-up flags.
+    assert "medicaid_parental_medical_expense_share" in closure.formula_nodes
+    assert "medicaid_parental_medical_expense_share" not in reached
     parameters = CountryTaxBenefitSystem().parameters
     for year in (builder.PERIOD - 1, builder.PERIOD):
         cola = parameters(f"{year}-01-01").gov.contrib.ssa.benefit_levers.cola

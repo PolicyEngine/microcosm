@@ -50,9 +50,8 @@ def test_live_engine_graph_has_only_structurally_blocked_ui_consumers() -> None:
     which policyengine-us 2.239.23 models for every state and DC (four states
     on 2.180.7)."""
 
-    from policyengine_us import CountryTaxBenefitSystem
+    from policyengine_us.system import system
 
-    system = CountryTaxBenefitSystem()
     programs = set(
         system.parameters("2026-01-01").gov.states.household[_MODELED_UI_PROGRAMS]
     )
@@ -105,9 +104,10 @@ def test_state_ui_programs_pay_nothing_without_their_claim_inputs() -> None:
     monetary probe of ``weeks_unemployed`` has nothing to measure yet. One
     Alaska claimant with claim inputs shows that the programs do pay."""
 
-    from policyengine_us import CountryTaxBenefitSystem, Simulation
+    from policyengine_us import Simulation
+    from policyengine_us.system import system
 
-    parameters = CountryTaxBenefitSystem().parameters
+    parameters = system.parameters
     # The release year adds no state program at all.
     assert (
         list(parameters("2024-01-01").gov.states.household[_MODELED_UI_PROGRAMS]) == []

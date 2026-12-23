@@ -1346,11 +1346,11 @@ def test_observed_origin_battery_is_evidence_not_assertion(monkeypatch) -> None:
     assert both_origins["status"] == "computed_finished_h5"
     assert both_origins["production_receipt_authenticated"] is False
     # Four legs for each sign-separated metric, one per flag and category.
-    expected_legs = 84 * 4 + 56 + 5
+    expected_legs = 84 * 4 + 57 + 5
     assert both_origins["metric_leg_count"] == expected_legs
     assert both_origins["scalar_leg_status_counts"] == {"computed": expected_legs}
     for payload in (no_columns, asec_only):
-        assert payload["comparison_count"] == 145
+        assert payload["comparison_count"] == 146
         assert all(
             row["status"] == "inapplicable" for row in payload["comparisons"].values()
         )
