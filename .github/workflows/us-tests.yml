@@ -1,0 +1,43 @@
+name: US tests with a trial microunit (test copy)
+
+# Test-only branches named us-tests-*: run every engine-us shard with one
+# microunit commit in place of the locked release. Never merged.
+on:
+  push:
+    branches: ["us-tests-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: uv pip install --no-deps --reinstall-package microunit "microunit @ git+https://github.com/PolicyEngine/microunit@7a2c26674f22614dea88320080bb38bb2e796fe0"
+      - run: |
+          uv pip show microunit
+          uv run --no-sync python -c "import microunit.kinship; print(microunit.kinship.__file__)"
+          grep -rl -- '--maxfail=1' tools | xargs -r sed -i 's/--maxfail=1\b/--maxfail=500/'
+          git diff --stat
+      - run: bash tools/run_engine_us_tests.sh ${{ matrix.shard }}
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            test-reports/
+            engine-us-timings.json
+          retention-days: 7
