@@ -56,13 +56,15 @@ def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _release_dir(tmp_path: Path) -> Path:
-    release_dir = tmp_path / RELEASE
+def _release_dir(
+    tmp_path: Path, *, release: str = RELEASE, repository: str = REPOSITORY
+) -> Path:
+    release_dir = tmp_path / release
     release_dir.mkdir()
     (release_dir / "release_manifest.json").write_text(
         json.dumps(
             {
-                "release": RELEASE,
+                "release": release,
                 "build": BUILD,
                 "artifacts": {
                     "dataset": {
@@ -70,7 +72,7 @@ def _release_dir(tmp_path: Path) -> Path:
                         "kind": "microdata",
                         "role": "dataset",
                         "sha256": _sha256(DATASET_BYTES),
-                        "repo_id": REPOSITORY,
+                        "repo_id": repository,
                     }
                 },
             }
@@ -81,21 +83,31 @@ def _release_dir(tmp_path: Path) -> Path:
     return release_dir
 
 
-def _releases_record(current: str | None) -> ReleasesRecord:
-    """``releases.json`` naming ``current`` and listing the build."""
+def _role(release: str) -> str:
+    return "national" if release.endswith("-national") else "local_area"
+
+
+def _releases_record(
+    current: str | None,
+    *,
+    release: str = RELEASE,
+    withdrawn: frozenset[str] = frozenset(),
+) -> ReleasesRecord:
+    """``releases.json`` naming ``current`` and listing the build;
+    ``withdrawn`` names builds it lists as withdrawn."""
     return parse_releases_record(
         json.dumps(
             {
                 "schema_version": 1,
-                "default": RELEASE,
+                "default": release,
                 "releases": {
-                    RELEASE: {
-                        "role": "national",
+                    release: {
+                        "role": _role(release),
                         "current": current,
                         "builds": {
                             build: {
                                 "published_at": "2026-12-01T00:00:00+00:00",
-                                "withdrawn": False,
+                                "withdrawn": build in withdrawn,
                             }
                             for build in (CURRENT, NEWER, BUILD)
                         },
@@ -107,19 +119,24 @@ def _releases_record(current: str | None) -> ReleasesRecord:
 
 
 def _publish(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, current: str | None = CURRENT
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    current: str | None = CURRENT,
+    release: str = RELEASE,
+    repository: str = REPOSITORY,
 ) -> Path:
     """A release folder whose upload lists the files it really holds and reads
     ``releases.json`` naming ``current``; the contract is not run."""
-    release_dir = _release_dir(tmp_path)
+    release_dir = _release_dir(tmp_path, release=release, repository=repository)
 
     def prepared(path, **_kwargs) -> BuildFolderRelease:
         return BuildFolderRelease(
             release_dir=Path(path),
-            repository=REPOSITORY,
-            release=RELEASE,
+            repository=repository,
+            release=release,
             build=BUILD,
-            release_role="national",
+            release_role=_role(release),
             files=tuple(build_folder_files(path)),
             calibration_diagnostics_available=True,
         )
@@ -134,7 +151,9 @@ def _publish(
         release_publication, "_refuse_pointer_files", lambda _repo: None
     )
     monkeypatch.setattr(
-        release_publication, "_releases_record", lambda _repo: _releases_record(current)
+        release_publication,
+        "_releases_record",
+        lambda _repo: _releases_record(current, release=release),
     )
     return release_dir
 
@@ -293,13 +312,14 @@ def _promote(
     current: str | None = CURRENT,
     verified: bool = True,
     changed: str | None = None,
+    release: str = RELEASE,
     **verification,
 ) -> FakeEmitterClient:
     """A published build read from a local folder: ``verified`` gives it a
     report, verified with ``verification``; ``releases.json`` names
     ``current``. ``changed`` names a file rewritten after the verification,
     with its new SHA-256 in the release manifest."""
-    release_dir = _release_dir(tmp_path)
+    release_dir = _release_dir(tmp_path, release=release)
     if verified:
         verify_folder(
             release_dir, **{"compared_current_build": CURRENT, **verification}
@@ -328,7 +348,9 @@ def _promote(
     )
     monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
     monkeypatch.setattr(
-        release_publication, "_releases_record", lambda _repo: _releases_record(current)
+        release_publication,
+        "_releases_record",
+        lambda _repo: _releases_record(current, release=release),
     )
     return _client(BUILD)
 
@@ -707,3 +729,93 @@ def test_make_current_refused_while_releases_json_is_unreadable_says_run_again(
     assert "run the command again once releases.json can be read" in error
     assert "microcosm-promote-release-build" not in error
     assert client.release_requests == []
+
+
+@pytest.mark.parametrize(
+    ("release", "repository"),
+    [
+        ("microcosm-us-2024-national", REPOSITORY),
+        ("microcosm-us-2024-local", REPOSITORY),
+        ("microcosm-uk-2024-25-national", "policyengine/populace-uk-private"),
+        ("microcosm-uk-2024-25-dense", "policyengine/populace-uk-private"),
+    ],
+)
+def test_each_verified_release_reads_its_promotion_parts_comparison(
+    tmp_path, monkeypatch, release, repository
+) -> None:
+    """The national and local-area promotion parts each name the current
+    build they compared with."""
+    release_dir = _publish(
+        tmp_path, monkeypatch, current=NEWER, release=release, repository=repository
+    )
+    verify_folder(release_dir, compared_current_build=CURRENT)
+
+    reason = _uploaded_only(release_dir, _client(NEWER))
+
+    assert reason == (
+        f"build {BUILD} was compared with {CURRENT}, but the current build of "
+        f"{release} is now {NEWER}; verify it again, or give --forced-reason"
+    )
+
+
+def test_a_failed_load_check_after_an_upload_fails_and_advises_a_reason(
+    tmp_path, monkeypatch
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    monkeypatch.setattr(
+        release_publication,
+        "_check_promotion",
+        lambda *_args, **_kwargs: release_publication.CheckAfterHandOver(
+            "load", False, "microcosm.data.load returned another build"
+        ),
+    )
+
+    outcome = release_publication.publish_release_build(
+        release_dir, client=_client(BUILD)
+    )
+
+    assert outcome.current and not outcome.succeeded
+    assert outcome.check_after_hand_over.check == "load"
+    assert (
+        f"microcosm-promote-release-build {REPOSITORY} {RELEASE} {CURRENT} "
+        "--forced-reason" in outcome.explanation()
+    )
+
+
+def test_a_build_withdrawn_before_the_hand_over_is_not_promoted(
+    tmp_path, monkeypatch
+) -> None:
+    client = _promote(tmp_path, monkeypatch, promotion="failed")
+    reads = iter([_releases_record(CURRENT)])
+    monkeypatch.setattr(
+        release_publication,
+        "_releases_record",
+        lambda _repo: next(
+            reads, _releases_record(CURRENT, withdrawn=frozenset({BUILD}))
+        ),
+    )
+
+    with pytest.raises(ValueError, match="withdrawn"):
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+        )
+
+    assert client.release_requests == []
+
+
+def test_a_release_without_verification_sends_a_given_reason(
+    tmp_path, monkeypatch
+) -> None:
+    """The evidence release's builds are not verified: they are promoted as
+    before, and a reason is checked and sent."""
+    release = "microcosm-us-2024-evidence"
+    client = _promote(tmp_path, monkeypatch, verified=False, release=release)
+
+    release_publication.promote_build(
+        REPOSITORY, release, BUILD, client=client, forced_reason=REASON
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.forced_reason == REASON
+    assert promotion.verification_report_sha256 is None
