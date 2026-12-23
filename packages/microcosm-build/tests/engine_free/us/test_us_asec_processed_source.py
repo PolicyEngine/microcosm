@@ -443,7 +443,7 @@ def test_build_refuses_a_family_key_that_would_keep_a_family_with_no_person(
     )
     path = tmp_path / "asecpub25csv.zip"
     pins = _write_archive(path, 2024, person, family=family)
-    with pytest.raises(ValueError, match=r"first keys \[111\]"):
+    with pytest.raises(ValueError, match=r"pairs \[\(10, 11\)\]"):
         build_asec_processed_tables(path, 2024, pins=pins)
 
 
@@ -500,8 +500,11 @@ def test_tables_follow_the_loader_schema(archive_2024) -> None:
         "households_not_contiguous": 0,
         "households_without_one_reference_person": 0,
         "missing_structure_columns": [],
+        "repeated_construction_columns": [],
+        "unsupported_dtype_columns": [],
         "non_integral_structure_columns": [],
         "non_numeric_input_columns": [],
+        "missing_index_labels": 0,
         "repeated_index_labels": 0,
         "persons_in_several_pairs": 0,
         "self_parent_pointer": 0,
@@ -949,14 +952,14 @@ def test_columns_the_construction_truncates_must_hold_integers() -> None:
         construct_asec_tax_units(frame, 2024)
 
 
-def test_text_inputs_are_refused() -> None:
+def test_text_inputs_are_refused_as_unsupported() -> None:
     """A text flag reads differently in microunit and the loader's
     construction ("1" is disabled in one, not the other)."""
 
     frame = _cases()
     frame["PEDISPHY"] = ["x", "1"] + ["0"] * (len(frame) - 2)
-    assert aps.audit_tax_unit_inputs(frame)["non_numeric_input_columns"] == ["PEDISPHY"]
-    with pytest.raises(ValueError, match=r"not finite numbers \['PEDISPHY'\]"):
+    assert aps.audit_tax_unit_inputs(frame)["unsupported_dtype_columns"] == ["PEDISPHY"]
+    with pytest.raises(ValueError, match=r"unsupported dtype .*\['PEDISPHY'\]"):
         construct_asec_tax_units(frame, 2024)
 
 
@@ -967,7 +970,9 @@ def test_infinite_inputs_are_refused() -> None:
     frame = _cases().astype({"WSAL_VAL": float})
     frame.loc[frame.index[0], "WSAL_VAL"] = np.inf
     assert aps.audit_tax_unit_inputs(frame)["non_numeric_input_columns"] == ["WSAL_VAL"]
-    with pytest.raises(ValueError, match=r"not finite numbers \['WSAL_VAL'\]"):
+    with pytest.raises(
+        ValueError, match=r"with a missing or infinite value \['WSAL_VAL'\]"
+    ):
         construct_asec_tax_units(frame, 2024)
 
 
@@ -975,12 +980,10 @@ def test_a_text_structure_column_is_refused_by_name() -> None:
     frame = _cases().astype({"A_SPOUSE": object})
     frame["A_SPOUSE"] = ["x"] + ["0"] * (len(frame) - 1)
     audit = aps.audit_tax_unit_inputs(frame)
-    assert audit["non_integral_structure_columns"] == ["A_SPOUSE"]
+    assert audit["unsupported_dtype_columns"] == ["A_SPOUSE"]
+    assert audit["non_integral_structure_columns"] == []
     assert audit["pairs"] is None
-    with pytest.raises(
-        ValueError,
-        match=r"must hold integers within 2\*\*53 - 1 but do not \['A_SPOUSE'\]",
-    ):
+    with pytest.raises(ValueError, match=r"unsupported dtype .*\['A_SPOUSE'\]"):
         construct_asec_tax_units(frame, 2024)
 
 
@@ -1013,29 +1016,135 @@ def test_structure_values_must_be_exact_as_floats() -> None:
         construct_asec_tax_units(frame, 2024)
 
 
-def test_missing_complex_and_absent_inputs_are_refused() -> None:
-    """A missing value, a complex flag (cast to float, it loses its imaginary
-    part where the loader's ``.eq(1)`` does not) and an absent structure
-    column each stop the build before construction."""
+def _unsupported_dtypes() -> dict[str, object]:
+    """Columns of each refused dtype, holding values a supported dtype would
+    accept."""
+
+    def columns(n: int) -> dict[str, object]:
+        ones = [1] * n
+        made = {
+            "Int64": pd.array(ones, dtype="Int64"),
+            "Float64": pd.array([1.0] * n, dtype="Float64"),
+            "object": pd.array(ones, dtype=object),
+            "category": pd.Categorical(ones),
+            "float16": np.ones(n, dtype=np.float16),
+            "big-endian int64": np.ones(n, dtype=">i8"),
+            "complex": np.ones(n, dtype=complex),
+            "string": pd.array(["1"] * n, dtype="string"),
+        }
+        try:
+            import decimal
+
+            import pyarrow as pa
+
+            made["decimal128"] = pd.array(
+                [decimal.Decimal(1)] * n, dtype=pd.ArrowDtype(pa.decimal128(38, 17))
+            )
+            made["arrow int64"] = pd.array(ones, dtype=pd.ArrowDtype(pa.int64()))
+        except ImportError:  # pragma: no cover - pyarrow is a pandas extra
+            pass
+        return made
+
+    return columns
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "Int64",
+        "Float64",
+        "object",
+        "category",
+        "float16",
+        "big-endian int64",
+        "complex",
+        "string",
+        "decimal128",
+        "arrow int64",
+    ],
+)
+@pytest.mark.parametrize("column", ["PH_SEQ", "A_AGE", "PEDISPHY", "WSAL_VAL"])
+def test_a_column_of_an_unsupported_dtype_is_refused_whatever_its_values(
+    dtype, column
+) -> None:
+    """microunit converts a construction column to float where the loader's
+    ``.eq(1)`` compares it as it is: an Arrow decimal flag of
+    ``1.00000000000000001`` is disabled in one and not the other. pandas
+    cannot index by some dtypes (float16, big-endian). The builder accepts
+    only NumPy integers, float32 and float64 in native byte order (and bool
+    outside the structure columns), and refuses any other dtype by its type,
+    before looking at its values."""
 
     frame = _cases()
-    frame["A_AGE"] = frame["A_AGE"].astype("Int64")
-    frame.loc[frame.index[0], "A_AGE"] = pd.NA
-    assert aps.audit_tax_unit_inputs(frame)["non_integral_structure_columns"] == [
-        "A_AGE"
-    ]
-    with pytest.raises(ValueError, match=r"\['A_AGE'\]"):
+    made = _unsupported_dtypes()(len(frame))
+    if dtype not in made:
+        pytest.skip(f"{dtype} needs pyarrow")
+    frame[column] = made[dtype]
+    audit = aps.audit_tax_unit_inputs(frame)
+    assert audit["unsupported_dtype_columns"] == [column]
+    assert audit["non_integral_structure_columns"] == []
+    assert audit["non_numeric_input_columns"] == []
+    with pytest.raises(ValueError, match=rf"unsupported dtype .*\['{column}'\]"):
         construct_asec_tax_units(frame, 2024)
 
+
+@pytest.mark.parametrize(
+    "dtype", [np.int8, np.int32, np.uint16, np.uint64, np.float32, np.float64]
+)
+def test_every_supported_dtype_gives_the_same_units(dtype) -> None:
+    """Within the supported dtypes, the units do not depend on the type."""
+
     frame = _cases()
-    frame["WSAL_VAL"] = frame["WSAL_VAL"].astype("Float64")
-    frame.loc[frame.index[0], "WSAL_VAL"] = pd.NA
-    frame["PEDISPHY"] = np.zeros(len(frame), dtype=complex)
-    assert aps.audit_tax_unit_inputs(frame)["non_numeric_input_columns"] == [
-        "WSAL_VAL",
-        "PEDISPHY",
+    frame["PEDISPHY"] = 0
+    frame.loc[frame.index[4], "PEDISPHY"] = 1
+    expected, _, _ = construct_asec_tax_units(frame.copy(), 2024)
+    columns = [*aps.TAX_UNIT_STRUCTURE_COLUMNS, *aps.TAX_UNIT_NUMERIC_COLUMNS]
+    # Columns whose values the dtype holds exactly (incomes overflow int8).
+    present = [
+        column
+        for column in columns
+        if column in frame
+        and np.array_equal(
+            frame[column].to_numpy().astype(dtype).astype(np.float64),
+            frame[column].to_numpy(dtype=np.float64),
+        )
     ]
-    with pytest.raises(ValueError, match="not finite numbers"):
+    assert {"PH_SEQ", "A_LINENO", "A_SPOUSE", "PEDISPHY"} <= set(present)
+    cast = frame.astype({column: dtype for column in present})
+    assert aps.audit_tax_unit_inputs(cast)["unsupported_dtype_columns"] == []
+    tax_ids, _, _ = construct_asec_tax_units(cast, 2024)
+    assert _partition(cast, tax_ids) == _partition(frame, expected)
+
+
+def test_bool_is_supported_only_outside_the_structure_columns() -> None:
+    frame = _cases()
+    frame["PEDISPHY"] = np.zeros(len(frame), dtype=bool)
+    frame.loc[frame.index[4], "PEDISPHY"] = True
+    construct_asec_tax_units(frame.copy(), 2024)
+    frame["A_MARITL"] = frame["A_MARITL"].astype(bool)
+    assert aps.audit_tax_unit_inputs(frame)["unsupported_dtype_columns"] == ["A_MARITL"]
+    with pytest.raises(ValueError, match=r"unsupported dtype .*\['A_MARITL'\]"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_a_uint64_value_past_the_bound_is_refused_not_wrapped() -> None:
+    frame = _cases().astype({"A_SPOUSE": np.uint64})
+    frame.loc[frame.index[0], "A_SPOUSE"] = np.uint64(2**64 - 1)
+    assert aps.audit_tax_unit_inputs(frame)["non_integral_structure_columns"] == [
+        "A_SPOUSE"
+    ]
+    with pytest.raises(ValueError, match=r"within 2\*\*53 - 1 but do not"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_missing_values_and_absent_columns_are_refused() -> None:
+    frame = _cases().astype({"A_AGE": float, "WSAL_VAL": float})
+    frame.loc[frame.index[0], "A_AGE"] = np.nan
+    frame.loc[frame.index[1], "WSAL_VAL"] = np.nan
+    audit = aps.audit_tax_unit_inputs(frame)
+    assert audit["non_integral_structure_columns"] == ["A_AGE"]
+    assert audit["non_numeric_input_columns"] == ["WSAL_VAL"]
+    with pytest.raises(ValueError, match=r"\['A_AGE'\]"):
         construct_asec_tax_units(frame, 2024)
 
     frame = _cases().drop(columns=["A_AGE"])
@@ -1043,6 +1152,16 @@ def test_missing_complex_and_absent_inputs_are_refused() -> None:
     assert audit["missing_structure_columns"] == ["A_AGE"]
     assert audit["pairs"] is None
     with pytest.raises(ValueError, match=r"missing column\(s\) \['A_AGE'\]"):
+        construct_asec_tax_units(frame, 2024)
+
+
+@pytest.mark.parametrize("column", ["A_SPOUSE", "WSAL_VAL"])
+def test_a_construction_column_appearing_twice_is_refused(column) -> None:
+    frame = _cases()
+    frame = pd.concat([frame, frame[[column]]], axis=1)
+    audit = aps.audit_tax_unit_inputs(frame)
+    assert audit["repeated_construction_columns"] == [column]
+    with pytest.raises(ValueError, match=rf"more than once \['{column}'\]"):
         construct_asec_tax_units(frame, 2024)
 
 
@@ -1055,6 +1174,44 @@ def test_repeated_index_labels_are_refused() -> None:
     assert aps.audit_tax_unit_inputs(frame)["repeated_index_labels"] == len(frame) - 1
     with pytest.raises(ValueError, match=r"repeated index label\(s\)"):
         construct_asec_tax_units(frame, 2024)
+
+
+@pytest.mark.parametrize("missing", [None, np.nan])
+def test_a_missing_index_label_is_refused(missing) -> None:
+    """A missing label is the loader construction's no-spouse sentinel, so a
+    person labelled with it changed the partition there."""
+
+    frame = _cases()
+    labels = [float(i) for i in range(len(frame))]
+    labels[3] = missing
+    frame.index = pd.Index(labels, dtype=object if missing is None else float)
+    assert aps.audit_tax_unit_inputs(frame)["missing_index_labels"] == 1
+    with pytest.raises(ValueError, match=r"1 missing index label\(s\)"):
+        construct_asec_tax_units(frame.copy(), 2024)
+    frame.index = pd.MultiIndex.from_arrays(
+        [range(len(frame)), [1.0, np.nan, *[1.0] * (len(frame) - 2)]]
+    )
+    assert aps.audit_tax_unit_inputs(frame)["missing_index_labels"] == 1
+
+
+@pytest.mark.parametrize("names", [["A_SPOUSE"], ["parent"], ["PH_SEQ", "A_LINENO"]])
+def test_index_names_do_not_change_the_audit_or_the_units(names) -> None:
+    """An index level named like a column the audit merges on made those
+    merges ambiguous."""
+
+    frame = _cases()
+    expected_audit = aps.audit_tax_unit_inputs(frame)
+    expected, _, _ = construct_asec_tax_units(frame.copy(), 2024)
+    named = frame.copy()
+    if len(names) == 1:
+        named.index = pd.Index(range(100, 100 + len(frame)), name=names[0])
+    else:
+        named.index = pd.MultiIndex.from_arrays(
+            [named["PH_SEQ"].to_numpy(), named["A_LINENO"].to_numpy()], names=names
+        )
+    assert aps.audit_tax_unit_inputs(named) == expected_audit
+    tax_ids, _, _ = construct_asec_tax_units(named, 2024)
+    assert np.array_equal(tax_ids, expected)
 
 
 def test_column_refusals_name_the_columns_not_households() -> None:
@@ -1073,11 +1230,63 @@ def test_a_family_key_that_would_keep_a_family_with_no_person_is_refused() -> No
 
     family = pd.DataFrame({"FH_SEQ": [47, 46, 46], "FFPOS": [1, 2, 11]})
     one = pd.DataFrame({"PH_SEQ": [47, 46], "PF_SEQ": [1, 2]})
-    with pytest.raises(ValueError, match=r"1 family row\(s\).*first keys \[471\]"):
+    with pytest.raises(
+        ValueError,
+        match=r"1 family row\(s\) have no person but the loader's key would keep "
+        r"them \(first \(FH_SEQ, FFPOS\) pairs \[\(46, 11\)\]\)",
+    ):
         aps._refuse_family_key_misselection(one, family)
     both = pd.DataFrame({"PH_SEQ": [47, 46, 46], "PF_SEQ": [1, 2, 11]})
     aps._refuse_family_key_misselection(both, family)
     aps._refuse_family_key_misselection(one, family.iloc[:2])
+
+
+def test_a_family_key_that_rounds_away_a_family_with_a_person_is_refused() -> None:
+    """In a float column past 2**53 / 10 the key's arithmetic rounds: the
+    family of household 2**51 + 1 has a person, but its float key misses the
+    person's integer key, so the loader's key would drop it."""
+
+    household = 2**51 + 1
+    person = pd.DataFrame({"PH_SEQ": [household], "PF_SEQ": [1]})
+    family = pd.DataFrame({"FH_SEQ": [float(household)], "FFPOS": [1]})
+    assert not aps.loader_family_rows(person, family).any()
+    with pytest.raises(
+        ValueError,
+        match=rf"1 family row\(s\) have a person but the loader's key would drop "
+        rf"them \(first \(FH_SEQ, FFPOS\) pairs \[\({household}, 1\)\]\)",
+    ):
+        aps._refuse_family_key_misselection(person, family)
+    aps._refuse_family_key_misselection(person, family.astype({"FH_SEQ": np.int64}))
+
+
+@pytest.mark.parametrize(
+    "table, column, values",
+    [
+        ("family", "FFPOS", [1.5, 2.0]),
+        ("family", "FFPOS", [1.05, 2.0]),
+        ("person", "PF_SEQ", [1.5, 2.0]),
+        ("family", "FH_SEQ", np.array([2**64 - 1, 46], dtype=np.uint64)),
+        ("family", "FH_SEQ", [2.0**53, 46.0]),
+        ("family", "FH_SEQ", pd.array([47, 46], dtype="Int64")),
+        ("family", "FFPOS", np.array([1, 2], dtype=">i8")),
+        ("person", "PF_SEQ", np.array([1, 2], dtype=np.float16)),
+        ("family", "FFPOS", np.array([True, True])),
+    ],
+)
+def test_family_key_columns_must_hold_exact_integers(table, column, values) -> None:
+    """A fractional position (47, 1.5) cast to int64 matched family 1, and a
+    uint64 household wrapped to -1: the guard compared other rows than the
+    loader's key kept. Such columns are refused before any key is formed."""
+
+    frames = {
+        "person": pd.DataFrame({"PH_SEQ": [47, 46], "PF_SEQ": [1, 2]}),
+        "family": pd.DataFrame({"FH_SEQ": [47, 46], "FFPOS": [1, 2]}),
+    }
+    frames[table][column] = values
+    with pytest.raises(
+        ValueError, match=rf"The {table} table's family key column\(s\) \['{column}'\]"
+    ):
+        aps._refuse_family_key_misselection(frames["person"], frames["family"])
 
 
 def test_interleaved_households_are_counted_and_keep_their_own_units() -> None:
@@ -1224,9 +1433,24 @@ def test_write_never_replaces_a_pinned_inputs_bytes(
     assert pinned.read_bytes() == b"pinned bytes"
 
 
+def test_write_takes_only_the_builders_tables(archive_2024, tmp_path) -> None:
+    """Its HDF write registry exclusion rests on this: the writer accepts no
+    mapping of tables, so no Frame table, and so no unknown or missing key."""
+
+    path, pins, _ = archive_2024
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    for mapping in (
+        dict(tables.items()),
+        {"person": tables.person},
+        {**dict(tables.items()), "custom": tables.person},
+    ):
+        with pytest.raises(TypeError, match="takes the AsecProcessedTables"):
+            write_asec_processed_store(mapping, tmp_path / "out" / "out.h5")
+    assert not (tmp_path / "out").exists()
+
+
 def test_write_refuses_extension_dtypes_before_writing(archive_2024, tmp_path) -> None:
-    """The writer takes NumPy-typed tables only, so it can never store a
-    Frame's nullable columns (its HDF write registry exclusion rests on this)."""
+    """The writer takes NumPy-typed tables only."""
 
     path, pins, _ = archive_2024
     tables = build_asec_processed_tables(path, 2024, pins=pins)
@@ -1244,7 +1468,7 @@ def test_write_refuses_extension_dtypes_before_writing(archive_2024, tmp_path) -
         ("tax_unit", indexed, "index 'TAX_ID'"),
     ):
         with pytest.raises(TypeError, match=message):
-            write_asec_processed_store({**items, key: table}, output)
+            write_asec_processed_store(replace(tables, **{key: table}), output)
         assert list(folder.iterdir()) == []
     write_asec_processed_store(tables, output)
     assert output.is_file()
@@ -1270,14 +1494,16 @@ def test_write_refuses_values_the_loader_never_wrote(archive_2024, tmp_path) -> 
         ("person", mixed, "column 'PERIDNUM' holds values other than str and int"),
     ):
         with pytest.raises(TypeError, match=message):
-            write_asec_processed_store({**items, key: table}, folder / "out.h5")
+            write_asec_processed_store(
+                replace(tables, **{key: table}), folder / "out.h5"
+            )
         assert list(folder.iterdir()) == []
 
     spm = items["spm_unit"].set_axis(
         pd.Index([f"{n:028d}" for n in range(len(items["spm_unit"]))], name="SPM_ID")
     )
     assert aps._loader_text_columns(spm).index.dtype == object
-    write_asec_processed_store({**items, "spm_unit": spm}, folder / "out.h5")
+    write_asec_processed_store(replace(tables, spm_unit=spm), folder / "out.h5")
 
 
 def test_write_checks_a_path_through_a_new_directory_as_the_file_it_reaches(
@@ -1639,14 +1865,31 @@ def test_comparator_compares_block_varieties_and_the_block_count_type(
     assert report["tables"]["household"]["hdf5"]["mismatched_columns"]
     assert not report["equal"]
 
-    count = _copy_store(reference, tmp_path / "count.h5")
-    with pytables.open_file(count, mode="a") as handle:
-        attrs = handle.get_node("/household")._v_attrs
+    def changed(name: str, change) -> dict:
+        path = _copy_store(reference, tmp_path / f"{name}.h5")
+        with pytables.open_file(path, mode="a") as handle:
+            change(handle.get_node("/household")._v_attrs)
+        return compare_asec_processed_stores(path, reference)
+
+    def count_type(attrs) -> None:
         attrs.nblocks = np.int32(attrs.nblocks)
+
+    def spare_variety(attrs) -> None:
         attrs.block99_items_variety = "multi"
-    report = compare_asec_processed_stores(count, reference)
-    assert report["tables"]["household"]["hdf5"]["group_attrs_equal"] is False
-    assert not report["equal"]
+
+    def named_like_the_count_type(attrs) -> None:
+        # A real attribute whose name the comparator once used for the
+        # block count's type, so the two overwrote each other.
+        attrs["nblocks (type)"] = repr(type(attrs.nblocks)).encode()
+
+    for name, change in (
+        ("count_type", count_type),
+        ("spare_variety", spare_variety),
+        ("named_like_the_count_type", named_like_the_count_type),
+    ):
+        report = changed(name, change)
+        assert report["tables"]["household"]["hdf5"]["group_attrs_equal"] is False, name
+        assert not report["equal"], name
 
 
 def test_comparator_reports_nodes_outside_the_frames(
@@ -1693,6 +1936,86 @@ def test_comparator_refuses_a_label_stored_twice(tmp_path: Path, archive_2024) -
     storage = aps._compare_hdf5_storage(candidate, reference, "household")
     assert storage["duplicate_labels"]["candidate"] == [first[0].decode()]
     assert not storage["equal"]
+
+    # The same repeated label on both sides: every column and attribute
+    # agrees, and only the repetition makes the stores unequal.
+    twin = _copy_store(candidate, tmp_path / "twin.h5")
+    storage = aps._compare_hdf5_storage(candidate, twin, "household")
+    assert storage["duplicate_labels"] == {
+        "candidate": [first[0].decode()],
+        "reference": [first[0].decode()],
+    }
+    assert not (
+        storage["mismatched_columns"]
+        or storage["only_candidate"]
+        or storage["only_reference"]
+    )
+    assert storage["group_attrs_equal"] and all(storage["axes_equal"].values())
+    assert not storage["equal"]
+
+
+def test_comparator_reports_hidden_nodes(tmp_path: Path, archive_2024) -> None:
+    """PyTables' walk skips hidden nodes (names starting ``_p_``, say)."""
+
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    candidate = _copy_store(reference, tmp_path / "hidden.h5")
+    with pytables.open_file(candidate, mode="a") as handle:
+        handle.create_array("/", "_p_spare", obj=np.array([1]))
+        handle.create_array("/person", "_p_spare", obj=np.array([1]))
+    report = compare_asec_processed_stores(candidate, reference)
+    assert report["nodes_outside_frames"]["candidate"] == ["/_p_spare"]
+    storage = report["tables"]["person"]["hdf5"]
+    assert storage["unexpected_nodes"]["candidate"] == ["/person/_p_spare"]
+    assert not report["equal"]
+
+
+def _frame_store(path: Path, frame: pd.DataFrame) -> Path:
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        with pd.HDFStore(path, mode="w") as store:
+            # Not "table": pandas mistakes a frame under that key for its
+            # table format.
+            store.put("frame", frame, format="fixed")
+    return path
+
+
+def test_comparator_counts_rows_of_an_object_index_by_its_values(
+    tmp_path: Path,
+) -> None:
+    """pandas stores a mixed object index as one pickled array, a
+    variable-length dataset of one physical row."""
+
+    frame = pd.DataFrame(
+        {"x": [1, 2], "y": ["a", "b"]}, index=pd.Index([0, "A"], dtype=object)
+    )
+    store = _frame_store(tmp_path / "mixed.h5", frame)
+    storage = aps._compare_hdf5_storage(store, store, "frame")
+    assert storage["equal"] and storage["columns"] == 2
+    other = _frame_store(
+        tmp_path / "other.h5", frame.set_axis(pd.Index([0, "B"], dtype=object))
+    )
+    assert aps._compare_hdf5_storage(other, store, "frame")["axes_equal"] == {
+        "axis0": True,
+        "axis1": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        pd.DataFrame({"x": pd.Series([], dtype="int64")}),
+        pd.DataFrame(index=pd.RangeIndex(2)),
+    ],
+    ids=["no rows", "no columns"],
+)
+def test_comparator_refuses_an_empty_frame(tmp_path: Path, frame) -> None:
+    store = _frame_store(tmp_path / "empty.h5", frame)
+    with pytest.raises(ValueError, match="non-empty frames only"):
+        compare_asec_processed_stores(store, store)
 
 
 def test_comparator_accepts_a_block_split_in_two(tmp_path: Path, archive_2024) -> None:
@@ -2099,3 +2422,100 @@ def test_tool_refuses_the_archive_cache_files_before_fetching(
         with pytest.raises(SystemExit, match=message):
             tool.main(["--income-year=2024", f"--cache-dir={cache}", *extra])
     assert extraction.read_bytes() == b"a reference"
+
+
+def test_tool_compares_a_path_through_a_missing_directory_as_the_file_it_reaches(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    """``absent/..`` does not exist until the fetch creates ``absent``; then
+    the cache's ``.part`` file is the reference's hard link, and the
+    download would truncate the reference. The paths are resolved before
+    they are compared."""
+
+    _, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setattr(
+        aps,
+        "fetch_asec_education_assistance_source",
+        lambda *a, **k: pytest.fail("fetched before refusing aliased paths"),
+    )
+    reference = tmp_path / "reference.h5"
+    reference.write_bytes(b"a reference")
+    os.link(reference, tmp_path / "asecpub25csv.zip.part")
+    with pytest.raises(SystemExit, match="is the archive cache's archive download"):
+        _load_tool().main(
+            [
+                "--income-year=2024",
+                f"--cache-dir={tmp_path / 'absent' / '..'}",
+                f"--output={tmp_path / 'out' / 'out.h5'}",
+                f"--compare-to={reference}",
+            ]
+        )
+    assert reference.read_bytes() == b"a reference"
+
+
+def _pin_a_processed_file(path: Path, monkeypatch) -> None:
+    path.write_bytes(b"pinned bytes")
+    artifact = asec_sources.AsecSourceArtifact(
+        income_year=2024,
+        filename=path.name,
+        sha256=hashlib.sha256(b"pinned bytes").hexdigest(),
+        size_bytes=len(b"pinned bytes"),
+    )
+    monkeypatch.setattr(asec_sources, "ASEC_SOURCE_ARTIFACTS", {2024: artifact})
+
+
+def test_tool_refuses_an_existing_or_pinned_output_before_fetching(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    _, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setattr(
+        aps,
+        "fetch_asec_education_assistance_source",
+        lambda *a, **k: pytest.fail("fetched before checking the output"),
+    )
+    pinned = tmp_path / "census_cps_2024.h5"
+    _pin_a_processed_file(pinned, monkeypatch)
+    tool = _load_tool()
+    cache = f"--cache-dir={tmp_path / 'cache'}"
+    with pytest.raises(SystemExit, match="overwrite"):
+        tool.main(["--income-year=2024", cache, f"--output={pinned}"])
+    with pytest.raises(SystemExit, match="pinned bytes"):
+        tool.main(["--income-year=2024", cache, f"--output={pinned}", "--overwrite"])
+    assert pinned.read_bytes() == b"pinned bytes"
+
+
+def test_library_refuses_a_cache_file_or_existing_output_before_fetching(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    """The library entry point checks its output as the tool does, so a
+    caller that skips the tool cannot write over the archive cache."""
+
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setattr(
+        aps,
+        "fetch_asec_education_assistance_source",
+        lambda *a, **k: pytest.fail("fetched before checking the output"),
+    )
+    cache = tmp_path / "cache"
+    for name, label in (
+        ("asecpub25csv.zip", "archive cache's archive"),
+        ("asecpub25csv.zip.part", "archive cache's archive download"),
+        (pins.member, "archive cache's person member"),
+        (f"{pins.member}.part", "archive cache's person extraction"),
+    ):
+        with pytest.raises(FileExistsError, match=f"is the {label};"):
+            aps.build_asec_processed_source(2024, cache / name, cache_dir=cache)
+    with pytest.raises(FileExistsError, match="is the archive;"):
+        aps.build_asec_processed_source(
+            2024, tmp_path / "x" / ".." / path.name, archive=path, overwrite=True
+        )
+    pinned = tmp_path / "census_cps_2024.h5"
+    _pin_a_processed_file(pinned, monkeypatch)
+    with pytest.raises(FileExistsError, match="overwrite=True"):
+        aps.build_asec_processed_source(2024, pinned, cache_dir=cache)
+    with pytest.raises(FileExistsError, match="pinned bytes"):
+        aps.build_asec_processed_source(2024, pinned, cache_dir=cache, overwrite=True)
+    assert pinned.read_bytes() == b"pinned bytes"

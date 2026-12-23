@@ -10,6 +10,9 @@ rebuild follows ``40314a75`` and so differs by design. This script checks, and
 records, that the difference is confined to that:
 
 * ``family``, ``household`` and ``spm_unit`` are equal (the tool's comparison);
+* both stores hold the same five keys and no node outside their frames, and
+  in the ``person`` and ``tax_unit`` frames, which differ by design, no
+  repeated column label and no node besides the frame's axes and blocks;
 * every person column the pinned file carries is equal, except ``TAX_ID``;
 * the rebuild's ``CENSUS_TAX_ID`` equals the pinned ``TAX_ID``;
 * the pinned ``person`` columns keep their order in the rebuild, and the
@@ -26,8 +29,9 @@ records, that the difference is confined to that:
   exactly those ids (1 to K, ascending), and each unit lies in one
   household.
 
-The receipt must be a new file: the script refuses one that is the rebuilt or
-pinned store, or that holds a pinned input's bytes.
+The receipt must be a new file: the script refuses an existing path, and one
+that is the rebuilt or pinned store. Paths are compared with
+``names_one_file``.
 """
 
 from __future__ import annotations
@@ -35,7 +39,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 
 import numpy as np
@@ -47,8 +50,8 @@ from microcosm.build.us_runtime.asec_processed_source import (
     TAX_UNIT_COLUMNS,
     compare_asec_processed_stores,
     construct_asec_tax_units,
+    names_one_file,
     read_asec_processed_store,
-    refuse_overwriting_pinned_input,
     spm_unit_columns_for_year,
 )
 
@@ -61,25 +64,14 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _refuse_receipt_aliases(receipt: Path, inputs: dict[str, Path]) -> None:
-    """Refuse a receipt path that is an input or a pinned input's bytes.
-
-    Paths are compared after resolving symlinks and ``..`` and ignoring
-    case, as on a case-insensitive volume.
-    """
+def _refuse_receipt(receipt: Path, inputs: dict[str, Path]) -> None:
+    """Refuse a receipt path that is an input store or an existing file."""
 
     for label, path in inputs.items():
-        same = (
-            os.path.samefile(receipt, path)
-            if receipt.exists() and path.exists()
-            else str(receipt.resolve()).casefold() == str(path.resolve()).casefold()
-        )
-        if same:
+        if names_one_file(receipt, path):
             raise SystemExit(f"error: --receipt {receipt} is the {label} store.")
-    try:
-        refuse_overwriting_pinned_input(receipt)
-    except FileExistsError as error:
-        raise SystemExit(f"error: {error}") from error
+    if receipt.resolve().exists():
+        raise SystemExit(f"error: --receipt {receipt} exists; write a new file.")
 
 
 def _unit_members(tax_id: pd.Series) -> pd.Series:
@@ -100,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("rebuilt", "pinned", "receipt"):
         setattr(args, name, getattr(args, name).expanduser())
     inputs = {"rebuilt": args.rebuilt, "pinned": args.pinned}
-    _refuse_receipt_aliases(args.receipt, inputs)
+    _refuse_receipt(args.receipt, inputs)
 
     rebuilt = read_asec_processed_store(args.rebuilt)
     pinned = read_asec_processed_store(args.pinned)
@@ -156,6 +148,32 @@ def main(argv: list[str] | None = None) -> int:
         ),
     }
 
+    hdf5 = {key: table["hdf5"] for key, table in comparison["tables"].items()}
+    structure = {
+        "store_keys_equal": not comparison["keys_only_candidate"]
+        and not comparison["keys_only_reference"],
+        "nodes_outside_frames": comparison["nodes_outside_frames"],
+        "differing_frames": {
+            key: {
+                "duplicate_labels": hdf5[key]["duplicate_labels"],
+                "unexpected_nodes": hdf5[key]["unexpected_nodes"],
+            }
+            for key in ("person", "tax_unit")
+            if key in hdf5
+        },
+    }
+    structure["sound"] = bool(
+        structure["store_keys_equal"]
+        and not any(structure["nodes_outside_frames"].values())
+        and len(structure["differing_frames"]) == 2
+        and not any(
+            side
+            for frame in structure["differing_frames"].values()
+            for report in frame.values()
+            for side in report.values()
+        )
+    )
+
     receipt = {
         "income_year": args.year,
         "pinned_sha256": _sha256(args.pinned),
@@ -163,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         "tables_equal": {
             key: table["equal"] for key, table in comparison["tables"].items()
         },
+        "store_structure": structure,
         "person": {
             "rows": [int(len(new)), int(len(old))],
             "pinned_columns": int(len(old.columns)),
@@ -202,9 +221,10 @@ def main(argv: list[str] | None = None) -> int:
         and receipt["person"]["pinned_column_order_kept"]
         and legacy_rule_holds
         and all(rebuilt_units.values())
+        and structure["sound"]
     )
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
-    _refuse_receipt_aliases(args.receipt, inputs)
+    _refuse_receipt(args.receipt, inputs)
     args.receipt.write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(receipt, indent=1))
     return 0 if receipt["explained"] else 1

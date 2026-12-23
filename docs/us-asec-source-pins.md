@@ -302,8 +302,9 @@ in the loader's order:
 | `tax_unit` | one per constructed tax unit | `TAX_ID`, ascending from 1 |
 | `spm_unit` | one per SPM unit, indexed by `SPM_ID` | the SPM columns, from the unit's first person row |
 
-- **Missing values.** Empty or `NA` fields are 0, in identifier columns too,
-  as in the loader.
+- **Missing values.** A field pandas reads as missing is 0, in identifier
+  columns too, as in the loader: an empty field or one of pandas' default
+  missing-value tokens (`NA`, `NULL`, `#N/A` and the like).
 - **Optional columns.** An optional person column the file lacks (a `NOW_*`
   coverage recode or `PTOTVAL`) is added as zeros. Any other missing column
   refuses the build and names the column.
@@ -312,21 +313,29 @@ in the loader's order:
 - **`TAX_ID`.** `CENSUS_TAX_ID` keeps Census's tax unit, and `TAX_ID` is the
   constructed one.
 - **Family key.** `family` keeps the loader's key, `FH_SEQ * 10 + FFPOS`
-  matched to `PH_SEQ * 10 + PF_SEQ`, so it selects the loader's rows. The key
-  assumes one-digit family positions: household 47's family 1 and household
-  46's family 11 share key 471. Where both families have persons, the key
-  keeps the same rows as matching (household, family) pairs. Where only one
-  has, the key would keep the other too, a family with no person, so the
-  builder refuses the records. In the Census files for income years
-  2022-2025, only the 2025 file has a shared key, one, and both of its
-  families have persons. No file has a family row that the key would keep
-  without a person, and every person's family has a family row
+  matched to `PH_SEQ * 10 + PF_SEQ` and computed as the loader did, in the
+  columns' own dtypes, so it selects the loader's rows. The key assumes
+  one-digit family positions: household 47's family 1 and household 46's
+  family 11 share key 471. Where both families have persons, the key keeps
+  the same rows as matching (household, family) pairs. Where only one has,
+  the key would keep the other too, a family with no person. In a float
+  column, or past 2**53, its arithmetic can also round, so that it drops a
+  family with a person. The builder requires the four key columns to be
+  NumPy integer, `float32` or `float64` columns holding integers within
+  2**53 - 1, and refuses records on which the key's rows differ from the
+  families with a person, in either direction. In the Census files for
+  income years 2022-2025, the four columns are `int64`, only the 2025 file
+  has a shared key, one, and both of its families have persons. The key
+  keeps exactly the family rows with a person in every file, and every
+  person's family has a family row
   (`experiments/us-asec-processed-source-builder/receipts/family_keys.json`).
 - **Dtypes.** Text columns and a text index are stored as `object`, as the
-  loader stored them. Before writing anything, the writer refuses a table
-  the loader could not have written: a non-NumPy dtype (a nullable Boolean,
-  say), a missing value, or an `object` column holding anything but `str`
-  and `int`. So it cannot store a Frame's own column types.
+  loader stored them. The writer takes only the builder's
+  `AsecProcessedTables`, so no other table collection (a Frame's tables, a
+  mapping with a misspelled or missing key) reaches the file. Before writing
+  anything, it refuses a table the loader could not have written: a
+  non-NumPy dtype (a nullable Boolean, say), a missing value, or an `object`
+  column holding anything but `str` and `int`.
 
 ### Tax units
 
@@ -340,35 +349,45 @@ income year. The builder refuses a year for which microunit
 publishes no amount: $5,050 for 2024, $5,200 for 2025 and $5,300 for 2026 are
 published.
 
-The construction assumes five things it does not check:
+The construction assumes six things it does not check:
 
-1. **Exact numbers.** The structure columns (household, line, age, marital
+1. **Supported dtypes.** Each column it reads appears once, with a NumPy
+   integer, `float32` or `float64` dtype in native byte order; `bool` too
+   outside the structure columns. microunit converts any other dtype to
+   float where the loader's construction compares the values as they are, so
+   the two read some values differently: a text flag `"1"`, or an Arrow
+   decimal flag of 1.00000000000000001, is disabled in one and not the
+   other. pandas cannot index by some dtypes (`float16`, big-endian). The
+   builder refuses any other dtype by its type, before reading its values:
+   extension dtypes (nullable, Arrow, decimal, categorical), `object`
+   (Python numbers included), `float16`, complex and non-native byte orders.
+   The Census reader gives every construction column as `int64`.
+2. **Exact numbers.** The structure columns (household, line, age, marital
    status, spouse, parents, relationship) are present and hold integers no
-   larger in magnitude than 2**53 - 1. The other columns it reads hold real,
-   finite numbers, and no value is missing. It truncates structure columns
-   with `int()`, so lines 1.1 and 1.2 would become one line. Outside this
-   domain microunit and the loader's construction read a record
-   differently:
-   - microunit counts a text flag `"1"` as disabled, and the loader's
-     construction does not;
+   larger in magnitude than 2**53 - 1. The other columns hold finite
+   numbers, and no value is missing. It truncates structure columns with
+   `int()`, so lines 1.1 and 1.2 would become one line. Outside this domain
+   microunit and the loader's construction read a record differently:
    - microunit reads an infinite income as the largest finite one, and the
      loader's keeps it infinite;
    - the loader's construction reads each row through one float Series, so
      lines 2**53 and 2**53 + 1 become one line there.
-2. **A unique index.** The loader's construction attached units by index
-   label, and microunit by row position.
-3. **Unique lines.** Line numbers are unique within a household.
-3. **One pair per person.** No person is in two married pairs. A married
+3. **A unique index with no missing label.** The loader's construction
+   attached units by index label, with a missing label as its no-spouse
+   marker, and microunit works by row position.
+4. **Unique lines.** Line numbers are unique within a household.
+5. **One pair per person.** No person is in two married pairs. A married
    spouse-present person is paired with the member their `A_SPOUSE` names if
    that member is married spouse-present too, whether or not the pointer is
    returned. A chain (A names B, B names C) therefore puts B in two pairs.
-5. **No self parent.** No person names their own line as a parent.
+6. **No self parent.** No person names their own line as a parent.
 
 A repeated line or a person in two pairs can leave a unit without a head, as
 can a self parent pointer when that person also passes the qualifying-child
 age test. The construction then drops a person from a unit or raises
-`StopIteration`. The builder checks all five first (`audit_tax_unit_inputs`)
-and refuses records that fail. A refusal of a column names the column. A
+`StopIteration`. The builder checks all six first (`audit_tax_unit_inputs`)
+and refuses records that fail. A refusal of a column names the column and
+says whether its dtype is unsupported or a value is out of range. A
 refusal of repeated lines, a second pair or a self parent pointer names up
 to ten of the households. It refuses every self parent pointer, a broader
 rule than that case needs.
@@ -387,7 +406,9 @@ The audit also counts two things it does not refuse:
 Every pinned Census year (income 2022-2025) has:
 - none of the refused structures;
 - each household in contiguous rows, with exactly one reference person;
-- no one-sided spouse pointer and no pointer to an absent line.
+- among married spouse-present people, no one-sided spouse pointer and no
+  pointer to an absent line. The audit does not count the pointers of other
+  people, which the construction does not read.
 
 The audit is recorded in each build receipt.
 
@@ -435,23 +456,32 @@ reported (`block_layout_equal`) but does not make the stores unequal.
 
 The stores are unequal if a column label appears twice in a frame, if a
 frame's group holds anything besides its axes and blocks, or if the file
-holds a node outside its pandas frames. The comparator reads fixed-format
-frames with a single-level index and columns, and refuses a MultiIndex or an
-empty frame.
+holds a node outside its pandas frames, PyTables' hidden nodes included. The
+comparator reads fixed-format frames with a single-level index and columns.
+It counts an index's rows by its values, so a mixed `object` index, which
+pandas stores as one pickled array, compares like any other. It refuses a
+MultiIndex or an empty frame (no rows or no columns) with an error.
 
 The tool exits with status 1 when the stores differ. It refuses:
-- to overwrite a file that holds a pinned input's bytes: a processed file's,
-  a Census archive's, or an extracted Census person file's;
+- an existing output without `--overwrite`, and even with it one that holds
+  a pinned input's bytes: a processed file's, a Census archive's, or an
+  extracted Census person file's;
 - an output that is the archive, the comparison reference, or a file the
   archive cache keeps or writes (its archive, its person file and their
   temporary `.part` files);
 - a receipt that is any of those or the output;
 - a comparison reference that does not exist or is one of the cache's files.
 
-These checks run before anything is downloaded or built. Paths are compared
-after resolving symlinks and `..`, ignoring case. The writer creates the
-output's directory before checking the output, and the tool checks the
-receipt again just before writing it.
+These checks run before anything is downloaded or built, except that a
+`--compare-to-pinned` reference is checked once it is fetched. The library
+entry point, `build_asec_processed_source`, makes the same output checks
+before it fetches the archive. Paths are resolved first (symlinks and `..`,
+a missing directory followed by `..` as it will be once created), compared
+as files when both then exist, so a hard link counts, and otherwise compared
+ignoring case. The output is checked against the archive again once the
+archive is resolved, the writer repeats its own checks after creating the
+output's directory, and the tool checks the receipt again just before
+writing it.
 
 ### Evidence
 

@@ -19,20 +19,25 @@ which verifies its bytes first. A comparison that finds any difference exits
 with status 1, after the receipt is written.
 
 Rebuilds reproduce tables, not bytes: HDF5 files are not byte-deterministic.
-Write rebuilds to a new path. The tool refuses to replace a file holding a
-pinned input's bytes (a processed file, a Census archive or its extracted
-person file), even with ``--overwrite``. Before it downloads or builds
-anything, it refuses:
+Write rebuilds to a new path. Before it downloads or builds anything, it
+refuses:
 
+* an existing output without ``--overwrite``, and even with it one holding a
+  pinned input's bytes (a processed file, a Census archive or its extracted
+  person file);
 * an output that is the archive, the comparison reference, or a file the
   archive cache keeps or writes (its archive, person file, and their
   temporary ``.part`` files);
 * a receipt that is any of those or the output;
 * a comparison reference that does not exist or is one of the cache's files.
 
-Paths are compared after resolving symlinks and ``..``, and without regard
-to case, as on a case-insensitive volume. The receipt is checked again just
-before it is written, once the output exists.
+Paths are compared after resolving symlinks and ``..`` (a missing directory
+followed by ``..`` as it will be once created), and without regard to case,
+as on a case-insensitive volume; two paths that then exist are compared as
+files, so a hard link counts as the file. The output is checked against the
+archive again once the archive is resolved, the writer repeats its own
+checks, and the receipt is checked again just before it is written, once the
+output exists.
 """
 
 from __future__ import annotations
@@ -40,7 +45,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import platform
 import subprocess
 import sys
@@ -54,7 +58,9 @@ from microcosm.build.us_runtime.asec_processed_source import (
     asec_processed_archive_pins,
     build_asec_processed_source,
     compare_asec_processed_stores,
+    names_one_file,
     refuse_overwriting_pinned_input,
+    refuse_unsafe_output,
     resolve_asec_archive,
 )
 from microcosm.build.us_runtime.asec_sources import (
@@ -205,21 +211,6 @@ def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _same_file(first: Path, second: Path) -> bool:
-    """Whether two paths name one file, erring towards yes.
-
-    Two existing files are compared by identity (hard links included).
-    Otherwise the paths are compared after resolving symlinks and ``..``,
-    ignoring case, as a case-insensitive volume would: on a case-sensitive
-    one that refuses a little more than it must.
-    """
-
-    first, second = Path(first).expanduser(), Path(second).expanduser()
-    if first.exists() and second.exists():
-        return os.path.samefile(first, second)
-    return str(first.resolve()).casefold() == str(second.resolve()).casefold()
-
-
 def _refuse_aliased_paths(
     args: argparse.Namespace,
     archive: Path | None,
@@ -244,11 +235,11 @@ def _refuse_aliased_paths(
         },
     }
     for label, path in inputs.items():
-        if path is not None and _same_file(args.output, path):
+        if path is not None and names_one_file(args.output, path):
             raise SystemExit(f"error: --output {args.output} is the {label}.")
     if reference is not None:
         for name, path in cache.items():
-            if _same_file(reference, path):
+            if names_one_file(reference, path):
                 raise SystemExit(
                     f"error: the comparison reference {reference} is the archive "
                     f"cache's {name.replace('_', ' ')}."
@@ -256,7 +247,7 @@ def _refuse_aliased_paths(
     if args.receipt is None:
         return
     for label, path in {"output": args.output, **inputs}.items():
-        if path is not None and _same_file(args.receipt, path):
+        if path is not None and names_one_file(args.receipt, path):
             raise SystemExit(f"error: --receipt {args.receipt} is the {label}.")
     try:
         refuse_overwriting_pinned_input(args.receipt)
@@ -286,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
     # Before anything is fetched: fetching the archive writes into the cache.
     _refuse_aliased_paths(args, args.archive, reference_path, cache)
     try:
+        refuse_unsafe_output(args.output, {}, overwrite=args.overwrite)
+    except FileExistsError as error:
+        raise SystemExit(f"error: {error}") from error
+    try:
         archive_path = resolve_asec_archive(
             args.income_year, args.archive, cache_dir=args.cache_dir
         )
@@ -312,7 +307,10 @@ def main(argv: list[str] | None = None) -> int:
 
     equal = True
     if reference_path is not None:
-        report = compare_asec_processed_stores(args.output, reference_path)
+        try:
+            report = compare_asec_processed_stores(args.output, reference_path)
+        except ValueError as error:
+            raise SystemExit(f"error: {error}") from error
         equal = bool(report["equal"])
         receipt["comparison"] = {
             "reference": {

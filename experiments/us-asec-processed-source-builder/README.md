@@ -53,8 +53,11 @@ Only pandas' grouping of same-dtype columns into blocks differs, for `household`
 Each receipt also records the tax-unit input audit. In every year it finds:
 - none of the refused structures;
 - each household in contiguous rows, with exactly one reference person;
-- no one-sided spouse pointer and no pointer to an absent line;
-- every structure column present, and no repeated index label.
+- among married spouse-present people, no one-sided spouse pointer and no
+  pointer to an absent line (the audit does not count other people's
+  pointers, which the construction does not read);
+- every construction column present once, with a supported dtype, and no
+  repeated or missing index label.
 
 ### The 2022 and 2023 pins
 
