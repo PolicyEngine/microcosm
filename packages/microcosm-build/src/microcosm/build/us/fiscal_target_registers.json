@@ -1255,7 +1255,7 @@
             "cannot produce (TY2022: no cell). So the concept comes before every refundable",
             "credit and leaves out the Schedule 2 Part II taxes (line 23). The evidence is",
             "experiments/1539-soi-income-tax-after-credits-receipts.md.",
-            "In policyengine-us 2.239.23 line 18 is income_tax_before_credits and line 21's",
+            "In policyengine-us 2.247.2 line 18 is income_tax_before_credits and line 21's",
             "credits are income_tax_non_refundable_credits, read before the engine caps them",
             "at the tax. The register reads the uncapped credits on purpose.",
             "income_tax_capped_non_refundable_credits equals min(income_tax_before_credits,",
@@ -1467,7 +1467,7 @@
             "row. IRMAA rests on income two years earlier, and a release H5 carries",
             "2024 inputs only. The engine then takes the 2024 income, deflated to",
             "2022 by its AGI-per-capita index (medicare_irmaa_magi_two_years_prior",
-            "in policyengine-us 2.239.23, from PolicyEngine/policyengine-us#10106).",
+            "in policyengine-us 2.247.2, from PolicyEngine/policyengine-us#10106).",
             "Engines before that change gave a 2024 release no IRMAA (microcosm#1206",
             "has the sums)."
           ]
@@ -1687,7 +1687,7 @@
     "m_chip_state_fips": {
       "description": [
         "Medicaid-expansion-CHIP (M-CHIP) states whose CMS CHIP enrollment rows never",
-        "calibrate (PolicyEngine/microcosm#321). PolicyEngine-US 2.239.23 sets",
+        "calibrate (PolicyEngine/microcosm#321). PolicyEngine-US 2.247.2 sets",
         "gov.hhs.chip.child.income_limit to -inf in all twenty-one, Oregon from",
         "2024-01-01 (and in Rhode Island, which sits outside the set), covering their",
         "children through the Medicaid child limits, so chip_enrolled there can come",

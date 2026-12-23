@@ -21,7 +21,7 @@ On any other engine the ACS local release gate refuses the release (fail
 closed), so they skip until the register is re-reviewed, and one test checks
 that the gate refuses any other engine meanwhile. The register was re-reviewed
 against policyengine-us 2.145.3 in microcosm#1675, against 2.180.7 after
-microcosm#1985 moved the engine, and against 2.239.23.
+microcosm#1985 moved the engine, and against 2.239.23 and 2.247.2.
 """
 
 from __future__ import annotations

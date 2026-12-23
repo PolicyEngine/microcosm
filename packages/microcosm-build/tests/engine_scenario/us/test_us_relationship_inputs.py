@@ -28,7 +28,7 @@ class TestCoverageAndExclusion:
 def test_policyengine_2_145_3_contract_and_live_bindings() -> None:
     from policyengine_us import CountryTaxBenefitSystem, Simulation
 
-    assert version("policyengine-us") == "2.239.23"
+    assert version("policyengine-us") == "2.247.2"
     variables = CountryTaxBenefitSystem().variables
     for name in _OUTPUTS:
         variable = variables[name]

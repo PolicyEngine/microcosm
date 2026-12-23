@@ -335,7 +335,7 @@ _PROJECTION_BASIS = (
 )
 
 
-#: Reviews of every helper policyengine-us 2.239.23's formulas call.
+#: Reviews of every helper policyengine-us 2.247.2's formulas call.
 POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
     {
         "policyengine_us.model_api.all_of_variables": HelperReview(
@@ -453,7 +453,7 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             rationale="Splits passed amounts among each tax unit's non-dependents.",
         ),
         "policyengine_us.tools.general.get_itemization_branch": HelperReview(
-            digest="eaa3820c76e1b027eda56d6598d4ca7eaf9398c9737f16d4665553a7616a58f3",
+            digest="5c25a86371894bcebc5138f88a94d5f44cb0d004162696d0f8b0158781edf2cd",
             reads=(
                 "claim_of_right_section_1341_eligible",
                 "claim_of_right_credit_applies",
@@ -856,24 +856,57 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.period_branch.get_branch_for_period": HelperReview(
-            digest="5cea518a7ce51e7e0c108b67c26c497b71bedaf079f123890196ea537bd392ad",
+            digest="f7a1257a08da4a342ec716885b548e3fdc82e67e5cf8691ead78d3a2b9ddd0d3",
             rationale=(
                 "Returns a per-period branch with no overrides; the caller's "
                 "reads on it are recorded at the caller."
             ),
         ),
         "policyengine_us.tools.period_branch.get_override_branch": HelperReview(
-            digest="63b5ee0e86b58117b63368507f8c534e335287500eedbcc3d9acba8bb34551fd",
+            digest="4102f158e273a98d3401bbc78b67cd170a1fd0a7e089a2fdd329fe363f193886",
             rationale=(
                 "Returns a branch with the passed inputs set. Overrides are "
                 "written, not read; the stored-value check on them only "
-                "decides whether inherited values are dropped."
+                "decides whether inherited values are dropped. A new branch "
+                "whose setup fails is removed and emptied."
             ),
         ),
         "policyengine_us.tools.period_branch.has_input": HelperReview(
             digest="a71c921e175fa96284890198d0fbb5f42c1b55a5ae9234c501a66fa749e7a895",
             arguments=((1, "variable"),),
             rationale="Tests whether the named variable was supplied for the period.",
+        ),
+        "policyengine_us.tools.period_branch.open_temporarily": HelperReview(
+            digest="3022c5c9ef4461943f21e011b95b88ed9a6cb1887cc6b2b4c29bbaae69726e94",
+            rationale=(
+                "Gives the branch that the passed function makes for one with "
+                "block, then removes and empties it, and puts back a branch "
+                "already held under the name. It names no variable; the passed "
+                "function's reads and the block's reads are recorded at the "
+                "caller."
+            ),
+        ),
+        "policyengine_us.tools.period_branch.released": HelperReview(
+            digest="04e2707f46ea7196969556d9551a7f34cc9e6ea5b82ab3244b7111a4819ca673",
+            rationale=(
+                "Enters the passed context manager, which gives a branch, and "
+                "empties that branch when the with block ends; reads no value."
+            ),
+        ),
+        "policyengine_us.tools.period_branch.setting_up_branch": HelperReview(
+            digest="e41a6a246044c59ed6fbb4a5086ff718db16312491c6edc85db61e67cfaa8506",
+            rationale=(
+                "Opens a branch for the with block that sets it up, and removes "
+                "and empties it if the block raises; reads no value."
+            ),
+        ),
+        "policyengine_us.tools.period_branch.temporary_override_branch": HelperReview(
+            digest="afbb6851102553f6ed02ee874cb0e6bc71fde0565f5b3cb9102c1d814a5bb327",
+            rationale=(
+                "Gives get_override_branch's branch for one with block, then "
+                "removes and empties it. Overrides are written, not read; the "
+                "caller's reads on the branch are recorded at the caller."
+            ),
         ),
         "policyengine_us.tools.pinned_tbs.get_2020_irc_tbs": HelperReview(
             digest="a129ec48d9486efa296e17b738e53e19af8ac0943b87ff9f9161cf6592d96b52",
@@ -1215,7 +1248,7 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.tob.income_tax_with_social_security_override": HelperReview(
-            digest="8cdd90a8b28701875815425f9b1753d74319f4bbd0cdf7da0139cb62229f76c4",
+            digest="fe057fecd4ef294475f3163c4676806efe6b15430c88c114c57f016cf0fd6d41",
             reads=("income_tax_chapter_1",),
             rationale=(
                 "Reads chapter 1 income tax on a short-lived branch where taxable "
