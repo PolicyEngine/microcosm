@@ -1418,14 +1418,17 @@ def _recipient_candidates(
             .reindex(puf_tax_units["recipient_tax_unit_id"], fill_value=0.0)
         )
         # Net both terms across filers before limiting the loss for matching.
-        gains = totals.filter(items=PUF_SCHEDULE_D_JOINT_COLUMNS)
+        gain_columns = [
+            column for column in proxy_columns if column in PUF_SCHEDULE_D_JOINT_COLUMNS
+        ]
+        gains = totals[gain_columns]
         status = puf_tax_units["recipient_filing_status_code"]
         limit = np.where(
             status == _FILING_STATUS_CODE["SEPARATE"],
             _SEPARATE_CAPITAL_LOSS_LIMIT,
             _CAPITAL_LOSS_LIMIT,
         )
-        proxy_values = totals.drop(columns=gains.columns).sum(axis=1) + np.maximum(
+        proxy_values = totals.drop(columns=gain_columns).sum(axis=1) + np.maximum(
             gains.sum(axis=1), -limit
         )
     else:

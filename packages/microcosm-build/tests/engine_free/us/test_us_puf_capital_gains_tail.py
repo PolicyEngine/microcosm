@@ -8,6 +8,7 @@ import importlib.util
 import json
 import pickle
 import warnings
+from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1416,3 +1417,25 @@ def test_tail_keeps_donors_and_signed_mass_on_loss_hosts() -> None:
     assert result.table("tax_unit").set_index("tax_unit_id").loc[
         loss["person_tax_unit_id"], "unrecaptured_section_1250_gain"
     ].tolist() == [4_000_000]
+
+
+def test_the_spec_schemas_list_every_tail_control() -> None:
+    controls = set(tail_module.puf_capital_gains_tail_concentration_controls_identity())
+    found = []
+
+    def visit(node: object) -> None:
+        if isinstance(node, dict):
+            for name in ("concentration_gate", "tail_concentration_controls"):
+                block = node.get(name)
+                if isinstance(block, dict) and "additionalProperties" in block:
+                    found.append((set(block["properties"]), set(block["required"])))
+            for value in node.values():
+                visit(value)
+        elif isinstance(node, list):
+            for value in node:
+                visit(value)
+
+    schemas = files("microcosm.build.spec_engine") / "schema"
+    for name in ("imputation.schema.json", "calibration.schema.json"):
+        visit(json.loads((schemas / name).read_text(encoding="utf-8")))
+    assert found == [(controls, controls)] * 2
