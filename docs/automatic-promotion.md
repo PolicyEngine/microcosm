@@ -55,7 +55,9 @@ Otherwise the build is uploaded without becoming current. The printed JSON's
 `not_current_reason` says which rule kept it, and the explanation on stderr
 repeats it; neither makes the command fail. A `releases.json` that cannot be
 read also keeps the build from becoming current, because its current build
-is not known.
+is not known. A build that is current already, because an earlier upload of
+it that was pending or expired landed later, stays current when the upload is
+run again.
 
 Once an upload that made its build current has landed, the command runs the
 check a promotion runs (`_check_promotion`: `microcosm.data.load` returns the
@@ -66,9 +68,9 @@ second with both details.
 `--make-current` is not needed for these releases. Given for a build whose
 report keeps it from becoming current, the command refuses and hands nothing
 over: before the simulation when a group did not pass or an outcome was
-waived, and after it when the release's current build has changed. Upload
-it without `--make-current`, then use a forced promotion (below) if it should
-still become current.
+waived, and after it when the release's current build has changed. Nothing
+is uploaded then: upload it without `--make-current`, then use a forced
+promotion (below) if it should still become current.
 
 ## Promotion
 
@@ -81,7 +83,10 @@ report by its SHA-256 (`PromoteBuild.verification_report_sha256`).
 
 Without `--forced-reason`, the command promotes only a build whose report
 passed, lists no waived outcome, and compared the build with the current
-build `releases.json` names now. It refuses:
+build `releases.json` names. It checks the report before it downloads the
+dataset files, and reads `releases.json` again after the simulation, just
+before the hand-over, so a build made current in the meantime also stops
+it. It refuses:
 
 - a build without a report;
 - a report whose build or promotion group failed or was skipped;
@@ -92,7 +97,9 @@ build `releases.json` names now. It refuses:
 
 Making an older build current again is a promotion like any other, so its
 report, which compared it with the build that was current then, usually needs
-`--forced-reason`.
+`--forced-reason`; the advice printed after a failed check names it.
+`microcosm-publish-release-build <release folder> --promote` takes
+`--forced-reason` too, and refuses it without `--promote`.
 
 ## Forced promotion
 
