@@ -306,6 +306,13 @@ us_immigration_composition_gate
    list. Thus the ACS structural-zero rule is also scheduled from declared
    inputs rather than hidden inside the primary callback.
 
+   The two education amounts exist only in the primary draw. Copied returns
+   receive tuition and separate American Opportunity and Lifetime Learning
+   facts before the transfer. See [education credits](us-puf-donor-aging.md#education-credits).
+   Batch 2 owns final person tuition on clone zero. The education callback
+   must preserve its bytes. The survey transfer has no return totals or
+   credit split. The ASEC callback keeps its positive-tuition fallback there.
+
    The complete model donor is the ASEC-origin PUF-detail role. Authority is
    target-specific: every live positive-index clone must already observe a
    PUF-produced target, every ASEC-origin clone must already observe a
@@ -472,8 +479,8 @@ three outputs directly, making the universe-to-primary edge unavoidable.
 
 The primary PUF producer has 116 external logical requirements across the
 85-input QRF/tail/tenure bundle `Q85` and the 31-item validation bundle `V0`.
-`Q85` consists of 17 required core rows, the optional finite
-`is_full_time_college_student` tuition fallback, all 58 optional person-output
+`Q85` includes the required core rows, the required
+`is_full_time_college_student` indicator, optional person-output
 allocation bases, all seven optional tax-unit passthroughs, and the two
 optional housing-tenure columns (`household.tenure_type` and
 `spm_unit.spm_unit_tenure_type`). Each optional
@@ -892,7 +899,7 @@ finalizer applies the same rule to each of its sixteen source-receipt inputs.
 | `person/puf_tax_itemization__batch_5` | `qualified_bdc_income`, `qualified_reit_and_ptp_income`, `sstb_self_employment_income_before_lsr`, `sstb_unadjusted_basis_qualified_property`, `sstb_w2_wages_from_qualified_business`, `unadjusted_basis_qualified_property`, `w2_wages_from_qualified_business` | all targets | — |
 | `person/source_operator_child_support` | `child_support_expense`, `child_support_received` | — | both from `with_us_child_support_inputs` |
 | `person/source_operator_disability_benefits` | `disability_benefits` | — | from `with_us_disability_benefits` |
-| `person/source_operator_education_inputs` | `attends_eligible_educational_institution_for_american_opportunity_credit`, `educational_assistance`, `has_american_opportunity_credit_1098_t_or_exception`, `has_american_opportunity_credit_institution_ein`, `is_enrolled_at_least_half_time_for_american_opportunity_credit`, `is_pursuing_credential_for_american_opportunity_credit` | — | all from `with_us_education_inputs` |
+| `person/source_operator_education_inputs` | `attends_eligible_educational_institution_for_american_opportunity_credit`, `attends_eligible_educational_institution_for_lifetime_learning_credit`, `educational_assistance`, `has_american_opportunity_credit_1098_t_or_exception`, `has_american_opportunity_credit_institution_ein`, `has_lifetime_learning_credit_1098_t_or_exception`, `is_enrolled_at_least_half_time_for_american_opportunity_credit`, `is_pursuing_credential_for_american_opportunity_credit` | — | all from `with_us_education_inputs` |
 | `person/source_operator_immigration` | `ssn_card_type`, `immigration_status_str`, `years_since_us_entry` | — | all from `with_us_immigration_inputs` |
 | `person/source_operator_medicare_take_up` | `takes_up_medicare_if_eligible` | — | from `with_us_medicare_take_up_input` |
 | `person/source_operator_retirement_contributions` | `roth_401k_contributions_desired`, `roth_ira_contributions_desired`, `traditional_401k_contributions_desired` | — | all from `with_us_retirement_contribution_inputs` |
@@ -992,7 +999,7 @@ The remaining 19 edges are:
 | `with_us_child_support_inputs` | `transfer:person/source_operator_child_support` | `child_support_expense`, `child_support_received` |
 | `with_us_childcare_inputs` | `with_us_adult_care_inputs` | `spm_unit_pre_subsidy_childcare_expenses` |
 | `with_us_disability_benefits` | `transfer:person/source_operator_disability_benefits` | `disability_benefits` |
-| `with_us_education_inputs` | `transfer:person/source_operator_education_inputs` | six education outputs listed above |
+| `with_us_education_inputs` | `transfer:person/source_operator_education_inputs` | eight education outputs listed above |
 | `with_us_energy_subsidy_input` | `transfer:spm_unit/source_operator_energy_subsidy` | `spm_unit_energy_subsidy` |
 | `with_us_immigration_inputs` | `transfer:person/source_operator_immigration` | `ssn_card_type`, `immigration_status_str`, `years_since_us_entry` |
 | `with_us_medicare_take_up_input` | `transfer:person/source_operator_medicare_take_up` | `takes_up_medicare_if_eligible` |
@@ -1176,7 +1183,7 @@ runs:
 | Retirement contributions | post | Copies keep both PUF deductions. The stage uses remapped tax units to clear workplace draws for filers with an IRA deduction, and the holder's Roth IRA. |
 | Retirement distributions | post | Forced PUF imputation requires support roles. |
 | Immigration | post | Source-keyed draws preserve equality across clones. |
-| Education | post | Deterministic rowwise derivation follows PUF tuition imputation. |
+| Education | post | Keep copied student facts, preserve transferred tuition and read assistance from ED_VAL. |
 | Schedule-D completion | post | Transferred tax-unit parents exist only on the physically cloned pool. |
 | QBI reconciliation | post | All-or-nothing identities reconcile the post-transfer PUF detail surface. |
 

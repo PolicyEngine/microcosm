@@ -35,6 +35,7 @@ from microcosm.build.us_runtime.acs_transfer import (
 from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
+    US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.immigration import (
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
@@ -146,7 +147,8 @@ __all__ = [
 # identity and persist the paired constrained-immigration reconciliation and
 # QRF evidence; transition authority v2 encloses that receipt. Receipt v2
 # introduced exact virtual-resource payloads.
-US_LATE_PRODUCER_REGISTRY_SCHEMA_VERSION = 17
+# Version 18 records the two Lifetime Learning facts.
+US_LATE_PRODUCER_REGISTRY_SCHEMA_VERSION = 18
 US_LATE_PRODUCER_RECEIPT_SCHEMA_VERSION = 4
 US_LATE_PRODUCER_TRANSITION_AUTHORITY_VERSION = 2
 US_LATE_PRODUCER_TRANSITION_AUTHORITY_KEY = "us_late_producer_transition_authority"
@@ -205,6 +207,7 @@ _BOOLEAN_LATE_TARGETS = frozenset(
         "attends_eligible_educational_institution_for_american_opportunity_credit",
         "has_american_opportunity_credit_1098_t_or_exception",
         "has_american_opportunity_credit_institution_ein",
+        *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
         "is_enrolled_at_least_half_time_for_american_opportunity_credit",
         "is_pursuing_credential_for_american_opportunity_credit",
         "takes_up_medicare_if_eligible",
@@ -1149,10 +1152,9 @@ US_LATE_PRIMARY_PUF_INPUT_INVENTORY = _inventory(
         for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
     ),
     _single(
-        "qualified_tuition_allocation_fallback",
+        "education_student",
         "person",
         "is_full_time_college_student",
-        optional=True,
         value_kind="finite_numeric",
     ),
     _single(

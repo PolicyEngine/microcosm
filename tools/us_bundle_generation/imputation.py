@@ -44,11 +44,13 @@ from microcosm.build.us_runtime.puf_qrf_chain import (
     PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
     PRIMARY_QRF_TARGET_ORDER,
     PRIMARY_QRF_TARGET_ORDER_SHA256,
+    primary_qrf_checkpoint_spec,
 )
 from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
 )
 from microcosm.build.us_runtime.stacked_spine import (
     stacked_gap_fill_plan,
@@ -737,15 +739,17 @@ def _early_families(
 def _primary_family(
     metadata: PolicyEngineUSVariableMetadataIndex,
 ) -> dict[str, object]:
-    person_targets = set(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS)
+    # Families declare engine leaves. The checkpoint expands the single
+    # tuition leaf into the two raw return amounts used by later forests.
+    person_targets = set(PUF_TAX_DETAIL_PERSON_OUTPUTS)
     tax_unit_targets = set(PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS)
     if person_targets & tax_unit_targets:
         raise RuntimeError("Primary PUF target entities overlap.")
-    if person_targets | tax_unit_targets != set(PRIMARY_QRF_TARGET_ORDER):
-        raise RuntimeError("Primary PUF target entity surfaces do not cover the chain.")
-
     target_rows: list[dict[str, object]] = []
-    for target_name in PRIMARY_QRF_TARGET_ORDER:
+    for target_name in (
+        *PUF_TAX_DETAIL_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    ):
         entity = "person" if target_name in person_targets else "tax_unit"
         target = _target(metadata, entity=entity, name=target_name)
         target["output_coverage_scope"] = _canonical_output_coverage_scope(
@@ -2443,10 +2447,7 @@ def build_imputation() -> dict[str, object]:
         ],
         "transfer_execution": _normalise_transfer_execution(base_transfer_contract),
         "gap_fill_schedule": _normalise_gap_fill_schedule(gap_fill_schedule),
-        "primary_checkpoint": {
-            "schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
-            "target_order_digest_rule": "sha256(compact_json_array)",
-        },
+        "primary_checkpoint": primary_qrf_checkpoint_spec(),
         "families": families,
         "producer_graph": _producer_graph(
             schedule_receipt=schedule_receipt,

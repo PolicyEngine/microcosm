@@ -108,25 +108,31 @@ def _us_frame(**person_extra: object) -> Frame:
             "is_pursuing_credential_for_american_opportunity_credit": [
                 True,
                 False,
-                True,
+                False,
             ],
             "attends_eligible_educational_institution_for_american_opportunity_credit": [
                 True,
                 False,
-                True,
+                False,
             ],
             "is_enrolled_at_least_half_time_for_american_opportunity_credit": [
                 True,
                 False,
-                True,
+                False,
             ],
             "has_american_opportunity_credit_1098_t_or_exception": [
                 True,
                 False,
-                True,
+                False,
             ],
             "has_american_opportunity_credit_institution_ein": [
                 True,
+                False,
+                False,
+            ],
+            "has_lifetime_learning_credit_1098_t_or_exception": [False, False, True],
+            "attends_eligible_educational_institution_for_lifetime_learning_credit": [
+                False,
                 False,
                 True,
             ],

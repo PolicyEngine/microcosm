@@ -1,12 +1,4 @@
-"""US education-assistance and education-credit input stage tests.
-
-The retired eCPS pipeline sourced educational assistance directly from CPS
-ASEC ``ED_VAL`` and imputed ``qualified_tuition_expenses`` from the PUF.  The
-PUF transformation has already combined the applicable source fields before
-this stage runs; this stage preserves that tuition amount and turns its
-positive-support mask into the five factual AOTC eligibility inputs exported
-by the reference eCPS.
-"""
+"""Check both credit fact sets, assistance and the survey transfer."""
 
 from __future__ import annotations
 
@@ -36,6 +28,10 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.education_tuition import EDUCATION_TOTALS
+from microcosm.build.us_runtime.puf_support import (
+    finalize_us_puf_tax_detail_predictions,
+)
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -48,14 +44,20 @@ _EXPECTED_AOTC_COLUMNS = (
     "has_american_opportunity_credit_1098_t_or_exception",
     "has_american_opportunity_credit_institution_ein",
 )
+_EXPECTED_LLC_COLUMNS = (
+    "has_lifetime_learning_credit_1098_t_or_exception",
+    "attends_eligible_educational_institution_for_lifetime_learning_credit",
+)
 _EXPECTED_OUTPUT_COLUMNS = (
     "qualified_tuition_expenses",
     "educational_assistance",
     *_EXPECTED_AOTC_COLUMNS,
+    *_EXPECTED_LLC_COLUMNS,
 )
 _EXPECTED_OWNED_OUTPUT_COLUMNS = (
     "educational_assistance",
     *_EXPECTED_AOTC_COLUMNS,
+    *_EXPECTED_LLC_COLUMNS,
 )
 
 
@@ -91,7 +93,9 @@ def _us_frame(
     tables = {
         "person": person,
         "household": pd.DataFrame({"household_id": unique_households}),
-        "tax_unit": pd.DataFrame({"tax_unit_id": unique_households + 1_000}),
+        "tax_unit": pd.DataFrame(
+            {"tax_unit_id": unique_households + 1_000, "filing_status_input": "SINGLE"}
+        ),
         "spm_unit": pd.DataFrame({"spm_unit_id": unique_households + 2_000}),
         "family": pd.DataFrame({"family_id": unique_households + 3_000}),
         "marital_unit": pd.DataFrame(
@@ -136,7 +140,7 @@ def _operation():
 
 
 class TestManifestDeclaration:
-    def test_stage_declares_the_complete_seven_column_family(self) -> None:
+    def test_stage_declares_the_complete_nine_column_family(self) -> None:
         spec = us_education_inputs_stage_spec()
 
         assert spec.stage == US_EDUCATION_INPUTS_STAGE_NAME == "education_inputs"
@@ -179,8 +183,7 @@ class TestDerivation:
     def test_preserves_upstream_tuition_and_flags_exactly_positive_tuition(
         self,
     ) -> None:
-        # E03230/E87530 have already been reconciled by the PUF transformation;
-        # this stage must not reinterpret or rescale their combined result.
+        # The survey transfer has only person tuition.
         table = _person_table(
             [
                 {"qualified_tuition_expenses": 0.0},
@@ -389,11 +392,14 @@ class TestFrameIntegration:
         rows.extend({} for _ in range(96))
         for row in rows:
             row["tax_unit_role_input"] = "HEAD"
+            row["age"] = 21
+            row["is_full_time_college_student"] = True
         expanded = clone_us_frame_for_puf_support(_us_frame(rows))
         donor = pd.DataFrame(
             {
                 "puf_predictor_tax_unit_person_count": np.ones(100),
-                "qualified_tuition_expenses": [1_000.0, 4_000.0, *([0.0] * 98)],
+                "puf_aotc_credit_total": [1_000.0, 2_500.0, *([0.0] * 98)],
+                "puf_llc_tuition_total": np.zeros(100),
                 "weight": np.ones(100),
             }
         )
@@ -402,7 +408,7 @@ class TestFrameIntegration:
             expanded,
             donor,
             predictors=("puf_predictor_tax_unit_person_count",),
-            person_outputs=("qualified_tuition_expenses",),
+            person_outputs=("puf_aotc_credit_total", "puf_llc_tuition_total"),
             tax_unit_outputs=(),
             seed=0,
             n_estimators=20,
@@ -458,7 +464,9 @@ class TestGate:
         rows = [
             {
                 "educational_assistance": 0.0,
-                **{column: False for column in _EXPECTED_AOTC_COLUMNS},
+                **dict.fromkeys(
+                    (*_EXPECTED_AOTC_COLUMNS, *_EXPECTED_LLC_COLUMNS), False
+                ),
             }
             for _ in range(20)
         ]
@@ -483,3 +491,79 @@ class TestGate:
         assert not gate.passed
         message = " ".join(gate.failures).lower()
         assert any(token in message for token in ("coher", "match", "disagree"))
+
+
+@pytest.mark.parametrize("policy", ["legacy_zero_fill", "preserve_nulls"])
+def test_placement_survives_education_and_preserves_survey(policy):
+    rows = _plausible_rows()
+    for row in rows:
+        row.update(
+            age=23, is_full_time_college_student=True, tax_unit_role_input="HEAD"
+        )
+    cloned = clone_us_frame_for_puf_support(
+        _us_frame(rows, household_weights=[2.0] * 100)
+    )
+    predictions = pd.DataFrame(
+        {
+            EDUCATION_TOTALS[0]: [2_300.0, *([0.0] * 99)],
+            EDUCATION_TOTALS[1]: [0.0, 7_000.0, *([0.0] * 98)],
+        },
+        index=cloned.table("tax_unit").index[100:],
+    )
+    records = []
+    placed = finalize_us_puf_tax_detail_predictions(
+        cloned,
+        predictions.assign(weight=1.0),
+        predictions.copy(),
+        person_outputs=EDUCATION_TOTALS,
+        tax_unit_outputs=(),
+        seed=73,
+        tail_bound_diagnostics=records,
+        absent_cells=policy,
+    )
+    assert records[-1]["unplaced_aotc_credit"] == 0
+    finished = with_us_education_inputs(placed, seed=73, time_period=2024)
+    for entity in finished.entities:
+        assert set(EDUCATION_TOTALS).isdisjoint(finished.table(entity).columns)
+    person = finished.table("person")
+    assert person["qualified_tuition_expenses"].iloc[:2].tolist() == [1_000, 4_000]
+    assert person["qualified_tuition_expenses"].iloc[100:102].tolist() == [3_200, 7_000]
+    for column in _EXPECTED_AOTC_COLUMNS:
+        assert person[column].iloc[[0, 1, 100, 101]].tolist() == [
+            True,
+            True,
+            True,
+            False,
+        ]
+    for column in _EXPECTED_LLC_COLUMNS:
+        assert person[column].iloc[[0, 1, 100, 101]].tolist() == [
+            False,
+            False,
+            False,
+            True,
+        ]
+    gate = us_education_inputs_signal_gate(finished)
+    assert gate.passed, gate.failures
+    channels = gate.details["channels"]
+    assert channels[PUF_TAX_DETAIL_SUPPORT_CHANNEL]["by_kind"] == {
+        "llc": {"weighted_students": 1, "weighted_tuition": 7_000},
+        "aotc": {"weighted_students": 1, "weighted_tuition": 3_200},
+    }
+    assert channels[BASE_ASEC_SUPPORT_CHANNEL]["by_kind"]["aotc"] == {
+        "weighted_students": 2,
+        "weighted_tuition": 5_000,
+    }
+
+
+def test_gate_requires_one_whole_set_or_neither():
+    frame = with_us_education_inputs(
+        _us_frame(_plausible_rows()), seed=1, time_period=2024
+    )
+    person = frame.table("person").copy()
+    person.loc[0, list(_EXPECTED_LLC_COLUMNS)] = True
+    person.loc[1, list(_EXPECTED_AOTC_COLUMNS)] = False
+    person.loc[2, _EXPECTED_LLC_COLUMNS[0]] = True
+    person.loc[3, list(_EXPECTED_LLC_COLUMNS)] = True
+    gate = us_education_inputs_signal_gate(frame.replace_tables(person=person))
+    assert not gate.passed
+    assert gate.details["incoherent_credit_facts"] == 4

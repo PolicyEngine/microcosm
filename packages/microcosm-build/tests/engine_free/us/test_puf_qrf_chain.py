@@ -175,7 +175,7 @@ def test_primary_qrf_production_target_order_is_locked() -> None:
     # interest legs (policyengine-us#9605), so the chain no longer imputes them;
     # microcosm#1068 adds taxable_public_pension_income after
     # taxable_private_pension_income.
-    assert len(PRIMARY_QRF_TARGET_ORDER) == 65
+    assert len(PRIMARY_QRF_TARGET_ORDER) == 66
     assert "investment_interest_expense" in PRIMARY_QRF_TARGET_ORDER
     digest = hashlib.sha256(
         json.dumps(list(PRIMARY_QRF_TARGET_ORDER), separators=(",", ":")).encode()

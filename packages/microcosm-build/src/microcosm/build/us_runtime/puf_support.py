@@ -31,6 +31,13 @@ from microcosm.build.us_runtime.acs_income_universe import (
     acs_people_under_income_age,
     resolve_acs_pums_earnings_universe,
 )
+from microcosm.build.us_runtime.education_tuition import (
+    AOTC_TOTAL,
+    EDUCATION_TOTALS,
+    LLC_TOTAL,
+    TUITION,
+    place_education_tuition,
+)
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
@@ -117,6 +124,7 @@ __all__ = [
     "PUF_TAX_DETAIL_EARNINGS_INDICATOR_SOURCE",
     "PUF_TAX_DETAIL_INCOME_RANK_SOURCE",
     "PUF_TAX_DETAIL_PERSON_LEAVES",
+    "PUF_TAX_DETAIL_PERSON_OUTPUTS",
     "PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE",
     "PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE",
     "PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS",
@@ -367,7 +375,7 @@ PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS = (
     "investment_income_elected_form_4952",
     "student_loan_interest",
     "educator_expense",
-    "qualified_tuition_expenses",
+    *EDUCATION_TOTALS,
     "casualty_loss",
     "unreimbursed_business_employee_expenses",
     # The engine owns the realized contribution amounts through the
@@ -392,9 +400,15 @@ PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS = (
     *US_QBI_OUTPUT_COLUMNS,
 )
 
-# The finalizer derives the federal subset after allocating the QRF outputs.
+# These two return draws yield one engine input. Keep the original leaf
+# order for the person transfer and never export the draw columns.
+PUF_TAX_DETAIL_PERSON_OUTPUTS = tuple(
+    TUITION if column == AOTC_TOTAL else column
+    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    if column != LLC_TOTAL
+)
 PUF_TAX_DETAIL_PERSON_LEAVES = (
-    *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+    *PUF_TAX_DETAIL_PERSON_OUTPUTS,
     "taxable_federal_pension_income",
 )
 
@@ -508,6 +522,31 @@ PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS: tuple[str, ...] = (
     "health_savings_account_ald",
 )
 
+_EDUCATION_INCOME = (
+    "employment_income_before_lsr",
+    "self_employment_income_before_lsr",
+    "sstb_self_employment_income_before_lsr",
+    "taxable_interest_income",
+    "qualified_dividend_income",
+    "non_qualified_dividend_income",
+    "tax_exempt_interest_income",
+    "short_term_capital_gains",
+    "long_term_capital_gains_before_response",
+    "non_sch_d_capital_gains",
+    *PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS,
+    "taxable_ira_distributions",
+    *PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
+    "alimony_income",
+    "salt_refund_income",
+    "rental_income",
+    "estate_income",
+    "farm_operations_income",
+    "farm_rent_income",
+    "miscellaneous_income",
+    "partnership_income",
+    "s_corp_income",
+)
+
 _PUF_TAX_DETAIL_DISCRETE_TAX_UNIT_OUTPUTS = frozenset(
     {
         "first_home_mortgage_origination_year",
@@ -517,6 +556,7 @@ _PUF_TAX_DETAIL_DISCRETE_TAX_UNIT_OUTPUTS = frozenset(
 _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS = frozenset(US_QBI_BOOLEAN_OUTPUT_COLUMNS)
 _PUF_TAX_DETAIL_SPARSE_TAX_UNIT_OUTPUTS = frozenset(
     {
+        *EDUCATION_TOTALS,
         "domestic_production_ald",
         "unrecaptured_section_1250_gain",
     }
@@ -776,6 +816,7 @@ _PUF_TAX_DETAIL_NONNEGATIVE_OUTPUTS = frozenset(
         "investment_income_elected_form_4952",
         "student_loan_interest",
         "educator_expense",
+        *EDUCATION_TOTALS,
         "qualified_tuition_expenses",
         "casualty_loss",
         "unreimbursed_business_employee_expenses",
@@ -1811,10 +1852,32 @@ def puf_tax_unit_donor_from_arrays(
     if "interest_deduction" in tax_unit_outputs:
         person_source_columns.add("home_mortgage_interest")
     for output in sorted(person_source_columns):
+        if output in EDUCATION_TOTALS:
+            continue
         source = _person_source_values(arrays, output)
         if source is not None:
             person[output] = source
 
+    if set(EDUCATION_TOTALS).intersection(person_outputs):
+        if donor_aging is None or not set(EDUCATION_TOTALS).issubset(person_outputs):
+            raise ValueError(
+                "Both education draws require aligned TY2015 source fields."
+            )
+        # The aging gate checks this component before replacing it with
+        # both source tuition amounts. Never read processed credit dollars.
+        # The processed artifact also names that amount by its engine leaf.
+        deduction = "E03230" if "E03230" in arrays else TUITION
+        _require_array_columns(arrays, [deduction], label="Processed PUF deduction")
+        processed = np.asarray(arrays[deduction], dtype=np.float64)
+        if not np.isfinite(processed).all():
+            raise ValueError("The processed tuition deduction must be finite.")
+        if processed.shape == person_tax_unit_id.shape:
+            person[LLC_TOTAL] = processed
+        elif processed.shape == tax_unit_id.shape:
+            tax_unit[LLC_TOTAL] = processed
+        else:
+            raise ValueError("The processed tuition deduction has an unknown grain.")
+        tax_unit[AOTC_TOTAL] = 0.0
     grouped = person.groupby("tax_unit_id", sort=False).sum(numeric_only=True)
     tax_unit = tax_unit.join(grouped, on="tax_unit_id")
     tax_unit["tax_unit_person_count"] = (
@@ -2115,8 +2178,8 @@ def impute_us_puf_tax_detail_support(
     declared basis, else it goes to the head, or to the spouse where the head
     may not hold it. A dependent keeps the copied amounts of the outputs the
     survey asks each person about and holds nothing else; tuition alone also
-    goes to dependents, by who is a student, and to the head where nobody is
-    recorded as one (microcosm#2105). Boolean QBI targets are modeled as tax-unit
+    goes to dependents. The two education draws place tuition on students
+    and record any unmatched credit or expenses. Boolean QBI targets are modeled as tax-unit
     person counts, snapped to observed integer counts, and placed on the
     source-aligned filers instead of collapsing every positive count onto one
     person.
@@ -2248,6 +2311,7 @@ def impute_us_puf_tax_detail_support(
         frame,
         donor,
         predictions,
+        seed=seed,
         person_outputs=person_outputs,
         tax_unit_outputs=tax_unit_outputs,
         tail_bound_diagnostics=tail_bound_diagnostics,
@@ -2360,6 +2424,7 @@ def finalize_us_puf_tax_detail_predictions(
     donor: pd.DataFrame,
     predictions: pd.DataFrame,
     *,
+    seed: int = 0,
     person_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
@@ -2516,6 +2581,14 @@ def finalize_us_puf_tax_detail_predictions(
                 "PUF recipient-share bound outputs must be distinct amount "
                 f"outputs of this invocation; got {not_amounts or 'duplicates'}."
             )
+    # The education draws occupy the old tuition slot in the chain. Keep
+    # them at return grain through sparsification and the donor-level pin.
+    education = AOTC_TOTAL in person_outputs
+    if education:
+        person_outputs = tuple(c for c in person_outputs if c not in EDUCATION_TOTALS)
+        tax_unit_outputs = (*tax_unit_outputs, *EDUCATION_TOTALS)
+        if tail_bound_diagnostics is None:
+            raise ValueError("Education placement requires a diagnostics sink.")
     pin_units = _donor_level_pin_units(
         person_outputs,
         tax_unit_outputs,
@@ -2885,6 +2958,51 @@ def finalize_us_puf_tax_detail_predictions(
             diagnostics=tail_bound_diagnostics,
             survey_rental_map=survey_rental_map,
         )
+    if education:
+        status_column = (
+            "filing_status_input"
+            if "filing_status_input" in tables["tax_unit"]
+            else "filing_status"
+        )
+        units = (
+            tables["tax_unit"]
+            .loc[puf_mask, ["tax_unit_id", *EDUCATION_TOTALS]]
+            .set_index("tax_unit_id")
+        )
+        people = tables["person"]
+        copied = people.loc[
+            copied_people,
+            [
+                "person_id",
+                "person_tax_unit_id",
+                TAX_UNIT_ROLE_COLUMN,
+                "age",
+                "is_full_time_college_student",
+            ],
+        ]
+        units["weight"] = unit_weights
+        if status_column not in tables["tax_unit"]:
+            raise ValueError("Education placement requires filing status.")
+        status = _filing_status_codes(
+            tables["tax_unit"].loc[puf_mask, status_column], preserve_nulls=True
+        )
+        if not np.isfinite(status).all():
+            raise ValueError("Education placement requires known filing status.")
+        units["joint"] = status == _FILING_STATUS_CODES["JOINT"]
+        # Use the drawn income of both filers, with losses signed. Exclude
+        # subsets, memo lines and self-employment earnings counted elsewhere.
+        income = [c for c in _EDUCATION_INCOME if c in predictions]
+        units["total_income"] = predictions[income].sum(axis=1).to_numpy()
+        placed, receipt = place_education_tuition(copied, units, seed=seed)
+        tail_bound_diagnostics.append(
+            {"output": TUITION, "rule": "education_placement", **receipt}
+        )
+        tables["tax_unit"].drop(columns=list(EDUCATION_TOTALS), inplace=True)
+        _ensure_float_output_column(people, TUITION, preserve_nulls=preserve_nulls)
+        for column in placed:
+            if column != TUITION:
+                _ensure_boolean_output_column(people, column)
+            people.loc[copied_people, column] = placed[column].to_numpy()
     if federal_shares is not None:
         # Only the allocated person amount can be split by that person's
         # federal share. A third QRF target would count these dollars twice.
@@ -2938,6 +3056,13 @@ def _require_declared_person_output_holders(person_outputs: Sequence[str]) -> No
         | _PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
         | _PUF_TAX_DETAIL_ALL_MEMBER_PERSON_OUTPUTS
     )
+    if set(EDUCATION_TOTALS).intersection(person_outputs):
+        if (
+            not set(EDUCATION_TOTALS).issubset(person_outputs)
+            or TUITION in person_outputs
+        ):
+            raise ValueError("Use both education totals in place of person tuition.")
+        declared = declared.union(EDUCATION_TOTALS)
     undeclared = sorted(set(person_outputs) - declared)
     if undeclared:
         raise ValueError(
@@ -3798,7 +3923,7 @@ def _reject_formula_owned_outputs(
     *,
     engine: Any | None = None,
 ) -> None:
-    requested = set(person_outputs) | set(tax_unit_outputs)
+    requested = (set(person_outputs) | set(tax_unit_outputs)) - set(EDUCATION_TOTALS)
     formula_owned = sorted(resolve_formula_owned_outputs(requested, engine=engine))
     if formula_owned:
         raise ValueError(
@@ -5238,11 +5363,16 @@ def _sparsify_tax_unit_output_to_donor_positive_rate(
         if positive_weight <= desired_positive_weight or positive_weight <= 0.0:
             continue
 
-        ranked = (
-            pd.DataFrame({"amount": amounts[positive], "weight": weights[positive]})
-            .sort_values("amount", ascending=False)
-            .copy()
+        ranked = pd.DataFrame(
+            {"amount": amounts[positive], "weight": weights[positive]}
         )
+        if column in EDUCATION_TOTALS:
+            # Equal education draws must survive pruning by ID regardless of row order.
+            ranked = ranked.sort_index().sort_values(
+                "amount", ascending=False, kind="stable"
+            )
+        else:
+            ranked = ranked.sort_values("amount", ascending=False)
         cumulative = ranked["weight"].cumsum()
         keep = cumulative <= desired_positive_weight
         if not keep.any() and len(keep) > 0:
@@ -6177,8 +6307,7 @@ def _reconcile_puf_pension_components(
     missing = [component for component in components if component not in predictions]
     if missing:
         raise ValueError(
-            "PUF pension predictions are missing component column(s): "
-            f"{missing}."
+            f"PUF pension predictions are missing component column(s): {missing}."
         )
 
     reported = _reported_component_amounts(person, filers, components)
@@ -6326,11 +6455,6 @@ def _person_source_values(
         "taxable_unemployment_compensation" in arrays
     ):
         return _numeric_array(arrays["taxable_unemployment_compensation"])
-    if output == "qualified_tuition_expenses" and "E03230" in arrays:
-        tuition = _numeric_array(arrays["E03230"])
-        if "E87530" in arrays:
-            tuition = np.maximum(tuition, _numeric_array(arrays["E87530"]))
-        return np.maximum(tuition, 0.0)
     if output in PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS:
         if output != "taxable_private_pension_income":
             for source in ("taxable_pension_income", "E01700"):

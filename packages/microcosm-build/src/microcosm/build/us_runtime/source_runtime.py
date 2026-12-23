@@ -161,9 +161,9 @@ _PUF_POLICYENGINE_VARIABLE_PARAMETER_KEYS = frozenset(
         "qualified_dividend_source",
         "qualified_dividend_output",
         "non_qualified_dividend_output",
-        "qualified_tuition_primary_source",
-        "qualified_tuition_optional_source",
-        "qualified_tuition_output",
+        "aotc_credit_source",
+        "llc_tuition_source",
+        "tuition_deduction_source",
         "alimony_income_source",
         "alimony_income_output",
         "alimony_expense_source",
@@ -955,20 +955,19 @@ def derive_us_puf_policyengine_variables_from_manifest(
                 default="non_qualified_dividend_income",
                 label="PUF PolicyEngine-variable derivation",
             ),
-            qualified_tuition_primary_source=_optional_string_param(
+            aotc_credit_source=_optional_string_param(
                 params,
-                "qualified_tuition_primary_source",
+                "aotc_credit_source",
                 label="PUF PolicyEngine-variable derivation",
             ),
-            qualified_tuition_optional_source=_optional_string_param(
+            llc_tuition_source=_optional_string_param(
                 params,
-                "qualified_tuition_optional_source",
+                "llc_tuition_source",
                 label="PUF PolicyEngine-variable derivation",
             ),
-            qualified_tuition_output=_string_param_with_default(
+            tuition_deduction_source=_optional_string_param(
                 params,
-                "qualified_tuition_output",
-                default="qualified_tuition_expenses",
+                "tuition_deduction_source",
                 label="PUF PolicyEngine-variable derivation",
             ),
             alimony_income_source=_optional_string_param(

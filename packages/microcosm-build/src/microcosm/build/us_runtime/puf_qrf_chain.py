@@ -77,7 +77,8 @@ from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 # v6 makes that recipient-universe authority a versioned chain semantic. Every
 # v1--v5 root or target must rebuild rather than sharing a schema label with a
 # chain whose root, banks, targets, and finalization bind the added receipt.
-PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION = 6
+# Version 7 draws both return amounts and binds the placement seed.
+PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION = 7
 PRIMARY_QRF_MANIFEST_FILENAME = "manifest.json"
 PRIMARY_QRF_DONOR_FILENAME = "donor.frame.h5"
 PRIMARY_QRF_RECIPIENT_FILENAME = "recipient.frame.h5"
@@ -111,10 +112,22 @@ __all__ = [
     "load_primary_puf_qrf_predictions",
     "primary_puf_qrf_recipient_predictor_universe_receipt",
     "primary_qrf_target_order",
+    "primary_qrf_checkpoint_spec",
     "primary_qrf_target_profile_stage",
     "run_primary_puf_qrf_chain",
     "run_primary_puf_qrf_target",
 ]
+
+
+def primary_qrf_checkpoint_spec() -> dict[str, object]:
+    """Describe how the raw chain expands the persisted tuition leaf."""
+    from microcosm.build.us_runtime.education_tuition import EDUCATION_TOTALS, TUITION
+
+    return {
+        "schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
+        "draws_by_output": {TUITION: list(EDUCATION_TOTALS)},
+        "target_order_digest_rule": "sha256(compact_json_array)",
+    }
 
 
 def initialize_primary_puf_qrf_chain(
@@ -515,6 +528,7 @@ def finalize_primary_puf_qrf_chain(
         frame,
         donor,
         predictions,
+        seed=_manifest_integer(manifest, "seed"),
         person_outputs=_manifest_strings(manifest, "person_outputs"),
         tax_unit_outputs=_manifest_strings(manifest, "tax_unit_outputs"),
         tail_bound_diagnostics=tail_bound_diagnostics,

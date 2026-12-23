@@ -27,6 +27,7 @@ from microcosm.build.us_runtime.casualty_losses import (
 from microcosm.build.us_runtime.domestic_production import (
     derive_us_domestic_production_ald_from_puf,
 )
+from microcosm.build.us_runtime.education_tuition import AOTC_TOTAL, LLC_TOTAL
 from microcosm.build.us_runtime.educator_expenses import (
     derive_us_educator_expense_from_puf,
 )
@@ -239,9 +240,9 @@ def derive_puf_policyengine_variables(
     qualified_dividend_source: str = "E00650",
     qualified_dividend_output: str = "qualified_dividend_income",
     non_qualified_dividend_output: str = "non_qualified_dividend_income",
-    qualified_tuition_primary_source: str | None = None,
-    qualified_tuition_optional_source: str | None = None,
-    qualified_tuition_output: str = "qualified_tuition_expenses",
+    aotc_credit_source: str | None = None,
+    llc_tuition_source: str | None = None,
+    tuition_deduction_source: str | None = None,
     alimony_income_source: str | None = None,
     alimony_income_output: str = "alimony_income",
     alimony_expense_source: str | None = None,
@@ -286,24 +287,16 @@ def derive_puf_policyengine_variables(
 
     result[qualified_dividend_output] = qualified
     result[non_qualified_dividend_output] = ordinary - qualified
-    if qualified_tuition_primary_source is not None:
-        _require_columns(result, [qualified_tuition_primary_source])
-        tuition = _numeric_series(result[qualified_tuition_primary_source]).clip(
-            lower=0.0
+    education = (aotc_credit_source, llc_tuition_source, tuition_deduction_source)
+    if any(source is not None for source in education):
+        if not all(education):
+            raise ValueError("PUF education requires all three source fields.")
+        _require_columns(result, list(education))
+        credit, lifetime, deduction = (
+            _numeric_series(result[name]).clip(lower=0.0) for name in education
         )
-        if (
-            qualified_tuition_optional_source is not None
-            and qualified_tuition_optional_source in result
-        ):
-            optional = _numeric_series(result[qualified_tuition_optional_source]).clip(
-                lower=0.0
-            )
-            tuition = pd.Series(
-                np.maximum(tuition.to_numpy(), optional.to_numpy()),
-                index=result.index,
-                dtype="float64",
-            )
-        result[qualified_tuition_output] = tuition
+        result[AOTC_TOTAL] = credit
+        result[LLC_TOTAL] = lifetime + deduction
     alimony_sources = (alimony_income_source, alimony_expense_source)
     if any(source is not None for source in alimony_sources):
         if not all(source is not None for source in alimony_sources):
@@ -443,7 +436,10 @@ def disaggregate_puf_aggregate_records(
     synthetic_df = pd.concat(pieces, ignore_index=True)
     result = pd.concat([regular, synthetic_df], ignore_index=True)
     result = _reconcile_puf_dividend_columns_from_components(result)
-    result = _reconcile_puf_qualified_tuition_from_sources(result)
+    # Aggregate replacements have no evidence for individual students.
+    for total in (AOTC_TOTAL, LLC_TOTAL):
+        if total in result:
+            result.loc[result.index[len(regular) :], total] = 0.0
     result = _reconcile_puf_alimony_from_sources(result)
     result = _reconcile_puf_casualty_loss_from_source(result)
     result = _reconcile_puf_domestic_production_ald_from_source(result)
@@ -1016,38 +1012,6 @@ def _reconcile_puf_dividend_columns_from_components(puf: pd.DataFrame) -> pd.Dat
         result["E00650"] = qualified
     if "E00600" in result.columns:
         result["E00600"] = ordinary
-    return result
-
-
-def _reconcile_puf_qualified_tuition_from_sources(
-    puf: pd.DataFrame,
-) -> pd.DataFrame:
-    """Recompute tuition after aggregate-row source amounts are replaced.
-
-    ``derive_puf_policyengine_variables`` runs before aggregate-record
-    disaggregation.  The disaggregator subsequently reallocates the raw
-    ``E03230``/``E87530`` amounts, so carrying the earlier derived column would
-    leave donor-template values that no longer agree with either source field.
-    Re-deriving here preserves the retired ``max(E03230, E87530)`` contract on
-    every regular and synthetic row.
-    """
-
-    output = "qualified_tuition_expenses"
-    primary = "E03230"
-    optional = "E87530"
-    if output not in puf.columns or primary not in puf.columns:
-        return puf
-
-    result = puf.copy()
-    tuition = _numeric_series(result[primary]).clip(lower=0.0)
-    if optional in result.columns:
-        optional_tuition = _numeric_series(result[optional]).clip(lower=0.0)
-        tuition = pd.Series(
-            np.maximum(tuition.to_numpy(), optional_tuition.to_numpy()),
-            index=result.index,
-            dtype="float64",
-        )
-    result[output] = tuition
     return result
 
 

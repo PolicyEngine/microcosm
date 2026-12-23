@@ -28,6 +28,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
     PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE,
     clone_us_frame_for_puf_support,
@@ -161,9 +162,7 @@ def _place(
     every amount.
     """
 
-    person_outputs = [
-        name for name in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS if name in drawn
-    ]
+    person_outputs = [name for name in PUF_TAX_DETAIL_PERSON_OUTPUTS if name in drawn]
     tax_unit_outputs = [
         name for name in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS if name in drawn
     ]
@@ -239,7 +238,7 @@ def test_every_person_output_says_what_a_dependent_holds() -> None:
     holders = (_SURVEY_HELD, _FILER_ONLY, _ALL_MEMBER)
     declared = [name for names in holders for name in names]
     assert len(declared) == len(set(declared)), "an output is in two of the sets"
-    assert set(declared) == set(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS)
+    assert set(declared) == set(PUF_TAX_DETAIL_PERSON_OUTPUTS)
 
 
 def test_dependents_keep_the_outputs_the_survey_step_carries() -> None:

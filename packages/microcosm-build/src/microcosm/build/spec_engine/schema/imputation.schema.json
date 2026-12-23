@@ -1183,12 +1183,23 @@
    "additionalProperties": false,
    "required": [
     "schema_version",
-    "target_order_digest_rule"
+    "target_order_digest_rule",
+    "draws_by_output"
    ],
    "properties": {
     "schema_version": {
      "type": "integer",
      "minimum": 1
+    },
+    "draws_by_output": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "qualified_tuition_expenses": {
+       "const": ["puf_aotc_credit_total", "puf_llc_tuition_total"]
+      }
+     },
+     "required": ["qualified_tuition_expenses"]
     },
     "target_order_digest_rule": {
      "type": "string",

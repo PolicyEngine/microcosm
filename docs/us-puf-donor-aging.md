@@ -114,18 +114,63 @@ The donor build refuses a donor whose outputs the declaration does not cover
 exactly: a column with no declaration, a declared column that the donor does
 not have, or a donor that is aged twice.
 
+## Education credits
+
+The donor joins E87521, E87530 and E03230 through the same TY2015
+record and weight checks as Schedule E. Aggregate replacements lack
+student evidence. Both amounts are zero on those rows.
+
+* Form 8863 line 1 (E87521) is the tentative American Opportunity
+  credit. Its brackets and $2,500 student limit are fixed. The processed
+  credit was uprated, so the draw uses the original amount.
+* Form 8863 line 10 (E87530) and the expired tuition deduction (E03230)
+  cover distinct students under section 222(c)(2)(A). Assign the
+  deduction to Lifetime Learning. Check the processed deduction alone
+  against E03230. Age the source sum by AGI per return.
+
+The primary QRF draws `puf_aotc_credit_total` then `puf_llc_tuition_total`
+in the former tuition slot. Later targets condition on both raw draws.
+The build applies the amount bounds, donor rate and level pin by return.
+Only the student amounts and facts survive placement.
+
+Divide the tentative credit by $2,500 and round up. Use that many
+full-time college students, youngest first, breaking ties by person ID.
+Split evenly. A share through $2,000 equals tuition. Above $2,000 each
+additional dollar represents four dollars of tuition. A shortage leaves
+at most $2,500 per student on the return.
+
+Move the excess to student returns with zero credit. First match joint
+status and signed return income within bands cut at $25,000, $50,000,
+$100,000, $200,000 and $500,000. Try neighboring bands before relaxing
+joint status. The build seed orders receivers by stable tax unit ID.
+Use whole returns and record the weight difference. Match weighted credit
+amounts to receiver capacity. The placement receipt reports credit left
+over and Lifetime Learning tuition without a holder.
+
+Place all Lifetime Learning tuition on the youngest remaining full-time
+student, else the head, else the spouse. Never use a holder of American
+Opportunity tuition. The amounts cannot reveal tuition above $4,000 per
+American Opportunity student or above the old deduction limit.
+
+Education checks one complete set of facts per positive tuition amount.
+It reports weighted students and tuition for each kind and support role.
+The survey transfer still supplies only person tuition. The education
+callback must preserve it byte for byte. See
+[operator ordering](us-multispine-operator-ordering.md).
+
 ## The donor-level pin
 
 After placement and sparsification, finalization pins the PUF arm's level
 per carrier to the aged donor's, by sign leg, for every amount output. A
 donor record is a return, so the arm's amount for a tax unit is what its head
-and spouse hold, or what everybody holds for tuition. The pin neither counts
+and spouse hold. The two education amounts stay on the return until after
+the pin. The pin neither counts
 nor moves a dependent's own amounts (microcosm#2105). Social Security (four
 columns), taxable pensions (two) and self-employment income with its SSTB
 share are joint units. The pin runs before the CPS Social Security restore
 (#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 8) binds the pin's identity, so a pool
+primary PUF execution config (schema 9) binds the pin's identity, so a pool
 built without the pin, or with the pin that read everybody (schema 7), does not
 pass the late-resource check.
 

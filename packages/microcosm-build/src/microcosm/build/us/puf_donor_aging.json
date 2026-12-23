@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "plan_id": "us_puf_tax_detail_donor_aging.v1",
+  "plan_id": "us_puf_tax_detail_donor_aging.v2",
   "description": "How each output of the processed IRS PUF donor reaches the build year before any step reads donor levels (microcosm#1248; rulings R1 to R17 of 16 December 2026). A group's leg takes a published anchor (the TY2023 SOI amount per carrier, aged to the build year by the targets' own factor), a residual of a published parent line, or the AGI per return index from the level that the donor's file carries. Other dollar columns follow their bases. Flags and years are not aged. The tax-file copies keep both retirement deductions at their aged levels. The donor build refuses a donor whose outputs this file does not cover exactly.",
   "source_year": 2015,
   "anchor_year": 2023,
@@ -206,10 +206,11 @@
       ]
     },
     {
-      "name": "qualified_tuition_expenses",
-      "members": ["qualified_tuition_expenses"],
+      "name": "puf_llc_tuition_total",
+      "note": "Check the processed deduction alone against E03230. Rebuild from source E87530 plus E03230 at the carried level before applying the index.",
+      "members": ["puf_llc_tuition_total"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["qualified_tuition_expenses"], "field": "E03230"}]}
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["puf_llc_tuition_total"], "field": "E03230"}]}
       ]
     },
     {
@@ -352,6 +353,7 @@
     "self_employment_qualified": "Self-employment income would be qualified, before the archived SSTB split: either split flag."
   },
   "unaged": {
+    "puf_aotc_credit_total": {"kind": "structural", "reason": "Form 8863 line 1 uses fixed dollar brackets and a fixed $2,500 student cap. Keep source E87521 in 2015 dollars."},
     "estate_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
     "farm_operations_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
     "farm_rent_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},

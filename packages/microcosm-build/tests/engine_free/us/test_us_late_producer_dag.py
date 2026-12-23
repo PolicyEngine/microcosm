@@ -600,7 +600,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         requirements[f"tax_unit_output_passthrough:{column}"].optional
         for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
     )
-    assert requirements["qualified_tuition_allocation_fallback"].optional
+    assert not requirements["education_student"].optional
 
     primary = CANONICAL_US_LATE_PRODUCER_REGISTRY[US_LATE_PRIMARY_PUF_STAGE]
     contract_inputs = {item.column: item for item in primary.inputs}
@@ -624,15 +624,12 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         assert contract_inputs[f"@effective:{label}"].tolerated_absence_receipts == (
             f"optional_input:{US_LATE_PRIMARY_PUF_STAGE}:{label}",
         )
-    fallback = requirements["qualified_tuition_allocation_fallback"]
+    student = requirements["education_student"]
     assert tuple(
-        (item.entity, item.column, item.value_kind) for item in fallback.alternatives[0]
+        (item.entity, item.column, item.value_kind) for item in student.alternatives[0]
     ) == (("person", "is_full_time_college_student", "finite_numeric"),)
-    assert contract_inputs[
-        "@effective:qualified_tuition_allocation_fallback"
-    ].tolerated_absence_receipts == (
-        f"optional_input:{US_LATE_PRIMARY_PUF_STAGE}:"
-        "qualified_tuition_allocation_fallback",
+    assert (
+        contract_inputs["@effective:education_student"].tolerated_absence_receipts == ()
     )
     typehugq = requirements["validated_structure:TYPEHUGQ"]
     assert typehugq.required_scope == "acs_source"
@@ -813,7 +810,7 @@ def test_canonical_us_late_schedule_is_import_validated_and_byte_stable() -> Non
 
     assert reconstructed == CANONICAL_US_LATE_PRODUCER_SCHEDULE
     receipt = us_late_producer_schedule_receipt()
-    assert receipt["schema_version"] == 17
+    assert receipt["schema_version"] == 18
     assert receipt["execution_receipt_contract"] == {
         "version": 4,
         "row_binding": (

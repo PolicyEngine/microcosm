@@ -100,6 +100,9 @@ from microcosm.build.us_runtime.acs_transfer import (
     TargetFamilies,
     transfer_acs_inputs,
 )
+from microcosm.build.us_runtime.education_tuition import (
+    US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.immigration import (
     _HUMANITARIAN_TARGET_RELATIVE_BAND,
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
@@ -184,6 +187,7 @@ from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_LEAVES,
+    PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     US_PUF_SUPPORT_FIT_NAME,
     bind_puf_clone_attachment_tail_descendant,
@@ -321,12 +325,15 @@ _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
 )
 _LEGACY_SCHEMA_9_PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS: tuple[str, ...] = tuple(
     column
-    for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+    for column in PUF_TAX_DETAIL_PERSON_OUTPUTS
     if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
 )
 _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER: tuple[str, ...] = tuple(
     column
-    for column in PRIMARY_QRF_TARGET_ORDER
+    for column in (
+        *PUF_TAX_DETAIL_PERSON_OUTPUTS,
+        *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    )
     if column not in _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS
 )
 _LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256 = (
@@ -2966,12 +2973,22 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             (
                 "person",
                 "source_operator_education_inputs",
+                "attends_eligible_educational_institution_for_lifetime_learning_credit",
+            ),
+            (
+                "person",
+                "source_operator_education_inputs",
                 "has_american_opportunity_credit_1098_t_or_exception",
             ),
             (
                 "person",
                 "source_operator_education_inputs",
                 "has_american_opportunity_credit_institution_ein",
+            ),
+            (
+                "person",
+                "source_operator_education_inputs",
+                "has_lifetime_learning_credit_1098_t_or_exception",
             ),
             (
                 "person",
@@ -3667,6 +3684,7 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         ("person", column)
         for column in (
             *_LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS,
+            *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
             US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
         )
     )
@@ -6003,7 +6021,7 @@ def _late_virtual_resource_kind(column: str) -> str:
 #: or a checkpoint made under the earlier rule from being finished under this
 #: one. The builder, the late-resource validator, stacked publication and the
 #: pool loader all read this one value.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 8
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 9
 
 
 def _late_resource_binding_schema_version(
@@ -6136,7 +6154,11 @@ def _validate_late_resource_binding(
         )
         expected = {
             "mode": "identity_bound_checkpoint",
-            "checkpoint_schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
+            "checkpoint_schema_version": (
+                6
+                if legacy_worker_authentication is not None
+                else PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION
+            ),
             "manifest_filename": PRIMARY_QRF_MANIFEST_FILENAME,
             "target_order": list(expected_target_order),
             "target_order_sha256": expected_target_order_sha256,
@@ -7373,7 +7395,9 @@ def _late_source_execution_config_binding(
     }
 
 
-def _legacy_late_source_execution_config_binding(producer_name: str) -> dict[str, object]:
+def _legacy_late_source_execution_config_binding(
+    producer_name: str,
+) -> dict[str, object]:
     """Reconstruct the source declaration sealed by schema 9."""
 
     binding = _late_source_execution_config_binding(producer_name, live_runtime=False)
