@@ -602,29 +602,39 @@ dry run's checks at base weights, the post-export probe and the US scorers
 evaluate the same gates through the bindings, outside any run
 (`_national_gate_verdict`).
 
-The national release keeps one stop of its own for a gate. The QRF tail
-gate's per-run register (`--qrf-tail-concentration-exclusions`) may name
-only columns the gate finds concentrated: an entry for a column it checked
-and found at or below the threshold, or did not check, joins the build's
-failures even where the gate's own entry passes
-(`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
-waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
-own it. A sample build, where that entry declares `size_dependent`, lets the
-register's lines through and lists them in its build record's
-`sample.size_dependent_lines`. The release's other
-refusals stop it as before, such as an input whose digest does not match
-or a stage's own contract, and one of them checks a measured result that
-`us/checks.json` does not declare: with `--audit-export-targets`, the export
-audit materializes the calibrated targets again from the written H5 and
-fails the build where one differs from calibration's final estimate by
+The QRF tail concentration check's per-run register
+(`--qrf-tail-concentration-exclusions`) may name only columns the check
+finds concentrated: an entry for a column it
+checked and found at or below the threshold, or did not check, fails the
+register's own entry (`us_national_qrf_tail_register_current`, stage
+`national.qrf_tail_register`), even where the concentration check's entry
+(`us_national_qrf_tail_concentration`) passes or
+`--allow-qrf-tail-concentration` waives it. That entry is not waivable, and
+no evidence-tier certification may own it. The final Medicaid measurement's
+two guard lines are the entries of stage `national.medicaid_final`:
+`us_national_medicaid_final_diagnostics` for a failed final measurement, and
+`us_national_medicaid_final_diagnostics_not_evaluated` for a measurement the
+SSI take-up quarantine skipped. A sample build lets these three entries'
+failures through as their `size_dependent` declarations say, and records
+them in the check results like any other entry (2.1 · 5). The release's
+other refusals stop it as before, such as an input whose digest does not
+match or a stage's own contract, and one of them checks a measured result
+that `us/checks.json` does not declare: with `--audit-export-targets`, the
+export audit materializes the calibrated targets again from the written H5
+and fails the build where one differs from calibration's final estimate by
 more than its tolerance (`_assert_export_matches_calibration`). That
 failure is the written file's own, so the build exits 1 and no tier
 certifies it. Certifying a build (`certify_main`, which
-`tools/certify_build.py` runs) checks the written H5 outside the check run
-too: `us/checks.json` declares none of its checks, source coverage and the
-count-calibrated take-up columns among them. Its reform-coverage smoke is
-a diagnostic: a probe below its floor is recorded, and certification goes
-on (microcosm#2088).
+`tools/certify_build.py` runs) decides its own checks as the entries of the
+`national_release` part, once their evidence exists, and writes them to
+`national_release.check_results.json` in the release directory: the
+reform-coverage probes (`us_national_release_reform_coverage_probes`, a
+diagnostic, so a probe below its floor is recorded and certification goes
+on, microcosm#2088), source coverage
+(`us_national_release_source_coverage`) and the count-calibrated take-up
+columns (`us_national_release_take_up_not_count_calibrated`). The certified
+tier stops on a failure of either of the last two, as before; the evidence
+tier records them (mode `report`) and lists them among its failures.
 
 A full ACS local build is a release candidate; a sample build (a
 `--sample-fraction` below 1, or staging built with `--max-households`) is

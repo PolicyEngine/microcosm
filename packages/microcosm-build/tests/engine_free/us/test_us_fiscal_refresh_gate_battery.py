@@ -202,10 +202,16 @@ def test_the_tool_keeps_every_gate_its_bindings_call(release) -> None:
 
 
 def test_every_stage_has_one_entry_but_the_release_checks() -> None:
-    assert len(_STAGES) == 78
+    assert len(_STAGES) == 79
     assert stage_entries(NATIONAL_RELEASE_CHECKS_STAGE) == _RELEASE_CHECKS
+    # The final Medicaid measurement's two guard lines are two entries of one
+    # stage, which the build decides together where it makes them (2.1 · 5).
+    assert stage_entries("national.medicaid_final") == (
+        "us_national_medicaid_final_diagnostics",
+        "us_national_medicaid_final_diagnostics_not_evaluated",
+    )
     for stage in _STAGES:
-        if stage != NATIONAL_RELEASE_CHECKS_STAGE:
+        if stage not in (NATIONAL_RELEASE_CHECKS_STAGE, "national.medicaid_final"):
             assert len(stage_entries(stage)) == 1, stage
 
 

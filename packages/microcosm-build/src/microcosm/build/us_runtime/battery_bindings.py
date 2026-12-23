@@ -1404,6 +1404,49 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                 "US_QRF_SPARSE_NONZERO_SHARE_MAX",
             ),
         ),
+        # The reviewed exclusions' match with the columns the tail check
+        # measured, read from the mismatch the tool computes beside it.
+        USGateSpec(
+            check="us_qrf_tail_register_current",
+            legacy_name="qrf_tail_register_current",
+            gate="tool:_qrf_tail_register_failures",
+            positional=("qrf_tail_register_mismatch",),
+            returns="failures",
+        ),
+        # The final Medicaid measurement's guard lines: ``quarantined`` picks
+        # the entry's own, the line of a measurement set aside after the final
+        # SSI take-up law failed, or the line of an evaluation that crashed.
+        USGateSpec(
+            check="us_medicaid_final_diagnostics",
+            legacy_name="medicaid_final_diagnostics",
+            gate="tool:_medicaid_final_diagnostics_lines",
+            positional=("medicaid_guard_failures", "medicaid_measurement_quarantined"),
+            parameters=frozenset({"quarantined"}),
+            returns="failures",
+        ),
+        # Certification's own checks (the national_release part), each on the
+        # evidence certification computed: the reform-coverage probes' verdict,
+        # the source-coverage gate and the take-up participation record.
+        USGateSpec(
+            check="us_reform_coverage_probes",
+            legacy_name="us_reform_coverage_smoke",
+            gate="tool:_reform_coverage_probe_verdict",
+            positional=("reform_coverage_smoke_gate",),
+        ),
+        USGateSpec(
+            check="us_release_source_coverage",
+            legacy_name="source_coverage",
+            gate="tool:_source_coverage_failures",
+            positional=("source_coverage_gate",),
+            returns="failures",
+        ),
+        USGateSpec(
+            check="us_release_take_up_not_count_calibrated",
+            legacy_name="take_up_not_count_calibrated",
+            gate="tool:_stale_count_calibrated_failures",
+            positional=("take_up_participation",),
+            returns="failures",
+        ),
         USGateSpec(
             check="us_stored_inputs_written",
             legacy_name="stored_inputs_written",

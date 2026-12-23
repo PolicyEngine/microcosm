@@ -13847,7 +13847,6 @@ def _record_qrf_tail_concentration_gate(
     terminal_gate_failures: list[str],
     release_dir: Path,
     telemetry: _TerminalBatchProgress,
-    size_dependent_lines: list[dict[str, object]],
 ) -> list[str]:
     """Evaluate the terminal QRF tail gate and record everything it measured.
 
@@ -13869,13 +13868,16 @@ def _record_qrf_tail_concentration_gate(
     becomes one unowned failure line under earlier failures.
     ``allow_concentration`` is the flag the file records as ``enforced``.
 
+    The register's match is the entry ``us_national_qrf_tail_register_current``
+    (stage ``national.qrf_tail_register``), decided here on the mismatch and
+    waiting, like the tail check, for the end of the build.
+
     Returns the register-mismatch failure lines (empty when the register
     matches); an evidence-tier certification refuses them by their prefix.
-    A sample build lets both kinds of line through, since the entry declares
-    ``size_dependent``: on a sample, columns drop below the check's minimum
-    record count and the register written for full builds names them. The
-    check results record the gate's failure, and ``size_dependent_lines``
-    collects the register's lines (:func:`_enforced_lines_of`).
+    A sample build lets both kinds of line through, since both entries
+    declare ``size_dependent``: on a sample, columns drop below the check's
+    minimum record count and the register written for full builds names them.
+    The check results record each entry's failure, with that reason.
     """
     try:
         register = _load_qrf_tail_concentration_exclusions(exclusions_path)
@@ -13926,13 +13928,18 @@ def _record_qrf_tail_concentration_gate(
         return []
     # The check run decides the gate's own lines: none when it waives the
     # entry or a sample build lets its failure through.
-    gate_failures, register_failures = _qrf_tail_gate_lines(
+    gate_failures, _ = _qrf_tail_gate_lines(
         gate, mismatch, allow_concentration=not checked.blocks
     )
-    register_failures = _enforced_lines_of(
-        "us_national_qrf_tail_concentration",
-        register_failures,
-        let_through=size_dependent_lines,
+    # The register's own entry decides its lines: none when a sample build
+    # lets its failure through.
+    register_check = _national_waiting_check(
+        "national.qrf_tail_register",
+        EvidenceContext(artifacts={"qrf_tail_register_mismatch": mismatch}),
+        degraded=bool(terminal_gate_failures),
+    )
+    register_failures = (
+        list(register_check.verdict.failures) if register_check.blocks else []
     )
     terminal_gate_failures.extend(gate_failures)
     terminal_gate_failures.extend(register_failures)
@@ -14564,6 +14571,68 @@ def _attach_medicaid_stage_time_diagnostics(
     if not final_diagnostics:
         return final_diagnostics
     return {**final_diagnostics, "stage_time": dict(stage_diagnostics)}
+
+
+def _medicaid_final_diagnostics_lines(
+    guard_failures: Sequence[str],
+    measurement_quarantined: bool,
+    *,
+    quarantined: bool,
+) -> list[str]:
+    """The final Medicaid measurement's guard lines that belong to one of its
+    two entries (:func:`_record_medicaid_final_diagnostics`).
+
+    ``quarantined`` names the entry: true for the measurement set aside after
+    the final SSI take-up law failed, false for the measurement that was
+    evaluated, whose one possible line is an evaluation that crashed in
+    degraded mode. The lines belong to the entry whose ``quarantined`` is
+    ``measurement_quarantined``; the other entry has none.
+    """
+
+    if bool(measurement_quarantined) is not bool(quarantined):
+        return []
+    return [str(line) for line in guard_failures]
+
+
+def _record_medicaid_final_diagnostics(
+    medicaid_guard_failures: Sequence[str],
+    *,
+    quarantined: bool,
+    degraded: bool,
+) -> list[str]:
+    """Decide the final Medicaid measurement's guard lines as the entries of
+    stage ``national.medicaid_final``, waiting for the end of the build.
+
+    ``medicaid_guard_failures`` are the lines
+    :func:`_final_medicaid_diagnostics_or_quarantine` returned, and
+    ``quarantined`` whether it set the measurement aside. The quarantine line
+    is ``us_national_medicaid_final_diagnostics_not_evaluated``, which declares
+    the size dependence of the final SSI take-up law it follows, so a sample
+    build lets both through; the line of an evaluation that crashed is
+    ``us_national_medicaid_final_diagnostics``, which every build stops on.
+    ``degraded`` is :func:`_national_stage`'s.
+
+    Returns the lines that join the build's early failures: those of the
+    entries that block.
+    """
+
+    checked = _national_stage(
+        "national.medicaid_final",
+        EvidenceContext(
+            artifacts={
+                "medicaid_guard_failures": tuple(medicaid_guard_failures),
+                "medicaid_measurement_quarantined": bool(quarantined),
+            }
+        ),
+        decide_at=US_NATIONAL_END_STAGE,
+        degraded=degraded,
+    )
+    return [
+        line
+        for entry_id, verdict in checked.verdicts.items()
+        if entry_id in checked.blocking
+        for line in verdict.failures
+    ]
 
 
 def _final_medicaid_diagnostics_or_quarantine(
@@ -18719,7 +18788,10 @@ def _dry_run_evaluation_error(name: str, error: Exception) -> CheckResult:
 #: a run: they take the one entry of ``pre_solve_battery`` and of
 #: ``export_signal_regrades`` whose failure a sample build lets through.
 _DRY_RUN_GROUP_ENTRIES: Mapping[str, tuple[str, ...]] = {
-    "qrf_tail_register": ("us_national_qrf_tail_concentration",),
+    "qrf_tail_register": (
+        "us_national_qrf_tail_concentration",
+        "us_national_qrf_tail_register_current",
+    ),
     "export_input_mass": ("us_national_export_input_mass",),
     "degenerate_input_register": ("us_national_degenerate_input",),
     "ecps_parity_register": ("us_national_ecps_parity",),
@@ -21550,28 +21622,6 @@ def _national_lets_through(entry_id: str) -> bool:
     return current_check_run(US_NATIONAL_PART).size_dependence(entry_id) is not None
 
 
-def _enforced_lines_of(
-    entry_id: str, lines: Sequence[str], *, let_through: list[dict[str, object]]
-) -> list[str]:
-    """The ``lines`` that fail this build, for lines this tool writes itself
-    beside ``entry_id``'s own failures and that follow it.
-
-    All of them, unless this run lets that entry's failure through
-    (:func:`_national_lets_through`). Then none do, and each joins
-    ``let_through``, which the build record carries as its sample's
-    ``size_dependent_lines``, with the entry it follows and that entry's
-    class and reason.
-    """
-
-    declared = current_check_run(US_NATIONAL_PART).size_dependence(entry_id)
-    if declared is None:
-        return list(lines)
-    let_through.extend(
-        {"line": line, "entry": entry_id, **declared.to_payload()} for line in lines
-    )
-    return []
-
-
 def main(argv: Sequence[str] | None = None) -> None:
     """Run the build and mark its staging run failed if it does not finish.
 
@@ -22163,9 +22213,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # 11). --out was refused above if a certified build holds it, so the check
     # results never land in a certified build's directory.
     _open_national_check_run(args, release_id=release_id)
-    # The lines this tool writes beside an entry's own failures that a sample
-    # build lets through with it (_enforced_lines_of); empty on a full build.
-    size_dependent_lines: list[dict[str, object]] = []
     # Every build, exact-k builds included, writes its dataset and calibration
     # weights under the names its release's new builds declare
     # (microcosm#1570); the build ID carries the exact count.
@@ -24443,18 +24490,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         medicaid_take_up_diagnostics,
         medicaid_stage_take_up_diagnostics,
     )
-    # The quarantine line follows the final SSI law check, whose failure a
-    # sample build lets through; a crashed evaluation still fails it.
-    if ssi_law_degraded:
-        early_terminal_gate_failures.extend(
-            _enforced_lines_of(
-                "us_national_ssi_take_up_final",
-                medicaid_guard_failures,
-                let_through=size_dependent_lines,
-            )
+    # Each guard line is an entry's: the quarantine line follows the final SSI
+    # law check, whose failure a sample build lets through; a crashed
+    # evaluation fails every build.
+    early_terminal_gate_failures.extend(
+        _record_medicaid_final_diagnostics(
+            medicaid_guard_failures,
+            quarantined=ssi_law_degraded,
+            degraded=bool(early_terminal_gate_failures),
         )
-    else:
-        early_terminal_gate_failures.extend(medicaid_guard_failures)
+    )
     # Signal gates re-check the exported support: sparse selection can drop
     # rows, and a column nonconstant on the candidate base can flatten on the
     # selected support.
@@ -25203,7 +25248,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         terminal_gate_failures=terminal_gate_failures,
         release_dir=release_dir,
         telemetry=terminal_batch_telemetry,
-        size_dependent_lines=size_dependent_lines,
     )
     # The tail gate above is base_frame's last reader; the export frame and the
     # written H5 carry everything later stages read. Rebinding the name frees
@@ -25443,7 +25487,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         args.maximum_microsim_batch_size
                     ),
                     "state_targets": sample_state_targets,
-                    "size_dependent_lines": size_dependent_lines,
                 }
             ),
         ),
@@ -25465,6 +25508,119 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     if build_refusal is not None:
         raise build_refusal
+
+
+#: The part of us/checks.json that certification decides, and its one stage
+#: (2.1 · 5): the checks certification makes itself, after the build.
+US_NATIONAL_RELEASE_PART = "national_release"
+US_NATIONAL_RELEASE_STAGE = "national_release.final"
+
+
+def _reform_coverage_probe_verdict(
+    reform_coverage_smoke_gate: GateResult,
+) -> GateResult:
+    """The reform-coverage probes' verdict, which certification scored on the
+    written H5 before it decides its part (``us_reform_coverage_probes``)."""
+
+    return reform_coverage_smoke_gate
+
+
+def _source_coverage_failures(source_coverage_gate: Mapping[str, object]) -> list[str]:
+    """The failure lines of the source-coverage gate ``us_source_coverage.json``
+    records, as certification records them (``us_release_source_coverage``)."""
+
+    return [
+        f"Source coverage failed: {failure}"
+        for failure in (source_coverage_gate.get("failures") or ())
+    ]
+
+
+def _stale_count_calibrated_failures(
+    take_up_participation: Mapping[str, object],
+) -> list[str]:
+    """One line naming the count-calibrated take-up columns that ship at the
+    engine default on the export frame, or none
+    (``us_release_take_up_not_count_calibrated``).
+
+    The stage check ran on the stage's output; this re-checks the export frame,
+    so a later transform that drops or flattens a count-calibrated column
+    cannot ship the engine default with only a field of the participation
+    record saying so.
+    """
+
+    stale = [
+        str(row["variable"])
+        for row in take_up_participation["programs"]
+        if row.get("populace_treatment") == "count_calibrated"
+        and row.get("ships_at_engine_default")
+    ]
+    if not stale:
+        return []
+    return [
+        "count-calibrated take-up column(s) "
+        f"{stale} ship at the engine default on the "
+        "export frame despite the stage having run."
+    ]
+
+
+def _decide_national_release_checks(
+    *,
+    build_id: str,
+    release_dir: Path,
+    evidence_release: bool,
+    reform_coverage_smoke_gate: GateResult | None,
+    source_coverage_gate: Mapping[str, object],
+    take_up_participation: Mapping[str, object],
+) -> StageResult:
+    """Decide certification's own checks, the entries of the
+    ``national_release`` part, and write the part's file in the release
+    directory (``national_release.check_results.json``).
+
+    Both tiers publish the build, so the run is a release candidate. The
+    certified tier's run enforces; the evidence tier's records in report
+    mode, since that tier publishes failed builds. Either way this returns
+    the stage's result once the file is written, and certification refuses
+    or owner-checks each blocking entry's lines where it did before
+    (:func:`_national_release_lines`). A build certified without the
+    reform-coverage probes (``--skip-reform-coverage-smoke``) has no evidence
+    for their entry, a diagnostic, which blocks nothing.
+    """
+
+    artifacts: dict[str, object] = {
+        "source_coverage_gate": dict(source_coverage_gate),
+        "take_up_participation": take_up_participation,
+    }
+    if reform_coverage_smoke_gate is not None:
+        artifacts["reform_coverage_smoke_gate"] = reform_coverage_smoke_gate
+    with open_check_run(
+        us_part_manifest(US_NATIONAL_RELEASE_PART),
+        US_NATIONAL_RELEASE_PART,
+        release_id=build_id,
+        results_path=release_dir
+        / f"{US_NATIONAL_RELEASE_PART}.{CHECK_RESULTS_FILENAME}",
+        tool=globals(),
+        release_candidate=True,
+        enforcing=not evidence_release,
+    ) as run:
+        try:
+            checked = run.run_stage(
+                US_NATIONAL_RELEASE_STAGE, EvidenceContext(artifacts=artifacts)
+            )
+        except StageBlockedError as blocked:
+            (checked,) = [
+                one for one in blocked.results if one.stage == US_NATIONAL_RELEASE_STAGE
+            ]
+        else:
+            run.finish()
+    return checked
+
+
+def _national_release_lines(checked: StageResult, entry_id: str) -> list[str]:
+    """``entry_id``'s failure lines when it blocks, else none."""
+
+    if entry_id not in checked.blocking:
+        return []
+    return list(checked.verdicts[entry_id].failures)
 
 
 def _record_certification_failures(
@@ -25857,6 +26013,12 @@ def _certify_us_build(
     resource plans, which both manifests record as run metadata (tracker
     task 1.8 · 4).
 
+    Certification's own checks (the reform-coverage probes, source coverage
+    and the count-calibrated take-up columns) are the entries of the
+    ``national_release`` part of ``us/checks.json``, decided together once
+    their evidence exists and written to ``national_release.check_results.json``
+    in the release directory (:func:`_decide_national_release_checks`).
+
     A build made with ``--skip-reform-validation`` or
     ``--skip-out-of-sample-reforms`` is refused before anything is scored,
     unless ``certification`` was told to go on. Once both manifests are
@@ -25983,6 +26145,7 @@ def _certify_us_build(
         # gate checks the written H5. An error while the smoke scores still
         # stops certification, as any error here does. Runs on both dense and
         # sparse default paths (both reach this line).
+        reform_coverage_smoke_gate: GateResult | None = None
         if not args.skip_reform_coverage_smoke:
             if telemetry is not None:
                 telemetry.stage(
@@ -26221,11 +26384,20 @@ def _certify_us_build(
     # verdict but binds gate.failures into known_failures, so the evidence
     # tier records them, owner-checked immediately, or its manifest would be
     # unpublishable by construction.
-    coverage_gate = coverage.get("gate") or {}
-    coverage_gate_failures = [
-        f"Source coverage failed: {failure}"
-        for failure in (coverage_gate.get("failures") or ())
-    ]
+    # Certification's own checks are the entries of the national_release
+    # part (2.1 · 5), decided together here and written beside the release;
+    # each refusal below reads its entry's lines.
+    release_checks = _decide_national_release_checks(
+        build_id=release_id,
+        release_dir=release_dir,
+        evidence_release=args.evidence_release,
+        reform_coverage_smoke_gate=reform_coverage_smoke_gate,
+        source_coverage_gate=coverage.get("gate") or {},
+        take_up_participation=record.take_up["participation"],
+    )
+    coverage_gate_failures = _national_release_lines(
+        release_checks, "us_national_release_source_coverage"
+    )
     if coverage_gate_failures:
         if telemetry is not None:
             telemetry.stage(
@@ -26270,32 +26442,22 @@ def _certify_us_build(
         snap_state_take_up_diagnostics,
         release_dir / "us_snap_state_take_up.json",
     )
-    # The stage gate ran on the stage output; this re-checks the EXPORT frame
-    # so a downstream transform that drops or flattens a count-calibrated
-    # column cannot ship the engine-default landmine with only an
-    # observational JSON field recording it.
-    stale_count_calibrated = [
-        str(row["variable"])
-        for row in take_up_participation["programs"]
-        if row.get("populace_treatment") == "count_calibrated"
-        and row.get("ships_at_engine_default")
-    ]
-    if stale_count_calibrated:
-        stale_count_calibrated_failure = (
-            "count-calibrated take-up column(s) "
-            f"{stale_count_calibrated} ship at the engine default on the "
-            "export frame despite the stage having run."
-        )
+    # The stage gate ran on the stage output; its entry re-checked the export
+    # frame (_stale_count_calibrated_failures).
+    stale_count_calibrated_failures = _national_release_lines(
+        release_checks, "us_national_release_take_up_not_count_calibrated"
+    )
+    if stale_count_calibrated_failures:
         _record_certification_failures(
-            record, certification, [stale_count_calibrated_failure]
+            record, certification, stale_count_calibrated_failures
         )
         if not args.evidence_release:
             raise RuntimeError(
-                "Release gates failed: " + stale_count_calibrated_failure
+                "Release gates failed: " + "; ".join(stale_count_calibrated_failures)
             )
         # Evidence tier: recorded like every other terminal verdict, with
         # the same immediate owner check.
-        terminal_gate_failures.append(stale_count_calibrated_failure)
+        terminal_gate_failures.extend(stale_count_calibrated_failures)
         _evidence_known_failures(
             terminal_gate_failures, evidence_failure_owner_patterns
         )

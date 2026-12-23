@@ -310,6 +310,9 @@
       "name": "national.ssi_take_up_delivery"
     },
     {
+      "name": "national.medicaid_final"
+    },
+    {
       "name": "national.health_input_export"
     },
     {
@@ -349,7 +352,13 @@
       "name": "national.qrf_tail_concentration"
     },
     {
+      "name": "national.qrf_tail_register"
+    },
+    {
       "name": "national.end"
+    },
+    {
+      "name": "national_release.final"
     },
     {
       "name": "local.hours_materialize"
@@ -2557,6 +2566,30 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the enforced SSI bands are delivered on release weights (with the dense default's fences under --dense-default-dataset). Joins the terminal batch, which raises before the H5 write."
     },
     {
+      "id": "us_national_medicaid_final_diagnostics",
+      "check": "us_medicaid_final_diagnostics",
+      "stage": "national.medicaid_final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "quarantined": false
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the final Medicaid take-up measurement on the export frame was evaluated, or, in degraded mode, its evaluation crashed and recorded a line instead of masking the earlier failures (microcosm#547). Fails on that line on every build. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_medicaid_final_diagnostics_not_evaluated",
+      "check": "us_medicaid_final_diagnostics",
+      "stage": "national.medicaid_final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "quarantined": true
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "As the SSI take-up check before the solve: each age band needs a candidate, more so on an L0-selected export."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the final Medicaid take-up measurement was set aside because the final SSI take-up law failed (Medicaid eligibility reads the frozen SSI decisions). Declares the size dependence of us_national_ssi_take_up_final, whose failure it follows, so a sample build lets both through. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
       "id": "us_national_health_input_export",
       "check": "us_health_input_signal",
       "stage": "national.health_input_export",
@@ -2812,12 +2845,48 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): tail concentration over the sparse QRF-imputed columns at base (pre-calibration) weights, with the run's reviewed exclusions; the calibrated-weight shares are reported, not graded. Joins the terminal batch, which raises before the H5 write. --allow-qrf-tail-concentration waives it."
     },
     {
+      "id": "us_national_qrf_tail_register_current",
+      "check": "us_qrf_tail_register_current",
+      "stage": "national.qrf_tail_register",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A minimum record count and a top-100 share among records: columns with 500 to 10,000 carriers in the full file fall below 500 and go unchecked, and in columns still checked 100 records are a much larger fraction of the carriers."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the reviewed QRF tail exclusions match the concentrated columns the tail check measured: none is stale (checked, at or below the threshold) or unused (not checked). No option waives it. Declares the size dependence of us_national_qrf_tail_concentration: on a sample, columns the full-build exclusions name drop below the check's minimum record count. Joins the terminal batch, which raises before the H5 write; an evidence certification refuses its lines whatever an owner says."
+    },
+    {
       "id": "us_national_stored_inputs_written",
       "check": "us_stored_inputs_written",
       "stage": "national.end",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the written H5's stored inputs are the ones the pre-export gate graded. Raises at once today, after the H5 write."
+    },
+    {
+      "id": "us_national_release_reform_coverage_probes",
+      "check": "us_reform_coverage_probes",
+      "stage": "national_release.final",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): the reform-coverage probes scored on the written H5. A diagnostic at either tier (microcosm#2088): a probe below its floor is listed in reform_coverage_smoke.json and certification goes on."
+    },
+    {
+      "id": "us_national_release_source_coverage",
+      "check": "us_release_source_coverage",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): the source-coverage gate of us_source_coverage.json. The certified tier refuses a failure before either manifest is written; the evidence tier records it among the build's failures, each with an owner."
+    },
+    {
+      "id": "us_national_release_take_up_not_count_calibrated",
+      "check": "us_release_take_up_not_count_calibrated",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): no count-calibrated take-up column ships at the engine default on the export frame. The certified tier refuses a failure; the evidence tier records it among the build's failures, each with an owner."
     },
     {
       "id": "us_local_hours_materialize",

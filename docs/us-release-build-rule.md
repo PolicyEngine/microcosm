@@ -1497,11 +1497,11 @@ It differs from a full build in these ways:
 The build record's `sample` section names the receipt (path and SHA-256),
 the sampled and full bases' SHA-256, the fraction and seed, the sampled
 households and source households, the batch size, the state targets it kept
-and dropped (each dropped target with its source-household count), and
-`size_dependent_lines`: the Medicaid and QRF tail register messages the build
-let through, each with the entry it follows and that entry's class and reason.
-The entries' own verdicts are in the check results. A build without the
-flag writes no `sample` key.
+and dropped (each dropped target with its source-household count). The
+Medicaid and QRF tail register failures a sample build lets through are
+entries of their own since 2.1 · 5, so the check results record them with
+every other entry's verdict. A build without the flag writes no `sample`
+key.
 
 No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later

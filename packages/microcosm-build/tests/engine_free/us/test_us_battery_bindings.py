@@ -66,7 +66,10 @@ from test_support.microcosm_build.us_gate_shadow import (
 )
 
 #: The parts of us/checks.json, each wired in its tool.
-WIRED_PARTS = ("base", "pool", "national", "local")
+WIRED_PARTS = ("base", "pool", "national", "national_release", "local")
+#: The parts decided when a build is promoted: their check compares stored
+#: builds and calls no tool (2.1 · 5).
+PROMOTION_PARTS = ("national_promotion", "local_promotion")
 #: The part its tool still runs in shadow; the battery decides base's,
 #: national's and local's.
 SHADOW_PARTS = ("pool",)
@@ -136,14 +139,54 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by 2.1 · 5: the exact-k frozen-register fit left for the
+        # national promotion part, and the final Medicaid measurement's two
+        # guard lines and the QRF tail register's match became entries.
         "gates_manifest_sha256": (
-            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
+            "20f858e157b93f365034faa31d3cfc1abcc37ad10090bd28b00134be3b5c521d"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "8e2797add8e8df8cece09f146e79161fd6c4e3765d810e1ff1f614200ac861f2"
         ),
         "spec_fingerprint": (
-            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
+            "d92f4da1125983c763389596e46cedee2ed0316ce3a37a9492bc4e8195f70029"
+        ),
+    },
+    "national_release": {
+        # Certification's three checks, entries since 2.1 · 5.
+        "gates_manifest_sha256": (
+            "31c2fa1384cb3e04ae3e5e342626d96c2a34d2b3167aeca7c791c6d4ed36d817"
+        ),
+        "policy_sha256": (
+            "2e69466c3d83c40390fc1b8c4012703007884b7c48919b14aa3319647f8cc02d"
+        ),
+        "spec_fingerprint": (
+            "298c31b08363b5cb079d8e322e0fafa858f5f9d1400f6cb3b7424d465f929c8b"
+        ),
+    },
+    "national_promotion": {
+        # The comparison with the national release's current build and the
+        # exact-k frozen-register fit (2.1 · 5).
+        "gates_manifest_sha256": (
+            "6ae9c8ccb770c43ebb4615064bda7afa55e9e635e84d3c083c64150373be5727"
+        ),
+        "policy_sha256": (
+            "bac2e165ed9f721a51288dbd2c282f67789691869a40ea164a22f6e43d714e3e"
+        ),
+        "spec_fingerprint": (
+            "1d8340f424c4fb381389cea6b2b7cc83b346ef17a98d3817ddd8d2dabe575eb1"
+        ),
+    },
+    "local_promotion": {
+        # The comparison with the local-area release's current build (2.1 · 5).
+        "gates_manifest_sha256": (
+            "98e2340132ff89845ec06b6f4de7a1f37f8024f68cf62d9d3f5cb41267f5a714"
+        ),
+        "policy_sha256": (
+            "027c467ee77df4674bf27943825c86eb1b005c2c055fe738d061a55335e3afaf"
+        ),
+        "spec_fingerprint": (
+            "3d4ed7b9b23082e3e650704d8d19413804891df0e50942ff8cfb566ace4019a0"
         ),
     },
     "local": {
@@ -233,7 +276,7 @@ def _registry(part: str):
     return check_bindings(
         "us",
         checks={entry.gate for entry in _entries(part)},
-        tool=vars(load_us_gate_tool(part)),
+        tool=None if part in PROMOTION_PARTS else vars(load_us_gate_tool(part)),
     )
 
 
@@ -256,7 +299,7 @@ def _same(left: object, right: object) -> bool:
 
 def test_the_parts_partition_the_spec() -> None:
     gates = load_gates_manifest("us")
-    assert gates.parts == WIRED_PARTS
+    assert gates.parts == (*WIRED_PARTS, *PROMOTION_PARTS)
     owned = [entry.id for part in gates.parts for entry in us_part_manifest(part).gates]
     assert sorted(owned) == sorted(entry.id for entry in gates.gates)
     assert len(owned) == len(set(owned))
@@ -267,13 +310,13 @@ def test_an_undeclared_part_is_refused() -> None:
         us_part_manifest("elsewhere")
 
 
-@pytest.mark.parametrize("part", WIRED_PARTS)
+@pytest.mark.parametrize("part", (*WIRED_PARTS, *PROMOTION_PARTS))
 def test_each_part_has_its_own_pinned_digests(part) -> None:
     digests = us_part_digests(part, _registry(part))
     assert digests == PART_PINS[part]
     others = {
         other: us_part_digests(other, _registry(other))
-        for other in WIRED_PARTS
+        for other in (*WIRED_PARTS, *PROMOTION_PARTS)
         if other != part
     }
     assert all(

@@ -35,11 +35,14 @@ def arm_us_tool_gate_shadows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(US_GATE_SHADOW_SWITCH, raising=False)
 
 
-#: Each part of us/checks.json and the build tool that evaluates it.
+#: Each part of us/checks.json that a build tool evaluates, and that tool.
+#: The national tool also decides certification's ``national_release`` part.
+#: The promotion parts have no tool: their check reads stored builds.
 US_GATE_PART_TOOLS = {
     "base": "build_us_puf_support_base",
     "pool": "build_us_multispine_pool",
     "national": "build_us_fiscal_refresh_release",
+    "national_release": "build_us_fiscal_refresh_release",
     "local": "build_us_acs_local_release",
 }
 
@@ -52,12 +55,17 @@ def us_gate_tool_path(part: str) -> Path:
     )
 
 
-@cache
 def load_us_gate_tool(part: str) -> ModuleType:
-    """The part's build tool, loaded once per process."""
+    """The part's build tool, loaded once per process: two parts one tool
+    evaluates get the same module."""
 
-    path = us_gate_tool_path(part)
-    name = f"us_gate_shadow_{US_GATE_PART_TOOLS[part]}"
+    return _load_tool(US_GATE_PART_TOOLS[part])
+
+
+@cache
+def _load_tool(tool_name: str) -> ModuleType:
+    path = paths_for("microcosm-build").repository / "tools" / f"{tool_name}.py"
+    name = f"us_gate_shadow_{tool_name}"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None

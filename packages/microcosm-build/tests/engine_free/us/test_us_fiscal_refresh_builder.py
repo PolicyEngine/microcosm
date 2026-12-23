@@ -26382,9 +26382,12 @@ _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
 #: The entries whose failure a sample build lets through, by the class each
-#: declares: 23 whose verdict depends on the number of households, and 10
+#: declares: 25 whose verdict depends on the number of households, and 10
 #: whose dependence the code does not settle. The two exact-k entries declare
-#: nothing, since a sample build cannot run --exact-k.
+#: nothing, since a sample build cannot run --exact-k. Two of the 25 are the
+#: lines the tool wrote beside an entry's own until they became entries
+#: (2.1 · 5): the Medicaid quarantine line, which follows the final SSI
+#: take-up law, and the QRF register's, which follow the tail check.
 _SAMPLE_SIZE_DEPENDENT_ENTRIES = (
     "us_national_farm_business_income",
     "us_national_domestic_production_ald",
@@ -26401,6 +26404,7 @@ _SAMPLE_SIZE_DEPENDENT_ENTRIES = (
     "us_national_ecps_parity",
     "us_national_ssi_take_up_final",
     "us_national_ssi_take_up_delivery",
+    "us_national_medicaid_final_diagnostics_not_evaluated",
     "us_national_reported_coverage_vintage_export",
     "us_national_release_zero_support_targets",
     "us_national_release_critical_target_fit",
@@ -26408,6 +26412,7 @@ _SAMPLE_SIZE_DEPENDENT_ENTRIES = (
     "us_national_release_input_coverage",
     "us_national_export_input_mass",
     "us_national_qrf_tail_concentration",
+    "us_national_qrf_tail_register_current",
     "us_national_infant_support",
 )
 _SAMPLE_UNSETTLED_ENTRIES = (

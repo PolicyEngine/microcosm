@@ -112,6 +112,23 @@ _NEVER_DEGRADED = {
 #: The stages whose failure reaches the build's failure lines through the
 #: release checks, not at their place.
 _NO_LINE_AT_THE_PLACE = {"national.degenerate_input", "national.ecps_parity"}
+#: Entries added after the recording (2.1 · 5), for lines the tool wrote
+#: beside an entry's own, by the recorded entry the build reaches just before
+#: each: the old runner had no entry for them. Their stages run as the build
+#: runs them, waiting for the end, unless the build never reaches that entry
+#: (the register's stage, where the tail check's register never loads). Their
+#: stand-in checks pass, so they change no recorded outcome: each is passed
+#: where its stage ran, and decided as that entry where it did not.
+_ADDED_SINCE_THE_RECORDING = {
+    "us_national_medicaid_final_diagnostics": "us_national_ssi_take_up_delivery",
+    "us_national_medicaid_final_diagnostics_not_evaluated": (
+        "us_national_ssi_take_up_delivery"
+    ),
+    "us_national_qrf_tail_register_current": "us_national_qrf_tail_concentration",
+}
+#: Entries the recording holds that left the national part after it (2.1 · 5):
+#: the exact-k frozen-register fit is decided when a build is promoted.
+_MOVED_OUT_SINCE_THE_RECORDING = {"us_national_exact_k_frozen_register_fit"}
 
 
 @pytest.fixture
@@ -190,6 +207,14 @@ def _drive(release, settings: dict, run_arguments) -> dict:
         entry_ids = stage_entries(stage)
         if set(entry_ids) & set(settings["skipped_entries"]):
             continue
+        if set(entry_ids) <= set(_ADDED_SINCE_THE_RECORDING):
+            if not {
+                _ADDED_SINCE_THE_RECORDING[entry_id] for entry_id in entry_ids
+            } & set(settings["skipped_entries"]):
+                release._national_stage(
+                    stage, stage_evidence(stage), decide_at=NATIONAL_END_STAGE
+                )
+            continue
         evidence = stage_evidence(stage)
         degraded = bool(failures) and stage not in _NEVER_DEGRADED
         with _faults_at(release, settings, stage):
@@ -263,9 +288,14 @@ def _drive(release, settings: dict, run_arguments) -> dict:
 
 def _whole(case: str, key: str) -> dict[str, dict]:
     """A case's recorded rows; the recording leaves out those that are the
-    same as in the passing run."""
+    same as in the passing run. Rows of entries that have left the national
+    part are left out too."""
 
-    return {**_RECORDED["passing"][key], **_CASES[case][key]}
+    return {
+        entry_id: row
+        for entry_id, row in {**_RECORDED["passing"][key], **_CASES[case][key]}.items()
+        if entry_id not in _MOVED_OUT_SINCE_THE_RECORDING
+    }
 
 
 def _expected_entries(case: str) -> dict[str, dict]:
@@ -289,6 +319,15 @@ def _expected_entries(case: str) -> dict[str, dict]:
     return expected
 
 
+def _leaving_out(entry_ids: list[str] | None, left_out: set[str]) -> list[str] | None:
+    """``entry_ids`` without those in ``left_out``; ``None`` where the run
+    never reached the end of the build."""
+
+    if entry_ids is None:
+        return None
+    return [entry_id for entry_id in entry_ids if entry_id not in left_out]
+
+
 def _now_unreached(case: str) -> set[str]:
     """The entries question 5's change makes ``unreached`` in ``case``."""
 
@@ -300,7 +339,9 @@ def _now_unreached(case: str) -> set[str]:
 
 
 def test_the_recording_covers_every_national_entry_and_names_each_stop() -> None:
-    assert sorted(_RECORDED["passing"]["entries"]) == sorted(us_national_entries())
+    assert sorted(
+        set(_RECORDED["passing"]["entries"]) - _MOVED_OUT_SINCE_THE_RECORDING
+    ) == sorted(set(us_national_entries()) - set(_ADDED_SINCE_THE_RECORDING))
     for name, case in _CASES.items():
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
     assert set(_STOPPED_AT) <= set(_CASES)
@@ -349,8 +390,11 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         entry_id: row
         for entry_id, row in recorded["places"].items()
         if entry_id != "us_national_stored_inputs_written"
+        and entry_id not in _MOVED_OUT_SINCE_THE_RECORDING
     }
-    assert driven["absent_evidence"] == recorded["absent_evidence"]
+    assert _leaving_out(
+        driven["absent_evidence"], _ADDED_SINCE_THE_RECORDING
+    ) == _leaving_out(recorded["absent_evidence"], _MOVED_OUT_SINCE_THE_RECORDING)
     assert driven.get("release_checks") == recorded.get("release_checks")
     written = recorded["places"].get("us_national_stored_inputs_written")
     assert driven.get("written_file", []) == (
@@ -369,9 +413,9 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         assert driven["stop"]["at"] == stop["at"]
         # The old block named one phase's entries; this one names every
         # blocking entry, but none that is now ``unreached``.
-        assert set(stop["blocking"]) - _now_unreached(case) <= set(
-            blocked.blocking_gate_ids
-        )
+        assert set(stop["blocking"]) - _now_unreached(
+            case
+        ) - _MOVED_OUT_SINCE_THE_RECORDING <= set(blocked.blocking_gate_ids)
         assert blocked.report_path == results_path
 
     # The results file: the old runner wrote none where a crash left the run
@@ -389,7 +433,19 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         for stage in part["stages"]
         for outcome in stage["outcomes"]
     }
-    assert decided == _expected_entries(case)
+    assert {
+        entry_id: row
+        for entry_id, row in decided.items()
+        if entry_id not in _ADDED_SINCE_THE_RECORDING
+    } == _expected_entries(case)
+    expected = _expected_entries(case)
+    for entry_id, before in _ADDED_SINCE_THE_RECORDING.items():
+        row = decided[entry_id]
+        assert row["status"] != "failed", entry_id
+        assert row["status"] == "passed" or (row["status"], row["blocking"]) == (
+            expected[before]["status"],
+            expected[before]["blocking"],
+        ), entry_id
     if stop is not None and not settings["dry_run"]:
         assert blocked.stopped_at == part["stopped_at"]
         assert sorted(blocked.blocking_gate_ids) == sorted(
