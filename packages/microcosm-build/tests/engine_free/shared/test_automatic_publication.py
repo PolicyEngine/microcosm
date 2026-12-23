@@ -1,0 +1,445 @@
+"""Upload and promotion decide from the build's verification report.
+
+``microcosm-publish-release-build`` uploads a build of a release whose
+builds are verified only from a folder whose ``verification_report.json``
+(listed in ``release_manifest.json``, with digests that match
+``check_results.json`` and every data file) is a release candidate's whose
+build group passed, and makes the build current in the same change exactly
+when the report passed, lists no waived outcome, and the release's current
+build is still the one its promotion part compared with.
+``microcosm-promote-release-build`` names the build's report by its SHA-256
+and promotes, without ``--forced-reason``, only under the same rules; a
+reason passes a failed or skipped promotion group, a build without a report
+and a changed current build, never failed or skipped build checks or a
+comparison with a pinned build.
+
+Each test reads the ``PublishRelease`` or ``PromoteBuild`` handed to an
+in-memory emitter. The simulation, the Hub and the checks after the
+hand-over are the build shard's passing fakes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from microcosm.build import release_publication
+from microcosm.data.release import BuildFolderRelease, build_folder_files
+from microcosm.data.releases_record import ReleasesRecord, parse_releases_record
+from test_support.microcosm_build.emitter import FakeEmitterClient
+from test_support.microcosm_build.verified_folders import (
+    rewrite_artifact,
+    verify_folder,
+)
+
+#: Upload and promotion apply the report's rules here, instead of treating
+#: every release as one without verification, as the shard's conftest does.
+pytestmark = pytest.mark.report_rules
+
+REPOSITORY = "policyengine/populace-us"
+RELEASE = "microcosm-us-2024-national"
+BUILD = "populace-us-2024-20261224T000000Z"
+#: The release's current build when the build was verified.
+CURRENT = "populace-us-2024-20261201T000000Z"
+#: A build made current after the verification.
+NEWER = "populace-us-2024-20261220T000000Z"
+DATASET = "microcosm_us_2024.h5"
+DATASET_BYTES = b"the build's H5"
+COMMIT = "c0ffee" + "0" * 34
+REASON = "Roll back to the build before the 2026-12-20 regression in SNAP totals."
+
+
+def _sha256(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def _release_dir(tmp_path: Path) -> Path:
+    release_dir = tmp_path / RELEASE
+    release_dir.mkdir()
+    (release_dir / "release_manifest.json").write_text(
+        json.dumps(
+            {
+                "release": RELEASE,
+                "build": BUILD,
+                "artifacts": {
+                    "dataset": {
+                        "path": DATASET,
+                        "kind": "microdata",
+                        "role": "dataset",
+                        "sha256": _sha256(DATASET_BYTES),
+                        "repo_id": REPOSITORY,
+                    }
+                },
+            }
+        )
+    )
+    (release_dir / "build_manifest.json").write_text("{}")
+    (release_dir / DATASET).write_bytes(DATASET_BYTES)
+    return release_dir
+
+
+def _releases_record(current: str | None) -> ReleasesRecord:
+    """``releases.json`` naming ``current`` and listing the build."""
+    return parse_releases_record(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "default": RELEASE,
+                "releases": {
+                    RELEASE: {
+                        "role": "national",
+                        "current": current,
+                        "builds": {
+                            build: {
+                                "published_at": "2026-12-01T00:00:00+00:00",
+                                "withdrawn": False,
+                            }
+                            for build in (CURRENT, NEWER, BUILD)
+                        },
+                    }
+                },
+            }
+        ).encode()
+    )
+
+
+def _publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, current: str | None = CURRENT
+) -> Path:
+    """A release folder whose upload lists the files it really holds and reads
+    ``releases.json`` naming ``current``; the contract is not run."""
+    release_dir = _release_dir(tmp_path)
+
+    def prepared(path, **_kwargs) -> BuildFolderRelease:
+        return BuildFolderRelease(
+            release_dir=Path(path),
+            repository=REPOSITORY,
+            release=RELEASE,
+            build=BUILD,
+            release_role="national",
+            files=tuple(build_folder_files(path)),
+            calibration_diagnostics_available=True,
+        )
+
+    monkeypatch.setattr(release_publication, "prepare_build_folder_release", prepared)
+    monkeypatch.setattr(
+        release_publication, "_refuse_pointer_files", lambda _repo: None
+    )
+    monkeypatch.setattr(
+        release_publication, "_releases_record", lambda _repo: _releases_record(current)
+    )
+    return release_dir
+
+
+def _client(current: str | None) -> FakeEmitterClient:
+    return FakeEmitterClient(release_receipts=[{"current": current, "commit": COMMIT}])
+
+
+# --- Upload -----------------------------------------------------------------
+
+
+def test_an_unverified_folder_is_refused(tmp_path, monkeypatch) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    client = _client(BUILD)
+
+    with pytest.raises(ValueError, match="microcosm-verify-release-build"):
+        release_publication.publish_release_build(release_dir, client=client)
+
+    assert client.release_requests == []
+
+
+def test_a_report_that_is_not_a_release_candidate_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT, release_candidate=False)
+    client = _client(BUILD)
+
+    with pytest.raises(ValueError, match="not a release candidate"):
+        release_publication.publish_release_build(release_dir, client=client)
+
+    assert client.release_requests == []
+
+
+@pytest.mark.parametrize("build", ["failed", "skipped"])
+def test_a_failed_build_group_is_refused(tmp_path, monkeypatch, build) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT, build=build)
+    client = _client(BUILD)
+
+    with pytest.raises(ValueError, match="build group"):
+        release_publication.publish_release_build(release_dir, client=client)
+
+    assert client.release_requests == []
+
+
+def test_a_passed_report_is_published_as_current(tmp_path, monkeypatch) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verified = verify_folder(release_dir, compared_current_build=CURRENT)
+    client = _client(BUILD)
+    load_checks: list[tuple] = []
+
+    def check_promotion(*args, **kwargs):
+        load_checks.append(args)
+        return release_publication.CheckAfterHandOver("load", True, "loads the build")
+
+    monkeypatch.setattr(release_publication, "_check_promotion", check_promotion)
+
+    outcome = release_publication.publish_release_build(release_dir, client=client)
+
+    (publication,) = client.release_requests
+    assert publication.make_current is True
+    assert publication.forced_reason is None
+    (report,) = [
+        item for item in publication.files if item.role == "verification_report"
+    ]
+    assert (report.name, report.sha256) == (
+        "verification_report.json",
+        verified.report_sha256,
+    )
+    assert outcome.current and outcome.succeeded
+    assert outcome.as_json()["not_current_reason"] is None
+    assert load_checks == [(REPOSITORY, RELEASE, BUILD)]
+
+
+def _uploaded_only(release_dir: Path, client: FakeEmitterClient):
+    outcome = release_publication.publish_release_build(release_dir, client=client)
+    (publication,) = client.release_requests
+    assert publication.make_current is False
+    assert outcome.published and not outcome.current and outcome.succeeded
+    return outcome.as_json()["not_current_reason"]
+
+
+def test_a_failed_promotion_group_is_uploaded_only(tmp_path, monkeypatch) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT, promotion="failed")
+
+    reason = _uploaded_only(release_dir, _client(CURRENT))
+
+    assert "promotion group" in reason
+    assert "us_national_current_build_comparison" in reason
+    assert "--forced-reason" in reason
+
+
+@pytest.mark.parametrize("group", ["build", "promotion"])
+def test_a_waived_outcome_is_uploaded_only(tmp_path, monkeypatch, group) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT, waived=group)
+
+    reason = _uploaded_only(release_dir, _client(CURRENT))
+
+    assert "waived" in reason
+    assert ("_build_waived" if group == "build" else "_current_build_waived") in reason
+
+
+def test_a_changed_current_build_is_uploaded_only(tmp_path, monkeypatch) -> None:
+    release_dir = _publish(tmp_path, monkeypatch, current=NEWER)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+
+    reason = _uploaded_only(release_dir, _client(NEWER))
+
+    assert reason == (
+        f"build {BUILD} was compared with {CURRENT}, but the current build of "
+        f"{RELEASE} is now {NEWER}; verify it again, or give --forced-reason"
+    )
+
+
+@pytest.mark.parametrize("changed", ["check_results.json", DATASET])
+def test_a_report_whose_digests_differ_is_refused(
+    tmp_path, monkeypatch, changed
+) -> None:
+    """The release manifest records the new bytes, so only the report differs."""
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    rewrite_artifact(release_dir, changed, (release_dir / changed).read_bytes() + b"\n")
+    client = _client(BUILD)
+
+    with pytest.raises(ValueError, match=changed.replace(".", r"\.")):
+        release_publication.publish_release_build(release_dir, client=client)
+
+    assert client.release_requests == []
+
+
+def test_make_current_is_refused_where_the_report_keeps_the_build_from_current(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT, promotion="failed")
+    client = _client(BUILD)
+    monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: client)
+
+    exit_code = release_publication.main([str(release_dir), "--make-current"])
+
+    assert exit_code == 1
+    assert "microcosm-promote-release-build" in capsys.readouterr().err
+    assert client.release_requests == []
+
+
+# --- Promotion --------------------------------------------------------------
+
+
+def _promote(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    current: str | None = CURRENT,
+    verified: bool = True,
+    **verification,
+) -> FakeEmitterClient:
+    """A published build read from a local folder: ``verified`` gives it a
+    report, verified with ``verification``; ``releases.json`` names
+    ``current``."""
+    release_dir = _release_dir(tmp_path)
+    if verified:
+        verify_folder(
+            release_dir, **{"compared_current_build": CURRENT, **verification}
+        )
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+
+    def published(repository, release, build):
+        return release_publication.PublishedBuild(
+            repository=repository,
+            release=release,
+            build=build,
+            folder=release_dir,
+            release_manifest=manifest,
+            build_manifest={},
+        )
+
+    monkeypatch.setattr(release_publication, "_published_build", published)
+    monkeypatch.setattr(
+        release_publication,
+        "_download_build_file",
+        lambda _repository, _release, _build, name: release_dir / name,
+    )
+    monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
+    monkeypatch.setattr(
+        release_publication, "_releases_record", lambda _repo: _releases_record(current)
+    )
+    return _client(BUILD)
+
+
+def test_a_promotion_names_its_report(tmp_path, monkeypatch) -> None:
+    client = _promote(tmp_path, monkeypatch)
+    report = tmp_path / RELEASE / "verification_report.json"
+
+    outcome = release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.verification_report_sha256 == _sha256(report.read_bytes())
+    assert promotion.forced_reason is None
+    assert outcome.current
+
+
+def test_a_failed_promotion_group_needs_a_reason(tmp_path, monkeypatch) -> None:
+    client = _promote(tmp_path, monkeypatch, promotion="failed")
+
+    with pytest.raises(ValueError, match="--forced-reason"):
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+    assert client.release_requests == []
+
+    release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.forced_reason == REASON
+    assert promotion.verification_report_sha256 is not None
+
+
+@pytest.mark.parametrize("build", ["failed", "skipped"])
+def test_a_reason_never_passes_a_failed_build_group(
+    tmp_path, monkeypatch, build
+) -> None:
+    client = _promote(tmp_path, monkeypatch, build=build)
+
+    with pytest.raises(ValueError, match=f"build group {build}"):
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+        )
+
+    assert client.release_requests == []
+
+
+def test_a_build_without_a_report_needs_a_reason(tmp_path, monkeypatch) -> None:
+    client = _promote(tmp_path, monkeypatch, verified=False)
+
+    with pytest.raises(ValueError, match="no verification report"):
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+    assert client.release_requests == []
+
+    release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.verification_report_sha256 is None
+    assert promotion.forced_reason == REASON
+
+
+def test_a_changed_current_build_needs_a_reason(tmp_path, monkeypatch) -> None:
+    client = _promote(tmp_path, monkeypatch, current=NEWER)
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+    assert str(refusal.value) == (
+        f"build {BUILD} was compared with {CURRENT}, but the current build of "
+        f"{RELEASE} is now {NEWER}; verify it again, or give --forced-reason"
+    )
+    assert client.release_requests == []
+
+    release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.forced_reason == REASON
+
+
+def test_a_pinned_reference_build_is_never_forced(tmp_path, monkeypatch) -> None:
+    """A build compared with a pinned build (``--reference-build``) fails its
+    reference entry, which no reason passes (Anthony, 2026-12-09)."""
+    client = _promote(tmp_path, monkeypatch, reference_pinned=True)
+
+    with pytest.raises(ValueError, match="us_national_reference_is_current_build"):
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+        )
+
+    assert client.release_requests == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "sent"),
+    [
+        (REASON, True),
+        ("x" * 500, True),
+        ("x" * 501, False),
+        ("first line\nsecond line", False),
+        ("   ", False),
+    ],
+    ids=["one-line", "500-characters", "501-characters", "two-lines", "blank"],
+)
+def test_the_reason_is_sent_and_checked(
+    tmp_path, monkeypatch, capsys, reason, sent
+) -> None:
+    client = _promote(tmp_path, monkeypatch, promotion="failed")
+    monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: client)
+
+    exit_code = release_publication.promote_main(
+        [REPOSITORY, RELEASE, BUILD, "--forced-reason", reason]
+    )
+
+    if sent:
+        assert exit_code == 0
+        (promotion,) = client.release_requests
+        assert promotion.forced_reason == reason
+    else:
+        assert exit_code == 1
+        assert "forced_reason" in capsys.readouterr().err
+        assert client.release_requests == []
