@@ -271,7 +271,8 @@ _REFUSAL_ADVICE = {
     "WITHDRAWING_CURRENT_BUILD": (
         "A release's current build cannot be withdrawn: make another build "
         "current first (microcosm-promote-release-build <repository> <release> "
-        "<that build>), then withdraw this one."
+        "<that build>, adding --forced-reason '<why>' when that build's "
+        "verification report does not allow it), then withdraw this one."
     ),
     "CURRENT_WITHDRAWN": (
         "The build has been withdrawn, so it cannot be made current."
@@ -457,6 +458,9 @@ class ReleasePublication:
     ``releases.json`` named it, for the advice when that check fails.
     ``not_current_reason`` says why an upload of a verified build did not
     make it current, as its verification report decides, or is None.
+    ``verified_release`` says the release's builds are verified, so the
+    advice to make another build current names ``--forced-reason``: that
+    build's report compared it with a build that is no longer current.
     """
 
     repository: str
@@ -471,6 +475,7 @@ class ReleasePublication:
     check_after_hand_over: CheckAfterHandOver | None = None
     previous_current: str | None = None
     not_current_reason: str | None = None
+    verified_release: bool = False
 
     @property
     def withdrawn(self) -> bool:
@@ -537,18 +542,19 @@ class ReleasePublication:
         )
         if not self.current:
             return f"withdraw the build ({withdraw})"
+        reason = " --forced-reason '<why>'" if self.verified_release else ""
         previous = self.previous_current
         if previous is None or previous == self.build:
             return (
                 "make another build current (microcosm-promote-release-build "
-                f"{self.repository} {self.release} <build>), then withdraw this "
-                f"one ({withdraw})"
+                f"{self.repository} {self.release} <build>{reason}), then "
+                f"withdraw this one ({withdraw})"
             )
         return (
             f"if this build is at fault, make the previous current build "
             f"{previous} current again (microcosm-promote-release-build "
-            f"{self.repository} {self.release} {previous}), then withdraw this "
-            f"one ({withdraw})"
+            f"{self.repository} {self.release} {previous}{reason}), then "
+            f"withdraw this one ({withdraw})"
         )
 
     def _receipt_explanation(self) -> str:
@@ -1064,11 +1070,22 @@ def _artifact_digests(manifest: Mapping[str, Any]) -> dict[str, str]:
     """Each artifact's path and SHA-256 as the release manifest records them,
     except the verification report and the check results, which the
     report's ``data_files`` leave out."""
-    return {
-        str(entry["path"]): str(entry["sha256"])
-        for entry in manifest["artifacts"].values()
-        if entry.get("role") not in (VERIFICATION_REPORT_ROLE, CHECK_RESULTS_ROLE)
-    }
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, Mapping):
+        raise ValueError("release_manifest.json lists no artifacts")
+    digests: dict[str, str] = {}
+    for key, entry in artifacts.items():
+        if not (
+            isinstance(entry, Mapping)
+            and isinstance(entry.get("path"), str)
+            and isinstance(entry.get("sha256"), str)
+        ):
+            raise ValueError(
+                f"release_manifest.json's artifact {key!r} has no path or sha256"
+            )
+        if entry.get("role") not in (VERIFICATION_REPORT_ROLE, CHECK_RESULTS_ROLE):
+            digests[entry["path"]] = entry["sha256"]
+    return digests
 
 
 def _compared_current_build(check_results: CheckResultsV1) -> str | None:
@@ -1325,7 +1342,9 @@ def _upload_current_decision(
 
     ``releases.json`` is read last before the hand-over. One that cannot be
     read keeps the build from becoming current: the release's current build
-    is then not known to be the one the report compared it with.
+    is then not known to be the one the report compared it with. A build
+    that is current already (an upload run again after one that was pending
+    or expired landed) stays current.
     """
     command = _forced_promotion_command(
         prepared.repository, prepared.release, prepared.build
@@ -1345,6 +1364,8 @@ def _upload_current_decision(
         )
     entry = None if record is None else record.releases.get(prepared.release)
     current = None if entry is None else entry.current
+    if current == prepared.build:
+        return current, None
     return current, _current_build_changed(
         build=prepared.build,
         release=prepared.release,
@@ -1396,16 +1417,6 @@ def _refuse_promotion(
     )
     if changed is not None:
         raise ValueError(changed)
-
-
-def _checks_in_turn(
-    first: CheckAfterHandOver, then: CheckAfterHandOver
-) -> CheckAfterHandOver:
-    """Two checks after a hand-over as one: the first if it failed, else the
-    second, whose detail also says what the first found."""
-    if not first.passed:
-        return first
-    return replace(then, detail=f"{first.detail}; {then.detail}")
 
 
 def _simulate_upload(prepared: BuildFolderRelease) -> SimulationReport:
@@ -1699,7 +1710,7 @@ def publish_release_build(
     _refuse_pointer_files(named_repository)
     verification = (
         verified_build(release_dir, artifact_root=artifact_root)
-        if release_is_verified(release_dir)
+        if release_is_verified(Path(release_dir))
         else None
     )
     if verification is not None:
@@ -1751,7 +1762,14 @@ def publish_release_build(
     else:
         previous, not_current_reason = _upload_current_decision(verification, prepared)
         if make_current and not_current_reason is not None:
-            raise ValueError(f"--make-current is refused: {not_current_reason}")
+            command = _forced_promotion_command(
+                prepared.repository, prepared.release, prepared.build
+            )
+            raise ValueError(
+                f"--make-current is refused: {not_current_reason}. Nothing was "
+                "uploaded; upload the build without --make-current, then make "
+                f"it current with {command}"
+            )
         wanted = not_current_reason is None
     outcome = _hand_over(
         publication_request(prepared, make_current=wanted),
@@ -1765,25 +1783,22 @@ def publish_release_build(
         simulation=simulation,
         previous_current=previous,
         not_current_reason=not_current_reason,
+        verified_release=verification is not None,
     )
     if outcome.published:
         check = _check_hub_copies(prepared, outcome.receipt)
-        if verification is not None and wanted and outcome.current:
+        if verification is not None and wanted and outcome.current and check.passed:
             # An upload that made a verified build current gets the load
-            # check a promotion gets; the Hub's hashes are compared first.
-            check = _checks_in_turn(
-                check,
-                _check_promotion(
-                    prepared.repository,
-                    prepared.release,
-                    prepared.build,
-                    environment=(
-                        simulation.plan.environment
-                        if simulation.plan is not None
-                        else None
-                    ),
+            # check a promotion gets, once the Hub's hashes match.
+            load = _check_promotion(
+                prepared.repository,
+                prepared.release,
+                prepared.build,
+                environment=(
+                    simulation.plan.environment if simulation.plan is not None else None
                 ),
             )
+            check = replace(load, detail=f"{check.detail}; {load.detail}")
         outcome = replace(outcome, check_after_hand_over=check)
     return outcome
 
@@ -1851,7 +1866,8 @@ def promote_build(
     checked against it; the promotion names the report by its SHA-256.
     Without ``forced_reason`` it promotes only a build whose report passed,
     lists no waived outcome, and compared the build with the current build
-    ``releases.json`` names now. ``forced_reason``, one line of at most 500
+    ``releases.json`` names, read again after the simulation, just before the
+    hand-over. ``forced_reason``, one line of at most 500
     characters, is sent with the promotion; it passes a build without a
     report, a promotion group that failed or was skipped, a waived outcome
     and a changed current build, never a build group that failed or was
@@ -1877,7 +1893,9 @@ def promote_build(
             "which never becomes its release's current build; load it with "
             "build=."
         )
-    if _published_release_is_verified(published):
+    verified_release = _published_release_is_verified(published)
+    verification: VerifiedBuild | None = None
+    if verified_release:
         verification = _published_verification(published)
         _refuse_promotion(
             verification,
@@ -1905,6 +1923,21 @@ def promote_build(
         if _registry_spec(repository, release) is not None:
             release_simulation.microcosm_data_projects()
     simulation = _simulate_published(published)
+    if verified_release:
+        # The download and the simulation can take an hour a file; another
+        # build may have become current meanwhile, so the report's comparison
+        # is checked against releases.json read again just before the
+        # hand-over, as an upload reads it.
+        previous = _previous_current_build(repository, release, build)
+        if forced_reason is None and verification is not None:
+            changed = _current_build_changed(
+                build=build,
+                release=release,
+                compared=verification.compared_current_build,
+                current=previous,
+            )
+            if changed is not None:
+                raise ValueError(changed)
     outcome = _hand_over(
         request,
         client=client,
@@ -1912,7 +1945,12 @@ def promote_build(
         wanted_current=True,
         collector_wait_seconds=collector_wait_seconds,
     )
-    outcome = replace(outcome, simulation=simulation, previous_current=previous)
+    outcome = replace(
+        outcome,
+        simulation=simulation,
+        previous_current=previous,
+        verified_release=verified_release,
+    )
     if outcome.current:
         outcome = replace(
             outcome,
@@ -2146,6 +2184,14 @@ def _parser() -> argparse.ArgumentParser:
             "from the directory (refused for a compatibility recertification)."
         ),
     )
+    parser.add_argument(
+        "--forced-reason",
+        help=(
+            "With --promote only: why the build is made current although its "
+            "verification report does not allow it, as "
+            "microcosm-promote-release-build --forced-reason takes it."
+        ),
+    )
     action.add_argument(
         "--preflight-only",
         action="store_true",
@@ -2239,6 +2285,8 @@ def main(argv: list[str] | None = None) -> int:
     release_dir: Path = args.release_dir
     if not publishes_to_build_folder(release_dir.name):
         parser.error(not_a_build_folder_release_reason(release_dir.name))
+    if args.forced_reason is not None and not args.promote:
+        parser.error("--forced-reason is given only with --promote")
     try:
         return _run(args)
     except SimulationRefusedError as refusal:
@@ -2301,6 +2349,7 @@ def _run(args: argparse.Namespace) -> int:
                 if args.wait_seconds is None
                 else args.wait_seconds
             ),
+            forced_reason=args.forced_reason,
         )
     else:
         refusal = publication_refusal(
