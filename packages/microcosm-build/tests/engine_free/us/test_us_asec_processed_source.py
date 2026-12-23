@@ -1509,8 +1509,9 @@ def test_write_refuses_values_the_loader_never_wrote(archive_2024, tmp_path) -> 
 def test_write_checks_a_path_through_a_new_directory_as_the_file_it_reaches(
     archive_2024, tmp_path, monkeypatch
 ) -> None:
-    """``new/../census_cps_2024.h5`` names the pinned file once ``new`` is
-    created, so it is checked after the directory exists."""
+    """``new/../census_cps_2024.h5`` names the pinned file once ``new``
+    exists, and the writer resolves the output's directory before checking,
+    so it checks the file the path reaches."""
 
     path, pins, _ = archive_2024
     tables = build_asec_processed_tables(path, 2024, pins=pins)
@@ -2389,9 +2390,9 @@ def test_tool_refuses_aliases_that_differ_in_case_or_run_through_a_new_directory
 def test_tool_refuses_the_archive_cache_files_before_fetching(
     archive_2024, tmp_path: Path, monkeypatch
 ) -> None:
-    """Fetching the archive writes the cache's archive, person file and their
-    temporary .part files, so none can be the output, the receipt or the
-    comparison reference, and the check comes before the fetch."""
+    """Fetching the archive writes the cache's archive and person file, so
+    neither can be the output, the receipt or the comparison reference, and
+    the check comes before the fetch."""
 
     path, pins, _ = archive_2024
     monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
@@ -2403,36 +2404,35 @@ def test_tool_refuses_the_archive_cache_files_before_fetching(
     tool = _load_tool()
     cache = tmp_path / "cache"
     cache.mkdir()
-    extraction = cache / f"{pins.member}.part"
-    extraction.write_bytes(b"a reference")
+    member = cache / pins.member
+    member.write_bytes(b"a reference")
     for extra, message in (
         (
-            [f"--output={tmp_path / 'out.h5'}", f"--compare-to={extraction}"],
-            "is the archive cache's person extraction",
-        ),
-        (
-            [f"--output={tmp_path / 'out.h5'}", f"--receipt={cache / pins.member}"],
+            [f"--output={tmp_path / 'out.h5'}", f"--compare-to={member}"],
             "is the archive cache's person member",
         ),
         (
-            [f"--output={cache / 'asecpub25csv.zip.part'}"],
-            "is the archive cache's archive download",
+            [f"--output={tmp_path / 'out.h5'}", f"--receipt={cache / path.name}"],
+            "is the archive cache's archive",
+        ),
+        (
+            [f"--output={member}", "--overwrite"],
+            "is the archive cache's person member",
         ),
     ):
         with pytest.raises(SystemExit, match=message):
             tool.main(["--income-year=2024", f"--cache-dir={cache}", *extra])
-    assert extraction.read_bytes() == b"a reference"
+    assert member.read_bytes() == b"a reference"
 
 
 def test_tool_compares_a_path_through_a_missing_directory_as_the_file_it_reaches(
     archive_2024, tmp_path: Path, monkeypatch
 ) -> None:
-    """``absent/..`` does not exist until the fetch creates ``absent``; then
-    the cache's ``.part`` file is the reference's hard link, and the
-    download would truncate the reference. The paths are resolved before
-    they are compared."""
+    """``absent/..`` does not exist until something creates ``absent``; then
+    it is its parent. The paths are resolved before they are compared, so a
+    cache directory or an output through it names the file it will reach."""
 
-    _, pins, _ = archive_2024
+    path, pins, _ = archive_2024
     monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
     monkeypatch.setattr(
         aps,
@@ -2441,16 +2441,28 @@ def test_tool_compares_a_path_through_a_missing_directory_as_the_file_it_reaches
     )
     reference = tmp_path / "reference.h5"
     reference.write_bytes(b"a reference")
-    os.link(reference, tmp_path / "asecpub25csv.zip.part")
-    with pytest.raises(SystemExit, match="is the archive cache's archive download"):
-        _load_tool().main(
+    tool = _load_tool()
+    with pytest.raises(SystemExit, match="is the archive cache's archive"):
+        tool.main(
             [
                 "--income-year=2024",
                 f"--cache-dir={tmp_path / 'absent' / '..'}",
-                f"--output={tmp_path / 'out' / 'out.h5'}",
-                f"--compare-to={reference}",
+                f"--output={tmp_path / path.name}",
             ]
         )
+    hard_link = tmp_path / "hard-link.h5"
+    os.link(reference, hard_link)
+    for output in (tmp_path / "absent" / ".." / reference.name, hard_link):
+        with pytest.raises(SystemExit, match="is the comparison reference"):
+            tool.main(
+                [
+                    "--income-year=2024",
+                    f"--cache-dir={tmp_path / 'cache'}",
+                    f"--output={output}",
+                    f"--compare-to={reference}",
+                    "--overwrite",
+                ]
+            )
     assert reference.read_bytes() == b"a reference"
 
 
@@ -2502,9 +2514,7 @@ def test_library_refuses_a_cache_file_or_existing_output_before_fetching(
     cache = tmp_path / "cache"
     for name, label in (
         ("asecpub25csv.zip", "archive cache's archive"),
-        ("asecpub25csv.zip.part", "archive cache's archive download"),
         (pins.member, "archive cache's person member"),
-        (f"{pins.member}.part", "archive cache's person extraction"),
     ):
         with pytest.raises(FileExistsError, match=f"is the {label};"):
             aps.build_asec_processed_source(2024, cache / name, cache_dir=cache)
@@ -2519,3 +2529,191 @@ def test_library_refuses_a_cache_file_or_existing_output_before_fetching(
     with pytest.raises(FileExistsError, match="pinned bytes"):
         aps.build_asec_processed_source(2024, pinned, cache_dir=cache, overwrite=True)
     assert pinned.read_bytes() == b"pinned bytes"
+
+
+def test_names_one_file_resolves_links_and_compares_existing_files(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "target.h5"
+    target.write_bytes(b"x")
+    hard = tmp_path / "hard.h5"
+    os.link(target, hard)
+    soft = tmp_path / "soft.h5"
+    soft.symlink_to(target)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(folder)
+    assert aps.names_one_file(hard, target)
+    assert aps.names_one_file(soft, target)
+    assert aps.names_one_file(alias / "new" / "x.h5", folder / "new" / "x.h5")
+    assert aps.names_one_file(tmp_path / "absent" / ".." / target.name, target)
+    assert not aps.names_one_file(tmp_path / "other.h5", target)
+    assert not aps.names_one_file(alias / "new" / "x.h5", folder / "new" / "y.h5")
+
+
+def test_names_one_file_sees_a_directory_under_two_names(tmp_path: Path) -> None:
+    """macOS also reaches every directory on its data volume through
+    /System/Volumes/Data, and resolving does not translate that name. A path
+    to a file that does not exist yet is compared through its nearest
+    existing ancestor, so the two names still meet."""
+
+    real = tmp_path.resolve()
+    alias = Path("/System/Volumes/Data" + str(real))
+    if not (alias.is_dir() and os.path.samefile(alias, real)):
+        pytest.skip("this host reaches the directory under one name only")
+    assert aps.names_one_file(alias / "new" / "out.h5", real / "new" / "out.h5")
+    assert aps.names_one_file(alias / "absent" / ".." / "out.h5", real / "out.h5")
+    assert aps.names_one_file(alias / "NEW" / "out.h5", real / "new" / "out.h5")
+    assert not aps.names_one_file(alias / "new" / "out.h5", real / "new" / "other.h5")
+    assert not aps.names_one_file(alias / "out.h5", real / "new" / "out.h5")
+
+
+def test_tool_refuses_the_archive_cache_files_with_an_explicit_archive_too(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    """--archive skips the cache (and excludes --cache-dir), but a later run
+    without it reads the default cache, so that cache's files are never the
+    output, the receipt or the reference either way."""
+
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setattr(
+        aps,
+        "build_asec_processed_tables",
+        lambda *a, **k: pytest.fail("built before refusing a cache file"),
+    )
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    cache = tmp_path / "home" / ".cache" / "microcosm" / "cps" / "asec_education"
+    cache.mkdir(parents=True)
+    member = cache / pins.member
+    member.write_bytes(b"a cached person file")
+    tool = _load_tool()
+    output = f"--output={tmp_path / 'out.h5'}"
+    for extra, message in (
+        ([f"--output={member}", "--overwrite"], "--output .* person member"),
+        ([output, f"--receipt={cache / path.name}"], "--receipt .* cache's archive"),
+        ([output, f"--compare-to={member}"], "reference .* person member"),
+        ([f"--output={cache / path.name}"], "--output .* cache's archive"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            tool.main(["--income-year=2024", f"--archive={path}", *extra])
+    assert member.read_bytes() == b"a cached person file"
+    assert sorted(item.name for item in cache.iterdir()) == [pins.member]
+
+
+def test_library_refuses_a_cache_file_with_an_explicit_archive_too(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setattr(
+        aps,
+        "build_asec_processed_tables",
+        lambda *a, **k: pytest.fail("built before refusing a cache file"),
+    )
+    cache = tmp_path / "cache"
+    for name, label in (
+        (path.name, "archive cache's archive"),
+        (pins.member, "archive cache's person member"),
+    ):
+        with pytest.raises(FileExistsError, match=f"is the {label};"):
+            aps.build_asec_processed_source(
+                2024, cache / name, archive=path, cache_dir=cache
+            )
+    assert not cache.exists()
+
+
+def test_write_counts_a_symlink_as_an_existing_output_and_replaces_only_the_link(
+    archive_2024, tmp_path: Path
+) -> None:
+    """A symlink at the output, even one whose target is missing, is an
+    existing output: refused without overwrite. With it, the link itself is
+    replaced and its target left alone."""
+
+    path, pins, _ = archive_2024
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    missing = tmp_path / "absent.h5"
+    dangling = tmp_path / "latest.h5"
+    dangling.symlink_to(missing)
+    with pytest.raises(FileExistsError, match="overwrite=True"):
+        write_asec_processed_store(tables, dangling)
+    with pytest.raises(FileExistsError, match="overwrite=True"):
+        aps.refuse_unsafe_output(dangling, {}, overwrite=False)
+    assert dangling.is_symlink() and not missing.exists()
+    target = tmp_path / "target.h5"
+    target.write_bytes(b"kept")
+    link = tmp_path / "link.h5"
+    link.symlink_to(target)
+    for output in (dangling, link):
+        write_asec_processed_store(tables, output, overwrite=True)
+        assert not output.is_symlink()
+        assert read_asec_processed_store(output)["person"].shape == tables.person.shape
+    assert target.read_bytes() == b"kept"
+    assert not missing.exists()
+
+
+def test_write_puts_its_temporary_file_where_the_output_lands(
+    archive_2024, tmp_path: Path
+) -> None:
+    """``link/../results`` is the link target's sibling ``results``, as the
+    system resolves it, not ``results`` beside the link; the temporary file
+    goes there too, so the final rename stays in one directory."""
+
+    path, pins, _ = archive_2024
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    child = tmp_path / "volume" / "child"
+    child.mkdir(parents=True)
+    link = tmp_path / "elsewhere" / "link"
+    link.parent.mkdir()
+    link.symlink_to(child)
+    written = write_asec_processed_store(tables, link / ".." / "results" / "out.h5")
+    expected = tmp_path / "volume" / "results" / "out.h5"
+    assert written.resolve() == expected.resolve()
+    assert [item.name for item in expected.parent.iterdir()] == ["out.h5"]
+    assert not (tmp_path / "elsewhere" / "results").exists()
+
+
+def _load_script(name: str):
+    path = (
+        _ROOT
+        / "experiments"
+        / "us-asec-processed-source-builder"
+        / "scripts"
+        / f"{name}.py"
+    )
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("name", ["characterize_older_pins", "count_family_keys"])
+def test_experiment_scripts_write_only_a_new_receipt(name: str, tmp_path: Path) -> None:
+    """Each script refuses a receipt that is one of its inputs or already
+    exists (a dangling symlink included), and writes it with an exclusive
+    create, so a file that appears after the check is not replaced either."""
+
+    script = _load_script(name)
+    source = tmp_path / "input.h5"
+    source.write_bytes(b"input")
+    existing = tmp_path / "notes.txt"
+    existing.write_text("keep")
+    dangling = tmp_path / "dangling.json"
+    dangling.symlink_to(tmp_path / "absent.json")
+    for receipt, message in (
+        (tmp_path / "x" / ".." / source.name, "is the input"),
+        (existing, "exists; write a new file"),
+        (dangling, "exists; write a new file"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            script._refuse_receipt(receipt, {"input": source})
+    for receipt in (existing, dangling):
+        with pytest.raises(SystemExit, match="exists; write a new file"):
+            script._write_receipt(receipt, "{}\n")
+    assert existing.read_text() == "keep"
+    assert not (tmp_path / "absent.json").exists()
+    fresh = tmp_path / "new" / "receipt.json"
+    script._write_receipt(fresh, "{}\n")
+    assert fresh.read_text() == "{}\n"

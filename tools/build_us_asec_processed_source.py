@@ -26,18 +26,21 @@ refuses:
   pinned input's bytes (a processed file, a Census archive or its extracted
   person file);
 * an output that is the archive, the comparison reference, or a file the
-  archive cache keeps or writes (its archive, person file, and their
-  temporary ``.part`` files);
+  archive cache keeps (its archive and person file, in ``--cache-dir`` or else
+  the default cache, which is checked with ``--archive`` too);
 * a receipt that is any of those or the output;
 * a comparison reference that does not exist or is one of the cache's files.
 
-Paths are compared after resolving symlinks and ``..`` (a missing directory
-followed by ``..`` as it will be once created), and without regard to case,
-as on a case-insensitive volume; two paths that then exist are compared as
-files, so a hard link counts as the file. The output is checked against the
-archive again once the archive is resolved, the writer repeats its own
-checks, and the receipt is checked again just before it is written, once the
-output exists.
+A symlink at the output is an existing output, even if its target is missing,
+and ``--overwrite`` replaces the link, not its target. A ``--compare-to-pinned``
+reference is checked once it is fetched. Paths are compared after resolving
+symlinks and ``..`` (a missing directory followed by ``..`` as it will be once
+created): two that then exist are compared as files, so a hard link counts as
+the file; otherwise they match if they are equal without regard to case, as on
+a case-insensitive volume, or if their nearest existing directories are one
+directory and the rest matches. The output is checked against the archive
+again once the archive is resolved, the writer repeats its own checks, and the
+receipt is checked again just before it is written, once the output exists.
 """
 
 from __future__ import annotations
@@ -267,11 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         asec_processed_archive_pins(args.income_year)
     except ValueError as error:
         raise SystemExit(f"error: {error}") from error
-    cache = (
-        {}
-        if args.archive is not None
-        else asec_education_cache_paths(args.income_year, args.cache_dir)
-    )
+    # With or without --archive: a later run without it reads the cache.
+    cache = asec_education_cache_paths(args.income_year, args.cache_dir)
     if reference_path is not None and not reference_path.is_file():
         raise SystemExit(f"error: --compare-to {reference_path} is not a file.")
     # Before anything is fetched: fetching the archive writes into the cache.
@@ -296,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
             args.income_year,
             args.output,
             archive=archive_path,
+            cache_dir=args.cache_dir,
             overwrite=args.overwrite,
         )
     except (FileExistsError, FileNotFoundError, KeyError, ValueError) as error:

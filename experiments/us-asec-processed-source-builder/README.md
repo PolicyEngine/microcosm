@@ -31,7 +31,7 @@ Each input was hashed before use and matched its pin.
 
 ## Rebuilds against the pins
 
-`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-23 at commit `ea115830f` with a clean tree (`environment.microcosm_commit`, `environment.microcosm_tree_dirty`). Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). Neither file has changed since that commit. `receipts/characterize_YYYY.json` came from the same run.
+`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-23 at commit `ea115830f` with a clean tree (`environment.microcosm_commit`, `environment.microcosm_tree_dirty`). Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). Both files have changed since, in the round-4 review fixes: refusals of inputs outside the Census files' domain, stricter path checks and stricter comparator checks. So every receipt here will be regenerated once, at the pull request's final commit. `receipts/characterize_YYYY.json` came from the same run.
 
 The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took between 50 seconds and 2.5 minutes (`elapsed_seconds`).
 
@@ -77,7 +77,7 @@ The pins stay the build inputs. A rebuild of either year is a newer-schema file,
 
 ## Family keys
 
-`receipts/family_keys.json`, from `scripts/count_family_keys.py`, run on 2026-12-23 at commit `c0596a60a` with a clean tree. It verifies each archive against its pin and counts how the loader's key, `FH_SEQ * 10 + FFPOS`, meets the (household, family) pairs. It records counts only.
+`receipts/family_keys.json`, from `scripts/count_family_keys.py`, run on 2026-12-23 at commit `c0596a60a` with a clean tree. The script has changed since: it now also records the key columns' dtypes, the family rows with a person that the key drops, and whether the builder's guard accepts each file. The receipt will be regenerated with the others. It verifies each archive against its pin and counts how the loader's key, `FH_SEQ * 10 + FFPOS`, meets the (household, family) pairs. It records counts only.
 
 | Income year | Largest `FFPOS` | Pairs sharing a key | Family rows the key keeps without a person | Person pairs with no family row | Family rows with no person |
 |---|---|---|---|---|---|

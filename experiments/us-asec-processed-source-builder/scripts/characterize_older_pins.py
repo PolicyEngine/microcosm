@@ -29,9 +29,9 @@ records, that the difference is confined to that:
   exactly those ids (1 to K, ascending), and each unit lies in one
   household.
 
-The receipt must be a new file: the script refuses an existing path, and one
-that is the rebuilt or pinned store. Paths are compared with
-``names_one_file``.
+The receipt must be a new file: the script refuses an existing path (a
+symlink included) and one that is the rebuilt or pinned store, compared with
+``names_one_file``, and writes it with an exclusive create.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -65,13 +66,28 @@ def _sha256(path: Path) -> str:
 
 
 def _refuse_receipt(receipt: Path, inputs: dict[str, Path]) -> None:
-    """Refuse a receipt path that is an input store or an existing file."""
+    """Refuse a receipt path that is one of ``inputs`` or already exists
+    (a symlink included, even one whose target is missing)."""
 
     for label, path in inputs.items():
         if names_one_file(receipt, path):
-            raise SystemExit(f"error: --receipt {receipt} is the {label} store.")
-    if receipt.resolve().exists():
+            raise SystemExit(f"error: --receipt {receipt} is the {label}.")
+    if os.path.lexists(receipt) or receipt.resolve().exists():
         raise SystemExit(f"error: --receipt {receipt} exists; write a new file.")
+
+
+def _write_receipt(receipt: Path, text: str) -> None:
+    """Write the receipt as a new file: an exclusive create, so a file that
+    appeared after the checks, or a symlink, is never replaced."""
+
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with receipt.open("x", encoding="utf-8") as stream:
+            stream.write(text)
+    except FileExistsError as error:
+        raise SystemExit(
+            f"error: --receipt {receipt} exists; write a new file."
+        ) from error
 
 
 def _unit_members(tax_id: pd.Series) -> pd.Series:
@@ -91,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     for name in ("rebuilt", "pinned", "receipt"):
         setattr(args, name, getattr(args, name).expanduser())
-    inputs = {"rebuilt": args.rebuilt, "pinned": args.pinned}
+    inputs = {"rebuilt store": args.rebuilt, "pinned store": args.pinned}
     _refuse_receipt(args.receipt, inputs)
 
     rebuilt = read_asec_processed_store(args.rebuilt)
@@ -223,9 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         and all(rebuilt_units.values())
         and structure["sound"]
     )
-    args.receipt.parent.mkdir(parents=True, exist_ok=True)
     _refuse_receipt(args.receipt, inputs)
-    args.receipt.write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
+    _write_receipt(args.receipt, json.dumps(receipt, indent=1) + "\n")
     print(json.dumps(receipt, indent=1))
     return 0 if receipt["explained"] else 1
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import tempfile
 import urllib.request
 import zipfile
 from collections.abc import Mapping
@@ -268,12 +269,12 @@ def _verified_member_info(
 def asec_education_cache_paths(
     income_year: int, cache_dir: str | Path | None = None
 ) -> dict[str, Path]:
-    """Return the files the cache keeps, or writes on the way, for a year.
+    """Return the files the cache keeps for a year.
 
     ``archive`` and ``person_member`` are the verified archive and its
-    extracted person file. ``archive_download`` and ``person_extraction`` are
-    the temporary files :func:`fetch_asec_education_assistance_source` writes
-    while it downloads and extracts them.
+    extracted person file. :func:`fetch_asec_education_assistance_source`
+    writes each through a fresh temporary file it creates beside it, so it
+    never opens, replaces or removes any other existing file.
     """
 
     pins = ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year]
@@ -284,12 +285,20 @@ def asec_education_cache_paths(
     )
     archive = root / f"asecpub{str(pins.survey_year)[2:]}csv.zip"
     member = root / pins.member
-    return {
-        "archive": archive,
-        "archive_download": archive.with_suffix(".zip.part"),
-        "person_member": member,
-        "person_extraction": member.with_suffix(".csv.part"),
-    }
+    return {"archive": archive, "person_member": member}
+
+
+def _fresh_temporary(path: Path) -> tuple[int, Path]:
+    """Create a new, empty file beside ``path`` and return its handle and path.
+
+    The name is new (``mkstemp`` creates it exclusively), so writing it can
+    truncate no existing file, whatever links sit at other names nearby.
+    """
+
+    handle, name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".part", dir=path.parent
+    )
+    return handle, Path(name)
 
 
 def fetch_asec_education_assistance_source(
@@ -308,19 +317,23 @@ def fetch_asec_education_assistance_source(
         )
     pins = ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year]
     paths = asec_education_cache_paths(income_year, cache_dir)
-    archive_path = paths["archive"]
-    member_path = paths["person_member"]
-    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    paths["archive"].parent.mkdir(parents=True, exist_ok=True)
+    # Resolved once the directory exists, so the temporary files and the
+    # final renames are in the directory the system reaches.
+    given = paths["archive"].parent
+    root = given.resolve()
+    archive_path = root / paths["archive"].relative_to(given)
+    member_path = root / paths["person_member"].relative_to(given)
 
     if not archive_path.exists():
-        temporary = paths["archive_download"]
         request = urllib.request.Request(
             pins.zip_url,
             headers={"User-Agent": "microcosm-build/asec-education-assistance"},
         )
+        handle, temporary = _fresh_temporary(archive_path)
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:  # noqa: S310
-                with temporary.open("wb") as destination:
+            with os.fdopen(handle, "wb") as destination:
+                with urllib.request.urlopen(request, timeout=180) as response:  # noqa: S310
                     digest = hashlib.sha256()
                     size = 0
                     for chunk in iter(lambda: response.read(chunk_size), b""):
@@ -360,9 +373,9 @@ def fetch_asec_education_assistance_source(
                 chunk_size=chunk_size,
             )
             return member_path
-        temporary = paths["person_extraction"]
+        handle, temporary = _fresh_temporary(member_path)
         try:
-            with archive_file.open(info) as source, temporary.open("wb") as out:
+            with archive_file.open(info) as source, os.fdopen(handle, "wb") as out:
                 digest = hashlib.sha256()
                 size = 0
                 for chunk in iter(lambda: source.read(chunk_size), b""):

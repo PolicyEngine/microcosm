@@ -1205,22 +1205,48 @@ def build_asec_processed_tables(
     )
 
 
+def _anchored(path: Path) -> tuple[tuple[int, int], tuple[str, ...]]:
+    """A resolved path as its nearest existing ancestor's identity and the
+    case-folded names below that ancestor."""
+
+    below: list[str] = []
+    while not path.exists() and path.parent != path:
+        below.append(path.name.casefold())
+        path = path.parent
+    status = path.stat()
+    return (status.st_dev, status.st_ino), tuple(reversed(below))
+
+
 def names_one_file(first: str | Path, second: str | Path) -> bool:
     """Whether two paths name one file, erring towards yes.
 
     Both paths are resolved first (symlinks and ``..``, a missing directory
     followed by ``..`` included, as it will be once created). Two that then
-    exist are compared by identity, so hard links count as one file;
-    otherwise the resolved paths are compared ignoring case, as a
-    case-insensitive volume would. On a case-sensitive volume that refuses a
-    little more than it must.
+    exist are compared by identity, so hard links count as one file.
+    Otherwise they name one file if their resolved paths match ignoring case,
+    as on a case-insensitive volume, or if their nearest existing ancestors
+    are one directory and the names below it match ignoring case. That second
+    test catches a directory reached under two names that resolving does not
+    translate, such as macOS's ``/System/Volumes/Data``. On a case-sensitive
+    volume it refuses a little more than it must.
     """
 
     first = Path(first).expanduser().resolve()
     second = Path(second).expanduser().resolve()
     if first.exists() and second.exists():
         return os.path.samefile(first, second)
-    return str(first).casefold() == str(second).casefold()
+    if str(first).casefold() == str(second).casefold():
+        return True
+    return _anchored(first) == _anchored(second)
+
+
+def _output_entry(path: str | Path) -> Path:
+    """The directory entry a write to ``path`` replaces: the path with its
+    directory resolved (symlinks and ``..``) but not its last component, so a
+    symlink there is the entry itself, not its target."""
+
+    path = Path(path).expanduser()
+    return path.parent.resolve() / path.name
 
 
 def refuse_overwriting_pinned_input(path: str | Path) -> None:
@@ -1338,9 +1364,12 @@ def write_asec_processed_store(
     ``str`` and ``int`` only. Anything else (a nullable column, a missing
     value, a categorical) is refused before anything is written.
 
-    The output's directory is created first and the output checked after, so
-    a path through a directory that did not exist yet (``new/../x.h5``) is
-    checked as the file it reaches.
+    The output's directory is resolved (symlinks and ``..``, so
+    ``new/../x.h5`` is ``x.h5``) and created, and the output is that
+    directory's entry with the output's name. A symlink there counts as an
+    existing output, one with a missing target included: it is refused
+    without ``overwrite``, and with it the link itself is replaced, not its
+    target. The temporary file is created in that same directory.
     """
 
     if not isinstance(tables, AsecProcessedTables):
@@ -1357,9 +1386,9 @@ def write_asec_processed_store(
                 f"{'; '.join(problems)}. The loader wrote NumPy-typed columns "
                 "with no missing values, and text as str."
             )
-    output = Path(path).expanduser()
+    output = _output_entry(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    if output.exists():
+    if os.path.lexists(output):
         if not overwrite:
             raise FileExistsError(
                 f"{output} exists; pass overwrite=True to replace it."
@@ -1783,20 +1812,21 @@ def refuse_unsafe_output(
 ) -> None:
     """Refuse an output that names one of ``inputs`` (by
     :func:`names_one_file`), that exists unless ``overwrite``, or that holds a
-    pinned input's bytes (:func:`refuse_overwriting_pinned_input`). The output
-    is resolved first, so a path through a missing directory is checked as
-    the file it will reach."""
+    pinned input's bytes (:func:`refuse_overwriting_pinned_input`). Existence
+    is the writer's: the output's directory is resolved, so a path through a
+    missing directory is checked as the file it will reach, and a symlink at
+    the output exists even if its target does not."""
 
     for label, path in inputs.items():
         if names_one_file(output, path):
             raise FileExistsError(f"Output {output} is the {label}; write elsewhere.")
-    reached = Path(output).expanduser().resolve()
-    if reached.exists():
+    entry = _output_entry(output)
+    if os.path.lexists(entry):
         if not overwrite:
             raise FileExistsError(
                 f"{output} exists; pass overwrite=True to replace it."
             )
-        refuse_overwriting_pinned_input(reached)
+        refuse_overwriting_pinned_input(entry)
 
 
 def build_asec_processed_source(
@@ -1810,9 +1840,9 @@ def build_asec_processed_source(
     """Resolve, verify and read an income year's archive, then write its store.
 
     Before it fetches or reads anything, it refuses an output that is the
-    archive or, when the archive comes from the education-assistance cache, a
-    file that cache keeps or writes (the archive, its person file, or their
-    temporary ``.part`` files), and an existing output unless ``overwrite``
+    archive or a file the education-assistance cache keeps (its archive or
+    person file, in ``cache_dir`` or the default cache), whether or not the
+    archive comes from the cache, and an existing output unless ``overwrite``
     (with ``overwrite``, one holding a pinned input's bytes). Paths are
     compared with :func:`names_one_file`. The output is checked against the
     archive again once the archive is resolved, and the writer repeats its
@@ -1825,10 +1855,9 @@ def build_asec_processed_source(
 
     income_year = int(income_year)
     pins = asec_processed_archive_pins(income_year)
-    inputs = (
-        {"archive": Path(archive)}
-        if archive is not None
-        else {
+    inputs = {} if archive is None else {"archive": Path(archive)}
+    inputs.update(
+        {
             f"archive cache's {name.replace('_', ' ')}": path
             for name, path in asec_education_cache_paths(income_year, cache_dir).items()
         }

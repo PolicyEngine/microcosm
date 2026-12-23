@@ -287,7 +287,9 @@ length and CRC-32, against the income year's pin in
 file's row count must also equal the pinned count. A year without a pin is
 refused. Without `--archive`, the archive comes from the education-assistance
 cache (`~/.cache/microcosm/cps/asec_education`), which downloads and verifies
-it if it is absent.
+it if it is absent. The cache writes the archive and its extracted person
+file each through a fresh temporary file of its own beside it, so it never
+opens, replaces or removes another existing file.
 
 ### Output
 
@@ -465,10 +467,13 @@ MultiIndex or an empty frame (no rows or no columns) with an error.
 The tool exits with status 1 when the stores differ. It refuses:
 - an existing output without `--overwrite`, and even with it one that holds
   a pinned input's bytes: a processed file's, a Census archive's, or an
-  extracted Census person file's;
+  extracted Census person file's. A symlink at the output counts as an
+  existing output, even if its target is missing, and `--overwrite` replaces
+  the link, not its target;
 - an output that is the archive, the comparison reference, or a file the
-  archive cache keeps or writes (its archive, its person file and their
-  temporary `.part` files);
+  archive cache keeps (its archive and its person file, in `--cache-dir` or
+  else the default cache, which is checked with `--archive` too, since a
+  later run without `--archive` reads it);
 - a receipt that is any of those or the output;
 - a comparison reference that does not exist or is one of the cache's files.
 
@@ -476,12 +481,14 @@ These checks run before anything is downloaded or built, except that a
 `--compare-to-pinned` reference is checked once it is fetched. The library
 entry point, `build_asec_processed_source`, makes the same output checks
 before it fetches the archive. Paths are resolved first (symlinks and `..`,
-a missing directory followed by `..` as it will be once created), compared
-as files when both then exist, so a hard link counts, and otherwise compared
-ignoring case. The output is checked against the archive again once the
-archive is resolved, the writer repeats its own checks after creating the
-output's directory, and the tool checks the receipt again just before
-writing it.
+a missing directory followed by `..` as it will be once created). Two that
+then exist are compared as files, so a hard link counts. Otherwise they match
+if they are equal ignoring case, or if their nearest existing directories are
+one directory (reached, say, through macOS's `/System/Volumes/Data`) and the
+rest matches ignoring case. The output is checked against the archive again
+once the archive is resolved. The writer resolves the output's directory,
+repeats its own checks and creates its temporary file in that directory, and
+the tool checks the receipt again just before writing it.
 
 ### Evidence
 

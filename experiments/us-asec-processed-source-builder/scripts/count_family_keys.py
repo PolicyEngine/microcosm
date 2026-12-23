@@ -28,8 +28,10 @@ their dtypes and counts only, never a record's values:
 * (household, family) pairs of persons with no family row, and family rows
   with no person.
 
-The receipt must be a new file: the script refuses an existing path and one
-that is an input archive (compared with ``names_one_file``).
+The receipt must be a new file: the script refuses an existing path (a
+symlink included) and one that is an input archive, compared with
+``names_one_file``, before reading and again before writing, and writes it
+with an exclusive create.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import zipfile
@@ -57,6 +60,31 @@ from microcosm.build.us_runtime.asec_processed_source import (
 
 ROOT = Path(__file__).resolve().parents[3]
 INCOME_YEARS = (2022, 2023, 2024, 2025)
+
+
+def _refuse_receipt(receipt: Path, inputs: dict[str, Path]) -> None:
+    """Refuse a receipt path that is one of ``inputs`` or already exists
+    (a symlink included, even one whose target is missing)."""
+
+    for label, path in inputs.items():
+        if names_one_file(receipt, path):
+            raise SystemExit(f"error: --receipt {receipt} is the {label}.")
+    if os.path.lexists(receipt) or receipt.resolve().exists():
+        raise SystemExit(f"error: --receipt {receipt} exists; write a new file.")
+
+
+def _write_receipt(receipt: Path, text: str) -> None:
+    """Write the receipt as a new file: an exclusive create, so a file that
+    appeared after the checks, or a symlink, is never replaced."""
+
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with receipt.open("x", encoding="utf-8") as stream:
+            stream.write(text)
+    except FileExistsError as error:
+        raise SystemExit(
+            f"error: --receipt {receipt} exists; write a new file."
+        ) from error
 
 
 def _git(*args: str) -> str | None:
@@ -143,11 +171,8 @@ def main(argv: list[str] | None = None) -> int:
         year: args.archive_dir.expanduser() / f"asecpub{(year + 1) % 100:02d}csv.zip"
         for year in INCOME_YEARS
     }
-    for path in archives.values():
-        if names_one_file(receipt, path):
-            raise SystemExit(f"error: --receipt {receipt} is an input archive.")
-    if receipt.resolve().exists():
-        raise SystemExit(f"error: --receipt {receipt} exists; write a new file.")
+    inputs = {f"income year {year}'s archive": path for year, path in archives.items()}
+    _refuse_receipt(receipt, inputs)
 
     years = {}
     for year, path in archives.items():
@@ -181,9 +206,8 @@ def main(argv: list[str] | None = None) -> int:
         },
         "income_years": years,
     }
-    if receipt.resolve().exists():
-        raise SystemExit(f"error: --receipt {receipt} exists; write a new file.")
-    receipt.write_text(json.dumps(report, indent=1) + "\n")
+    _refuse_receipt(receipt, inputs)
+    _write_receipt(receipt, json.dumps(report, indent=1) + "\n")
     return 0
 
 
