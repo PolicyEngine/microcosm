@@ -1015,7 +1015,8 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     # left the SSI closure. is_disabled remains an engine input elsewhere.
     # 108/114 since policyengine-us 2.145.3 computes SSI deeming month by
     # month: the closure read 689 input leaves then, and reads 974 on 2.239.23,
-    # most at their engine default. microcosm#776 materializes years_since_us_entry, which the closure reads.
+    # most at their engine default. microcosm#776 materializes
+    # years_since_us_entry, which the closure reads.
     # 116/122 on policyengine-us 2.239.23: five materialized interview-coverage
     # reports (CHAMPVA, Marketplace, other direct purchase, TRICARE and VA)
     # joined the closure and receives_snap left it. The leaves with no source,

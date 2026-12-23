@@ -1142,7 +1142,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # The policyengine-us 2.239.23 lock moves it again: the identity binds
         # the take-up contract, which gains the Part D low-income subsidy flag
         # and the engine's new version. pool_h5 and agreement are unchanged.
-        "manifest": "1ad848f072b222d4eca49ac9fb63760f5ccbe7b07a5fcbdf88af53d1d2dbecf7",
+        "manifest": "b3c832c03d4d7d96a35ca0ec701d80da7ebbb2963736edd15ab4590c0616a9bb",
     }
 
 

@@ -1201,8 +1201,9 @@ known violations at run time:
 - A reform engine refuses once it has computed a formula that reads the
   baseline branch (`POST_EXPORT_BASELINE_BRANCH_READERS`). These are the
   Medicaid cost index and denominator that a reform holds at baseline, and the
-  behavioral-response measurements. It does not refuse the two child care cost formulas
-  (`POST_EXPORT_REPORTED_CHILD_CARE_READERS`), which keep the reported cost.
+  behavioral-response measurements. It does not refuse the two child care cost
+  formulas (`POST_EXPORT_REPORTED_CHILD_CARE_READERS`), which keep the reported
+  cost.
 - A reform pass refuses a reform that sets the labor-supply or capital-gains
   response parameters off their baseline values. Without a baseline branch,
   those responses score 0. A whole-file engine also scores 0 at the engine's

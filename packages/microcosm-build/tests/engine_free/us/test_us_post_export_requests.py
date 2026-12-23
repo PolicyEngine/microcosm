@@ -701,7 +701,7 @@ _RECORDED_OUTPUT_SHA256 = {
     # self-employment probe's reason, which its failure message quotes, now
     # names Oklahoma's EITC as a second reader.
     "reform_coverage_smoke": (
-        "a4f7c2dafbe858b39113735487665786fae213069394ed77c53dfef9a7cdac2d"
+        "7efb489a82a1a4558474ae333b8f2ddf2e50dec535611a4ed5e08c38fda51e92"
     ),
     # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
     # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024

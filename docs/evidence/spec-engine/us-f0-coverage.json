@@ -4,7 +4,7 @@
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "edc4373cbceaf08c55c3dfdd1f476b0ca076368f2d37a6a670f534c5eb671a05",
+  "documentation_sha256": "6679c7c287d0dbd464d7ee66db81a4d65c88e08dd5ac70f13b33509c50aa91c5",
   "field_usage": {
     "authored_normative_field_count": 33784,
     "claim_count": 49,
@@ -1915,7 +1915,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "cfac60a34b742d81deb82daca210b5fe50641693c6dc8a1311040df0f88f1088"
+          "sha256": "8920e462714ec5e700cc8c2e26000cdf8c8c90739f3745e48008fd8379a512ed"
         },
         "failures": [],
         "observed": {
@@ -1939,7 +1939,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "cfac60a34b742d81deb82daca210b5fe50641693c6dc8a1311040df0f88f1088"
+          "sha256": "8920e462714ec5e700cc8c2e26000cdf8c8c90739f3745e48008fd8379a512ed"
         },
         "status": "covered"
       },
@@ -2005,7 +2005,7 @@
             "take_up_contract",
             "us_qbi_reconciliation_contract"
           ],
-          "sha256": "e118d6466932c52c4e3ce91dac90b46455928f9d6edd2426c6ae20e7459b33c6"
+          "sha256": "52ddf87431bcbb463ea5a75cf31b51d6d86cf4d6e288b62ecdd33461b90990ed"
         },
         "status": "covered"
       },
@@ -2101,11 +2101,11 @@
           "legacy_adapter.stacked_checkpoint_static_components"
         ],
         "expected": {
-          "resource_sha256": "51092b8108d07fa3b1845b30eb78abc0f7073e7191005ec3c834f778d99c44b8"
+          "resource_sha256": "b9a670a30f0283d5fca1fbc6baf1ec1b2deda6b299a703b4f9536b8f1e4f1b71"
         },
         "failures": [],
         "observed": {
-          "resource_sha256": "51092b8108d07fa3b1845b30eb78abc0f7073e7191005ec3c834f778d99c44b8"
+          "resource_sha256": "b9a670a30f0283d5fca1fbc6baf1ec1b2deda6b299a703b4f9536b8f1e4f1b71"
         },
         "status": "covered"
       },
@@ -2124,11 +2124,11 @@
           "legacy_adapter.take_up_contract"
         ],
         "expected": {
-          "sha256": "51092b8108d07fa3b1845b30eb78abc0f7073e7191005ec3c834f778d99c44b8"
+          "sha256": "b9a670a30f0283d5fca1fbc6baf1ec1b2deda6b299a703b4f9536b8f1e4f1b71"
         },
         "failures": [],
         "observed": {
-          "sha256": "51092b8108d07fa3b1845b30eb78abc0f7073e7191005ec3c834f778d99c44b8"
+          "sha256": "b9a670a30f0283d5fca1fbc6baf1ec1b2deda6b299a703b4f9536b8f1e4f1b71"
         },
         "status": "covered"
       },
