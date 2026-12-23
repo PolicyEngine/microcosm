@@ -822,3 +822,36 @@ def test_the_release_s_recorded_post_export_outputs_are_unchanged(
     assert plan["method"] == "household_batched_written_h5_v2"
     plan["method"] = "household_batched_written_h5"
     assert _sha256_of(plan) == _PLAN_SHA256_WITH_THE_FIRST_LABEL
+
+
+def test_only_the_credit_labels_moved_the_validation_digest(
+    builder, fake_reforms, tmp_path
+) -> None:
+    """Test copy only. Taking the three new labels off gives the old digest."""
+    outputs = _recorded_post_export_outputs(builder, tmp_path)
+    value = json.loads(json.dumps(_json_ready(outputs["reform_validation"])))
+    labelled = {
+        "soi_education_credits",
+        "soi_ctc_nonrefundable",
+        "soi_ctc_refundable",
+    }
+    changed = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("id") in labelled and node.get("in_sample") is True:
+                node["in_sample"] = False
+                changed.append(node["id"])
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    new = _sha256_of(outputs["reform_validation"])
+    walk(value)
+    print("VALIDATION DIGEST", new, "changed", sorted(changed))
+    assert sorted(changed) == sorted(labelled)
+    assert _sha256_of(value) == (
+        "5a044fb14bd65361522f5afc8630095347853d46e382679789c073672184ed10"
+    )
