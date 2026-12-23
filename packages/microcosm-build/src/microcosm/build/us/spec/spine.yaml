@@ -680,7 +680,7 @@ support_roles:
   tail_support:
     strata: filing_status
     policy: declared_min_support_with_receipt
-    manifest_schema_version: 2
+    manifest_schema_version: 3
     legacy_contract:
       contract_id: puf_capital_gains_tail_per_filing_status_support
       version: 1
@@ -698,7 +698,7 @@ support_roles:
         filing_status: SURVIVING_SPOUSE
       candidate_universe: unique single-tax-unit PUF-detail recipient households with weight capacity
         for the global maximum assigned tail-donor weight
-      required_minimum: selected_q99_5_tail_donor_count_in_filing_status
+      required_minimum: selected_tail_donor_count_in_filing_status
       insufficient_support_action: skip_entire_filing_status_attachment_without_widening
       agi_band_policy: nearest_band_first_then_all_agi_bands_within_filing_status
       agi_band_count: 22

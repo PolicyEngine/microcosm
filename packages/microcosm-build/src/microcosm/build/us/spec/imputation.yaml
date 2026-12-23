@@ -4624,7 +4624,7 @@ producer_graph:
       resolution: static_exact
       binding:
         resource_kind: primary_puf_execution_config
-        schema_version: 8
+        schema_version: 9
         qrf:
           invocation_mode:
             predictors: canonical_default
@@ -5509,7 +5509,8 @@ producer_graph:
                 upper_bound: null
                 home_mortgage_share: 0.0396664121757123
           concentration_gate:
-            schema_version: 2
+            schema_version: 5
+            selection_rule: min_of_quantile_and_recipient_topcode
             selection_quantile: 0.995
             selection_comparison: strictly_greater_than
             reference_quantile: 0.999
@@ -5524,6 +5525,11 @@ producer_graph:
             - non_qualified_dividend_income
             - short_term_capital_gains
             - long_term_capital_gains_before_response
+            recipient_net_capital_loss_limit: 3000
+            recipient_separate_net_capital_loss_limit: 1500
+            ordered_gift_columns:
+            - charitable_cash_donations
+            - charitable_non_cash_donations
             ordered_joint_vector_columns:
             - short_term_capital_gains
             - long_term_capital_gains_before_response
@@ -11854,6 +11860,15 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: self_employed_pension_contributions_desired
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:self_employed_pension_contributions_desired'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: SEMP_VAL
           entity: person
           value_kind: finite_numeric
@@ -12011,6 +12026,15 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: traditional_ira_contributions_desired
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:traditional_ira_contributions_desired'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: '@resolved_weight'
           entity: person
           value_kind: non_null
@@ -12101,6 +12125,15 @@ producer_graph:
       required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: self_employed_pension_contributions_desired
+          entity: person
+          value_kind: non_null
+      column: self_employed_pension_contributions_desired
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: self_employment_income_before_lsr
           entity: person
           value_kind: non_null
@@ -12141,6 +12174,15 @@ producer_graph:
           entity: person
           value_kind: non_null
       column: social_security_survivors
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: traditional_ira_contributions_desired
+          entity: person
+          value_kind: non_null
+      column: traditional_ira_contributions_desired
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -12244,7 +12286,7 @@ producer_graph:
           family: retirement_contributions
           phases:
           - post_clone
-          mechanism: role-aware QRF replacement uses remapped structural IDs
+          mechanism: copies keep tax deductions and use remapped units for workplace plans
           execution_scope: cps_source
         formula_owned_outputs_removed: {}
         force_puf_imputation: null
@@ -33837,8 +33879,8 @@ producer_graph:
     doctrine:
       owner_cardinality: exactly_one_per_target_origin_clone_role
       non_owner_write_policy: masked_or_verified_byte_exact_noop
-      retirement_legacy_order: primary_then_postclone_source_owner_then_late_transfer
-      clone_2_policy: inherit_or_mirror_clone_1_final_owner_bytes
+      retirement_legacy_order: primary_then_asec_clone_0_split_then_late_transfer
+      clone_2_policy: inherit_clone_1_final_owner_bytes
       tail_preservation_guard: unchanged_fail_closed
   ownership_matrix:
   - entity: person
@@ -33957,15 +33999,15 @@ producer_graph:
     target: traditional_ira_contributions_desired
     origin: asec
     clone_index: 1
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: source_owner_last_overwrite
+    final_owner: primary_puf_qrf
+    finalization: primary_write
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_write_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: final_write
+      action: primary_write
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_2
       owns_final: false
       action: producer_masked_byte_exact_noop
@@ -33973,15 +34015,15 @@ producer_graph:
     target: traditional_ira_contributions_desired
     origin: asec
     clone_index: 2
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: byte_exact_clone_1_mirror
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_clone_1_inheritance_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: byte_exact_clone_1_mirror
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_2
       owns_final: false
       action: producer_masked_byte_exact_noop
@@ -34053,15 +34095,15 @@ producer_graph:
     target: self_employed_pension_contributions_desired
     origin: asec
     clone_index: 1
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: source_owner_last_overwrite
+    final_owner: primary_puf_qrf
+    finalization: primary_write
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_write_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: final_write
+      action: primary_write
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_3
       owns_final: false
       action: producer_masked_byte_exact_noop
@@ -34069,15 +34111,15 @@ producer_graph:
     target: self_employed_pension_contributions_desired
     origin: asec
     clone_index: 2
-    final_owner: source:with_us_retirement_contribution_inputs
-    finalization: byte_exact_clone_1_mirror
+    final_owner: primary_puf_qrf
+    finalization: byte_exact_clone_1_inheritance
     producer_actions:
     - producer: primary_puf_qrf
-      owns_final: false
-      action: interim_clone_1_inheritance_overwritten_by_owner_last
-    - producer: source:with_us_retirement_contribution_inputs
       owns_final: true
-      action: byte_exact_clone_1_mirror
+      action: byte_exact_clone_1_inheritance
+    - producer: source:with_us_retirement_contribution_inputs
+      owns_final: false
+      action: consume_only_byte_exact_noop
     - producer: transfer:person/puf_tax_itemization__batch_3
       owns_final: false
       action: producer_masked_byte_exact_noop

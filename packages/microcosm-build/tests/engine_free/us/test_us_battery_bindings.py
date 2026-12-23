@@ -93,14 +93,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # (microcosm#2242).
         # Moved by the tax-file copies' check (#2134) and the dependents' check
         # (#2105).
+        # Moved by the copies keeping two retirement deductions of the tax file,
+        # which leave the survey-against-copies comparison.
         "gates_manifest_sha256": (
-            "2832385390c2a414e39a6825f2eebfcd01af8742222f26113a724ad4797a8399"
+            "d96cf5b95c2937140b91444cc9cba17fcc3cf3bc3ce5a955c8457b884005cc59"
         ),
         "policy_sha256": (
-            "98b8d0026600a4607c4783594431de237682f9d19082e40e08add4cff4028e3c"
+            "a6931fa1f267ebfd31cc00d7ea32987130cb2c28a96ab845ea6dc11ce78f3b1a"
         ),
         "spec_fingerprint": (
-            "bde0bf4ee8f0872ed8407530eb5e59229a1b3609abb365d908639387860d9f7e"
+            "37f814524a1f2d69f88f18c801a65e8c7309c4c94189c10e9b840114081bfe15"
         ),
     },
     "pool": {
@@ -145,14 +147,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # (microcosm#2242).
         # Moved by the tax-file copies' check (#2134) and the dependents' check
         # (#2105).
+        # Moved by the copies keeping two retirement deductions of the tax file,
+        # which leave the survey-against-copies comparison.
         "gates_manifest_sha256": (
-            "eccfd95992136b209b190242f66aa336c3cda98fbd3b01b92b9ad245f51ba92e"
+            "11800052307ba2ae60790f07d43f1de7da4e1feb9212f6a4b0ad69bcca1f7193"
         ),
         "policy_sha256": (
-            "698780eabc65bb1645d99d11f58537ab3fb813a9a19d067cac1e0807d825fb91"
+            "aea16f307af3081705007d37954caecabf88ae2c32b0d175e422cf95cb7a4b63"
         ),
         "spec_fingerprint": (
-            "3e8cb8c5f128c649e15840a499f1d6569b97c987c21bc0468a10dbd8cbd67e84"
+            "413594ce56e9ae4c59cfd8e9d8f33b962c35b9eec1e2d3091934f88e49199acc"
         ),
     },
     "local": {
