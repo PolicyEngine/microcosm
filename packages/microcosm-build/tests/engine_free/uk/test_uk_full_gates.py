@@ -44,15 +44,22 @@ _NO_LOCAL_TARGETS = (
 
 
 def test_default_full_gate_scope_owns_every_gate_the_build_runs():
-    """Every declared entry but the local_release part's, which the candidate
+    """Every entry but those of the three stages run outside the build's
+    graph: the household base's checks, which run before it, the certifier's
+    own (2.1 · 1), and the local_release part's, which the candidate
     preflight runs on the finished build."""
+    outside = {
+        "calibration.household_base",
+        "national_release.final",
+        "local_release.final",
+    }
     declared = load_country_spec("uk").gates
     manifest = runtime.uk_full_gate_manifest()
     assert {gate.id for gate in manifest.gates} == {
-        gate.id for gate in declared.gates if gate.phase != "local_release.final"
+        gate.id for gate in declared.gates if gate.phase not in outside
     }
     assert manifest.phases == tuple(
-        stage for stage in declared.phases if stage != "local_release.final"
+        stage for stage in declared.phases if stage not in outside
     )
     assert runtime.uk_full_gate_scope_receipt()["scope_exclusions"] == {}
     assert runtime.uk_full_gate_conditions() == {"uk_local_targets_selected": True}

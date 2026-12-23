@@ -61,6 +61,9 @@ from microcosm.build.uk_runtime.graph_terminal import (
 )
 from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
 from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
+from microcosm.build.uk_runtime.spine_posture import (
+    require_national_exclusion_signed as _unpatched_exclusion_check,
+)
 from microcosm.calibrate import (
     Target,
     TargetRegistry,
@@ -298,29 +301,37 @@ def write_national_exclusion_register(
 
 
 def use_national_exclusion_register(monkeypatch, path: Path) -> list:
-    """Hold the national preparation's exclusion check to the test register at
-    ``path`` in place of the committed one: the real check, on that register
-    (microcosm#931). Returns the review dates it is evaluated on, in order."""
+    """Hold the household-base stage's exclusion check to the test register
+    at ``path`` in place of the committed one: the real check, on that
+    register (microcosm#931), in place of any stand-in an earlier call set
+    (``stand_in_signed_national_exclusion``). Returns the review dates it is
+    evaluated on, in order."""
     from microcosm.build.uk_runtime import spine_posture
 
     evaluated: list = []
 
-    def check(review_date):
+    def check(review_date, *, source=None):
         evaluated.append(review_date)
-        spine_posture.require_national_exclusion_signed(review_date, source=path)
+        _unpatched_exclusion_check(review_date, source=path)
 
-    monkeypatch.setattr(cli, "require_national_exclusion_signed", check)
+    monkeypatch.setattr(spine_posture, "require_national_exclusion_signed", check)
     return evaluated
 
 
 def stand_in_signed_national_exclusion(monkeypatch) -> list:
-    """Stand the national preparation's exclusion check in as passed, for
+    """Stand the household-base stage's exclusion check in as passed, for
     tests of what a national build does once the area-basis exclusion is
     signed for the national line (microcosm#931); the check's own tests hold
     it to registers at explicit dates. Returns the review dates it was handed,
     in order, and reads no register."""
+    from microcosm.build.uk_runtime import spine_posture
+
     evaluated: list = []
-    monkeypatch.setattr(cli, "require_national_exclusion_signed", evaluated.append)
+    monkeypatch.setattr(
+        spine_posture,
+        "require_national_exclusion_signed",
+        lambda review_date, *, source=None: evaluated.append(review_date),
+    )
     return evaluated
 
 

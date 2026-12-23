@@ -2,6 +2,7 @@
 
 # ruff: noqa: F403, F405
 import math
+from dataclasses import replace
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -254,6 +255,157 @@ def test_a_regional_open_top_band_sums_every_table_2_5_band_above_it() -> None:
     assert spec.metadata["uprating_index_itl_bands"] == (
         "200000-500000;500000-1000000;1000000-2000000;2000000-inf"
     )
+
+
+def test_a_band_moves_by_what_its_fact_measures_not_by_its_rows_id() -> None:
+    """microcosm#2281: a row's id can spell another band than the fact measures."""
+
+    from microcosm.build.ledger_targets import target_spec_from_ledger_reference
+    from microcosm.build.uk_runtime.hmrc_uprating import align_hmrc_row_by_itl_growth
+
+    index = "hmrc.itl_2026.total_income_growth_by_total_income_band"
+    reference = _reference(index, uprating_from_period="2023", uprating_to_period=2025)
+
+    def moved(row_id: str) -> tuple[str, str, float]:
+        measured = "£100,000 to £150,000"
+        row_label = measured if row_id == "band_100000_150000" else "A row"
+        fact = {
+            "aggregate_fact_key": f"ledger.aggregate_fact.v2:{row_id}",
+            "aggregation": {"method": "sum"},
+            "assertion": "observation",
+            "value": 100.0,
+            "period": {"type": "tax_year", "value": 2023},
+            "geography": {"level": "country", "id": "K02000001"},
+            "entity": {"name": "person"},
+            "source": {"source_name": "hmrc"},
+            "lineage": {"source_record_id": f"hmrc.spi.{row_id}.amount"},
+            "dimensions": {
+                "hmrc.total_income_band": "band_100000_150000",
+                "total_income_lower_bound": 100_000,
+            },
+            "dimension_value_labels": {
+                "hmrc.total_income_band": {"band_100000_150000": measured}
+            },
+            "layout": {
+                "groupby_dimension": "hmrc.total_income_band",
+                "groupby_value_id": row_id,
+                "groupby_value_label": row_label,
+                "source_row_id": row_id,
+            },
+        }
+        spec = target_spec_from_ledger_reference((fact,), reference, country="uk")
+        (aligned,) = align_hmrc_row_by_itl_growth(
+            reference, TargetRegistry((spec,), country="uk"), index_concept=index
+        ).specs
+        return (
+            aligned.metadata["ledger_layout_groupby_value_label"],
+            aligned.metadata["uprating_index_itl_bands"],
+            aligned.value,
+        )
+
+    # The second row's id spells a wider band, and the third's spells none.
+    named, wider, plain = map(moved, ("band_100000_150000", "band_100000_200000", "r7"))
+    # The label is the measured band's too, not its id and not the row's label.
+    assert named[:2] == ("£100,000 to £150,000", "100000-150000")
+    assert named[2] == pytest.approx(123.5714, abs=1e-4)
+    assert wider == named
+    assert plain == named
+
+
+def _spi_amount_fact(lower: int, upper: int, area: str = "K02000001") -> dict:
+    band = f"band_{lower}_{upper}"
+    return {
+        "aggregate_fact_key": f"ledger.aggregate_fact.v2:{area}.{band}",
+        "aggregation": {"method": "sum"},
+        "assertion": "observation",
+        "value": 100.0,
+        "period": {"type": "tax_year", "value": 2023},
+        "geography": {"level": "country", "id": area},
+        "entity": {"name": "person"},
+        "source": {"source_name": "hmrc"},
+        "lineage": {"source_record_id": f"hmrc.spi.{area}.{band}.amount"},
+        "dimensions": {
+            "hmrc.total_income_band": band,
+            "total_income_lower_bound": lower,
+            "total_income_upper_bound": upper,
+        },
+        "layout": {
+            "groupby_dimension": "hmrc.total_income_band",
+            "groupby_value_id": band,
+        },
+    }
+
+
+def _moved_by_band_growth(
+    *facts: dict,
+    target_year: int = 2025,
+    operation: str | None = None,
+    moved_as: str | None = None,
+):
+    from microcosm.build.ledger_targets import target_spec_from_ledger_reference
+    from microcosm.build.uk_runtime.hmrc_uprating import align_hmrc_row_by_itl_growth
+
+    index = "hmrc.itl_2026.total_income_growth_by_total_income_band"
+    reference = _reference(
+        index,
+        period=target_year,
+        uprating_from_period="2023",
+        uprating_to_period=target_year,
+        value_operation=operation or ("sum" if len(facts) > 1 else "identity"),
+    )
+    spec = target_spec_from_ledger_reference(facts, reference, country="uk")
+    if moved_as is not None:
+        reference = replace(reference, value_operation=moved_as)
+    (aligned,) = align_hmrc_row_by_itl_growth(
+        reference, TargetRegistry((spec,), country="uk"), index_concept=index
+    ).specs
+    return aligned
+
+
+def _banded_by_constraint_alone(fact: dict) -> dict:
+    """The same fact with its band stated only as universe constraints."""
+
+    lower, upper = (
+        fact["dimensions"][f"total_income_{edge}_bound"] for edge in ("lower", "upper")
+    )
+    return {
+        **fact,
+        "dimensions": {},
+        "layout": {},
+        "universe_constraints": {
+            "constraints": [
+                {"variable": "total_income", "operator": ">=", "value": lower},
+                {"variable": "total_income", "operator": "<", "value": upper},
+            ]
+        },
+    }
+
+
+def test_band_growth_refuses_a_target_built_from_several_facts() -> None:
+    """microcosm#2297: it moved by the band of whichever fact came last."""
+
+    low, high = _spi_amount_fact(100_000, 150_000), _spi_amount_fact(150_000, 200_000)
+    constrained = tuple(map(_banded_by_constraint_alone, (low, high)))
+    # The metadata can't show that these two share a band, so they stop too.
+    areas = tuple(
+        _spi_amount_fact(100_000, 150_000, area) for area in ("E92000001", "W92000004")
+    )
+
+    for facts in ((low, high), (high, low), constrained, areas):
+        # 2023 needs no growth, and is refused all the same.
+        for target_year in (2023, 2025):
+            with pytest.raises(ValueError, match=r"'identity', not \['sum'\]"):
+                _moved_by_band_growth(*facts, target_year=target_year)
+        # The target's own operation counts, not only the reference's.
+        with pytest.raises(ValueError, match=r"'identity', not \['sum'\]"):
+            _moved_by_band_growth(*facts, moved_as="identity")
+    # Nor can two facts pass as one: the compiler stops that.
+    with pytest.raises(ValueError, match="require an aggregating value_operation"):
+        _moved_by_band_growth(low, high, operation="identity")
+    # Each fact alone moves, however it states its band.
+    for fact in (low, high, *constrained, *areas):
+        assert _moved_by_band_growth(fact).value != 100.0
+        assert _moved_by_band_growth(fact, target_year=2023).value == 100.0
 
 
 def test_state_pension_amount_moves_with_its_count_rows_recipients_and_the_rate() -> (

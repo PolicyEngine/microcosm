@@ -28,14 +28,15 @@ from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_feed,
     us_chronicle_feed_scope_sha256,
 )
+from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
 from test_support.git_repositories import NO_BACKGROUND_MAINTENANCE
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
-_CHRONICLE_COMMIT = "b3e7b412fafea1b480a7741db7e59079f85ea02f"
-_FACTS_SHA256 = "cff73fb0f2caab31e68c05b13b24a802f83dc5342258697c70c6866aee921817"
+_CHRONICLE_COMMIT = "54378082153bd53c80a3edb230e3bab53cd5372d"
+_FACTS_SHA256 = "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +59,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 83816
+    assert pin.fact_row_count == 85124
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -272,8 +273,11 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # AGI classes from $100,000 up, the 437 ACS S0101 district age record sets
     # and the ACS B11001 district households record set. The re-pin to
     # Chronicle b3e7b412 (microcosm#2147) keeps the pairs: its new rows are in
-    # record sets already in the scope.
-    assert len(scope["pairs"]) == 1200 == raw["pair_count"]
+    # record sets already in the scope. At that commit microcosm#297 adds
+    # 51 ACS S1501 state attainment pairs. The re-pin to Chronicle 54378082
+    # (microcosm#2307) adds the TY2023 record set of itemized gifts by AGI,
+    # from a package run already in the scope.
+    assert len(scope["pairs"]) == 1252 == raw["pair_count"]
     # 62 package runs, plus the B4923C package in its three years (#454),
     # plus the six packages/ed_fsa packages at build year 2026 (#1074). The
     # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in,
@@ -282,7 +286,8 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # SSA Table 5.J1 and the two HUD packages at 2024, the two FNS packages at
     # 2025 (microcosm#1760). The two ACS district packages joined at 2024
     # (microcosm#1731); the AGI classes are in the district file's 2023 run.
-    assert sum(len(p) for p in scope["runs"].values()) == 79
+    # The ACS S1501 package adds one run at 2024 (microcosm#297).
+    assert sum(len(p) for p in scope["runs"].values()) == 80
     assert set(scope["runs"]) == {
         2020,
         2021,
@@ -309,6 +314,29 @@ def test_scope_names_every_pinned_pair_once() -> None:
         "tax_year",
     }
     assert raw["rule"].strip()
+
+
+def test_s1501_scope_keeps_only_age_25_plus_in_the_50_states_and_dc() -> None:
+    scope = _us_resource("chronicle_feed_scope.json")
+    package = "packages/census/acs_s1501_state_2024"
+    prefix = "census_acs.acs1_2024.s1501.state_attainment_25_plus"
+    pairs = [
+        pair
+        for pair in scope["pairs"]
+        if ".s1501." in pair["record_set_id"] or pair["package"] == package
+    ]
+    assert len(pairs) == 51
+    assert pairs == [
+        {
+            "record_set_id": f"{prefix}.{fips}",
+            "period_type": "calendar_year",
+            "period_value": "2024",
+            "package_id": "census-acs-s1501-state-attainment-2024",
+            "package": package,
+            "build_year": 2024,
+        }
+        for fips in sorted(US_STATE_FIPS_TO_POSTAL)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -584,3 +612,83 @@ def test_builder_refuses_the_wrong_commit_or_a_dirty_tree(
     (chronicle["root"] / "stray.txt").write_text("uncommitted\n")
     with pytest.raises(SystemExit, match="uncommitted changes"):
         _build(chronicle, tmp_path / "run", "--skip-artifact")
+
+
+def test_slim_builds_the_same_feed(chronicle: dict, tmp_path: Path) -> None:
+    full = _build(chronicle, tmp_path / "full", "--skip-artifact")
+    slim = _build(chronicle, tmp_path / "slim", "--skip-artifact", "--slim")
+    assert slim["facts_sha256"] == full["facts_sha256"]
+    assert all(run["command"].endswith("--slim") for run in slim["runs"])
+    assert not any("--slim" in run["command"] for run in full["runs"])
+
+
+@pytest.mark.parametrize(
+    "field, wrong",
+    [
+        ("source_commit", "0" * 40),
+        ("scope_sha256", "0" * 64),
+        ("fact_row_count", 3),
+        # The pin's loader refuses a count that isn't a whole number.
+        ("fact_row_count", 2.0),
+        ("facts_sha256", "0" * 64),
+    ],
+)
+def test_builder_holds_the_feed_to_its_pin(
+    chronicle: dict, tmp_path: Path, field: str, wrong: object
+) -> None:
+    receipt = _build(chronicle, tmp_path / "first", "--skip-artifact")
+    pin = {
+        "source_commit": receipt["source_commit"],
+        "scope_sha256": receipt["scope_sha256"],
+        "fact_row_count": receipt["row_count"],
+        "facts_sha256": receipt["facts_sha256"],
+    }
+    pin_path = tmp_path / "pin.json"
+    pin_path.write_text(json.dumps(pin))
+    _build(chronicle, tmp_path / "same", "--skip-artifact", "--pin", str(pin_path))
+
+    pin_path.write_text(json.dumps({**pin, field: wrong}))
+    out = tmp_path / "different"
+    with pytest.raises(SystemExit, match=f"{field}: pinned {wrong}, built "):
+        _build(chronicle, out, "--skip-artifact", "--pin", str(pin_path))
+    # A new pin is read from these two files.
+    assert (out / "consumer_facts.jsonl").is_file()
+    built = json.loads((out / "receipt.json").read_text())
+    assert built["facts_sha256"] == receipt["facts_sha256"]
+
+
+def test_the_feed_workflow_reads_both_pins_and_runs_when_they_change() -> None:
+    workflow = (_ROOT / ".github/workflows/us-chronicle-feed.yml").read_text()
+    us = "packages/microcosm-build/src/microcosm/build/us"
+    assert f"          us={us}\n" in workflow
+    diff = workflow.split("git diff --name-only HEAD^1 HEAD -- \\\n")[1]
+    watched = [
+        line.strip(' "\\)').replace("$us", us)
+        for line in diff.split(')"\n')[0].splitlines()
+    ]
+    assert set(watched) == {
+        ".github/workflows/us-chronicle-feed.yml",
+        "tools/build_us_chronicle_feed.py",
+        *(
+            f"{us}/{stem}{suffix}.json"
+            for stem in ("chronicle_feed", "chronicle_county_facts")
+            for suffix in ("", "_scope")
+        ),
+    }
+    assert all((_ROOT / path).is_file() for path in watched)
+    # GitHub reads a `paths` filter against 300 changed files at most.
+    assert "paths:" not in workflow
+    assert "feed: [chronicle_feed, chronicle_county_facts]" in workflow
+    assert f"      US: {us}\n" in workflow
+    assert '--scope "$US/${FEED}_scope.json"' in workflow
+    assert '--pin "$US/$FEED.json"' in workflow
+    assert "secrets." not in workflow
+    # The tests that compile from a feed skip without one, so a job gives them
+    # both files once they match the pins, and fails if one still skips.
+    targets = workflow.split("\n  targets:\n")[1]
+    assert "needs: [changes, rebuild]" in targets
+    assert "\n    if:" not in targets
+    assert "tools/ci_test_plan.py list" in targets
+    assert "Fail if a test that reads a feed skipped" in targets
+    for name in ("MICROCOSM_US_CHRONICLE_FACTS", "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"):
+        assert f'echo "{name}=' in targets

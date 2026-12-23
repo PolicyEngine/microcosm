@@ -100,6 +100,7 @@ from microcosm.graph.canonical import canonical_json
 
 from .artifact_types import CALIBRATION_PREPARATION_TYPE
 from .evidence_contract import frame_column_sha256, param_sha256
+from .fact_filters import fact_filter
 from .graph_inputs import (
     canonical_document_param,
     require_params,
@@ -241,6 +242,7 @@ INCOME_EVIDENCE_KERNEL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType
             "microcosm.build.ledger_artifact",
             "microcosm.build.ledger_targets",
             "microcosm.build.chronicle_epoch",
+            "microcosm.build.transport.fact_filters",
             # Constants only: CALIBRATION_PREPARATION_TYPE.
             "microcosm.build.transport.artifact_types",
             # Constants only: SOURCE_HOUSEHOLD_ID_COLUMN.
@@ -1122,6 +1124,30 @@ def _matching_facts(
     return found
 
 
+def _raw_table(intervals: Mapping[str, object], table: str) -> Mapping:
+    """The interval document's own row for ``table``."""
+
+    return {row["id"]: row for row in intervals["tables"]}[table]
+
+
+def _report_selectors(
+    natives: Mapping[str, Mapping], coarse_rows: Mapping[tuple[str, str], Mapping]
+) -> dict[tuple[str, str, str], Mapping]:
+    """The fact selector of every native and coarse row the report reads."""
+
+    return {
+        **{
+            ("native", band, kind): row["ledger_selector"]
+            for band, kinds in natives.items()
+            for kind, row in kinds.items()
+        },
+        **{
+            ("coarse", band, kind): row["ledger_selector"]
+            for (band, kind), row in coarse_rows.items()
+        },
+    }
+
+
 def _fact_key(fact: Mapping, label: str) -> str:
     key = fact.get("aggregate_fact_key")
     if not isinstance(key, str) or not key:
@@ -1173,7 +1199,7 @@ def native_band_report(
         raise ValueError(f"The report reads exactly the {list(WEIGHT_BASES)} weights.")
     aged, scaling = aged_native_table(intervals, native_table, coarse_table)
     table = interval_table(aged)
-    coarse = {row["id"]: row for row in intervals["tables"]}[coarse_table]
+    coarse = _raw_table(intervals, coarse_table)
     members = coarse_members(source_interval_table(aged), source_interval_table(coarse))
     owner = {band: name for name, bands in members.items() for band in bands}
     factor = Fraction(
@@ -1183,18 +1209,7 @@ def native_band_report(
     currency = aged["currency"]
     natives = _native_references(diagnostic_references, aged)
     coarse_rows = _coarse_references(references, coarse)
-    selectors = {
-        ("native", band, kind): row["ledger_selector"]
-        for band, kinds in natives.items()
-        for kind, row in kinds.items()
-    }
-    selectors.update(
-        {
-            ("coarse", band, kind): row["ledger_selector"]
-            for (band, kind), row in coarse_rows.items()
-        }
-    )
-    matched = _matching_facts(facts, selectors)
+    matched = _matching_facts(facts, _report_selectors(natives, coarse_rows))
     pinned: dict[tuple[str, str], Mapping] = {}
     for band, kinds in natives.items():
         for kind, row in kinds.items():
@@ -1482,8 +1497,21 @@ class NativeBandReportKernel(KernelBase):
             weight_entity=weight_entity,
         )
         sources = units[SOURCE_HOUSEHOLD_ID_COLUMN].tolist()
+
+        def selectors() -> list[Mapping]:
+            aged, _ = aged_native_table(intervals, native_id, coarse_id)
+            return list(
+                _report_selectors(
+                    _native_references(diagnostics, aged),
+                    _coarse_references(references, _raw_table(intervals, coarse_id)),
+                ).values()
+            )
+
         artifact = load_ledger_consumer_artifact(
-            context.sources[source], feed_pin=feed_pin, lexical_floats=True
+            context.sources[source],
+            feed_pin=feed_pin,
+            lexical_floats=True,
+            keep_fact=fact_filter(selectors),
         )
         report = native_band_report(
             intervals,

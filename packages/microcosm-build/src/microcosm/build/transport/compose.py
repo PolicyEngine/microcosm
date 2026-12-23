@@ -214,6 +214,7 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
         "money.annual_transfers@1",
         "measure.combine@1",
         "takeup.assign@1",
+        "takeup.compare@1",
         "targets.compile@1",
         "calibration.prepare@1",
         "targets.problem@1",

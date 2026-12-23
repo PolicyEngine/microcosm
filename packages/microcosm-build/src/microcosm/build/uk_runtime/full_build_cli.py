@@ -156,13 +156,13 @@ from .graph_national import (
     UKNationalBuildConfig,
     UKNationalGraph,
     add_uk_national_readback,
+    finish_uk_national_checks,
     graph_payload,
     national_build_record,
     national_result_from_manifest,
     national_run_config,
     register_uk_national_kernels,
     replay_uk_dense_gate_battery,
-    replay_uk_national_gate_battery,
     solved_national_measure_exclusions,
     solved_national_registry,
     uk_national_graph,
@@ -195,12 +195,12 @@ from .inspection_export import (
 from .local_doctrine import UK_LOCAL_L0_SEARCH_FLOOR, UK_LOCAL_ROW_METADATA_RULES
 from .national_build_folder import (
     national_artifacts_directory,
+    national_build_files_directory,
     national_build_record_path,
 )
 from .national_doctrine import uk_doctrine_with_overrides
 from .national_frame import (
     load_uk_national_frame,
-    require_uk_producer_isa_income_contract,
     uk_release_export_frame,
     write_uk_national_frame,
 )
@@ -233,6 +233,7 @@ from .rowwise_cli import (
 from .rowwise_posture import (
     UK_ROWWISE_DENSE_POSTURE,
     UK_ROWWISE_RELEASE_ROLES,
+    check_results_filename,
     uk_rowwise_posture,
 )
 from .rowwise_staging import (
@@ -261,8 +262,6 @@ from .size_checkpoint import uk_size_checkpoint_identity
 from .solve_scope import UK_GATE_ONLY_RESOURCES, UK_POST_SOLVE_RESOURCES
 from .spine_posture import (
     require_geography_first_spine,
-    require_national_exclusion_signed,
-    require_national_spine,
     spec_roster,
     stage_roster,
 )
@@ -270,7 +269,11 @@ from .staging import UK_STAGING_REPOSITORY
 from .weight_year import uk_dataset_year_frame
 
 if TYPE_CHECKING:
+    from microcosm.build.check_run import StageResult
+    from microcosm.build.gate_battery import ReducedBuild
     from microcosm.build.staging_v2 import StagingRunBundleWriterV2
+
+    from .rowwise_posture import UKRowwisePosture
 
 # The names the rowwise tool's tests call on either driver.
 _validate_cli_args = validate_cli_args
@@ -988,29 +991,23 @@ def _spine_request_roster() -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]
 
 
 def _require_geography_first_spine(args: argparse.Namespace) -> None:
-    """Refuse a spine that does not assign areas, before any input is pinned.
+    """Refuse a spine request that does not assign areas, before any input is
+    pinned.
 
     The dense line builds only on a geography-first spine (microcosm#931;
-    :mod:`~microcosm.build.uk_runtime.spine_posture`). A bound spine
-    (``--input-h5``) is read off its build sidecar: the stages it ran, their
-    operation kinds and its ``geography`` block. A spine request's stage names
-    and operation kinds are read off the packaged spec it runs
+    :mod:`~microcosm.build.uk_runtime.spine_posture`). A spine request's stage
+    names and operation kinds are read off the packaged spec it runs
     (:func:`_spine_request_roster`); its spine runs inside the dense build's
-    own graph, so it has no block to read. The check only refuses: it reads
-    the sidecar before the spine is pinned, the bound checkpoint is still
-    authenticated after it, and :func:`prepare_full_build` checks the roster
-    it then binds again, the authenticated sidecar's or the composed spine's.
+    own graph, so no household-base file exists before it, and
+    :func:`prepare_full_build` checks the composed spine's roster again. A
+    household base read from a file (``--input-h5``) is checked by stage
+    ``calibration.household_base`` once it is authenticated, so this reads
+    nothing of it.
     """
     if args.input_h5 is not None:
-        sidecar = _read_spine_sidecar(
-            Path(args.input_sidecar or args.input_h5.with_suffix(".build.json"))
-        )
-        require_geography_first_spine(
-            sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
-        )
-    else:
-        stages, operations = _spine_request_roster()
-        require_geography_first_spine(stages, operations, from_sidecar=False)
+        return
+    stages, operations = _spine_request_roster()
+    require_geography_first_spine(stages, operations, from_sidecar=False)
 
 
 def _spine_request_arguments(args: argparse.Namespace) -> list[str]:
@@ -1447,6 +1444,65 @@ def _require_bound_spine_local_support(
     )
 
 
+def local_household_base_paths(
+    out: Path, *, posture: UKRowwisePosture, vintage: str
+) -> tuple[Path, Path]:
+    """Where a local-area build under ``out`` writes its calibration part
+    file (``<dataset stem>.calibration.check_results.json``) and where its
+    preparation saves stage ``calibration.household_base``
+    (``.check_runs/calibration.household_base.json``)."""
+
+    files = build_files_directory(out, posture=posture)
+    stem = posture.dataset_filename(vintage).removesuffix(".h5")
+    return (
+        files / f"{stem}.calibration.check_results.json",
+        files / ".check_runs" / "calibration.household_base.json",
+    )
+
+
+def _run_local_household_base_stage(
+    args: argparse.Namespace,
+    frame,
+    sidecar: Mapping[str, object],
+    *,
+    sidecar_path: Path,
+    posture: UKRowwisePosture,
+    vintage: str,
+    sample_fraction: float,
+) -> tuple[StageResult, Path]:
+    """Run stage ``calibration.household_base`` for a local-area build on a
+    household base read from a file.
+
+    The run states the build's release-candidate setting, a reduction when
+    the household base is sampled (its sampling rung below 1) and the
+    entries for a build other than the national one; the national entries do
+    not apply. Nothing finishes the part yet: a block stops the build with
+    the part file written; otherwise the stage is saved.
+    """
+
+    from microcosm.build.gate_battery import ReducedBuild
+
+    return _run_household_base_stage(
+        args,
+        frame,
+        sidecar,
+        sidecar_path=sidecar_path,
+        role="dense",
+        review_date=None,
+        release_id=posture.release_id,
+        paths=lambda out: local_household_base_paths(
+            out, posture=posture, vintage=vintage
+        ),
+        release_candidate=bool(args.release_candidate),
+        reduced_build=(
+            ReducedBuild(sample_fraction=sample_fraction)
+            if sample_fraction < 1.0
+            else None
+        ),
+        conditions={"uk_national_role": False},
+    )
+
+
 def prepare_full_build(
     args: argparse.Namespace, *, telemetry=None, attempt: dict | None = None
 ) -> PreparedUKFullBuild:
@@ -1487,7 +1543,6 @@ def prepare_full_build(
             args.input_h5, pins["dataset"], pinned=args.input_sha256 is not None
         )
         frame, _ = load_uk_national_frame(args.input_h5)
-        require_uk_producer_isa_income_contract(frame, label="--input-h5")
         bound_frame = frame
         sidecar_path = args.input_sidecar or args.input_h5.with_suffix(".build.json")
         gates_path = args.input_spine_gates or args.input_h5.with_suffix(
@@ -1499,18 +1554,26 @@ def prepare_full_build(
             gate_report_path=gates_path,
             input_sha256=pins["dataset"]["sha256"],
         )
-        # The authenticated sidecar is the one the build binds, so its roster
-        # is checked again: one changed since the early read is refused too.
-        require_geography_first_spine(
-            sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
-        )
-        spine = bound_spine_graph(frame)
-        endpoint = "uk.full.spine_checkpoint"
-        time_period = str(frame.metadata["time_period"])
         # The checkpoint authentication held the sidecar's clone count to the
         # frame's, so either is the spine's K.
         spine_binding = _bound_spine_binding(sidecar)
         bound_sidecar = sidecar
+        # The household base's checks, on the authenticated sidecar the build
+        # binds, before any graph is composed or engine work done: under the
+        # settings the local-area build's calibration part runs with, its
+        # release-candidate setting and its spine's sampling rung.
+        _run_local_household_base_stage(
+            args,
+            frame,
+            sidecar,
+            sidecar_path=Path(sidecar_path),
+            posture=posture,
+            vintage=str(release.vintage),
+            sample_fraction=float(spine_binding["sampling"]["fraction"]),
+        )
+        spine = bound_spine_graph(frame)
+        endpoint = "uk.full.spine_checkpoint"
+        time_period = str(frame.metadata["time_period"])
         stages = tuple(sidecar["stages"])
         _rules_engine()  # the uk extra must be installed; the identity is provenance
         engine_identity = hashlib.sha256(
@@ -2539,6 +2602,25 @@ def _local_gate_report_state(report: Mapping | None) -> str:
     return "not_written" if report is None else "written"
 
 
+def _check_results_rows(path: Path) -> tuple[dict, dict[str, str]]:
+    """A one-part ``check_results.json``'s outcomes as rows by entry id, with
+    their positions.
+
+    The rows hold every stage's outcomes in file order; each position is the
+    JSON pointer path ``parts/0/stages/<n>/outcomes/<m>``.
+    """
+    (part,) = json.loads(Path(path).read_text(encoding="utf-8"))["parts"]
+    rows: dict = {}
+    positions: dict[str, str] = {}
+    for stage_index, stage_row in enumerate(part["stages"]):
+        for outcome_index, outcome in enumerate(stage_row["outcomes"]):
+            rows[str(outcome["entry"])] = outcome
+            positions[str(outcome["entry"])] = (
+                f"parts/0/stages/{stage_index}/outcomes/{outcome_index}"
+            )
+    return rows, positions
+
+
 def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, str]]:
     """A graph gate document's outcomes as rows by gate id, with their positions.
 
@@ -3182,6 +3264,25 @@ class PreparedUKNationalBuild:
     gates_path: Path
     engine_identity: str
     source_pins: dict
+    #: Stage ``calibration.household_base`` as this process ran it, before the
+    #: graph; the national driver records it in ``terminal_gates.json`` and
+    #: finishes the calibration part with its saved file.
+    household_base: StageResult | None = None
+    #: Where the preparation saved that stage, for the driver to carry.
+    household_base_save_path: Path | None = None
+
+
+def national_household_base_paths(out: Path, *, vintage: str) -> tuple[Path, Path]:
+    """Where a national build under ``out`` writes its calibration part file
+    (``build/microcosm_uk_<vintage>.calibration.check_results.json``) and
+    where its preparation saves stage ``calibration.household_base``
+    (``build/.check_runs/calibration.household_base.json``)."""
+
+    files = national_build_files_directory(out)
+    return (
+        files / check_results_filename(vintage, "calibration"),
+        files / ".check_runs" / "calibration.household_base.json",
+    )
 
 
 def _ledger_facts_pin(path: Path) -> dict:
@@ -3221,17 +3322,20 @@ def prepare_national_build(
 ) -> PreparedUKNationalBuild:
     """Bind the national request to its graph: the checkpoint, the doctrine, the register.
 
-    The national line builds only once the degenerate-surface register's
+    Once the household base is pinned and authenticated, stage
+    ``calibration.household_base`` runs once, before any engine work: the
+    national line builds only on a household base whose own checks passed,
+    of one geographic clone and a geography-first roster, whose savings
+    declaration is today's, and only once the degenerate-surface register's
     area-basis exclusion is signed for it and in force on ``--review-date``,
     the build's own review date (the release cut reads the register again on
-    the day it certifies), and only on a geography-first spine of one
-    geographic clone (microcosm#931). Both are
-    refused before the input is pinned or any engine work: the exclusion
-    before any input is read, and the spine by its build sidecar, read ahead
-    of the checkpoint's authentication and checked again on the sidecar the
-    authentication returns. The register decides: an entry signed for the
-    national line, in force on the review date, lifts the first refusal with
-    no code change.
+    the day it certifies; microcosm#931). The register decides: an entry
+    signed for the national line, in force on the review date, passes that
+    entry with no code change. A blocking entry stops the build there
+    (``StageBlockedError``), with the calibration part file written stopped
+    at the stage; otherwise the stage is saved for the driver, which records
+    it and finishes the part after the graph. A dry run saves it in a
+    temporary folder and writes nothing under ``--out``.
     """
     from .hmrc_uprating import assert_installed_engine_is_pinned
     from .spine_build import _rules_engine, _rules_engine_provenance
@@ -3240,28 +3344,29 @@ def prepare_national_build(
     assert_installed_engine_is_pinned()
     posture = posture_of(args)
     national_role.require_bound_input(args)
-    require_national_exclusion_signed(args.review_date)
     release = load_uk_frs_release()
     input_h5 = national_role.require_file(args.input_h5, label="--input-h5")
     sidecar_path = args.input_sidecar or input_h5.with_suffix(".build.json")
     gates_path = args.input_spine_gates or input_h5.with_suffix(".spine_gates.json")
-    # The spine's clone count and roster, read off its build sidecar before
-    # the input is pinned (_read_spine_sidecar refuses an absent, unreadable
-    # or non-object sidecar as the authentication does).
-    require_national_spine(_read_spine_sidecar(Path(sidecar_path)))
     pins = {"dataset": _pin(input_h5, args.input_sha256)}
     inputs = {"dataset": _input_record(input_h5, pins["dataset"], pinned=True)}
     frame, _ = load_uk_national_frame(input_h5)
-    require_uk_producer_isa_income_contract(frame, label="--input-h5")
     sidecar = load_bound_spine_checkpoint(
         sidecar_path,
         frame,
         gate_report_path=gates_path,
         input_sha256=pins["dataset"]["sha256"],
     )
-    # The authenticated sidecar is the one the build binds, so it is checked
-    # again: one changed since the early read is refused too.
-    require_national_spine(sidecar)
+    # The household base's checks, on the authenticated sidecar the build
+    # binds, before any engine work.
+    household_base, household_base_save_path = _run_national_household_base_stage(
+        args,
+        frame,
+        sidecar,
+        sidecar_path=Path(sidecar_path),
+        release_id=posture.release_id,
+        vintage=str(release.vintage),
+    )
     spine = bound_spine_graph(frame)
     _rules_engine()  # the uk extra must be installed; the identity is provenance
     engine_identity = hashlib.sha256(
@@ -3367,7 +3472,111 @@ def prepare_national_build(
         gates_path,
         engine_identity,
         source_pins,
+        household_base=household_base,
+        household_base_save_path=household_base_save_path,
     )
+
+
+def _run_national_household_base_stage(
+    args: argparse.Namespace,
+    frame,
+    sidecar: Mapping[str, object],
+    *,
+    sidecar_path: Path,
+    release_id: str,
+    vintage: str,
+) -> tuple[StageResult, Path]:
+    """Run stage ``calibration.household_base`` for the national build.
+
+    Its runs are never a release candidate and never reduced (the national
+    role refuses ``--sample-fraction`` other than 1.0), and run the entries
+    for the national build (``uk_national_role``). The stage is saved under
+    ``--out`` beside where the driver writes the calibration part file
+    (:func:`national_household_base_paths`).
+    """
+
+    from .graph_national import NATIONAL_CHECK_CONDITIONS
+
+    return _run_household_base_stage(
+        args,
+        frame,
+        sidecar,
+        sidecar_path=sidecar_path,
+        role="national",
+        review_date=args.review_date,
+        release_id=release_id,
+        paths=lambda out: national_household_base_paths(out, vintage=vintage),
+        release_candidate=False,
+        reduced_build=None,
+        conditions=NATIONAL_CHECK_CONDITIONS,
+    )
+
+
+def _run_household_base_stage(
+    args: argparse.Namespace,
+    frame,
+    sidecar: Mapping[str, object],
+    *,
+    sidecar_path: Path,
+    role: str,
+    review_date: date | None,
+    release_id: str,
+    paths: Callable[[Path], tuple[Path, Path]],
+    release_candidate: bool,
+    reduced_build: ReducedBuild | None,
+    conditions: Mapping[str, bool],
+) -> tuple[StageResult, Path]:
+    """Run and save stage ``calibration.household_base`` on an authenticated
+    household base.
+
+    ``paths`` maps a build folder to the calibration part file and the save
+    file under it. The stage runs under ``--out``; a dry run runs it in a
+    temporary folder it then removes, so it writes nothing under ``--out``.
+
+    Returns:
+        The stage's result and where it was saved (for a dry run, a path that
+        no longer exists, which no driver carries).
+
+    Raises:
+        StageBlockedError: An entry blocks; the part file is written,
+            stopped at the stage.
+    """
+
+    from .calibration_run import (
+        load_household_base_check_results,
+        run_household_base_stage,
+    )
+    from .household_base_checks import household_base_evidence
+
+    evidence = household_base_evidence(
+        frame,
+        sidecar=sidecar,
+        spine_check_results=load_household_base_check_results(sidecar_path, sidecar),
+        role=role,
+        review_date=review_date,
+    )
+
+    def run(out: Path) -> tuple[StageResult, Path]:
+        results_path, save_path = paths(out)
+        return (
+            run_household_base_stage(
+                evidence,
+                release_id=release_id,
+                results_path=results_path,
+                save_path=save_path,
+                release_candidate=release_candidate,
+                reduced_build=reduced_build,
+                conditions=conditions,
+            ),
+            save_path,
+        )
+
+    if getattr(args, "dry_run", False):
+        with tempfile.TemporaryDirectory(
+            prefix="microcosm-uk-household-base-"
+        ) as scratch:
+            return run(Path(scratch))
+    return run(Path(args.out))
 
 
 def execute_national_build(
@@ -3642,9 +3851,6 @@ def _execute_national_build(
     evidence = json.loads(
         graph_payload(manifest, store, NATIONAL_GATES_NODE, "calibration_evidence")
     )
-    gate_document = json.loads(
-        graph_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report")
-    )
     stage(
         telemetry,
         "calibration",
@@ -3715,13 +3921,24 @@ def _execute_national_build(
         "completed",
         files=sorted(str(path.name) for path in sidecars.values()),
     )
-    # 6. The seam battery, replayed from the graph's phase report.
+    # 6. The calibration part's checks: terminal_gates.json from the
+    # household-base stage the preparation ran and the graph's stage report,
+    # then the part file, finished from both saved stages, which stops the
+    # build on a block.
     stage(telemetry, "release_check_evaluation", "started")
     gate_report_path = paths["terminal_gates"]
+    part_file_path, _ = national_household_base_paths(args.out, vintage=vintage)
+    published_part_file, _ = national_household_base_paths(
+        Path(getattr(args, "published_out", args.out)), vintage=vintage
+    )
     try:
-        gate_report = replay_uk_national_gate_battery(
-            gate_document,
+        gate_report = finish_uk_national_checks(
+            manifest,
+            store,
+            household_base=prepared.household_base,
+            household_base_save_path=prepared.household_base_save_path,
             report_path=gate_report_path,
+            results_path=part_file_path,
             release_id=posture.release_id,
             diagnostics_sha256=diagnostics_sha,
             posture=posture,
@@ -3729,7 +3946,8 @@ def _execute_national_build(
     except GateBatteryBlockedError as blocked:
         record["blocking_failures"] = list(blocked.failures)
         written = json.loads(gate_report_path.read_text(encoding="utf-8"))
-        gate_rows = written.get("gates", {})
+        # The verdicts are the part file's, which finishing the part wrote.
+        gate_rows, positions = _check_results_rows(part_file_path)
         record["gate_report"] = written
         record["gate_statuses"] = gate_statuses({"gates": gate_rows})
         record["gate_block"] = GateBlock.of(
@@ -3743,7 +3961,9 @@ def _execute_national_build(
             blocking_failure_count=len(blocked.failures),
         )
         if state is not None:
-            _apply_graph_gate_verdicts(state, gate_rows, published["terminal_gates"])
+            _apply_graph_gate_verdicts(
+                state, gate_rows, published_part_file, outcome_index=positions
+            )
             append_phase(state, "calibration_gates_evaluated")
             append_phase(state, "candidate_blocked")
         stage(

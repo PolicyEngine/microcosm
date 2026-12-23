@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from test_support.microcosm_build.uk_check_parts import every_condition_holds
+from test_support.microcosm_build.uk_check_parts import uk_conditions_holding
 from test_support.microcosm_build.uk_full_build_cli import synthetic_geography_binding
 
 
@@ -176,7 +176,7 @@ def part_file_document(
                     "reduced_build": None,
                     "synthetic_smoke": False,
                     "mode": mode,
-                    "conditions": every_condition_holds(gates) or {},
+                    "conditions": uk_conditions_holding(gates) or {},
                     "waivers": {},
                     "policy_sha256": "0" * 64,
                 },
@@ -281,7 +281,7 @@ def part_file_from_outcomes(
                     else reduced_build.to_payload(),
                     "synthetic_smoke": False,
                     "mode": "enforce",
-                    "conditions": every_condition_holds(gates) or {},
+                    "conditions": uk_conditions_holding(gates) or {},
                     "waivers": {},
                     "policy_sha256": "0" * 64,
                 },

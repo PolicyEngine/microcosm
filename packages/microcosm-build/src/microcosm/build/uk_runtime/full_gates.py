@@ -37,6 +37,13 @@ _LOCAL_FIT_GATES = frozenset(
     {"uk_local_target_fit", "uk_local_per_family_fit", "uk_local_area_support"}
 )
 _LOCAL_LEVELS = frozenset({"constituency", "local_authority", "la", "brma"})
+#: The stages a full build's report leaves out: ``calibration.household_base``,
+#: which runs before the graph, the certifier's ``national_release.final``, and
+#: ``local_release.final``, which the candidate pre-flight decides on the
+#: finished build.
+_OUTSIDE_THE_FULL_BUILD = frozenset(
+    {"calibration.household_base", "national_release.final", "local_release.final"}
+)
 
 
 def _scope(selection_receipt: Mapping[str, Any] | None) -> tuple[bool, dict[str, str]]:
@@ -72,9 +79,6 @@ def _scope(selection_receipt: Mapping[str, Any] | None) -> tuple[bool, dict[str,
     return has_local, excluded
 
 
-#: The parts of ``uk/checks.json`` the build does not run: the candidate
-#: preflight decides ``local_release`` on the finished build.
-_PARTS_OUTSIDE_THE_BUILD = frozenset({"local_release"})
 #: The run condition the three local fit entries apply under
 #: (``uk/checks.json``): whether the build's target selection includes local
 #: targets.
@@ -86,9 +90,10 @@ def uk_full_gate_manifest(
     *,
     source: GatesManifest | None = None,
 ) -> GatesManifest:
-    """Return every UK gate the build evaluates, the same manifest for every
-    build: each declared entry except those of the parts a later tool runs
-    (:data:`_PARTS_OUTSIDE_THE_BUILD`).
+    """Return every UK gate the full build's graph evaluates, the same
+    manifest for every build: each declared entry except those of the stages
+    the build runs outside its graph, or that a later tool runs
+    (:data:`_OUTSIDE_THE_FULL_BUILD`).
 
     A build whose selection has no local targets runs the three local fit
     entries under :func:`uk_full_gate_conditions`, where they record
@@ -97,9 +102,7 @@ def uk_full_gate_manifest(
     source = load_country_spec("uk").gates if source is None else source
     _scope(selection_receipt)
     phases = tuple(
-        stage
-        for stage in source.phases
-        if stage.split(".", 1)[0] not in _PARTS_OUTSIDE_THE_BUILD
+        stage for stage in source.phases if stage not in _OUTSIDE_THE_FULL_BUILD
     )
     return replace(
         source,

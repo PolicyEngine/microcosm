@@ -10,6 +10,9 @@
       "name": "spine.transferred"
     },
     {
+      "name": "calibration.household_base"
+    },
+    {
       "name": "calibration.end"
     },
     {
@@ -17,6 +20,9 @@
     },
     {
       "name": "national.end"
+    },
+    {
+      "name": "national_release.final"
     },
     {
       "name": "local.end"
@@ -1874,6 +1880,97 @@
         "reviewed_exclusions_resource": "input_mass_reviewed_exclusions.json"
       },
       "notes": "Weighted input-mass parity against the current build of the cut's own line (microcosm#1095, replacing the enhanced-FRS reference): the national line against the national current build, the dense line against the dense one. The spec names the reference kind, not a file; each report records the build it compared with, its identity and the totals digest. A zeroed or missing column fails at any tolerance, the #278 signature. The tolerance is the exact maximum drift between the consecutive promoted national cuts a6299504 and eeb6093e over the 259 columns carried by at least three distinct source households, with no headroom (median 0.020, p90 0.22, p99 1.06; none zeroed or dropped), signed by María on 2026-11-10; it ratchets down as each newly certified pair is measured, the release-arm method of weighted_integrity.py. The tolerance is symmetric, so above one it fails no drop short of zero: maximum_relative_drop bounds the share of its reference total a column may lose, 0.9, the same pair's largest drop (0.8831 of its reference total) rounded up for headroom (María, 2026-11-10). Reviewed exclusions are signed for one reference build and go dormant once a promotion moves the reference past it. A column one or two source households carry on either side is checked but its figures are withheld from the report. The totals are licensed-data aggregates written beside the cut's reference, never committed; missing evidence records evidence_absent. The 0.0 floor excludes only arithmetically meaningless zero-mass denominators."
+    },
+    {
+      "id": "uk_household_base_spine_checks_passed",
+      "check": "uk_household_base_spine_checks",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "evidence_absent_blocks": true,
+      "parameters": {},
+      "notes": "The household base the build reads passed its own checks (microcosm#931): its household-base (spine) part file, which its sidecar binds by SHA-256, is finished, stopped at no stage, has every stage passed, and holds the current spine part's stages, entries and criticalities; the sidecar's recorded spine_check_digests equal the current spine part's digests, and the sidecar records no spine_gate_bypass. Blocks when the evidence is absent, because the calibration part runs with release_candidate false: a household base made before its part file existed has none to read."
+    },
+    {
+      "id": "uk_household_base_roster",
+      "check": "uk_household_base_roster",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The household base is geography-first (microcosm#931): its sidecar's stages, operations and geography block hold every name spine_posture.roster_failures requires. The failure names what the roster lacks, in the national or the local-area build's sentence."
+    },
+    {
+      "id": "uk_household_base_national_shape",
+      "check": "uk_household_base_national_shape",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "uk_national_role",
+        "otherwise": "The build is a local-area build (--release-role dense), which builds on a household base of its own clone count and makes no national release."
+      },
+      "notes": "The national build reads a household base of one geographic clone, pooled from the national recipe's FRS years (microcosm#931, microcosm#1765): the sidecar's geographic_clone_count is the int one (a sidecar that records none describes one clone) and its frs_vintages, when recorded, are local_doctrine.UK_NATIONAL_FRS_YEARS."
+    },
+    {
+      "id": "uk_household_base_isa_income_contract",
+      "check": "uk_household_base_isa_income_contract",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The household base's savings columns are the producer's: it declares the producer's ISA income contract (national_frame.require_uk_producer_isa_income_contract); an older layout is rebuilt from source."
+    },
+    {
+      "id": "uk_national_area_basis_exclusion_signed",
+      "check": "uk_national_area_basis_exclusion_signed",
+      "stage": "calibration.household_base",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "uk_national_role",
+        "otherwise": "The build is a local-area build (--release-role dense), which builds on a household base of its own clone count and makes no national release."
+      },
+      "notes": "The degenerate-surface register's household.atomic_area_basis exclusion is signed for the national line and in force on the build's --review-date (spine_posture.require_national_exclusion_signed, microcosm#931)."
+    },
+    {
+      "id": "uk_national_household_base_geography",
+      "check": "uk_household_base_geography",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "clone_count": 1
+      },
+      "notes": "The certifier's check of the household base's geography binding (microcosm#931): the sidecar records K = clone_count geographic clones and a geography block that is a release's (country_adapter.uk_spine_geography_binding_failures). Runs before the national part's entries."
+    },
+    {
+      "id": "uk_national_household_base_package",
+      "check": "uk_household_base_package",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The household base was built from the package the certifier runs from (microcosm#931): its sidecar's resource and stage artifact pins are the package's, its area definition is the one the three conditioned supports compose, and its FRS years, when recorded, are the national recipe's."
+    },
+    {
+      "id": "uk_national_reform_validation_complete",
+      "check": "uk_reform_validation_complete",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The candidate's reform validation (tools/validate_uk_reforms.py) exists, is JSON and is complete for this release and these candidate bytes: every configured HMRC ready-reckoner change scored, each with a finite effect (release_certification.uk_reform_validation_record)."
+    },
+    {
+      "id": "uk_national_no_clone_index",
+      "check": "uk_no_clone_index",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "A national candidate carries no geographic clone index (microcosm#931): none of the columns the national release drops at export (UK_NATIONAL_EXPORT_DROPPED_COLUMNS) is in the candidate."
+    },
+    {
+      "id": "uk_national_score_receipt",
+      "check": "uk_score_receipt",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The head-to-head score receipt measured this candidate against the cut's own reference, carries a schema-2 evaluation whose scored surface closes, and pruned targets only through reviewed reference-unresolvable entries in force on the certification's date (release_certification._verify_score_receipt, microcosm#1095)."
     },
     {
       "id": "uk_local_geography_ladder_post_calibration",

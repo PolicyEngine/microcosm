@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_b3e7b41.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_5437808.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -605,13 +605,10 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
-    # microcosm#297: the ACS S1501 state attainment package (chronicle#347)
-    # enters the feed at the re-pin that adds its record sets. Its cells bind
-    # only in a --cps-educational-attainment build, so the default compile
-    # turns none into a target; this entry lets that re-pin regenerate the
-    # manifest without a hand edit. The district tables of microcosm#1731
-    # (S0101 and B11001) entered the feed first, at the re-pin to Chronicle
-    # 00151520 for the district targets.
+    # microcosm#297 adds the ACS S1501 state attainment rows for ages 25 and
+    # over at b3e7b412. Only --cps-educational-attainment binds their detail
+    # cells. The district tables of microcosm#1731 (S0101 and B11001) entered
+    # the feed first, at the re-pin to Chronicle 00151520 for the district targets.
     "census_acs.acs1_2024": (
         "off_by_default",
         "American Community Survey 2024 1-year tables. The S0101 age bands of "
@@ -634,20 +631,20 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "S0101 district age band unless district_age_band_targets=True "
         "(fiscal_targets.is_us_district_age_band_fact) and every "
         "census_educational_attainment reference unless attainment_targets=True, "
-        "and builds no reference from a B11001 fact; on the Chronicle 00151520 "
-        "district feed, none of its 15,732 acs1_2024 facts (7,866 S0101 and "
-        "7,866 B11001) is a target. Sample facts "
+        "and builds no reference from a B11001 fact. The default compile "
+        "skips all 16,140 acs1_2024 facts on the pinned feed (7,866 S0101, "
+        "7,866 B11001 and 408 S1501). Sample facts "
         "census_acs.acs1_2024.s0101.congressional_district_age.4709.age_40_to_44."
         "population, census_acs.acs1_2024.b11001.district.3202.B11001_006E and "
         "census_acs.acs1_2024.s1501.state_attainment_25_plus.06.bachelors_degree."
         "population",
         _fence(
             origin=(
-                "microcosm#297 (chronicle#347's S1501 package): a source new to "
-                "the feed, bound as an opt-in family. Written before the re-pin "
-                "that adds it, as the jct.obbba_title_vii entry was. The "
-                "district tables of microcosm#1731 (S0101 and B11001) entered "
-                "the feed first, at the Chronicle 00151520 district re-pin."
+                "microcosm#297 adds chronicle#347's S1501 record sets for "
+                "people aged 25 and over in the 50 states and DC at Chronicle "
+                "b3e7b412. The district tables of microcosm#1731 (S0101 and "
+                "B11001) entered the feed first, at the Chronicle 00151520 "
+                "district re-pin."
             ),
             purpose=(
                 "a default build has no attainment column, so it cannot "
@@ -660,8 +657,8 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             verdict_basis=(
                 "off by default until a default build carries the attainment "
                 "column. The family id also collects any other 2024 ACS table, "
-                "so a --cps-educational-attainment compile checks the S1501 "
-                "cells themselves: none, or exactly the reviewed 357 "
+                "so a --cps-educational-attainment compile checks that the "
+                "pinned feed binds exactly the 357 reviewed S1501 cells "
                 "(require_complete_us_s1501_attainment_cells). The S0101 "
                 "district bands bind only in the local release's compile, and "
                 "the B11001 district households bind nowhere yet."

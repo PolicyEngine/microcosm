@@ -18,15 +18,19 @@ def uk_part_ids(part: str) -> tuple[str, ...]:
     )
 
 
-def every_condition_holds(gates) -> dict[str, bool] | None:
-    """The run conditions of ``gates`` with each condition true, as a build
-    whose entries all apply states them, or None when no entry uses one."""
+def uk_conditions_holding(gates) -> dict[str, bool]:
+    """Every condition ``gates`` uses, stated as holding, so every entry
+    applies: the conditions a run over the whole of ``uk/checks.json``
+    states. The household-base entries apply under ``uk_national_role``
+    (2.1 · 1) and the local fit entries under ``uk_local_targets_selected``;
+    a run states every condition its manifest uses, whichever stages it
+    runs."""
 
     return {
         entry.applies_when.condition: True
         for entry in gates.gates
         if entry.applies_when is not None
-    } or None
+    }
 
 
 def evaluate_uk_end_stages(gates, context, *, registry):
@@ -37,10 +41,14 @@ def evaluate_uk_end_stages(gates, context, *, registry):
     entries of ``calibration.end``, ``national.end``, ``local.end`` and
     ``local_diagnostic.end``, which one ``terminal`` phase held before
     1.1 · 4.
+
+    The run states every condition the manifest uses as holding
+    (:func:`uk_conditions_holding`); no ``.end`` stage holds an entry that
+    applies under one, so no outcome collected here depends on it.
     """
     from microcosm.build.gate_battery import GatePhaseReport, evaluate_phase
 
-    conditions = every_condition_holds(gates)
+    conditions = uk_conditions_holding(gates)
     outcomes = []
     for stage in gates.phases:
         if stage.endswith(".end"):

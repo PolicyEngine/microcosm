@@ -31,7 +31,7 @@ from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.terminal_gates import uk_cgt_projection_entrants_gate
 from test_support.microcosm_build.uk_cgt_projection import GATE_ID, manifest_entry
 from test_support.microcosm_build.uk_check_parts import (
-    every_condition_holds,
+    uk_conditions_holding,
     uk_part_ids,
 )
 
@@ -239,7 +239,7 @@ def _outcome(frame, artifacts):
         "calibration.end",
         EvidenceContext(frame=frame, artifacts=artifacts),
         registry=check_bindings("uk"),
-        conditions=every_condition_holds(gates),
+        conditions=uk_conditions_holding(gates),
     )
     return battery, next(o for o in battery.outcomes if o.entry.id == GATE_ID)
 

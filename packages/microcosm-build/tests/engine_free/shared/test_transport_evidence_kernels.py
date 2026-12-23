@@ -646,6 +646,7 @@ class TestImplementationHashes:
             "transport.support_bounds@1": (
                 "microcosm.build.transport.evidence_kernels",
                 "microcosm.build.transport.money_kernels",
+                "microcosm.build.transport.fact_filters",
                 "microcosm.build.money_normalization",
                 "microcosm.build.reference_factors",
                 "microcosm.build.ledger_artifact",
@@ -3020,15 +3021,16 @@ class TestSupportRoster:
         assert counts == {
             "closure_default": 118,
             "derived": 599,
-            # Rule 1 (d3058): mortgage principal is pending, so no node reads
-            # it and the roster leaves it out.
-            "normalized": 10,
+            # Mortgage principal (rule 1, d3058) and realized capital gains are
+            # pending, so no node reads them and the roster leaves them out.
+            "normalized": 9,
             "copied": 3,
             "quantile_mapped": 2,
             "structural": 5,
         }
         classes = {(row["entity"], row["column"]): row["class"] for row in roster}
         assert ("household", "mortgage_principal") not in classes
+        assert ("person", "realized_capital_gains") not in classes
         assert classes["household", "rent"] == "quantile_mapped"
         assert classes["person", "liquid_financial_assets"] == "normalized"
         assert classes["person", "receives_any_main_benefit"] == "derived"
