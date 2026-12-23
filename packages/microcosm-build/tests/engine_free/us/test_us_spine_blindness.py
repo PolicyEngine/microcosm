@@ -648,6 +648,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # frame to score projection methods and is never a build stage, so it
         # treats no release population.
         "static_aging_backcast.py",
+        # Readers of two stored builds' per-target results for the comparison
+        # with a release's current build (2.1 · 5): they read written files and
+        # never a build stage, so they treat no release population.
+        "stored_builds.py",
         # Survey-to-survey backcast reader: reads one observed ASEC year per
         # frame for scoring projection methods; never a build stage, and it
         # treats no release population.
