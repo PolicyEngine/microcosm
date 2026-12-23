@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_broken_table_21_refuses_both_measures_without_fallback
+# rule: Refuse a class sum outside 0.5% of the published total.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3650,7 +3650,7 @@
+         return f"{table} has no positive national total."
+     if (
+         abs(math.fsum(group.value for group in groups) - total)
+-        > _ITEMIZED_AGI_TOTAL_RTOL * total
++        > 0.02 * total
+     ):
+         return f"The {table} band sum differs from the national row by over 0.5%."
+     return ""

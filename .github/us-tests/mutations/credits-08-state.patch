@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_other_rows_cannot_replace_or_join_the_totals
+# rule: State totals must stay out.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..bcc0281aec 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5555,7 +5555,7 @@ def _soi_reference_from_fact(
+         or _str_at(fact, "layout", "record_set_id") == _CHARITY_CLASSES
+     ) and not (itemized_agi_parent or gift_comparison):
+         return None
+-    if measure_id in _EDUCATION_CREDIT_TOTALS and (
++    if measure_id in _EDUCATION_CREDIT_TOTALS and not (geography_level == "state") and (
+         str(target_period) != "2024"
+         or str(_period_value(fact)) != "2023"
+         or geography_level != "country"

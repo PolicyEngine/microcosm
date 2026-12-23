@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_four_national_rows_bind_once_each
+# rule: The refundable amount and count read the refundable American Opportunity credit.
+--- a/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
++++ b/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
+@@ -1207,7 +1207,7 @@
+         },
+         {
+           "soi_variable": "refundable_american_opportunity_credit",
+-          "variable": "refundable_american_opportunity_credit"
++          "variable": "american_opportunity_credit"
+         },
+         {
+           "soi_variable": "refundable_ctc",

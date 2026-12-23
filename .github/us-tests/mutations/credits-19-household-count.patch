@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_two_returns_sum_after_limits_and_each_counts_once_per_credit
+# rule: Two claimants in one household still count as two returns.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -11579,6 +11579,8 @@
+         columns[spec.measure] = _collapse_tax_unit(
+             values, tax_unit_positions, n_households
+         )
++        if source_name == "education_tax_credits" and indicator_sum:
++            columns[spec.measure] = np.minimum(columns[spec.measure], 1)
+     return columns
+ 
+ 

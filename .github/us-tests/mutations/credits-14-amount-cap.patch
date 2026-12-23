@@ -1,0 +1,17 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_only_the_nonrefundable_amount_stops_at_tax
+# rule: A filer can use at most their tax in nonrefundable credits.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -11508,9 +11508,10 @@
+     if "education_tax_credits" in variable_cache:
+         # The engine limits both components in order. Apply the baseline
+         # ceiling to supplied values too, before counting positive returns.
+-        variable_cache["education_tax_credits"] = np.minimum(
++        variable_cache["education_tax_credits"] = np.where(
++            variable_cache["income_tax_before_credits"] > 0,
+             variable_cache["education_tax_credits"],
+-            variable_cache["income_tax_before_credits"],
++            0.0,
+         )
+     for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
+         if minuend not in system.variables or subtrahend not in system.variables:

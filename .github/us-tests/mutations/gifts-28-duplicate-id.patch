@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_broken_table_21_refuses_both_measures_without_fallback
+# rule: Do not use one source record twice.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3692,7 +3692,7 @@
+         lower = upper
+     ids = {_source_record_id(fact) for fact in classes}
+     member_count = sum(len(group.facts) for group in groups)
+-    if len(ids) != len(classes) or member_count != len(classes) or "" in ids:
++    if member_count != len(classes) or "" in ids:
+         reason = reason or f"Table 2.1 has duplicate or invalid {measure} classes."
+     if any(
+         (value := _parsed_value_or_none(fact)) is None

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_gift_comparisons_are_separate_and_leave_training_weights_unchanged
+# rule: Keep both all-returns and top-class gift comparisons.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..a891a7a154 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3617,7 +3617,7 @@ def _gift_comparison_problem(
+         return "The row has no usable value."
+     try:
+         if table == _ITEMIZED_TOTALS:
+-            return "" if _is_all_income_range(fact) else "The row has an income range."
++            return "The row has an income range."
+         if _charity_bounds(fact) != (10_000_000, math.inf):
+             return "The row isn't the top class."
+     except (TypeError, ValueError) as exc:

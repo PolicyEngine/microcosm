@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_comparison_schema_matches_the_live_rule
+# rule: Require every live comparison rule key in the hand-kept schema.
+--- a/packages/microcosm-build/src/microcosm/build/spec_engine/schema/calibration.schema.json
++++ b/packages/microcosm-build/src/microcosm/build/spec_engine/schema/calibration.schema.json
+@@ -194,7 +194,7 @@
+     "scored_only": {
+      "type": "object",
+      "additionalProperties": false,
+-     "required": ["families", "role", "weight", "exclude_before_normalization"],
++     "required": ["role", "weight", "exclude_before_normalization"],
+      "properties": {
+       "families": {"const": ["jct", "irs_soi"]},
+       "role": {"const": "scored_only"},

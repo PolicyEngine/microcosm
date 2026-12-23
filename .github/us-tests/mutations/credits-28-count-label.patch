@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_four_national_rows_bind_once_each
+# rule: Target labels distinguish dollars from returns.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..12080c3154 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5732,7 +5732,7 @@ def _soi_reference_from_fact(
+     if gift_comparison:
+         metadata.update(role=ROLE_SCORED_ONLY, concept_note=_GIFT_NOTE)
+     if measure_id in _EDUCATION_CREDIT_TOTALS or gift_comparison:
+-        unit = "returns" if is_count else "amount"
++        unit = "amount"
+         hierarchy = replace(
+             hierarchy, target_label=f"{hierarchy.category.label} ({unit})"
+         )

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_groups_each_class_once_and_only_uses_its_own_totals
+# rule: Combine both classes below $10,000.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -365,7 +365,7 @@
+ # Each tuple ends one band and lists the upper edges of its Table 2.1 classes.
+ # The first class straddles the first Historic Table 2 cut at one dollar.
+ _CHARITY_BANDS = (
+-    ("under_10k", (5_000, 10_000)),
++    ("under_5k", (5_000,)), ("5k_to_10k", (10_000,)),
+     ("10k_to_25k", (15_000, 20_000, 25_000)),
+     ("25k_to_50k", (30_000, 35_000, 40_000, 45_000, 50_000)),
+     ("50k_to_75k", (55_000, 60_000, 75_000)),

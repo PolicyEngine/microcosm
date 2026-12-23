@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_historic_rows_change_neither_table_21_distribution
+# rule: Only Table 2.1 controls its own class sums.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3793,7 +3793,7 @@
+             if spec.name.startswith(_ITEMIZED_TOTALS) and spec.value > 0
+         }
+         for measure in _CHARITY_MEASURES:
+-            published[measure] = charity_totals.get(measure, 0.0)
++            published.setdefault(measure, charity_totals.get(measure, 0.0))
+             charity[measure], reason = _charity_partition(
+                 measure, classes.get(measure, ()), published[measure]
+             )

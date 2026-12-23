@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_groups_each_class_once_and_only_uses_its_own_totals
+# rule: Bind a band at exactly 2% of the published amount.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3864,7 +3864,7 @@
+                 if (
+                     not reason
+                     and measure == amount
+-                    and value < _ITEMIZED_AGI_MIN_SHARE * total
++                    and value <= _ITEMIZED_AGI_MIN_SHARE * total
+                 ):
+                     reason = "The band holds less than 2% of the national amount."
+                 if not reason and measure == count and bounds not in large_amounts:

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_amounts_age_by_agi_and_counts_stay_at_source
+# rule: Dollar totals grow by the default CBO AGI ratio.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5362,6 +5362,8 @@
+         "soi_return_universe": soi_return_universe,
+         **_soi_layout_filter_metadata(fact),
+     }
++    if measure_id in _EDUCATION_CREDIT_TOTALS and not is_count:
++        metadata["period_alignment"] = FIXED_LOSS_LIMIT_ALIGNMENT
+     if measure_id == "net_capital_loss_amount":
+         # The limit per return is fixed and the return count stays at source.
+         metadata["period_alignment"] = FIXED_LOSS_LIMIT_ALIGNMENT

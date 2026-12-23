@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_two_returns_sum_after_limits_and_each_counts_once_per_credit
+# rule: A filer claiming both credits counts in each series independently.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -11576,6 +11576,8 @@
+                 )
+                 * mask
+             )
++        if source_name == "refundable_american_opportunity_credit" and indicator_sum:
++            values = values * (variable_cache["education_tax_credits"] == 0)
+         columns[spec.measure] = _collapse_tax_unit(
+             values, tax_unit_positions, n_households
+         )

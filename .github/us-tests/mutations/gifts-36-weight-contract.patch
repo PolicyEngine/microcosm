@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_comparison_schema_matches_the_live_rule
+# rule: The generator names both comparison families.
+--- a/tools/us_bundle_generation/contracts.py
++++ b/tools/us_bundle_generation/contracts.py
+@@ -1123,7 +1123,7 @@
+         "id": release.US_FISCAL_TARGET_LOSS_WEIGHTING,
+         "scored_only": {
+             **US_FISCAL_SCORED_ONLY,
+-            "families": list(US_FISCAL_SCORED_ONLY["families"]),
++            "families": ["jct"],
+         },
+         "target_value_basis": {
+             "count_when": [

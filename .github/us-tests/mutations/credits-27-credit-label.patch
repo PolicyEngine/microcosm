@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_four_national_rows_bind_once_each
+# rule: The two credit categories distinguish refundability.
+--- a/packages/microcosm-calibrate/src/microcosm/calibrate/variable_labels.py
++++ b/packages/microcosm-calibrate/src/microcosm/calibrate/variable_labels.py
+@@ -112,7 +112,7 @@
+             "count": "Individual income tax returns",
+             "ctc": "CTC",
+             "deductible_mortgage_interest": "Deductible mortgage interest",
+-            "education_tax_credits": "Nonrefundable education credits",
++            "education_tax_credits": "Education credits",
+             "eitc": "EITC",
+             "employment_income": "Employment income",
+             "estate_income": "Estate income",

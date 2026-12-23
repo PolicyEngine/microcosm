@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_release_records_top_support_before_discarding_the_matrix
+# rule: Write the support figures to the live release receipt.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -24606,7 +24606,7 @@
+                 result.selection.options.get("budget_search") or {}
+             )
+     if itemized_bands:
+-        _record_top_charity_support(itemized_bands, result)
++        _record_top_charity_support({}, result)
+     # A calibrated frame built from target_frame by Frame.with_weights (the
+     # exact-k result, an L0 selection) shares the target tables' memory with
+     # it, so the tables are freed only once both references are gone: drop

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_groups_each_class_once_and_only_uses_its_own_totals
+# rule: The receipt must explain skipped dollar bands.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3881,7 +3881,7 @@
+                         if parent and share is not None
+                         else None,
+                         "status": "skipped" if reason else "bound",
+-                        "reason": reason,
++                        "reason": "" if measure == amount else reason,
+                     }
+                 )
+                 if reason:

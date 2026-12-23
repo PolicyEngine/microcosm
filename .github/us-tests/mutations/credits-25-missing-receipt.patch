@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_missing_rows_are_optional_and_named_in_the_receipt
+# rule: The receipt lists every missing national credit total.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -1375,7 +1375,7 @@
+         "target_period": str(target_period),
+         **(
+             {"missing_education_credit_totals": sorted(missing_credits)}
+-            if str(target_period) == "2024" and missing_credits
++            if str(target_period) == "2024" and len(missing_credits) == 1
+             else {}
+         ),
+         "rules": {

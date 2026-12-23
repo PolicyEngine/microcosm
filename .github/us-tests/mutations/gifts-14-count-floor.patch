@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_groups_each_class_once_and_only_uses_its_own_totals
+# rule: Do not bind a count if its dollar band failed.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3867,7 +3867,7 @@
+                     and value < _ITEMIZED_AGI_MIN_SHARE * total
+                 ):
+                     reason = "The band holds less than 2% of the national amount."
+-                if not reason and measure == count and bounds not in large_amounts:
++                if not reason and measure == count and bounds not in large_amounts and measure not in charity:
+                     reason = "The amount in this band is too small or left out."
+                 if not reason and measure == amount:
+                     large_amounts.add(bounds)

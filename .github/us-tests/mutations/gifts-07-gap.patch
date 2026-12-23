@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_broken_table_21_refuses_both_measures_without_fallback
+# rule: Refuse a missing class even if the remaining sum agrees.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3677,7 +3677,7 @@
+         members = [(lo, hi, fact) for lo, hi, fact in rows if lower <= lo < upper]
+         # Exact edge pairs catch gaps and overlaps inside a merged band too.
+         expected = list(zip((lower, *edges[:-1]), edges, strict=True))
+-        if [(lo, hi) for lo, hi, _ in members] != expected:
++        if len(members) >= len(expected) and [(lo, hi) for lo, hi, _ in members] != expected:
+             reason = reason or (
+                 f"Table 2.1 classes for {measure} have a gap, overlap or "
+                 f"unexpected edge in {label}."

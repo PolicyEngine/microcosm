@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_historic_rows_change_neither_table_21_distribution
+# rule: Never append historic charity bands to Table 2.1 bands.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3836,7 +3836,7 @@
+             parent = registry.specs[indices[0]] if len(indices) == 1 else None
+             total = published.get(measure, 0.0)
+             if measure in charity:
+-                groups = charity[measure]
++                groups = charity[measure] + [_ItemizedBand(_source_record_id(f), _agi_bounds(f), (f,)) for f in bands.get(measure, ())]
+                 refusal = charity_reason
+                 if parent is None or parent.name != f"{_ITEMIZED_TOTALS}.all.{measure}":
+                     refusal = refusal or "No Table 2.1 national target binds."

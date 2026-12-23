@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_cannot_borrow_a_missing_count_target_from_historic
+# rule: A missing binding count control leaves out both charity distributions.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3798,7 +3798,7 @@
+                 measure, classes.get(measure, ()), published[measure]
+             )
+             charity_reason = charity_reason or reason
+-            if f"{_ITEMIZED_TOTALS}.all.{measure}" not in active:
++            if measure == "charitable_amount" and f"{_ITEMIZED_TOTALS}.all.{measure}" not in active:
+                 charity_reason = (
+                     charity_reason
+                     or f"No Table 2.1 national target binds for {measure}."

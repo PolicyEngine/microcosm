@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_only_absent_classes_use_the_historic_distribution
+# rule: Use Historic Table 2 when Table 2.1 classes are absent.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3786,7 +3786,7 @@
+     # leaves both out, even if Historic Table 2 holds a complete distribution.
+     charity = {}
+     charity_reason = ""
+-    if has_classes:
++    if has_classes or "charitable_amount" in bands:
+         active = {
+             spec.name
+             for spec in registry
