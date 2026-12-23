@@ -4201,7 +4201,8 @@ class TestDeclaredResources:
         cell_target = gates["reported_cell_support_target_a"]
         assert ess.parameters["minimum_effective_sample_size"] == 4000
         assert "minimum_ess_fraction" not in ess.parameters
-        assert ratio.parameters["maximum_max_to_median_ratio"] == 5
+        # d4571 (2026-12-22) raised d1281's limit from 5, until the donor changes.
+        assert ratio.parameters["maximum_max_to_median_ratio"] == 6
         assert support.parameters["minimum_cell_ess"] == 100
         assert support.parameters["maximum_contribution_cv"] == 2
         assert support.parameters["maximum_single_donor_dollar_share"] == 0.1

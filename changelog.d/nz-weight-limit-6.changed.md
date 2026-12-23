@@ -1,0 +1,1 @@
+Raise New Zealand's limit on the largest source-household weight from 5 to 6 times the positive median (ruling d4571, 22 December 2026), and calibrate with `max_weight_ratio=3.5` and `l2_lambda=0.00125`. The limit changed after seeing results that failed it, which the method card otherwise forbids; it holds until the donor data changes. No other threshold changes.

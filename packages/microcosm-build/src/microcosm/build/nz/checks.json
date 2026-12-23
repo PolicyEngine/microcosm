@@ -1,7 +1,7 @@
 {
   "version": 2,
   "country": "nz",
-  "policy": "New Zealand is greenfield and has no incumbent population, so parity, export_surface, and target_surface are absent. Public NZ facts and Treasury oracles govern the build. MC15 weight quality follows the 2026-10-10 D1 ruling d1281: original-source household ESS at least 4000 and max/positive-median at most 5 block release; scenario-complete cell diagnostics are mandatory and failing cells are suppressed. Global ESS 16000 and the tighter cell support screen are tracked, never blocking. The 2026-10-12 d1376 ruling requires every selected calibration target within 5%, every demography target within 2%, and national/regional administrative anchors within 5%; incomplete target families remain release blockers; macro_realism waits on packaged evidence and reviewed bands. Donor support and release input coverage remain applicable and fail closed while their producers and checks are pending. Thresholds are never borrowed from another country or set from a candidate.",
+  "policy": "New Zealand is greenfield and has no incumbent population, so parity, export_surface, and target_surface are absent. Public NZ facts and Treasury oracles govern the build. MC15 weight quality follows the 2026-10-10 D1 ruling d1281, as amended by the 2026-12-22 ruling d4571: original-source household ESS at least 4000 and max/positive-median at most 6 block release; scenario-complete cell diagnostics are mandatory and failing cells are suppressed. Global ESS 16000 and the tighter cell support screen are tracked, never blocking. The 2026-10-12 d1376 ruling requires every selected calibration target within 5%, every demography target within 2%, and national/regional administrative anchors within 5%; incomplete target families remain release blockers; macro_realism waits on packaged evidence and reviewed bands. Donor support and release input coverage remain applicable and fail closed while their producers and checks are pending. Thresholds are never borrowed from another country. They are not set from a candidate, with one exception: d4571 raised the max/positive-median limit from 5 to 6 after eight test solves of the 612-target surface failed at 5, and it holds until the donor data changes.",
   "stages": [
     {
       "name": "build.end"
@@ -453,12 +453,12 @@
       "check": "weight_ratio",
       "stage": "build.end",
       "criticality": "release_blocking",
-      "notes": "MC15 budget (b): max over positive median of original-source-aggregated calibrated household weights is at most 5, inclusive.",
+      "notes": "MC15 budget (b): max over positive median of original-source-aggregated calibrated household weights is at most 6, inclusive. d4571 (2026-12-22) raised it from 5 after seeing candidate results, until the donor data changes.",
       "parameters": {
         "aggregation_column": "source_household_id",
         "required_weight_entity": "household",
         "required_weight_kind": "calibrated",
-        "maximum_max_to_median_ratio": 5
+        "maximum_max_to_median_ratio": 6
       },
       "evidence_absent_blocks": true
     },

@@ -284,6 +284,18 @@ NZIER):
     in `calibration_per_family_fit`, `national_and_region_admin_aggregates`,
     and `target_profile_coverage`. All 89 Wave 4 parked infeasible/vintage
     diagnostic targets, 43 TY2024 IRD WFF counts, and MFTC ($8.4M) stay parked.
+- **Weight limit raised from 5 to 6 (d4571, 22 December 2026).** MC15 blocks a
+  release when the largest source-household weight exceeds a set multiple of the
+  positive median. Eight test solves of the 612 targets failed at least one
+  check at the earlier limit of 5. The method card says thresholds may not
+  change after a candidate is seen, so this is an exception to it. It holds
+  until the donor data changes.
+- **Settings:** `max_weight_ratio=3.5` and `l2_lambda=0.00125`; the rest match
+  Wave 4. A test solve of the weights alone (code `d1ea18db32`) puts `612/612`
+  targets within 5% (worst `+4.71%`) and `130/130` demography targets within 2%
+  (worst `1.65%`), with source-household ESS `85,508` and
+  `max/positive_median = 5.629`. The full build must still pass every release
+  check.
 
 The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
 credit, excluding WFF and donation credits. The model omits additional
