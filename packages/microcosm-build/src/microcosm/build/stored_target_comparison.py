@@ -1285,7 +1285,8 @@ def compare_stored_builds(
                 "(estimate - target) / target; when target is zero, the raw "
                 "estimate-minus-target delta, which the within-tolerance shares "
                 "and the median errors leave out (each scope and group counts "
-                "these rows as zero_target_count)"
+                "these rows as zero_target_count). The medians use training rows only. "
+                "`zero_target_count` covers every row, zero-weight rows included."
             ),
             "held_out_error_rule": (
                 "|estimate - target| / max(|target|, 1), the scale of the build's "

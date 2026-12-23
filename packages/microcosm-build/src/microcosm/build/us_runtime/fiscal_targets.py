@@ -153,6 +153,7 @@ __all__ = [
     "compile_us_fiscal_target_registry",
     "is_us_state_age_band_fact",
     "require_complete_us_s1501_attainment_cells",
+    "require_national_pension_deduction",
     "soi_difference_concept_values",
     "us_fiscal_target_exclusion_receipt",
     "us_state_age_band_population_totals",
@@ -206,6 +207,20 @@ SOI_AMOUNT_MEASURE_VARIABLES: dict[str, str] = us_fiscal_target_register(
 #: Declared in ``us/fiscal_target_registers.json`` (``soi_return_measure_variables``), with the notes on its entries.
 SOI_RETURN_MEASURE_VARIABLES: dict[str, str] = us_fiscal_target_register(
     "soi_return_measure_variables"
+)
+
+# The district files also carry health and IRA measures. Only the national
+# Table 1.4 totals can bind here. An IRA count needs survey records that
+# capture joint IRA and workplace-plan participation.
+_PENSION_DEDUCTION = "self_employed_pension_contribution_ald"
+_PENSION_TOTAL_2023 = f"irs_soi.ty2023.table_1_4.all.{_PENSION_DEDUCTION}"
+_NATIONAL_TABLE_1_4_DEDUCTIONS = frozenset(
+    {
+        _PENSION_DEDUCTION,
+        "self_employed_health_insurance_ald",
+        "self_employed_health_insurance_ald_returns",
+        "ira_deduction_amount",
+    }
 )
 
 
@@ -873,6 +888,12 @@ def compile_us_fiscal_target_registry(
     from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
 
     specs = one_target_per_ledger_cell(specs, prefer=prefer, cell=us_target_quantity)
+    # Partial feeds can omit pensions. If the series is present, neither
+    # an income band nor an earlier year can replace the required total.
+    if str(target_period) == "2024" and any(
+        _measure_id(fact) == _PENSION_DEDUCTION for fact in reference_facts
+    ):
+        require_national_pension_deduction(specs)
     # The invariants of the registry, with one error for all (review of
     # microcosm#1791, step 5): each value is its source value times its
     # factors; each nested district, county (SOI and ACS households) or
@@ -1174,6 +1195,16 @@ def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:
     from microcosm.data.us_critical_targets import is_congressional_district_target
 
     return (is_congressional_district_target(spec.name, spec.metadata),)
+
+
+def require_national_pension_deduction(specs: Sequence[TargetSpec]) -> None:
+    """The national 2024 build requires the pension total even if the series is absent."""
+
+    if not any(spec.name == _PENSION_TOTAL_2023 for spec in specs):
+        raise ValueError(
+            "Missing the IRS Table 1.4 all-returns pension deduction for 2024 "
+            f"calibration. Expected {_PENSION_TOTAL_2023}."
+        )
 
 
 def require_complete_us_s1501_attainment_cells(
@@ -5164,6 +5195,21 @@ def _soi_reference_from_fact(
         if congressional_district_geoid is None:
             return None
     measure_id = _measure_id(fact)
+    if measure_id in _NATIONAL_TABLE_1_4_DEDUCTIONS:
+        table = f"irs_soi.ty{_period_value(fact)}.table_1_4"
+        if (
+            geography_level != "country"
+            or _str_at(fact, "layout", "record_set_id") != table
+            or _source_record_id(fact) != f"{table}.all.{measure_id}"
+            or not _is_all_income_range(fact)
+        ):
+            return None
+        if (
+            measure_id == _PENSION_DEDUCTION
+            and str(target_period) == "2024"
+            and _source_record_id(fact) != _PENSION_TOTAL_2023
+        ):
+            return None
     # The filer count (individuals on returns) compiles at every level like
     # every other SOI measure, so its district rows nest in its Historic
     # Table 2 state rows (ruled 7 December 2026, microcosm#1760). Until then

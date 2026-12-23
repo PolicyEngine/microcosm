@@ -149,6 +149,12 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "s_corp_income": "S corporation income",
             "s_corp_losses": "S corporation losses",
             "salt_deduction": "SALT deduction",
+            "self_employed_health_insurance_ald": (
+                "Self-employed health insurance deduction"
+            ),
+            "self_employed_pension_contribution_ald": (
+                "Self-employed pension deduction"
+            ),
             "tax_exempt_interest_income": "Tax-exempt interest income",
             "taxable_income": "Taxable income",
             "taxable_interest_income": "Taxable interest income",
@@ -156,6 +162,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "taxable_social_security": "Taxable Social Security",
             "tax_filer_individual_count": "Individuals represented by tax returns",
             "tip_income": "Tip income",
+            "traditional_ira_deduction": "Traditional IRA deduction",
             "unemployment_compensation": "Unemployment compensation",
         },
         "jct": {

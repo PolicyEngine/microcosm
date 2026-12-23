@@ -9424,6 +9424,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "compile_us_fiscal_target_registry", fake_compile_registry
     )
+    # This fixture compiles a single payment row without any IRS facts.
+    monkeypatch.setattr(
+        builder, "require_national_pension_deduction", lambda specs: None
+    )
     mark_build_incomplete = builder._mark_build_incomplete
 
     def recorded_mark_build_incomplete(*args, **kwargs):

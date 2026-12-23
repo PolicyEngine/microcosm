@@ -418,6 +418,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     require_complete_us_s1501_attainment_cells,
+    require_national_pension_deduction,
 )
 from microcosm.build.us_runtime.fsa_student_loan_targets import (
     FSA_BOUND_TABLES,
@@ -22414,6 +22415,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             # carries (microcosm#297).
             attainment_targets=args.cps_educational_attainment,
         )
+    require_national_pension_deduction(target_registry.specs)
     if args.cps_educational_attainment:
         # None, or every reviewed S1501 cell: the parity family id cannot
         # tell one compiled cell from 357 (microcosm#297).

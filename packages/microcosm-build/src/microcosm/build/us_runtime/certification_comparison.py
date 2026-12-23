@@ -511,8 +511,10 @@ def input_mass_comparison(
 def comparison_summary(payload: Mapping[str, Any]) -> dict[str, Any]:
     """The scorecard's verdict-free comparison, as certification summarizes
     it: each build's weighted loss on the registry and how many
-    targets each fits more closely. The incumbent is the comparison build,
-    the candidate the build being certified."""
+    targets each fits more closely. The counts cover training rows.
+    `zero_weight` holds the same counts for rows with no weight.
+    The incumbent is the comparison build, the candidate the build being
+    certified."""
 
     comparison = payload["comparison"]
     errors = comparison["per_target_absolute_relative_error"]

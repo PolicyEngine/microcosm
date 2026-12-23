@@ -138,9 +138,30 @@ exclusion register instead.
 - Universe restrictions (e.g. itemized-only) derive from the record set via
   `_soi_return_universe_from_record_set_id`; check the auto-stamp is right
   for the new record set.
-- An unmapped fact is **inert by design** — shipping facts ahead of their
-  wiring is safe and normal (the keogh ALD facts rode the feed unmapped for
-  weeks).
+- An unmapped fact adds no target.
+
+### National Schedule 1 deductions
+
+For 2024 the national build requires the IRS Table 1.4 amount for
+self-employed pensions on Schedule 1, line 16. It uses
+`irs_soi.ty2023.table_1_4.all.self_employed_pension_contribution_ald`.
+An earlier year or an income band cannot replace this total. The compiler
+ages it by the ratio of 2024 to 2023 CBO projected adjusted gross income.
+This is the default for dollar amounts without a matching CBO series.
+The estimate sums `self_employed_pension_contribution_ald` over filers
+after the engine applies contribution limits.
+
+The self-employed health insurance amount and return count have reviewed
+exclusions for every tax year. Too few records carry the deduction.
+Bind both when the tax records carry their own amounts.
+
+The traditional IRA amount will bind when Table 1.4 supplies
+`ira_deduction_amount` for all returns. It will sum
+`traditional_ira_deduction` over filers. A count needs survey records
+that capture joint IRA and workplace-plan participation.
+[Chronicle #504](https://github.com/PolicyEngine/chronicle/issues/504)
+requests both IRA rows and the national pension return count.
+District rows supply none of these targets.
 
 ### National itemized deductions by income
 
