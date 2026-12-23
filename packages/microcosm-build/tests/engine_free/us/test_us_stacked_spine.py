@@ -4259,7 +4259,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
     # Schema 12 places service draws and deductions on the business owner.
-    assert execution["schema_version"] == 12
+    assert execution["schema_version"] == 13
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -10192,6 +10192,22 @@ def test_primary_execution_binding_carries_the_donor_level_pin() -> None:
         _validate_primary_execution_binding(missing)
 
 
+def test_primary_execution_binding_carries_the_owner_property_tax_rule() -> None:
+    # microcosm#2242: so does a pool that left owners without property tax.
+    binding = _primary_execution_binding()
+    _validate_primary_execution_binding(binding)
+
+    changed = deepcopy(binding)
+    changed["qrf"]["owner_property_tax_carry"]["owned_tenures"].pop()
+    with pytest.raises(ValueError, match="owner property tax carry changed"):
+        _validate_primary_execution_binding(changed)
+
+    missing = deepcopy(binding)
+    missing["qrf"].pop("owner_property_tax_carry")
+    with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
+        _validate_primary_execution_binding(missing)
+
+
 def _schema_7_execution_binding() -> dict[str, object]:
     """The config of a pool that placed and pinned over everybody."""
 
@@ -10207,14 +10223,14 @@ def test_a_pin_from_before_the_filer_rule_is_refused() -> None:
     # microcosm#2105: a pool pinned over everybody does not pass the check.
     current = _primary_execution_binding()
     earlier = _schema_7_execution_binding()
-    assert current["schema_version"] == 12
+    assert current["schema_version"] == 13
 
     _validate_primary_execution_binding(current)
     with pytest.raises(ValueError, match="donor-level pin changed"):
         _validate_primary_execution_binding(earlier)
 
 
-@pytest.mark.parametrize("version", [8, 9, 10, 11])
+@pytest.mark.parametrize("version", [8, 9, 10, 11, 12])
 def test_clipped_losses_in_primary_execution_config_are_refused(version) -> None:
     resource = {
         "producer": stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE,

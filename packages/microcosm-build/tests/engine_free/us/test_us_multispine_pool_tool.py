@@ -593,7 +593,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 11
+    assert current["materializer_version"] == 12
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -620,7 +620,8 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
 # microcosm#2242). Version 7 clipped long-term losses. Version 8 split
 # survey retirement contributions by fixed shares. Version 9 gave copied
 # tuition to one student. Version 10 could separate service flags and income.
-@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6, 7, 8, 9, 10))
+# Version 11 left owners who drew no property tax without any.
+@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6, 7, 8, 9, 10, 11))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
@@ -1070,22 +1071,22 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
     checkpoint_store = keywords["checkpoint"].__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 11
+    assert checkpoint_store.base_identity["materializer_version"] == 12
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
     manifest = pool_tool._read_json_object(outputs.manifest)
     diagnostics = pool_tool._read_json_object(outputs.agreement_diagnostics)
     assert pool_tool.POOL_MANIFEST_SCHEMA_VERSION == 10
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 12
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 13
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 11
+    assert manifest["stage_checkpoints"]["materializer_version"] == 12
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {11}
+    } == {12}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -2566,7 +2567,7 @@ def test_pool_checkpoint_store_round_trips_nullable_boolean_families(
         manifest = pool_tool._read_json_object(
             cold_store.checkpoint_manifest_path(stage)
         )
-        assert manifest["materializer_version"] == 12
+        assert manifest["materializer_version"] == 13
         loaded = pool_tool.load_frame_checkpoint(path).frame
         if stage == "assembled":
             assert "fixture_declared_boolean" not in loaded.person
@@ -2603,7 +2604,7 @@ def test_simulated_checkpoint_accepts_both_string_encodings_without_rewrite(
     loaded = pool_tool.load_frame_checkpoint(checkpoint_path)
     canonical_v2_bytes = checkpoint_path.read_bytes()
     canonical_identity = loaded.metadata["identity"]
-    assert loaded.metadata["materializer_version"] == 12
+    assert loaded.metadata["materializer_version"] == 13
     assert any(
         column["dtype"] == str(CANONICAL_STRING_DTYPE)
         for columns in loaded.metadata["frame_schema"]["entities"].values()
@@ -2634,7 +2635,7 @@ def test_simulated_checkpoint_accepts_both_string_encodings_without_rewrite(
     banked_v2_bytes = checkpoint_path.read_bytes()
     assert banked_v2_bytes != canonical_v2_bytes
     assert legacy_metadata["identity"] == canonical_identity
-    assert legacy_metadata["materializer_version"] == 12
+    assert legacy_metadata["materializer_version"] == 13
     assert any(
         column["dtype"] == "object"
         for columns in legacy_metadata["frame_schema"]["entities"].values()
@@ -3009,7 +3010,7 @@ def test_tail_support_contract_identity_mutation_rebuilds_pool_checkpoints(
     assert changed_store.load_deepest() is None
 
 
-@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
 def test_legacy_pool_materializer_artifacts_fail_closed_with_named_receipts(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -3042,9 +3043,9 @@ def test_legacy_pool_materializer_artifacts_fail_closed_with_named_receipts(
             assert manifest["identity"]["materializer_version"] == legacy_version
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 12
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 13
     current_store = _checkpoint_fixture_store(pool_tool, checkpoint_root)
-    assert current_store.base_identity["materializer_version"] == 12
+    assert current_store.base_identity["materializer_version"] == 13
     assert current_store.load_deepest() is None
 
     output = capsys.readouterr().out
@@ -3650,7 +3651,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7, 8, 9, 10, 11))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,

@@ -356,6 +356,8 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 #    changes the survey amounts and the training data for copies.
 # 12: Service placement and net business income change the retirement
 #    deductions and the forest's predictors.
+# 13: An owner household whose copy drew no property tax keeps the survey's
+#    amount (microcosm#2242). Earlier checkpoints hold a zero there.
 #
 # Bump this version whenever any producer above changes a stage output without
 # changing one of the explicit identity fields below. In particular, adding,
@@ -370,7 +372,7 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # normalizes that logical view in memory. Moving between those encodings does
 # not change a producer's scalar output and therefore does not advance this
 # ledger; changing string values or the canonical logical dtype policy does.
-POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 12
+POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 13
 
 _PRIMARY_QRF_N_ESTIMATORS = 100
 _ACS_TRANSFER_N_ESTIMATORS = 100

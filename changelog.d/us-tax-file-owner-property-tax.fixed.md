@@ -1,0 +1,1 @@
+In the US national and pooled builds, homeowners on tax-file copies whose matched return didn't itemize now keep the survey's property tax (microcosm#2242). They had none before. Renters stay at zero, and a home where a return drew property tax keeps that amount. Pools and checkpoints built under the old rule are rebuilt.

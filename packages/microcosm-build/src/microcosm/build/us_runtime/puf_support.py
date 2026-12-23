@@ -133,6 +133,7 @@ __all__ = [
     "PUF_TAX_DETAIL_PERSON_LEAVES",
     "PUF_TAX_DETAIL_PERSON_OUTPUTS",
     "PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE",
+    "PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_RULE",
     "PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE",
     "PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS",
     "PUF_TAX_DETAIL_UNPLACED_TOTALS_RULE",
@@ -161,6 +162,7 @@ __all__ = [
     "puf_tax_detail_clone_mask",
     "puf_recipient_predictor_universe_receipt",
     "puf_tax_detail_donor_level_pin_identity",
+    "puf_tax_detail_owner_property_tax_carry_identity",
     "puf_tax_detail_recipient_share_bound_identity",
     "puf_tax_detail_tail_bound_quantiles_identity",
     "puf_tax_unit_donor_from_arrays",
@@ -762,6 +764,31 @@ def puf_tax_detail_donor_level_pin_identity() -> dict[str, object]:
         "channel": "puf_clone_arm_only",
         "seam": "after_placement_and_sparsification_before_cps_social_security_restore",
         "receipt_min_carriers": _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS,
+    }
+
+
+# A return shows property tax only when it itemizes, so an owner matched to any
+# other return draws zero. The housing step gave every owner household an ACS
+# amount before the frame was copied. An owner household whose copy ends
+# finalization with no property tax gets that amount back (microcosm#2242).
+PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_RULE = "owner_household_zero_total_survey_carry"
+_PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_SCHEMA_VERSION = 1
+_OWNER_PROPERTY_TAX = "real_estate_taxes"
+
+
+def puf_tax_detail_owner_property_tax_carry_identity() -> dict[str, object]:
+    """Return the exact identity of the owner property tax carry."""
+
+    return {
+        "rule": PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_RULE,
+        "schema_version": _PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_SCHEMA_VERSION,
+        "output": _OWNER_PROPERTY_TAX,
+        "source": "same_row_before_finalization",
+        "household_test": "owned_tenure_and_zero_household_total",
+        "owned_tenures": sorted(_HOUSEHOLD_HOMEOWNER_TENURES),
+        "channel": "puf_clone_arm_only",
+        "seam": "after_donor_level_pin_before_cps_social_security_restore",
+        "receipt_min_households": DONOR_AGING_RECEIPT_MIN_RECORDS,
     }
 
 
@@ -2553,6 +2580,12 @@ def finalize_us_puf_tax_detail_predictions(
     hold the named amount outputs; the pin writes one diagnostics record per
     unit.
 
+    After the pin, an owner household on the copied half with no property tax
+    gets back the survey amount its people held before this pass (see
+    :func:`_carry_survey_property_tax_to_owners`). One diagnostics record
+    counts the households. The pin reads the draws alone, so it does not see
+    these amounts.
+
     ``absent_cells`` selects the finalization policy for cells outside the PUF
     clone arm (microcosm#578 audit item 1).  The legacy default reproduces the
     historical global zero-fill byte for byte.  Under
@@ -3148,6 +3181,14 @@ def finalize_us_puf_tax_detail_predictions(
                 person, "taxable_federal_pension_income", preserve_nulls=preserve_nulls
             )
         person.loc[person_puf_mask, "taxable_federal_pension_income"] = federal
+    if _OWNER_PROPERTY_TAX in person_outputs:
+        _carry_survey_property_tax_to_owners(
+            tables,
+            source_person=frame.table("person"),
+            person_puf_mask=copied_people,
+            household_weights=frame.weights_for("household").values,
+            diagnostics=tail_bound_diagnostics,
+        )
     _preserve_cps_reported_social_security(
         tables["person"],
         source_person=frame.table("person"),
@@ -6378,6 +6419,95 @@ def with_us_survey_rental_on_line_26(
         / np.where(total[positions] > 0, total[positions], 1.0)
     )
     return frame.with_columns("person", rental_income=rental)
+
+
+def _carry_survey_property_tax_to_owners(
+    tables: Mapping[str, pd.DataFrame],
+    *,
+    source_person: pd.DataFrame,
+    person_puf_mask: np.ndarray,
+    household_weights: np.ndarray,
+    diagnostics: list[dict[str, object]] | None,
+) -> None:
+    """Give copied owner households with no property tax their survey amount.
+
+    A household on the copied half is filled when ``household.tenure_type``
+    says it owns its home, nobody in it holds property tax after the donor-level
+    pin, and somebody held a positive amount before finalization. That person
+    gets the same amount back, a dependent included. The test is on the whole
+    household, so a home never holds the survey amount on top of one that any
+    of its returns drew. What else a return drew does not matter. An owner can
+    be matched to a renter's return, which has gifts and no property tax.
+
+    A renter's copy stays at zero, and so does an owner whose survey amount is
+    zero. No survey row changes, and no household that holds an amount does. A
+    frame without ``tenure_type`` or without the column changes nothing.
+
+    The record gives the filled households and the owners still at zero. Both
+    can be counted in the published file, and the amounts are the survey's. It
+    withholds a group with fewer households than the donor-aging receipt floor.
+    """
+
+    person, household = tables["person"], tables["household"]
+    if _OWNER_PROPERTY_TAX not in source_person or "tenure_type" not in household:
+        return
+    home = pd.Index(household["household_id"].to_numpy()).get_indexer(
+        person["person_household_id"].to_numpy()
+    )
+    copied = np.asarray(person_puf_mask, dtype=bool)
+    if (home[copied] < 0).any():
+        raise ValueError("The property tax carry needs every copied person's home.")
+    amounts = pd.to_numeric(
+        person.loc[copied, _OWNER_PROPERTY_TAX], errors="coerce"
+    ).to_numpy(dtype=np.float64)
+    if not np.isfinite(amounts).all():
+        raise ValueError(
+            "The property tax carry needs a finite amount on every copied person."
+        )
+    held = (
+        pd.to_numeric(source_person[_OWNER_PROPERTY_TAX], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    owned = (
+        _decode_puf_tenure_values(household["tenure_type"])
+        .isin(_HOUSEHOLD_HOMEOWNER_TENURES)
+        .to_numpy()
+    )
+    copied_home = np.zeros(len(household), dtype=bool)
+    copied_home[home[copied]] = True
+    paying = np.zeros(len(household), dtype=bool)
+    paying[home[copied][amounts != 0.0]] = True
+    unpaid = owned & copied_home & ~paying
+    fill = copied & (held > 0.0) & unpaid[home]
+    person.loc[fill, _OWNER_PROPERTY_TAX] = held[fill]
+    if diagnostics is None:
+        return
+    filled = np.zeros(len(household), dtype=bool)
+    filled[home[fill]] = True
+    weights = np.asarray(household_weights, dtype=np.float64)
+
+    def group(homes: np.ndarray) -> dict[str, object]:
+        count = int(homes.sum())
+        withheld = count < DONOR_AGING_RECEIPT_MIN_RECORDS
+        return {
+            "household_count": None if withheld else count,
+            "weighted_households": None if withheld else float(weights[homes].sum()),
+            "withheld": withheld,
+        }
+
+    record = group(filled)
+    record["weighted_total"] = (
+        None if record["withheld"] else float(held[fill] @ weights[home[fill]])
+    )
+    diagnostics.append(
+        {
+            "output": _OWNER_PROPERTY_TAX,
+            "rule": PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_RULE,
+            "filled": record,
+            "owners_still_at_zero": group(unpaid & ~filled),
+        }
+    )
 
 
 def _preserve_cps_reported_social_security(

@@ -198,6 +198,7 @@ from microcosm.build.us_runtime.puf_support import (
     clone_us_frame_for_puf_support,
     impute_us_puf_tax_detail_support,
     puf_tax_detail_donor_level_pin_identity,
+    puf_tax_detail_owner_property_tax_carry_identity,
     puf_tax_detail_recipient_share_bound_identity,
     puf_tax_detail_tail_bound_quantiles_identity,
     validate_puf_clone_attachment,
@@ -6143,7 +6144,9 @@ def _late_virtual_resource_kind(column: str) -> str:
 #: inputs.
 #: Schema 12 places service draws with their flags and splits retirement
 #: deductions using both business columns.
-PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 12
+#: Schema 13 gives an owner household left with no property tax its survey
+#: amount (microcosm#2242).
+PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION = 13
 
 
 def _late_resource_binding_schema_version(
@@ -6375,14 +6378,16 @@ def _validate_late_resource_binding(
             "tail_bound_quantiles",
             "recipient_share_bound",
             "donor_level_pin",
+            "owner_property_tax_carry",
             "worker_execution",
         }
         if legacy_worker_authentication is not None:
-            # The attested schema-4 pool predates the recipient-share bound and
-            # the donor-level pin and truthfully records neither; it is
-            # admitted for scoring only.
+            # The attested schema-4 pool predates the recipient-share bound, the
+            # donor-level pin and the owner property tax carry, and truthfully
+            # records none of them; it is admitted for scoring only.
             qrf_keys.discard("recipient_share_bound")
             qrf_keys.discard("donor_level_pin")
+            qrf_keys.discard("owner_property_tax_carry")
         if not isinstance(qrf, Mapping) or set(qrf) != qrf_keys:
             raise ValueError(f"{boundary}: late primary-QRF config is malformed.")
         require_nonnegative_integer(qrf.get("seed"), label="QRF seed")
@@ -6433,6 +6438,12 @@ def _validate_late_resource_binding(
             puf_tax_detail_donor_level_pin_identity()
         ):
             raise ValueError(f"{boundary}: late primary-QRF donor-level pin changed.")
+        if legacy_worker_authentication is None and qrf.get(
+            "owner_property_tax_carry"
+        ) != (puf_tax_detail_owner_property_tax_carry_identity()):
+            raise ValueError(
+                f"{boundary}: late primary-QRF owner property tax carry changed."
+            )
         recorded_worker = qrf.get("worker_execution")
         if legacy_worker_authentication is not None:
             if (
@@ -6941,6 +6952,9 @@ def _late_primary_execution_config_binding(
             "tail_bound_quantiles": (puf_tax_detail_tail_bound_quantiles_identity()),
             "recipient_share_bound": (puf_tax_detail_recipient_share_bound_identity()),
             "donor_level_pin": puf_tax_detail_donor_level_pin_identity(),
+            "owner_property_tax_carry": (
+                puf_tax_detail_owner_property_tax_carry_identity()
+            ),
             "worker_execution": _late_primary_qrf_worker_execution_binding(),
         },
         "doctrines": {

@@ -161,6 +161,8 @@ us_immigration_composition_gate
    which materializes `pre_subsidy_rent` and `real_estate_taxes` on ASEC;
    native ACS `RNTP`/`GRNTP` remain predictors and are not relabeled as that
    model input, and ACS rows keep their own property tax from `TAXAMT`.
+   PUF finalization puts either amount back on the copy of an owner household
+   whose returns drew no property tax.
    Targets produced only by the later PUF pass or late source producers are
    excluded from this early authority surface. No population operator selects
    behavior from the source-channel labels.
@@ -279,16 +281,18 @@ us_immigration_composition_gate
    and the loss limits used to match hosts. Older checkpoints cannot resume.
    The canonical stacked authority is version 12, the outer stacked checkpoint
    materializer uses version 15, and the stacked pool stage checkpoint
-   materializer uses version 12 for the retirement draw with net business income.
+   materializer uses version 13, which gives owners without a drawn property
+   tax the survey's amount.
    The outer base identity binds primary-QRF version 7, the ACS universe and
    QBI reconciliation contracts, the tail schema and support contract, and
    late-producer registry schema version 18, including execution-receipt
    contract 4, transition authority 2, resource-semantics receipt 2, and the
    signed static and derivation-mode semantics of every virtual DAG resource.
-   Primary execution config version 12 preserves long-term capital losses
+   Primary execution config version 13 preserves long-term capital losses
    and Schedule C losses. It places service draws with their flags and
    splits retirement deductions using both business columns.
-   It binds the recipient-share bound and the donor-level pin. It assigns a
+   It binds the recipient-share bound, the donor-level pin and the owner
+   property tax carry. It assigns a
    drawn total to the unit's head and spouse. The portable worker identity
    and checkpoint input sidecar use version 2. The companion pool manifest
    uses schema version 10.
@@ -1137,7 +1141,7 @@ and valid. Neither receipt authorizes an upstream null.
 | PUF raw predictor sources | Every filing-status, count, and income component is observed in its declared source universe. Raw WAGP/SEMP authority is present and agrees with mapped leaves; a cross-grain source collision is rejected. A null on any eligible member fails before coercion. | Structure supplies status/count; ACS-native or ASEC-carried earnings supply earnings; early transfer supplies interest, dividends, and gains. | No. ACS under-15 WAGP/SEMP blanks are an exact source-universe state, not transfer starvation; all other source nulls fail. |
 | PUF tax-unit features | Every clone-1 recipient has a finite feature vector. Post-aggregation NaN, `+inf`, and `-inf` are counted by named predictor and rejected before fitting; none is coerced or snapped to zero. | Universe-aware person sums plus tax-unit structural inputs. | No. Eligible member values must be complete; the only special case is an all-child unit whose numeric-zero predictor is explicitly owned and counted by the named universe-zero rule. |
 | Primary QRF banks and chain | Donor/recipient banks are immutable; target order and RNG prefix are contiguous; all targets complete; live recipient identity, source-universe receipt, and feature digest match before finalization. | The processed full PUF donor and strict recipient checkpoint initialized above. | No. Mutation or missing receipt invalidates the bank; it cannot resume under legacy semantics. |
-| Outer pool checkpoint identity and resume | Primary-QRF schema v7, primary execution config v12, portable worker identity v2, tail-manifest schema v4, late-registry schema v18/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v12, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v11. Published schema-4 pools remain readable at materializer versions 3 through 11. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v7 is current. |
+| Outer pool checkpoint identity and resume | Primary-QRF schema v7, primary execution config v13, portable worker identity v2, tail-manifest schema v4, late-registry schema v18/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v13, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4 with materializer v12. Published schema-4 pools remain readable at materializer versions 3 through 12. | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale. A self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v7 is current. |
 | Clone-2 capital-gains tail | Each filing status needs one eligible household per donor strictly above the lower of the weighted 99.5th percentile of positive gains and the ASEC ceiling. Eligibility requires unique single-tax-unit PUF-detail lineage and half-weight capacity for the global maximum assigned donor weight. An adequate status assigns every selected donor once. A thin status skips as a whole and records `insufficient_support`. | Completed clone-1 QRF output and full PUF tail donors. A status with no selected donors records `not_applicable`. | No widening or partial attachment is permitted. All 22 AGI bands provide nearest-first fallback only inside a status. Universe-aware PUF recipients remain eligible, except a tax unit headed by an ACS person under 15, who holds no drawn income (microcosm#2105). |
 | Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in seven derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
 | Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Fifty-one PUF and 32 source targets, with nine overlaps, supply the 74-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |

@@ -2317,6 +2317,8 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"].pop("recipient_share_bound")
     # It predates the donor-level pin too (microcosm#1248) and records none.
     config["qrf"].pop("donor_level_pin")
+    # And the owner property tax carry (microcosm#2242).
+    config["qrf"].pop("owner_property_tax_carry")
     # The attested pool used the percentile alone to select tail donors.
     # Its controls are written out here, so a key added to today's controls
     # can't slip into the old pool as well.

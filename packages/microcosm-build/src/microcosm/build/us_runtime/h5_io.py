@@ -282,14 +282,16 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # one credit. Signed Schedule C income stays, with its qualification flags.
 # 11: Service flags follow survey businesses. Retirement placement and
 # prediction use both business columns.
-US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 11
+# 12: An owner household whose copy drew no property tax keeps the survey's
+# (microcosm#2242).
+US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 12
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps
 # require an explicit publication-compatibility review. Versions 6 (#767) and 7
 # (#2105, #2242) change stage values, not the publication's reading contract.
-# Versions 8 to 11 also change only the amounts and facts stored.
+# Versions 8 to 12 also change only the amounts and facts stored.
 _LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset(
-    {3, 4, 5, 6, 7, 8, 9, 10, 11}
+    {3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 )
 _LEGACY_REQUIRED_STAGE_RECEIPTS = frozenset({"impute", "derive", "seed", "simulate"})
 _STACKED_ONLY_MANIFEST_FIELDS = frozenset(

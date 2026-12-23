@@ -3753,6 +3753,53 @@
                   "receipt_min_carriers"
                  ]
                 },
+                "owner_property_tax_carry": {
+                 "type": "object",
+                 "additionalProperties": false,
+                 "properties": {
+                  "rule": {
+                   "type": "string"
+                  },
+                  "schema_version": {
+                   "type": "integer"
+                  },
+                  "output": {
+                   "type": "string"
+                  },
+                  "source": {
+                   "type": "string"
+                  },
+                  "household_test": {
+                   "type": "string"
+                  },
+                  "owned_tenures": {
+                   "type": "array",
+                   "items": {
+                    "type": "string"
+                   }
+                  },
+                  "channel": {
+                   "type": "string"
+                  },
+                  "seam": {
+                   "type": "string"
+                  },
+                  "receipt_min_households": {
+                   "type": "integer"
+                  }
+                 },
+                 "required": [
+                  "rule",
+                  "schema_version",
+                  "output",
+                  "source",
+                  "household_test",
+                  "owned_tenures",
+                  "channel",
+                  "seam",
+                  "receipt_min_households"
+                 ]
+                },
                 "worker_execution": {
                  "x-spec-surface": "execution_profile",
                  "type": "object",
@@ -3841,6 +3888,7 @@
                 "tail_bound_quantiles",
                 "recipient_share_bound",
                 "donor_level_pin",
+                "owner_property_tax_carry",
                 "worker_execution"
                ]
               },

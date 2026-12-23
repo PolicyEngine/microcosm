@@ -249,17 +249,32 @@ columns), taxable pensions (two) and self-employment income with its SSTB
 share are joint units. The pin runs before the CPS Social Security restore
 (#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 12) requires signed long-term gains,
+primary PUF execution config (schema 13) requires signed long-term gains,
 signed Schedule C amounts and the two education totals. It also covers
 service placement and the retirement splits and binds the pin's identity.
 The late-resource check rejects older stacked configurations. Published
-two-spine pools with materializer versions 3 through 11 remain readable.
+two-spine pools with materializer versions 3 through 12 remain readable.
 The pin matches positive and negative levels separately for each term.
 
 When matching a tail donor to a host, the build estimates the host's
 income from the head and spouse. It nets both capital terms across them
 and limits the loss in that estimate to $3,000 ($1,500 for a separate
 return). The host keeps the full amounts.
+
+### Property tax for owners who don't itemize
+
+A return shows property tax only when it itemizes. An owner household matched
+to any other return would end with none, though 95% of owners in the American
+Community Survey pay some (microcosm#2242). After the pin, a copied household
+that owns its home and has no property tax gets back the amounts its people
+held in the survey. The test is on the whole household, so a home where any
+return drew an amount keeps what was drawn. Whatever else the return drew
+doesn't matter. Renters stay at zero, and so does an owner whose survey amount
+is zero. The pin runs first, so these amounts don't move the level it sets.
+
+The receipt counts the homes filled and the owners still at zero. It withholds
+a group with fewer homes than the donor-aging receipt floor. The primary PUF
+execution config binds the rule's identity as `owner_property_tax_carry`.
 
 ### Self-employed health insurance in the national base
 
