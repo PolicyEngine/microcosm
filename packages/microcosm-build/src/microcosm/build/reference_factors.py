@@ -506,7 +506,7 @@ def factor_fact_selectors(declaration: Mapping) -> tuple[dict, ...]:
         if name in declaration
         for slot in declaration[name]
     ]
-    if "growth" in declaration:
+    if declaration.get("growth") is not None:
         slots.append(declaration["growth"])
     return tuple(
         selector

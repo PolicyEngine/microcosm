@@ -402,13 +402,20 @@ def test_an_operand_reads_through_its_own_and_its_duplicate_checks_selector():
         {"target_schedule": ["x"]},
         {"source_schedule": [{}]},
         {"growth": {}},
-        {"growth": None},
     ],
 )
 def test_a_malformed_declaration_builds_no_filter(declaration):
     """No filter keeps every fact, which leaves the refusal to the step."""
 
     assert fact_filters.fact_filter(lambda: factor_fact_selectors(declaration)) is None
+
+
+def test_a_declaration_without_growth_still_has_selectors():
+    """``growth`` may be null: nothing is projected when all is published."""
+
+    slot = {"selector": {"source_name": "s", "period_value": "2024"}}
+    declaration = {"source_schedule": [slot], "target_schedule": [], "growth": None}
+    assert factor_fact_selectors(declaration) == (slot["selector"],) * 2
 
 
 @pytest.mark.parametrize(
