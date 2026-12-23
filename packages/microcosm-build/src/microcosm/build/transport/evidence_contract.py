@@ -204,6 +204,7 @@ EVIDENCE_KERNEL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType(
         SUPPORT_BOUNDS_REF: (
             _KERNELS,
             "microcosm.build.transport.money_kernels",
+            "microcosm.build.transport.fact_filters",
             "microcosm.build.money_normalization",
             "microcosm.build.reference_factors",
             "microcosm.build.ledger_artifact",
