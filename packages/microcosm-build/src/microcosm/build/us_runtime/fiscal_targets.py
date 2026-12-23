@@ -136,6 +136,7 @@ __all__ = [
     "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
+    "GIFT_COMPARISONS",
     "ITEMIZED_AGI_BANDS",
     "TOP_CHARITY_AMOUNT",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
@@ -377,6 +378,7 @@ _CHARITY_BANDS = (
     ("10m_plus", (math.inf,)),
 )
 TOP_CHARITY_AMOUNT = f"{_CHARITY_CLASSES}.10m_plus.charitable_amount"
+GIFT_COMPARISONS = "national_gift_comparisons"
 _GIFT_MEASURES = frozenset(
     f"charitable_{kind}_{basis}"
     for kind in ("cash", "noncash")
@@ -3593,43 +3595,79 @@ def _without_agi_aliases(spec: TargetSpec) -> TargetSpec:
     return replace(spec, metadata=metadata)
 
 
-def _is_gift_comparison(fact: object) -> bool:
-    measure = _measure_id(fact)
-    if measure not in _GIFT_MEASURES or not _national_itemized_fact(fact):
-        return False
-    table = _str_at(fact, "layout", "record_set_id")
-    name = _source_record_id(fact)
-    if table == _ITEMIZED_TOTALS:
-        return name == f"{table}.all.{measure}" and _is_all_income_range(fact)
-    return (
-        table == _CHARITY_CLASSES
-        and name == f"{table}.10m_plus.{measure}"
-        and _charity_bounds(fact) == (10_000_000, math.inf)
-    )
+def _gift_comparison_problem(
+    table: str, measure: str, name: str, rows: Sequence[object]
+) -> str:
+    """Say why a gift comparison can't be measured. Empty means it can."""
+    if not rows:
+        return "The feed has no such national row."
+    if name in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS or (
+        _is_all_vintage_support_exclusion(name)
+    ):
+        return "A reviewed exclusion covers this row."
+    if len(rows) > 1:
+        return "The feed has this row more than once."
+    fact = rows[0]
+    if _measure_id(fact) != measure or (
+        _str_at(fact, "layout", "record_set_id") != table
+    ):
+        return "The row's table or measure doesn't match its id."
+    value = _parsed_value_or_none(fact)
+    if value is None or not math.isfinite(value) or value < 0:
+        return "The row has no usable value."
+    try:
+        if table == _ITEMIZED_TOTALS:
+            return "" if _is_all_income_range(fact) else "The row has an income range."
+        if _charity_bounds(fact) != (10_000_000, math.inf):
+            return "The row isn't the top class."
+    except (TypeError, ValueError) as exc:
+        return f"The row's income range is invalid. {exc}"
+    return ""
 
 
 def _with_gift_comparisons(
     registry: TargetRegistry, facts: tuple[object, ...], target_period: int | str
 ) -> TargetRegistry:
-    """Measure each type of gift independently on all and top-class itemizers."""
-    added = []
+    """Measure each type of gift independently on all and top-class itemizers.
+
+    These rows carry no loss weight, so a missing or faulty one doesn't stop a
+    build. The receipt names each row left out and says why.
+    """
+    from microcosm.build.us_runtime import target_nesting
+
+    rows: dict[str, list[object]] = {}
     for fact in facts:
-        if not _is_gift_comparison(fact):
-            continue
-        reference = _soi_reference_from_fact(
-            fact, target_period=target_period, gift_comparison=True
-        )
-        if reference is None:
-            raise ValueError(f"Cannot map gift comparison {_source_record_id(fact)}.")
-        spec = target_spec_from_ledger_reference(fact, reference, country="us")
-        if _str_at(fact, "layout", "record_set_id") == _CHARITY_CLASSES:
-            spec = _without_agi_aliases(spec)
-        added.append(as_adjusted(spec))
+        if _national_itemized_fact(fact):
+            rows.setdefault(_source_record_id(fact), []).append(fact)
+    added = []
+    left_out = {}
+    for table, group in ((_ITEMIZED_TOTALS, "all"), (_CHARITY_CLASSES, "10m_plus")):
+        for measure in sorted(_GIFT_MEASURES):
+            name = f"{table}.{group}.{measure}"
+            matches = rows.get(name, [])
+            problem = _gift_comparison_problem(table, measure, name, matches)
+            if problem:
+                left_out[name] = problem
+            else:
+                added.append(_gift_comparison(matches[0], table, target_period))
+    target_nesting.record_pass_receipt(GIFT_COMPARISONS, {"left_out": left_out})
     if not added:
         return registry
     added.sort(key=lambda spec: spec.name)
     _check_exclusion_vintage_scope(spec.name for spec in added)
     return TargetRegistry([*registry.specs, *added], country=registry.country)
+
+
+def _gift_comparison(fact: object, table: str, target_period: int | str) -> TargetSpec:
+    reference = _soi_reference_from_fact(
+        fact, target_period=target_period, gift_comparison=True
+    )
+    if reference is None:
+        raise ValueError(f"Cannot map gift comparison {_source_record_id(fact)}.")
+    spec = target_spec_from_ledger_reference(fact, reference, country="us")
+    if table == _CHARITY_CLASSES:
+        spec = _without_agi_aliases(spec)
+    return as_adjusted(spec)
 
 
 @dataclass(frozen=True)

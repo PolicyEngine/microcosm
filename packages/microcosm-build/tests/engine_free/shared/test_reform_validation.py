@@ -653,9 +653,8 @@ def test_soi_baseline_levels_load_from_default_config():
         assert lv.benchmark_year.startswith("TY")
         assert "SOI" in lv.source
         assert lv.source_url
-        # Levels must be OUT of the calibration target set; the calibrated
-        # national SOI concepts are income lines, EITC, and itemized
-        # components — none of these variables.
+        # A level never tests an income line, the EITC or itemized components,
+        # which the build has always calibrated.
         assert lv.variable not in {
             "adjusted_gross_income",
             "eitc",
@@ -664,6 +663,50 @@ def test_soi_baseline_levels_load_from_default_config():
         }
     income_tax = next(lv for lv in levels if lv.id == "soi_income_tax_net")
     assert income_tax.benchmark_value == pytest.approx(2_042_047_899_000)
+
+
+def test_soi_levels_the_build_aims_at_are_in_sample():
+    from microcosm.build.us_runtime.fiscal_targets import SOI_AMOUNT_MEASURE_VARIABLES
+    from microcosm.build.us_runtime.reform_validation import soi_baseline_level_specs
+
+    levels = soi_baseline_level_specs()
+    marked = {lv.id for lv in levels if lv.in_sample}
+    assert marked == {
+        "soi_ctc_nonrefundable",
+        "soi_ctc_refundable",
+        "soi_education_credits",
+    }
+    # The nonrefundable child credit is calibrated as ``ctc`` capped at the tax.
+    aimed_at = set(SOI_AMOUNT_MEASURE_VARIABLES.values())
+    assert {lv.id for lv in levels if lv.variable in aimed_at} <= marked
+
+
+@pytest.mark.parametrize("simulated", [True, False])
+def test_an_in_sample_level_is_published_as_in_sample(simulated):
+    from microcosm.build.us_runtime.reform_validation import BaselineLevelSpec
+
+    level = BaselineLevelSpec(
+        id="soi_ctc_refundable",
+        name="ACTC",
+        variable="refundable_ctc",
+        period=2024,
+        benchmark_value=3.45e10,
+        benchmark_year="TY2023",
+        source="IRS SOI",
+        source_url="https://example.test",
+        in_sample=True,
+    )
+    payload = reform_validation_payload(
+        (),
+        period=2024,
+        simulate=(lambda reform: _FakeSim({"refundable_ctc": 3.5e10}))
+        if simulated
+        else None,
+        baseline_levels=(level,),
+    )
+    assert payload["reforms"][0]["in_sample"] is True
+    # Nothing out of sample was skipped, so the payload isn't marked partial.
+    assert payload["out_of_sample_simulated"] is True
 
 
 def test_baseline_levels_share_one_simulation_and_emit_rows():

@@ -255,6 +255,11 @@ These inputs measure the year's gifts before percentage limits and before
 carryovers. Cash and noncash gifts plus carryovers exceeded the deduction
 by 30% in 2023. Never add these rows to compare with the deduction.
 
+The build leaves out a row that is missing, repeated, faulty or covered by
+a reviewed exclusion, and `national_gift_comparisons` in the exclusion
+receipt says why. The zero-support check below covers the rest. So does the
+count of rows past the loss cap.
+
 ### JCT comparisons
 
 The national release measures all eleven tax expenditure reforms.

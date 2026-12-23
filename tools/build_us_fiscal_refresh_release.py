@@ -414,6 +414,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    GIFT_COMPARISONS,
     ITEMIZED_AGI_BANDS,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
@@ -14531,7 +14532,11 @@ def _load_warm_start_calibration_npz(
 def _record_top_charity_support(
     receipt: dict[str, Any], result: CalibrationResult | L0RefitResult
 ) -> None:
-    """Count contributing households at final weights before dropping the matrix."""
+    """Count contributing households at final weights before dropping the matrix.
+
+    The entry is ``None`` when the build doesn't aim at the top band.
+    """
+    receipt["top_charity_support"] = None
     for index, target in enumerate(result.problem.targets):
         if target.name != TOP_CHARITY_AMOUNT:
             continue
@@ -22610,6 +22615,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     itemized_bands = last_pass_receipt(receipts, ITEMIZED_AGI_BANDS)
     if itemized_bands:
         fiscal_target_exclusion_receipt[ITEMIZED_AGI_BANDS] = itemized_bands
+    gift_comparisons = last_pass_receipt(receipts, GIFT_COMPARISONS)
+    if gift_comparisons:
+        fiscal_target_exclusion_receipt[GIFT_COMPARISONS] = gift_comparisons
     # Reviewed CMS Medicaid enrollment substitutions (microcosm#386): a state
     # whose point-in-time snapshot is unreported at source ships its cited
     # nearest-prior-month count instead of failing the take-up gate closed.

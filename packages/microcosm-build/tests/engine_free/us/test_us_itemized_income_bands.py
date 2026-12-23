@@ -1,6 +1,8 @@
 """National itemized amounts and counts use the income shares of filing units."""
 
+import ast
 import inspect
+import textwrap
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -845,6 +847,103 @@ def test_gift_comparisons_are_separate_and_leave_training_weights_unchanged():
             assert "itemized_agi_parent" not in row.metadata
 
 
+def _gift_pass(facts, period=2024):
+    totals, _ = _compile(_facts()[:4])
+    with target_nesting.nesting_record() as receipts:
+        registry = fiscal._with_gift_comparisons(totals, tuple(facts), period)
+        receipt = target_nesting.last_pass_receipt(receipts, fiscal.GIFT_COMPARISONS)
+    assert list(registry)[: len(totals.specs)] == list(totals)
+    added = {spec.name for spec in list(registry)[len(totals.specs) :]}
+    return added, receipt["left_out"]
+
+
+@pytest.mark.parametrize(
+    "fault, reason",
+    [
+        ("missing", "no such national row"),
+        ("state", "no such national row"),
+        ("repeated", "more than once"),
+        ("excluded", "reviewed exclusion"),
+        ("excluded_every_year", "reviewed exclusion"),
+        ("alias", "conflicting"),
+        ("no_edge", "isn't the top class"),
+        ("measure", "doesn't match its id"),
+        ("table", "doesn't match its id"),
+        ("value", "no usable value"),
+        ("negative", "no usable value"),
+    ],
+)
+def test_a_faulty_gift_row_is_left_out_with_a_reason(monkeypatch, fault, reason):
+    facts = _gift_facts()
+    name = f"{_CLASSES}.10m_plus.charitable_cash_amount"
+    index = next(i for i, f in enumerate(facts) if fiscal._source_record_id(f) == name)
+    row = facts[index]
+    if fault == "missing":
+        del facts[index]
+    elif fault == "state":
+        row["geography"]["level"] = "state"
+    elif fault == "repeated":
+        facts.append(row)
+    elif fault == "excluded":
+        monkeypatch.setitem(fiscal.US_FISCAL_TARGET_SUPPORT_EXCLUSIONS, name, "Why.")
+    elif fault == "excluded_every_year":
+        monkeypatch.setattr(
+            fiscal, "_is_all_vintage_support_exclusion", lambda other: other == name
+        )
+    elif fault == "alias":
+        row["dimensions"]["agi_lower_usd"] = 5_000_000
+    elif fault == "no_edge":
+        row["universe_constraints"]["constraints"].clear()
+        del row["dimensions"]["agi_lower_usd"]
+    elif fault == "measure":
+        row["observed_measure"]["source_measure_id"] = "charitable_noncash_amount"
+    elif fault == "table":
+        row["layout"]["record_set_id"] = _TABLE_21
+    else:
+        row["value"] = "x" if fault == "value" else -1
+    added, left_out = _gift_pass(facts)
+    assert set(left_out) == {name}
+    assert reason in left_out[name]
+    assert len(added) == 7 and name not in added
+
+
+@pytest.mark.parametrize("edge, reason", [(1, "has an income range"), ("x", "invalid")])
+def test_a_national_gift_row_with_an_income_range_is_left_out(edge, reason):
+    facts = _gift_facts()
+    name = f"{_TABLE_21}.all.charitable_noncash_returns"
+    row = next(f for f in facts if fiscal._source_record_id(f) == name)
+    row["universe_constraints"]["constraints"].append(
+        {
+            "variable": "us:statutes/26/62#adjusted_gross_income",
+            "operator": ">=",
+            "value": edge,
+        }
+    )
+    added, left_out = _gift_pass(facts)
+    assert set(left_out) == {name} and reason in left_out[name]
+    assert len(added) == 7
+
+
+def test_a_feed_without_gift_rows_lists_all_eight():
+    added, left_out = _gift_pass([])
+    assert not added
+    assert set(left_out) == {
+        f"{prefix}.{measure}"
+        for prefix in (f"{_TABLE_21}.all", f"{_CLASSES}.10m_plus")
+        for measure in _GIFT_VALUES
+    }
+
+
+def test_the_whole_compile_survives_a_repeated_and_a_malformed_gift_row():
+    facts = _gift_facts()
+    facts.append(facts[0])
+    facts[1]["dimensions"]["agi_lower_usd"] = 5_000_000
+    registry, _ = _compile([*_facts(), *_charity_classes(), *facts])
+    gifts = [s for s in registry if s.metadata.get("source_measure_id") in _GIFT_VALUES]
+    assert len(gifts) == 6
+    assert len(_bands(registry)) == 18
+
+
 def test_gift_columns_use_person_inputs_for_filing_itemizers(monkeypatch):
     registry, _ = _compile(_gift_facts())
     specs = tuple(s for s in registry if s.family == "irs_soi")
@@ -922,11 +1021,35 @@ def test_top_band_support_uses_positive_final_weights_only(weights, size):
     }
 
 
-def test_release_records_top_support_before_discarding_the_matrix():
-    source = inspect.getsource(load_builder_module()._main)
-    assert source.index(
-        "_record_top_charity_support(itemized_bands, result)"
-    ) < source.index("result = without_constraint_matrix(result)")
+def test_top_band_support_is_null_when_the_band_is_no_target():
+    problem = SimpleNamespace(
+        targets=[SimpleNamespace(name="total")], matrix=csr_array([[1, 1]])
+    )
+    receipt = {}
+    load_builder_module()._record_top_charity_support(
+        receipt, SimpleNamespace(problem=problem, weights=[1, 1])
+    )
+    assert receipt == {"top_charity_support": None}
+
+
+def test_release_records_top_support_after_every_solver_and_before_dropping_it():
+    source = textwrap.dedent(inspect.getsource(load_builder_module()._main))
+    (function,) = ast.parse(source).body
+
+    def steps(call):
+        # Only statements at the top level of the function count as positions.
+        return [
+            index
+            for index, statement in enumerate(function.body)
+            for node in ast.walk(statement)
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == call
+        ]
+
+    solvers = [*steps("calibrate"), *steps("calibrate_l0_refit")]
+    (support,) = steps("_record_top_charity_support")
+    (drop,) = steps("without_constraint_matrix")
+    assert len(solvers) >= 2
+    assert max(solvers) < support < drop
 
 
 def test_comparison_schema_matches_the_live_rule():
