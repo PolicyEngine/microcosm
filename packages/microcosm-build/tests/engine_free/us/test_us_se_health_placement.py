@@ -487,23 +487,66 @@ def test_last_pass_goes_past_a_return_that_is_too_heavy():
     assert receipt["puf_tax_detail"]["not_placed"] == _counts(0, 50000)
 
 
+class _CountedLine(list):
+    reads = 0
+
+    def __getitem__(self, key):
+        self.reads += 1
+        return super().__getitem__(key)
+
+
+def _last_pass(line, weights, limits):
+    group = placement._Group(line, 0.0)
+    moved = np.zeros(len(weights))
+    placement._match_level(
+        group,
+        np.arange(len(weights)),
+        np.asarray(weights, dtype=float),
+        np.asarray(limits, dtype=float),
+        moved,
+        clip=True,
+    )
+    return group, moved
+
+
 def test_last_pass_refuses_heavy_returns_without_walking_every_draw():
-    class Line(list):
-        reads = 0
-
-        def __getitem__(self, key):
-            Line.reads += 1
-            return super().__getitem__(key)
-
+    # The first return takes half the line. The rest would fit twice over what
+    # was there before, but not over what's left.
     n = 500
-    group = placement._Group(Line([(1000.0, 1 / 128)] * n), 0.0)
-    moved = np.zeros(n)
-    weights, limits = np.full(n, 800.0), np.full(n, 500.0)
-    placement._match_level(group, np.arange(n), weights, limits, moved, clip=True)
+    line = _CountedLine([(1000.0, 1 / 128)] * 512)
+    group, moved = _last_pass(
+        line, [2.0, *np.linspace(5, 6, n)], [900.0, *np.full(n, 500.0)]
+    )
+    assert np.flatnonzero(moved).tolist() == [0]
+    assert len(group.remaining) == 256
+    # One look at the top draw for each return, the first return's walk and
+    # the final slice.
+    assert line.reads == (n + 1) + 256 + 1
+
+
+def test_last_pass_walks_once_for_returns_of_one_weight_that_tie():
+    # Each return weighs twice the whole line, so taking it is a tie.
+    n = 500
+    line = _CountedLine([(1000.0, 1.0)] * n)
+    group, moved = _last_pass(line, np.full(n, 2.0 * n), np.full(n, 500.0))
     assert not moved.any()
     assert len(group.remaining) == n
-    # One look at the top amount for each return, and the final slice.
-    assert Line.reads == n + 1
+    assert line.reads == n + n + 1
+
+
+def test_long_line_leaves_the_last_small_draw_its_exact_weight():
+    # 50,000 subtractions of 250.3 would leave 0.99999 of the last draw. The
+    # return of nearly twice its weight still comes closer than no return.
+    n = 50_000
+    group, moved = _last_pass(
+        [(1000.0, 250.3)] * n + [(1000.0, 1.0)],
+        [*np.full(n, 250.3), 1.99999, 1.0],
+        [*np.full(n, 900.0), 800.0, 700.0],
+    )
+    assert moved[:n].all()
+    assert moved[n] > 0
+    assert moved[n + 1] == 0
+    assert group.remaining == []
 
 
 def test_refuses_a_receipt_that_places_more_than_was_drawn(monkeypatch):

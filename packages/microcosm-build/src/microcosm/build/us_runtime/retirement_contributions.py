@@ -96,6 +96,11 @@ _PUF_PREDICTED_COLUMNS = tuple(
 US_RETIREMENT_COPY_TRAINING_ATTR = "retirement_copy_training"
 US_RETIREMENT_SURVEY_DRAW_ATTR = "retirement_survey_draw"
 US_RETIREMENT_WORKPLACE_REMOVALS_ATTR = "retirement_workplace_removals"
+_DRAW_RECEIPT_ATTRS = (
+    US_RETIREMENT_SURVEY_DRAW_ATTR,
+    US_RETIREMENT_COPY_TRAINING_ATTR,
+    US_RETIREMENT_WORKPLACE_REMOVALS_ATTR,
+)
 _PUF_PREDICTORS: tuple[str, ...] = (
     "age",
     "is_male",
@@ -167,14 +172,14 @@ def _numeric_source(frame: pd.DataFrame, column: str) -> np.ndarray:
     return values
 
 
-def _asec_source_mask(frame: pd.DataFrame) -> np.ndarray:
+def _asec_source_mask(frame: pd.DataFrame, *, required: bool = True) -> np.ndarray:
     """Select physical ASEC rows while retaining the legacy all-row source."""
 
     if not has_assembled_support_metadata(frame, entity="person"):
         return np.ones(len(frame), dtype=bool)
     source_channels = support_gate_source_channel_series(frame, entity="person")
     mask = source_channels.eq(BASE_ASEC_SUPPORT_CHANNEL).to_numpy()
-    if not mask.any():
+    if required and not mask.any():
         raise SourceRuntimeError(
             "US retirement-contribution support has no physical ASEC source rows."
         )
@@ -701,6 +706,9 @@ def with_us_retirement_contribution_inputs(
     person = frame.table("person")
 
     stage_person = copy_for_pandas_writes(person)
+    # An earlier call's receipts say nothing about this draw.
+    for key in _DRAW_RECEIPT_ATTRS:
+        stage_person.attrs.pop(key, None)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     copies = _copy_mask(person)
     if copies.any():
@@ -769,11 +777,7 @@ def with_us_retirement_contribution_inputs(
                 f"person for {column!r}."
             )
         person[column] = aligned[column].array
-    for key in (
-        US_RETIREMENT_SURVEY_DRAW_ATTR,
-        US_RETIREMENT_COPY_TRAINING_ATTR,
-        US_RETIREMENT_WORKPLACE_REMOVALS_ATTR,
-    ):
+    for key in _DRAW_RECEIPT_ATTRS:
         if key in output.attrs:
             person.attrs[key] = output.attrs[key]
         else:
@@ -868,7 +872,8 @@ def us_retirement_contributions_summary(frame: Frame) -> dict[str, object]:
         contributions["roth_401k_contributions_desired"] > 0
     )
     # Predictions on copies cannot supply a missing survey participation group.
-    direct = reconciliation_mask if "RETCB_VAL" in person else ~copies
+    # Neither can ACS people, who stay apart without the survey total too.
+    direct = _asec_source_mask(person, required=False) & ~copies
     participation = retirement_participation(contributions, weights * direct)
     # A later pool step clears workplace draws on ACS people with an IRA, so
     # their shares say nothing about the survey draw.

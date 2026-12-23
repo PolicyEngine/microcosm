@@ -72,6 +72,10 @@ from microcosm.build.us_runtime.acs_transfer import (
     AcsImputedInput,
     AcsPersonPredictorExtension,
     TargetFamilies,
+    _complete_predictor_mask,
+    _complete_target_mask,
+    _person_optional_features,
+    _required_person_features,
     required_acs_transfer_inputs,
     resolve_acs_donor_channel,
     transfer_acs_inputs,
@@ -191,9 +195,7 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
 
     Refuses only a donor without the ASEC role or without a column, which the
     pass cannot fit; missing and negative cells are recorded, not refused
-    (the transfer fits on complete donor rows). A donor built before the joint
-    retirement draw has nobody with only a workplace plan, which
-    ``retirement_participation`` shows.
+    (the transfer fits on complete donor rows).
     """
 
     try:
@@ -215,16 +217,8 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
     weights = np.asarray(donor.resolve_weights("person").values, dtype=np.float64)
     weeks = _amounts(person, ACS_LOCAL_WEEKS_UNEMPLOYED_COLUMN)
     uc = _amounts(person, _UNEMPLOYMENT_COMPENSATION)
-    accounts = [c for c in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS if c in person]
     return {
         "channel": channel,
-        "retirement_participation": (
-            retirement_participation(
-                {column: _amounts(person, column) for column in accounts}, weights
-            )
-            if len(accounts) == len(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS)
-            else None
-        ),
         "person_rows": int(len(person)),
         "columns": {
             column: _summary(_amounts(person, column), weights) for column in needed
@@ -242,6 +236,51 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
         if float(weights.sum()) > 0
         else 0.0,
     }
+
+
+def _deferral_fit_participation(
+    donor: Frame, imputed: Sequence[AcsImputedInput]
+) -> dict[str, dict[str, float]] | None:
+    """The accounts of the people each deferral fit learned from.
+
+    The rows are the fit's own complete rows. Someone with an account the fit
+    doesn't need, and doesn't know, is counted apart. A donor built before the
+    joint retirement draw has nobody with only a workplace plan. This only
+    reports: nothing is refused.
+    """
+
+    donor, _ = resolve_acs_donor_channel(donor, ACS_LOCAL_WEEKS_DEFERRALS_DONOR_CHANNEL)
+    person = donor.table("person")
+    accounts = US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS[:4]
+    if not set(accounts) <= set(person):
+        return None
+    amounts = {column: _amounts(person, column) for column in accounts}
+    known = np.isfinite(np.column_stack(tuple(amounts.values()))).all(axis=1)
+    weights = np.asarray(donor.resolve_weights("person").values, dtype=np.float64)
+    answered = _complete_target_mask(
+        person, targets=ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS
+    )
+    features = pd.concat(
+        [
+            _required_person_features(donor, role="donor"),
+            _person_optional_features(donor, role="donor"),
+        ],
+        axis=1,
+    )
+    fits = {}
+    for item in imputed:
+        if item.column != ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS[0]:
+            continue
+        for pattern in item.patterns:
+            rows = answered & _complete_predictor_mask(
+                features, predictors=pattern.predictors
+            )
+            fits[pattern.name] = {
+                "donor_rows": int(rows.sum()),
+                "rows_with_an_unknown_account": int((rows & ~known).sum()),
+                **retirement_participation(amounts, weights * (rows & known)),
+            }
+    return fits
 
 
 @dataclass(frozen=True)
@@ -431,6 +470,9 @@ def with_acs_local_weeks_deferrals(
         "donor_channel": ACS_LOCAL_WEEKS_DEFERRALS_DONOR_CHANNEL,
         "resolved_donor_channel": transfer.resolved_donor_channel,
         "donor": donor_summary,
+        "deferral_fit_participation": _deferral_fit_participation(
+            donor, transfer.imputed_inputs
+        ),
         "families": {
             family: list(targets)
             for family, targets in ACS_LOCAL_WEEKS_DEFERRALS_FAMILIES.items()

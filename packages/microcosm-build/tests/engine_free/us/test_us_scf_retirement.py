@@ -131,7 +131,9 @@ def _excluded(donor: pd.DataFrame) -> dict[str, int]:
     ("changes", "rule"),
     [
         (dict(x11043=14), "plan_answer"),
-        (dict(x4201=3), "more_than_two_plans"),
+        (dict(x4201=3), "invalid_plan_count"),
+        (dict(x4201=-1), "invalid_plan_count"),
+        (dict(x4201=np.nan), "invalid_plan_count"),
         (dict(x11001=-7), "plan_answer"),
         (dict(x11042=-2), "plan_answer"),
         (dict(x4106=5), "main_job"),

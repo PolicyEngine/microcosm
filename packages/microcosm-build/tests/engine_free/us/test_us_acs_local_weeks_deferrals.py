@@ -263,7 +263,9 @@ def _raw_acs(n: int = 24, children: int = 2) -> Frame:
     )
 
 
-def _multispine(monkeypatch, tmp_path, *, weeks_deferrals: bool, calls: list):
+def _multispine(
+    monkeypatch, tmp_path, *, weeks_deferrals: bool, calls: list, donor=None
+):
     """The local lane's seam with the real QRF; only the loader is replaced.
 
     The shared plan transfers ``unemployment_compensation`` (on the PUF role,
@@ -289,7 +291,7 @@ def _multispine(monkeypatch, tmp_path, *, weeks_deferrals: bool, calls: list):
     monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", shared_recorded)
     try:
         return acs_multispine.build_optional_acs_multispine(
-            _support_donor(),
+            _support_donor() if donor is None else donor,
             AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
             target_families={"person": {"shared_uc": (_UC,)}},
             weeks_deferrals=weeks_deferrals,
@@ -372,6 +374,8 @@ def test_a_real_fit_fills_the_acs_rows_from_the_asec_role_only(
     assert receipt["donor_channel"] == receipt["resolved_donor_channel"] == "asec"
     assert receipt["donor"]["person_rows"] == 60
     assert receipt["donor"]["weeks_positive_without_uc_rows"] == 2
+    # This donor has no traditional IRA column, so its account mix is unknown.
+    assert receipt["deferral_fit_participation"] is None
     assert receipt["acs_persons"] == 24
     assert receipt["acs_uc_recipient_rows"] == int((uc > 0).sum())
     for column in ACS_LOCAL_WEEKS_DEFERRALS_COLUMNS:
@@ -428,24 +432,49 @@ def test_the_pass_leaves_every_earlier_draw_unchanged(monkeypatch, tmp_path) -> 
 # ---------------------------------------------------------------------------
 
 
-def test_the_donor_receipt_shows_who_has_only_a_workplace_plan() -> None:
+def test_the_fit_receipt_counts_the_people_each_fit_learned_from(
+    monkeypatch, tmp_path
+) -> None:
     donor = _support_donor()
     person = donor.table("person")
     for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS:
         person[column] = 0.0
-    person.loc[:2, _TRADITIONAL_401K] = 500.0
-    person.loc[2:3, _ROTH_IRA] = 200.0
-    # A missing cell and a tax copy add nobody.
-    person.loc[4, _ROTH_401K] = np.nan
+    person.loc[:4, _TRADITIONAL_401K] = 500.0
+    person.loc[4:6, _ROTH_IRA] = 200.0
+    # The first three look as if they only had a workplace plan. No fit uses
+    # the first. The fit without wages uses the second. Both use the third,
+    # but one of its accounts is unknown.
+    person.loc[0, _ROTH_IRA] = np.nan
+    person.loc[1, "employment_income_before_lsr"] = np.nan
+    person.loc[2, "traditional_ira_contributions_desired"] = np.nan
+    # A tax copy adds nobody.
     person.loc[60:, _ROTH_401K] = 1.0
-    summary = require_acs_local_weeks_deferrals_donor(
-        donor.replace_tables(person=person)
+    result = _multispine(
+        monkeypatch,
+        tmp_path,
+        weeks_deferrals=True,
+        calls=[],
+        donor=donor.replace_tables(person=person),
     )
-    assert summary["retirement_participation"] == {
-        "ira_only": 100.0,
-        "workplace_only": 200.0,
-        "both": 100.0,
-    }
+    receipt = result.provenance["acs_local_weeks_deferrals"]
+    fits = receipt["deferral_fit_participation"]
+    (imputed,) = [
+        item
+        for item in result.provenance["imputed_inputs"]
+        if item["column"] == _TRADITIONAL_401K
+    ]
+    # The ACS children's wages are blank, so they get a fit of their own.
+    assert len(imputed["patterns"]) == 2
+    for pattern in imputed["patterns"]:
+        wages = any("employment" in name for name in pattern["predictors"])
+        assert fits[pattern["name"]] == {
+            "donor_rows": pattern["donor_rows"],
+            "rows_with_an_unknown_account": 1,
+            "ira_only": 200.0,
+            "workplace_only": 100.0 if wages else 200.0,
+            "both": 100.0,
+        }
+        assert pattern["donor_rows"] == (58 if wages else 59)
 
 
 def test_a_donor_without_a_column_or_the_asec_role_is_refused() -> None:
@@ -453,8 +482,6 @@ def test_a_donor_without_a_column_or_the_asec_role_is_refused() -> None:
     summary = require_acs_local_weeks_deferrals_donor(donor)
     assert summary["channel"] == "asec"
     assert summary["columns"][_WEEKS]["positive_rows"] > 0
-    # The mix of accounts needs all five, which this small donor lacks.
-    assert summary["retirement_participation"] is None
     tables = {entity: donor.table(entity) for entity in donor.entities}
     tables["person"] = tables["person"].drop(columns=[_ROTH_IRA])
     reduced = Frame(

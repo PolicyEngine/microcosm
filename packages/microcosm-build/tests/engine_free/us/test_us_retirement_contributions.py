@@ -329,6 +329,54 @@ def test_overlap_keeps_people_without_survey_totals_apart():
     }
 
 
+def test_overlap_keeps_acs_people_apart_without_the_survey_total():
+    stacked = _stacked_frame()
+    person = stacked.table("person").drop(columns="RETCB_VAL")
+    with_total = us_retirement_contributions_summary(stacked)
+    without = us_retirement_contributions_summary(stacked.replace_tables(person=person))
+    for key in ("workplace_share_among_ira_contributors", "survey_joint_participation"):
+        assert without[key] == with_total[key]
+
+
+def test_a_draw_without_copies_drops_the_earlier_receipts(qrf):
+    result = with_us_retirement_contribution_inputs(
+        _tax_draw(joint=True), seed=7, time_period=2024
+    )
+    assert us_retirement_contributions_summary(result)["copy_training"]["rows"] == 4
+    survey = result.table("person")["person_support_clone_index"].eq(0)
+    again = with_us_retirement_contribution_inputs(
+        result.select(survey.to_numpy()), seed=7, time_period=2024
+    )
+    summary = us_retirement_contributions_summary(again)
+    assert summary["copy_training"] is None
+    assert summary["workplace_removals"] is None
+    assert summary["survey_draw"] is not None
+
+
+def test_training_receipt_counts_the_sample_that_the_forest_gets(qrf, monkeypatch):
+    spec = module.us_retirement_contributions_stage_spec()
+    operations = tuple(
+        replace(operation, parameters={**operation.parameters, "max_train_samples": 2})
+        if "max_train_samples" in operation.parameters
+        else operation
+        for operation in spec.operations
+    )
+    monkeypatch.setattr(
+        module,
+        "us_retirement_contributions_stage_spec",
+        lambda: replace(spec, operations=operations),
+    )
+    result = with_us_retirement_contribution_inputs(
+        _tax_draw(joint=True), seed=7, time_period=2024
+    )
+    receipt = us_retirement_contributions_summary(result)["copy_training"]
+    assert len(qrf["training"]) == receipt["rows"] == 2
+    assert receipt["rows_with_account"] == {
+        column: int((qrf["training"][column] > 0).sum())
+        for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+    }
+
+
 def test_loader_reads_the_named_survey_file(monkeypatch):
     seen = {}
 
@@ -833,6 +881,13 @@ def test_overlap_uses_person_weights_within_each_half_and_only_workplace_plans(q
     assert changed["workplace_share_among_ira_contributors"]["traditional_ira"] == {
         "survey": pytest.approx(1 / 2),
         "copies": pytest.approx(2 / 7),
+        "other": None,
+    }
+    assert changed["workplace_share_among_ira_contributors"]["roth_ira"] == {
+        "survey": pytest.approx(2 / 7),
+        # The spouse's IRA cleared their own Roth IRA. Of the three left, with
+        # weights 2, 2 and 5, only the working dependent has a workplace plan.
+        "copies": pytest.approx(2 / 9),
         "other": None,
     }
     assert changed["survey_joint_participation"]["ira_only"] == 7

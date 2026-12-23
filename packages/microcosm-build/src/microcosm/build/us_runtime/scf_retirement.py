@@ -90,7 +90,7 @@ SCF_RETIREMENT_SOURCE_COLUMNS = tuple(
 SCF_RETIREMENT_EXCLUSIONS = (
     "age_sex_or_weight",
     "main_job",
-    "more_than_two_plans",
+    "invalid_plan_count",
     "ira_answer",
     "plan_answer",
 )
@@ -202,7 +202,8 @@ def extract_scf_retirement_donor(
                 or not np.isfinite(row["x42001"])
                 or row["x42001"] <= 0,
                 "main_job": job not in {0, 1, 2},
-                "more_than_two_plans": plans not in {0, 1, 2},
+                # The file describes at most two plans in detail.
+                "invalid_plan_count": plans not in {0, 1, 2},
                 "ira_answer": not np.isfinite(ira).all(),
                 "plan_answer": not np.isfinite(dc),
             }

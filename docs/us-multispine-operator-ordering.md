@@ -348,7 +348,8 @@ us_immigration_composition_gate
    It counts respondents and spouses separately. Each of the five survey
    imputations gets one fifth of its survey weight. Zero weights, unusable
    answers and pooled contributions from mixed IRA and Keogh owners are
-   excluded, and the receipt counts each reason. The public file reports
+   excluded. The receipt counts each excluded person once, under the first
+   rule that fails. The public file reports
    partners and contractors as self-employed. An account balance alone
    cannot establish a contribution.
 
@@ -356,9 +357,11 @@ us_immigration_composition_gate
    of wages and self-employment income. It widens age first, then earnings
    type. A workplace deferral always requires wages. A self-employed
    pension requires self-employment income. The stage stops if no donor
-   qualifies. The SCF describes one main job, so no donor has both kinds of
-   earnings. A person who has both draws from every donor in their age
-   group. Within a group the stage matches weighted ranks of contribution
+   qualifies. A donor's earnings type comes from their one main job, so a
+   donor counts as an employee or as self-employed, never both. An employee
+   can still have Keogh payments. A person with both kinds of earnings draws
+   from every donor in their age group, or of any age if that group is empty.
+   Within a group the stage matches weighted ranks of contribution
    totals. It sorts IDs before using the build seed to break ties. A
    person's mix therefore depends on who else is in the file. A national
    build on fewer households than its base can give someone a different mix.
