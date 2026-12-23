@@ -50,7 +50,7 @@ working through the same layer.
 ### 1. Primitive facts are the neutral layer
 
 `microcosm.frame.concepts` declares the record-level facts a household survey
-observes and that keep their meaning across countries. There are 30, on two
+observes and that keep their meaning across countries. There are 32, on two
 entities. Engine group entities (tax units, benefit units, SPM units,
 families) are engine constructs built from relationships. Today the US unit
 operator builds them from raw CPS roster columns, and the UK adapter requires
@@ -68,6 +68,7 @@ not yet built from them.
 | Financial wealth | `liquid_financial_assets` |
 | Pensions | `private_pension_income`, `public_pension_income` |
 | Work intensity | `usual_weekly_hours`, `weeks_worked` |
+| Job search | `weeks_looking_for_work`, `labour_force_status` |
 | Disability and education | `has_disability`, `educational_attainment`, `education_enrollment`, `enrolled_full_time` |
 | Take-up | `take_up_seed` |
 | Housing | household `tenure`, `rent`, `mortgage_interest`, `mortgage_principal`, `property_tax` |
@@ -610,6 +611,50 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   | 34 | `us_runtime/graph_kernels.py`:343 | US kernels | no |
   | 35 | `us_runtime/graph_kernels.py`:402 | US kernels | no |
   | 36 | `us_runtime/graph_kernels.py`:441 | US kernels | no |
+- Version 4 of `populace-us-cps-asec` declares version 2's six choices and one
+  more, `weeks_looking_not_asked`. It is built on version 2, not version 3, so
+  it has no rent fill; a profile that wants both takes a later version. It
+  stages what version 2 stages, and two more person concepts:
+
+  - `weeks_looking_for_work` from raw `LKWEEKS`: whole weeks, 0 to 52. The
+    survey asks this only of people who worked part of the year. So a zero
+    does not mean that the person did not look for work.
+  - `labour_force_status` from raw `PEMLR`, the status at the interview:
+    1 and 2 `employed`, 3 and 4 `unemployed`, 5 `retired`, 6 `disabled`,
+    7 `other_inactive`, 0 `not_classified`.
+
+  `LKWEEKS` -1 is the "not asked" code. `read_zero` stages it as 0. `refuse`
+  refuses a donor that has it and gives the counts by source year. Under
+  either value the reader refuses a blank, any other negative, a value over
+  52, a fraction, and a `PEMLR` code outside 0 to 7.
+
+  CREATE's receipt gains two entries under `donor_profile`, only under
+  version 4 and all by source year. `weeks_looking_for_work` counts the raw
+  codes -1, 0 and above 0, and the persons with positive weeks and zero usual
+  hours. `labour_force_status` counts each status. The usual hours are raw
+  `HRSWK`, whose codes 0 to 99 are checked too. That last count is reported
+  and never refused.
+
+  The profile reads the raw survey columns only. It never reads
+  `weeks_unemployed`: the US build predicts that column on part of the donor
+  from US unemployment compensation. It reads no other US benefit either. For
+  the same reason the US mapping lists `weeks_looking_for_work` as unmapped,
+  so `decode` cannot fill it from `weeks_unemployed`.
+
+  A donor must carry `LKWEEKS`, `PEMLR` and `HRSWK`, or version 4 refuses it.
+  Older US builds do not carry `PEMLR`.
+
+  Versions 1 to 3 keep their frames and records byte for byte. New Zealand's
+  CREATE, under its own packaged parameters on a synthetic donor, is frozen in
+  `packages/microcosm-build/tests/fixtures/transport_create_nz_baseline/`.
+  Refusal text changes in one place: the unknown-profile refusal now lists
+  version 4. No graph selects version 4.
+
+  This change edits the reader's module, the concept schema and the mappings,
+  so more moves than when version 3 landed. The schema goes to version 4 and
+  its digest changes. Both transport graphs carry the new digest as CREATE's
+  `concept_schema_sha256`. So CREATE and every node after it re-key, and a
+  stored CREATE inventory stops matching.
 - The consuming builder supplies the destination frame declaration after
   transport. New Zealand's group bindings now execute on benefit units built
   from the concept pointers. Belgium's 39 `person_role` bindings on `Child`

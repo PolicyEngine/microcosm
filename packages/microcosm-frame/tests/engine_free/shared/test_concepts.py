@@ -83,7 +83,7 @@ CHRONICLE_FEED = (
 
 #: Pinned schema digest. A change to any concept's declared contract moves it:
 #: bump CONCEPT_SCHEMA_VERSION when the change is deliberate, then re-pin.
-SCHEMA_SHA256 = "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141"
+SCHEMA_SHA256 = "ca254e1d5104fcbab0188853e5e2a34260180e67bd595efd56c06a9c0ed8837e"
 
 
 class TestDeclaredSchema:
@@ -106,6 +106,8 @@ class TestDeclaredSchema:
             "fact:person.public_pension_income",
             "fact:person.usual_weekly_hours",
             "fact:person.weeks_worked",
+            "fact:person.weeks_looking_for_work",
+            "fact:person.labour_force_status",
             "fact:household.tenure",
             "fact:household.rent",
             "fact:household.mortgage_interest",
@@ -196,6 +198,44 @@ class TestDeclaredSchema:
         }
         assert stocks == {"fact:person.liquid_financial_assets"}
 
+    def test_weeks_looking_for_work_are_whole_weeks_and_zero_is_explained(
+        self,
+    ) -> None:
+        item = concept("fact:person.weeks_looking_for_work")
+        assert (item.entity, item.dtype, item.unit) == ("person", "int", Unit.WEEKS)
+        assert (item.period, item.temporal_basis) == (
+            "year",
+            TemporalBasis.ANNUAL_FLOW,
+        )
+        assert item.transport is TransportRule.CARRY
+        assert (item.lower, item.upper, item.nullable) == (0.0, 52.0, False)
+        assert "asks this question only of people who worked part of the year" in (
+            item.definition
+        )
+        assert "Zero does not mean the person did not look" in item.definition
+
+    def test_labour_force_status_is_a_closed_interview_state(self) -> None:
+        item = concept("fact:person.labour_force_status")
+        assert (item.entity, item.dtype, item.unit) == (
+            "person",
+            "str",
+            Unit.CATEGORY,
+        )
+        assert (item.period, item.temporal_basis) == (
+            "point",
+            TemporalBasis.REFERENCE_STATE,
+        )
+        assert item.transport is TransportRule.CARRY
+        assert item.nullable is False
+        assert item.domain == (
+            "employed",
+            "unemployed",
+            "retired",
+            "disabled",
+            "other_inactive",
+            "not_classified",
+        )
+
     def test_the_take_up_seed_is_generated_persistent_state(self) -> None:
         seed = concept("fact:person.take_up_seed")
         assert seed.provenance is ProvenanceClass.GENERATED
@@ -214,7 +254,7 @@ class TestDeclaredSchema:
             concepts_for_entity("tax_unit")
 
     def test_schema_digest_is_pinned(self) -> None:
-        assert CONCEPT_SCHEMA_VERSION == 3
+        assert CONCEPT_SCHEMA_VERSION == 4
         assert concept_schema_sha256() == SCHEMA_SHA256
 
     def test_schema_digest_ignores_alignments(self) -> None:
@@ -262,7 +302,7 @@ class TestConceptValidation:
             for item in CONCEPTS
             if item.temporal_basis is TemporalBasis.ANNUAL_FLOW
         ]
-        assert len(flows) == 14
+        assert len(flows) == 15
         assert {item.period for item in flows} == {"year"}
         assert concept("fact:person.usual_weekly_hours").period == "year"
         for item in CONCEPTS:
@@ -505,7 +545,14 @@ class TestFrameValidation:
     @given(tables=concept_frames(), data=st.data())
     def test_out_of_domain_categories_are_caught(self, tables, data) -> None:
         column = data.draw(
-            st.sampled_from(["sex", "legal_marital_status", "education_enrollment"])
+            st.sampled_from(
+                [
+                    "sex",
+                    "legal_marital_status",
+                    "education_enrollment",
+                    "labour_force_status",
+                ]
+            )
         )
         tables["person"].loc[_person_row(tables), column] = "not_a_category"
         assert (column, "domain") in _violations(tables)
@@ -520,6 +567,7 @@ class TestFrameValidation:
                     ("age", -1),
                     ("usual_weekly_hours", 168.5),
                     ("weeks_worked", 54),
+                    ("weeks_looking_for_work", 53),
                     ("take_up_seed", 1.0),
                     ("employment_income", -0.01),
                     ("liquid_financial_assets", -0.01),

@@ -19,6 +19,7 @@ from microcosm.frame.adapters.policyengine_us_concepts import (
 from microcosm.frame.concepts import (
     ENROLLMENT_DOMAIN,
     HOUSEHOLD_ID_COLUMN,
+    LABOUR_FORCE_STATUS_DOMAIN,
     MARITAL_STATUS_DOMAIN,
     PERSON_HOUSEHOLD_ID_COLUMN,
     PERSON_ID_COLUMN,
@@ -759,6 +760,26 @@ _ASEC_PROFILE_V1_CHOICES = MappingProxyType(
         "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
     }
 )
+_ASEC_PROFILE_V2_CHOICES = MappingProxyType(
+    {
+        **_ASEC_PROFILE_V1_CHOICES,
+        "school_enrollment_college": (
+            "tertiary",
+            "post_secondary_non_tertiary",
+        ),
+        "school_enrollment_high_school": (
+            "upper_secondary",
+            "lower_secondary",
+        ),
+        "school_enrollment_under_16": (
+            "assumed_universal_schooling",
+            "not_enrolled",
+        ),
+    }
+)
+#: Version 4's choice field: what the "not asked" code means in the weeks a
+#: person spent looking for work.
+_WEEKS_NOT_ASKED_FIELD = "weeks_looking_not_asked"
 #: Version 3's choice field: what an exact zero rent means in a household
 #: staged in a rented tenure.
 _RENT_ZERO_FIELD = "zero_rent_in_rented_tenure"
@@ -835,31 +856,44 @@ _PAYER_ZERO_MAP_TAG = "microcosm.donor-profile.payer-zero-fill-map/1"
 #: amounts, what the fill changed and a digest of the fill map. Mortgage
 #: interest and principal are counted and never filled. The fill is an
 #: imputation: that block is its flag, and no per-row flag survives.
+#:
+#: Version 4 declares version 2's six choices and one more. It has no rent
+#: fill; a profile that wants version 3's too takes a later version. It stages
+#: what version 2 stages, and two more person concepts from raw answers:
+#:
+#: - ``weeks_looking_for_work`` from ``LKWEEKS``, whole weeks 0 to 52. The
+#:   survey asks it only of people who worked part of the year, so a zero does
+#:   not mean that the person did not look.
+#: - ``labour_force_status`` from ``PEMLR``: 1 and 2 ``employed``, 3 and 4
+#:   ``unemployed``, 5 ``retired``, 6 ``disabled``, 7 ``other_inactive`` and
+#:   0 ``not_classified``.
+#:
+#: Its choice is ``weeks_looking_not_asked``: what ``LKWEEKS`` -1, the "not
+#: asked" code, means. ``read_zero`` stages it as 0; ``refuse`` refuses a donor
+#: that has it, with the counts by source year. Under either value a blank,
+#: any other negative, a value over 52, a fraction and a ``PEMLR`` code outside
+#: 0 to 7 refuse.
+#:
+#: Under version 4 the record also counts, by source year, the ``LKWEEKS``
+#: codes -1, 0 and above 0, each status, and the persons with positive weeks
+#: and zero usual hours (raw ``HRSWK``), which are counted and never refused.
+#: The profile reads no benefit and no ``weeks_unemployed``: the US build
+#: imputes that column on part of the donor from a US benefit.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
         {
             (_ASEC_PROFILE_NAME, 1): _ASEC_PROFILE_V1_CHOICES,
-            (_ASEC_PROFILE_NAME, 2): MappingProxyType(
-                {
-                    **_ASEC_PROFILE_V1_CHOICES,
-                    "school_enrollment_college": (
-                        "tertiary",
-                        "post_secondary_non_tertiary",
-                    ),
-                    "school_enrollment_high_school": (
-                        "upper_secondary",
-                        "lower_secondary",
-                    ),
-                    "school_enrollment_under_16": (
-                        "assumed_universal_schooling",
-                        "not_enrolled",
-                    ),
-                }
-            ),
+            (_ASEC_PROFILE_NAME, 2): _ASEC_PROFILE_V2_CHOICES,
             (_ASEC_PROFILE_NAME, 3): MappingProxyType(
                 {
                     **_ASEC_PROFILE_V1_CHOICES,
                     _RENT_ZERO_FIELD: ("keep_zero", "draw_from_paying_renters"),
+                }
+            ),
+            (_ASEC_PROFILE_NAME, 4): MappingProxyType(
+                {
+                    **_ASEC_PROFILE_V2_CHOICES,
+                    _WEEKS_NOT_ASKED_FIELD: ("read_zero", "refuse"),
                 }
             ),
         }
@@ -1052,6 +1086,32 @@ _ENROLLMENT_CODES = frozenset({0, 1, 2})
 #: code set can widen the other's.
 _SCHOOL_ENROLLMENT_SOURCE = "A_HSCOL"
 _SCHOOL_ENROLLMENT_CODES = frozenset({0, 1, 2})
+#: CPS ASEC ``LKWEEKS`` (weeks looking for work or on layoff last year), which
+#: profile version 4 reads: -1 not asked, otherwise whole weeks 0 to 52.
+_WEEKS_LOOKING_SOURCE = "LKWEEKS"
+_WEEKS_NOT_ASKED = -1
+_WEEKS_LOOKING_CODES = frozenset({_WEEKS_NOT_ASKED, *range(53)})
+#: CPS ASEC ``PEMLR`` (labour force recode at the interview): 1 employed at
+#: work, 2 employed but absent, 3 unemployed on layoff, 4 unemployed and
+#: looking, 5 retired, 6 disabled, 7 otherwise not in the labour force, 0 not
+#: in universe (children and the armed forces).
+_LABOUR_FORCE_SOURCE = "PEMLR"
+_PEMLR = MappingProxyType(
+    {
+        0: "not_classified",
+        1: "employed",
+        2: "employed",
+        3: "unemployed",
+        4: "unemployed",
+        5: "retired",
+        6: "disabled",
+        7: "other_inactive",
+    }
+)
+#: CPS ASEC ``HRSWK`` (usual weekly hours last year): 0 not in universe,
+#: otherwise 1 to 99. Version 4 only counts with it.
+_USUAL_HOURS_SOURCE = "HRSWK"
+_USUAL_HOURS_CODES = frozenset(range(100))
 #: The raw columns the profile reads, by donor table.
 _PROFILE_COLUMNS = MappingProxyType(
     {
@@ -1161,6 +1221,53 @@ def _by_source_year(years: np.ndarray | None, mask: np.ndarray) -> dict[str, int
     return {str(year): int(count) for year, count in counts.items()}
 
 
+def _job_search(
+    person: pd.DataFrame, years: np.ndarray | None, choices: Mapping[str, str]
+) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+    """Version 4's two person concepts and their counts, in raw person order.
+
+    Reads only the raw ``LKWEEKS``, ``PEMLR`` and ``HRSWK`` codes and checks
+    every one of them.
+    """
+    weeks, _ = _profile_codes(person[_WEEKS_LOOKING_SOURCE], _WEEKS_LOOKING_CODES)
+    labour, _ = _profile_codes(person[_LABOUR_FORCE_SOURCE], frozenset(_PEMLR))
+    hours, _ = _profile_codes(person[_USUAL_HOURS_SOURCE], _USUAL_HOURS_CODES)
+    not_asked = weeks == _WEEKS_NOT_ASKED
+    not_asked_by_year = _by_source_year(years, not_asked)
+    if not_asked.any() and choices[_WEEKS_NOT_ASKED_FIELD] != "read_zero":
+        raise ValueError(
+            f"Donor {_WEEKS_LOOKING_SOURCE} is {_WEEKS_NOT_ASKED} (not asked) for "
+            f"persons by source year {not_asked_by_year}, which this donor profile "
+            "refuses."
+        )
+    status = np.asarray([_PEMLR[code] for code in labour.tolist()], dtype=object)
+    return (
+        {
+            "weeks_looking_for_work": np.where(not_asked, 0, weeks),
+            "labour_force_status": status,
+        },
+        {
+            "weeks_looking_for_work": {
+                "source_column": _WEEKS_LOOKING_SOURCE,
+                "not_asked_by_source_year": not_asked_by_year,
+                "zero_by_source_year": _by_source_year(years, weeks == 0),
+                "positive_by_source_year": _by_source_year(years, weeks > 0),
+                "usual_hours_column": _USUAL_HOURS_SOURCE,
+                "positive_with_zero_usual_hours_by_source_year": _by_source_year(
+                    years, (weeks > 0) & (hours == 0)
+                ),
+            },
+            "labour_force_status": {
+                "source_column": _LABOUR_FORCE_SOURCE,
+                "by_source_year": {
+                    value: _by_source_year(years, status == value)
+                    for value in LABOUR_FORCE_STATUS_DOMAIN
+                },
+            },
+        },
+    )
+
+
 def _donor_spm_unit(store: pd.HDFStore, profile: DonorProfile) -> pd.DataFrame:
     if "/spm_unit" not in store.keys():
         raise ValueError(
@@ -1187,6 +1294,13 @@ def _stage_donor_profile(
     columns_by_table = dict(_PROFILE_COLUMNS)
     if school_enrollment:
         columns_by_table["person"] += (_SCHOOL_ENROLLMENT_SOURCE, "age")
+    job_search = _WEEKS_NOT_ASKED_FIELD in profile.choices
+    if job_search:
+        columns_by_table["person"] += (
+            _WEEKS_LOOKING_SOURCE,
+            _LABOUR_FORCE_SOURCE,
+            _USUAL_HOURS_SOURCE,
+        )
     absent = sorted(
         f"{table}.{column}"
         for table, columns in columns_by_table.items()
@@ -1231,6 +1345,9 @@ def _stage_donor_profile(
             "Donor A_ENRLW or A_FTPT is blank for persons by source year "
             f"{_by_source_year(years, blank)}, which this donor profile refuses."
         )
+    job_values, job_record = (
+        _job_search(person, years, choices) if job_search else ({}, {})
+    )
     unit_ids = pd.Index(_profile_ids(spm_unit["spm_unit_id"]))
     member_ids = _profile_ids(person["person_spm_unit_id"])
     person_ids = _profile_ids(person[PERSON_ID_COLUMN])
@@ -1323,6 +1440,7 @@ def _stage_donor_profile(
         "legal_marital_status": statuses,
         "enrolled_full_time": (enrolled == 1) & (full_time == 1),
         "school_codes": school_codes,
+        "job_search": job_values,
         # Renters whose SPM unit says owner, in raw household order: the
         # households the record counts below, which version 3 never fills.
         "renter_spm_owner": renter & (spm_household != "RENTER"),
@@ -1356,6 +1474,7 @@ def _stage_donor_profile(
             "legal_marital_status": {
                 value: int((statuses == value).sum()) for value in MARITAL_STATUS_DOMAIN
             },
+            **job_record,
         },
     }
 
@@ -1569,6 +1688,7 @@ def _attach_donor_profile(
     concepts_by_table = dict(_PROFILE_CONCEPTS)
     if school_codes is not None:
         concepts_by_table["person"] += ("education_enrollment",)
+    concepts_by_table["person"] += tuple(staged["job_search"])
     present = sorted(
         f"{entity}.{column}"
         for entity, columns in concepts_by_table.items()
@@ -1674,6 +1794,8 @@ def _attach_donor_profile(
                 "under_16_codes_replaced": int((under_16 & (codes != 0)).sum()),
             },
         }
+    for column, values in staged["job_search"].items():
+        person_table[column] = values[person_rows]
     # The reader's final concept validation refuses full time with not_enrolled.
     return {
         "profile": profile.name,

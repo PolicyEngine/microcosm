@@ -8,6 +8,8 @@ against an independent oracle. No test opens a real donor.
 Version 2 also stages school enrollment from the pinned survey code and age.
 Version 3 counts each housing cost's zeros in its paying tenures and can
 fill a zero rent from the rented households that pay one.
+Version 4 is version 2 plus weeks looking for work and labour force status,
+both read from raw survey codes and never from a US benefit.
 """
 
 import itertools
@@ -30,6 +32,7 @@ from hypothesis import strategies as st
 import microcosm.frame.transport as transport_module
 from microcosm.frame.concepts import (
     ENROLLMENT_DOMAIN,
+    LABOUR_FORCE_STATUS_DOMAIN,
     MARITAL_STATUS_DOMAIN,
     RENTED_TENURES,
     SOURCE_HOUSEHOLD_ID_COLUMN,
@@ -75,6 +78,8 @@ SCHOOL_CHOICES = {field: values[0] for field, values in SCHOOL_OFFERED.items()}
 RENT_ZERO_OFFERED = {
     "zero_rent_in_rented_tenure": ("keep_zero", "draw_from_paying_renters"),
 }
+WEEKS_OFFERED = {"weeks_looking_not_asked": ("read_zero", "refuse")}
+WEEKS_CHOICES = {"weeks_looking_not_asked": "read_zero"}
 STAGED = {
     "person": ("legal_marital_status", "enrolled_full_time"),
     "household": ("tenure",),
@@ -109,7 +114,8 @@ def _document(donor_sha256: str, *, version=VERSION, **choices) -> dict:
         "donor_sha256": donor_sha256,
         "choices": {
             **CHOICES,
-            **(SCHOOL_CHOICES if version == 2 else {}),
+            **(SCHOOL_CHOICES if version in (2, 4) else {}),
+            **(WEEKS_CHOICES if version == 4 else {}),
             **choices,
         },
     }
@@ -176,6 +182,7 @@ def test_the_value_sets_live_in_one_place_and_name_the_donor_family():
         (NAME, VERSION): OFFERED,
         (NAME, 2): {**OFFERED, **SCHOOL_OFFERED},
         (NAME, 3): {**OFFERED, **RENT_ZERO_OFFERED},
+        (NAME, 4): {**OFFERED, **SCHOOL_OFFERED, **WEEKS_OFFERED},
     }
     # Every tenure a choice can write is a schema tenure.
     assert set(OFFERED["assisted_renter_tenure"]) <= set(TENURE_DOMAIN)
@@ -245,7 +252,7 @@ BASE = _document("c" * 64)
             "Unknown donor profile format",
         ),
         (_with(BASE, "populace-us", "profile"), "Unknown donor profile"),
-        (_with(BASE, 4, "version"), "Unknown donor profile"),
+        (_with(BASE, 5, "version"), "Unknown donor profile"),
         (_with(BASE, "1", "version"), "int version"),
         (_with(BASE, True, "version"), "int version"),
         (_with(BASE, 1.0, "version"), "int version"),
@@ -2315,13 +2322,13 @@ def test_version_3_parses_each_offered_value_and_is_built_on_version_1():
             "zero_rent_in_rented_tenure": value,
         }
     # The unknown-version and unknown-name refusals list every declared pair,
-    # version 3 now among them, in full.
+    # versions 3 and 4 now among them, in full.
     declared = (
         "declared: [('populace-us-cps-asec', 1), ('populace-us-cps-asec', 2), "
-        "('populace-us-cps-asec', 3)]."
+        "('populace-us-cps-asec', 3), ('populace-us-cps-asec', 4)]."
     )
     for document, unknown in (
-        (_with(BASE, 4, "version"), "'populace-us-cps-asec' version 4"),
+        (_with(BASE, 5, "version"), "'populace-us-cps-asec' version 5"),
         (_with(BASE, "populace-us", "profile"), "'populace-us' version 1"),
     ):
         with pytest.raises(ValueError) as refusal:
@@ -3323,3 +3330,377 @@ def test_two_reads_and_two_subprocess_reads_give_identical_fills(tmp_path):
         *STAGED["person"],
     ]
     assert runs[0]["payer_zeros"]["rent"]["fill_map_sha256"] is not None
+
+
+# --- Version 4: weeks looking for work and labour force status --------------
+
+JOB_CONCEPTS = ["weeks_looking_for_work", "labour_force_status"]
+#: The PEMLR codes the oracle reads, written out independently of the module.
+PEMLR = {
+    0: "not_classified",
+    1: "employed",
+    2: "employed",
+    3: "unemployed",
+    4: "unemployed",
+    5: "retired",
+    6: "disabled",
+    7: "other_inactive",
+}
+WEEKS = [-1, 0, 7, 52, -1, 1]
+STATUSES = [1, 2, 3, 4, 5, 6]
+HOURS = [40, 20, 35, 0, 0, 0]
+
+
+def _job_tables(weeks=WEEKS, statuses=STATUSES, hours=HOURS):
+    tables = _school_tables([40, 38, 10, 45, 42, 12], [0, 2, 1, 0, 0, 0])
+    person = tables["person"]
+    person["source_year"] = [2023, 2023, 2023, 2024, 2024, 2024]
+    person["LKWEEKS"] = weeks
+    person["PEMLR"] = statuses
+    person["HRSWK"] = hours
+    return tables
+
+
+def _by_id(donor, column):
+    person = donor.tables["person"]
+    return dict(zip(person["person_id"].tolist(), person[column], strict=True))
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        (_with(BASE_2, 4, "version"), r"requires choice field\(s\) \['weeks_looking"),
+        (_with(BASE, 4, "version"), r"requires choice field\(s\) \['school_"),
+        *(
+            (
+                _with(document, "read_zero", "choices", "weeks_looking_not_asked"),
+                rf"version {version} declares no choice field",
+            )
+            for version, document in ((1, BASE), (2, BASE_2))
+        ),
+        (
+            _document("c" * 64, version=4, weeks_looking_not_asked="impute"),
+            "must be one of",
+        ),
+        (
+            _document("c" * 64, version=4, zero_rent_in_rented_tenure="keep_zero"),
+            r"version 4 declares no choice field\(s\) \['zero_rent",
+        ),
+    ],
+)
+def test_the_weeks_choice_is_closed_and_requires_version_4(document, message):
+    with pytest.raises(ValueError, match=message):
+        parse_donor_profile(_canonical(document))
+
+
+def test_version_4_is_version_2_plus_the_two_job_search_concepts(tmp_path):
+    path = tmp_path / "donor.h5"
+    pin = _write(path, _job_tables())
+    version2, version4 = (
+        read_populace_us_donor(
+            path, **pin, profile=_profile(pin["sha256"], version=version)
+        )
+        for version in (2, 4)
+    )
+    person = version4.tables["person"]
+    assert [c for c in person if c not in JOB_CONCEPTS] == list(
+        version2.tables["person"]
+    )
+    pd.testing.assert_frame_equal(
+        person.drop(columns=JOB_CONCEPTS), version2.tables["person"]
+    )
+    pd.testing.assert_frame_equal(
+        version4.tables["household"], version2.tables["household"]
+    )
+    assert person["weeks_looking_for_work"].tolist() == [0, 0, 7, 52, 0, 1]
+    assert person["weeks_looking_for_work"].dtype == np.int64
+    assert person["labour_force_status"].tolist() == [PEMLR[c] for c in STATUSES]
+    assert person["labour_force_status"].dtype == person["sex"].dtype
+    assert validate_concept_tables(version4.tables) == ()
+    declared = {"version", "document_sha256", "choices"}
+    record2, record4 = version2.donor_profile, version4.donor_profile
+    assert set(record4) == set(record2) | set(JOB_CONCEPTS)
+    for key in set(record2) - declared:
+        assert record4[key] == record2[key], key
+    assert not set(JOB_CONCEPTS) & set(record2)
+    assert record4["choices"] == {**CHOICES, **SCHOOL_CHOICES, **WEEKS_CHOICES}
+
+
+@pytest.mark.parametrize(("code", "status"), PEMLR.items())
+def test_each_pemlr_code_reads_as_its_status(tmp_path, code, status):
+    tables = _job_tables(statuses=[code, 1, 1, 1, 1, 1])
+    donor = _read(tmp_path, tables=tables, version=4)
+    assert donor.tables["person"]["labour_force_status"].tolist() == [
+        status,
+        *["employed"] * 5,
+    ]
+
+
+def test_every_whole_week_from_0_to_52_is_carried_and_minus_1_reads_zero():
+    codes = np.arange(-1, 53)
+    person = pd.DataFrame({"LKWEEKS": codes, "PEMLR": 1, "HRSWK": 40})
+    values, _ = transport_module._job_search(person, None, WEEKS_CHOICES)
+    assert values["weeks_looking_for_work"].tolist() == [0, *range(53)]
+
+
+@pytest.mark.parametrize("dtype", ["int64", "int8", "float64", "Int64", "Float32"])
+def test_job_search_codes_read_the_same_from_any_real_storage(dtype):
+    person = pd.DataFrame({"LKWEEKS": WEEKS, "PEMLR": STATUSES, "HRSWK": HOURS})
+    expected, record = transport_module._job_search(person, None, WEEKS_CHOICES)
+    values, again = transport_module._job_search(
+        person.astype(dtype), None, WEEKS_CHOICES
+    )
+    assert again == record
+    for name in JOB_CONCEPTS:
+        assert values[name].tolist() == expected[name].tolist()
+        assert values[name].dtype == expected[name].dtype
+
+
+def test_refuse_refuses_a_not_asked_code_with_its_counts(tmp_path):
+    with pytest.raises(
+        ValueError, match=r"LKWEEKS is -1 \(not asked\).*\{'2023': 1, '2024': 1\}"
+    ):
+        _read(
+            tmp_path,
+            tables=_job_tables(),
+            version=4,
+            weeks_looking_not_asked="refuse",
+        )
+
+
+def test_refuse_accepts_a_donor_that_was_always_asked(tmp_path):
+    tables = _job_tables(weeks=[0, 0, 7, 52, 0, 1])
+    refuse = _read(tmp_path, tables=tables, version=4, weeks_looking_not_asked="refuse")
+    read_zero = _read(tmp_path, tables=tables, version=4)
+    pd.testing.assert_frame_equal(refuse.tables["person"], read_zero.tables["person"])
+
+
+@pytest.mark.parametrize("choice", WEEKS_OFFERED["weeks_looking_not_asked"])
+@pytest.mark.parametrize(
+    ("column", "value", "match"),
+    [
+        ("LKWEEKS", np.nan, "1 blank values"),
+        ("LKWEEKS", -2, "codes outside"),
+        ("LKWEEKS", -0.5, "codes outside"),
+        ("LKWEEKS", 53, "codes outside"),
+        ("LKWEEKS", 1.5, "codes outside"),
+        ("LKWEEKS", np.inf, "codes outside"),
+        ("PEMLR", np.nan, "1 blank values"),
+        ("PEMLR", -1, "codes outside"),
+        ("PEMLR", 8, "codes outside"),
+        ("PEMLR", 1.5, "codes outside"),
+        ("HRSWK", np.nan, "1 blank values"),
+        ("HRSWK", -1, "codes outside"),
+        ("HRSWK", 100, "codes outside"),
+    ],
+)
+def test_version_4_refuses_a_bad_raw_code(tmp_path, column, value, match, choice):
+    # No -1 weeks, so only the planted value can refuse.
+    tables = _job_tables(weeks=[0, 0, 7, 52, 0, 1])
+    codes = tables["person"][column].astype("float64")
+    codes.iloc[0] = value
+    tables["person"][column] = codes
+    with pytest.raises(ValueError, match=rf"Donor {column} .*{match}"):
+        _read(tmp_path, tables=tables, version=4, weeks_looking_not_asked=choice)
+
+
+@pytest.mark.parametrize("column", ["LKWEEKS", "PEMLR", "HRSWK"])
+def test_a_missing_job_search_column_refuses_version_4_only(tmp_path, column):
+    tables = _job_tables()
+    del tables["person"][column]
+    # The unread weeks_unemployed never stands in for the raw answer.
+    tables["person"]["weeks_unemployed"] = 3.0
+    with pytest.raises(
+        ValueError, match=rf"needs donor columns \['person\.{column}'\]"
+    ):
+        _read(tmp_path, tables=tables, version=4)
+    assert _read(tmp_path, tables=tables, version=2).donor_profile["version"] == 2
+
+
+def test_version_4_counts_job_search_codes_by_source_year(tmp_path):
+    record = _read(tmp_path, tables=_job_tables(), version=4).donor_profile
+    assert record["weeks_looking_for_work"] == {
+        "source_column": "LKWEEKS",
+        "not_asked_by_source_year": {"2023": 1, "2024": 1},
+        "zero_by_source_year": {"2023": 1, "2024": 0},
+        "positive_by_source_year": {"2023": 1, "2024": 2},
+        "usual_hours_column": "HRSWK",
+        "positive_with_zero_usual_hours_by_source_year": {"2023": 0, "2024": 2},
+    }
+    assert record["labour_force_status"] == {
+        "source_column": "PEMLR",
+        "by_source_year": {
+            "employed": {"2023": 2, "2024": 0},
+            "unemployed": {"2023": 1, "2024": 1},
+            "retired": {"2023": 0, "2024": 1},
+            "disabled": {"2023": 0, "2024": 1},
+            "other_inactive": {"2023": 0, "2024": 0},
+            "not_classified": {"2023": 0, "2024": 0},
+        },
+    }
+
+
+def test_a_donor_without_source_years_counts_under_unrecorded():
+    person = pd.DataFrame({"LKWEEKS": WEEKS, "PEMLR": STATUSES, "HRSWK": HOURS})
+    _, record = transport_module._job_search(person, None, WEEKS_CHOICES)
+    assert record["weeks_looking_for_work"]["positive_by_source_year"] == {
+        "unrecorded": 3
+    }
+
+
+def test_job_search_follows_decoded_person_rows_not_raw_rows():
+    """Persons reach the attach step in reverse order."""
+    households, units, persons = _three_households()
+    persons["age"] = [17, 30, 9]
+    persons["A_HSCOL"] = [1, 2, 0]
+    persons["LKWEEKS"] = [5, -1, 9]
+    persons["PEMLR"] = [3, 1, 0]
+    persons["HRSWK"] = [10, 40, 0]
+    tables, _ = _stage(
+        households, units, persons, _profile("f" * 64, version=4), [2, 0, 1]
+    )
+    person = tables["person"]
+    assert person["person_id"].tolist() == [3, 2, 1]
+    assert person["weeks_looking_for_work"].tolist() == [9, 0, 5]
+    assert person["labour_force_status"].tolist() == [
+        "not_classified",
+        "employed",
+        "unemployed",
+    ]
+
+
+def _add_clones(tables):
+    """Copy every household as the other donor half, sharing its lineage.
+
+    A clone keeps its source person's raw survey answers. The columns the US
+    build imputes on that half, benefits among them, differ on every clone.
+    """
+    person, household = tables["person"], tables["household"]
+    half = {"asec": "puf_tax_detail", "puf_tax_detail": "asec"}
+    persons, households = person.copy(), household.copy()
+    persons["person_id"] = person["person_id"] + 1000
+    persons["person_household_id"] += 1000
+    persons["person_spm_unit_id"] += 1000
+    persons["person_support_channel"] = person["person_support_channel"].map(half)
+    for column in US_BENEFITS:
+        person[column] = 0.0
+        persons[column] = np.arange(1.0, len(person) + 1)
+    households["household_id"] += 1000
+    households["household_support_channel"] = household[
+        "household_support_channel"
+    ].map(half)
+    units = tables["spm_unit"].copy()
+    units["spm_unit_id"] += 1000
+    tables["person"] = pd.concat([person, persons], ignore_index=True)
+    tables["household"] = pd.concat([household, households], ignore_index=True)
+    tables["spm_unit"] = pd.concat([tables["spm_unit"], units], ignore_index=True)
+
+
+#: US benefit columns the donor can carry, raw and derived, with the imputed
+#: ``weeks_unemployed``.
+US_BENEFITS = (
+    "weeks_unemployed",
+    "unemployment_compensation",
+    "UC_VAL",
+    "UC_YN",
+    "SS_VAL",
+    "SSI_VAL",
+    "PAW_VAL",
+    "VET_VAL",
+    "WC_VAL",
+    "DIS_VAL1",
+    "SPM_SNAPSUB",
+    "social_security_retirement",
+    "social_security_disability",
+    "ssi_reported",
+    "tanf_reported",
+    "veterans_benefits",
+    "workers_compensation",
+)
+
+
+def test_every_copy_of_a_source_person_gets_the_same_two_values(tmp_path):
+    tables = _job_tables()
+    _add_clones(tables)
+    donor = _read(tmp_path, tables=tables, version=4)
+    person = donor.tables["person"]
+    copies = person.assign(
+        source=donor.source_person_ids,
+        half=tables["person"]
+        .set_index("person_id")["person_support_channel"]
+        .loc[person["person_id"]]
+        .to_numpy(),
+    ).groupby("source")
+    assert len(copies) == 6
+    assert (copies["half"].nunique() == 2).all()
+    for column in JOB_CONCEPTS:
+        assert (copies[column].nunique() == 1).all(), column
+        # Not a constant column: the values do vary between source persons.
+        assert person[column].nunique() > 1
+
+
+@pytest.mark.parametrize("benefit", US_BENEFITS)
+def test_no_us_benefit_column_changes_a_job_search_concept(tmp_path, benefit):
+    plain = _job_tables()
+    changed = _job_tables()
+    changed["person"][benefit] = [900.0, 0.0, 30.0, 0.0, 12.0, 52.0]
+    before = _read(tmp_path, tables=plain, version=4)
+    after = _read(tmp_path, tables=changed, version=4)
+    for column in JOB_CONCEPTS:
+        assert _by_id(after, column) == _by_id(before, column)
+        assert after.donor_profile[column] == before.donor_profile[column]
+
+
+def test_the_job_search_staging_opens_only_its_three_raw_columns():
+    class Spy:
+        def __init__(self, table):
+            self.table, self.read = table, set()
+
+        def __getitem__(self, column):
+            self.read.add(column)
+            return self.table[column]
+
+    spy = Spy(_job_tables()["person"])
+    transport_module._job_search(spy, None, WEEKS_CHOICES)
+    assert spy.read == {"LKWEEKS", "PEMLR", "HRSWK"}
+
+
+@PROPERTY
+@given(
+    rows=st.lists(
+        st.tuples(
+            st.sampled_from([2022, 2023, 2024]),
+            st.integers(-1, 52),
+            st.integers(0, 7),
+            st.integers(0, 99),
+        ),
+        min_size=1,
+        max_size=30,
+    )
+)
+def test_job_search_staging_and_counts_match_the_oracle(rows):
+    person = pd.DataFrame(rows, columns=["source_year", "LKWEEKS", "PEMLR", "HRSWK"])
+    years = transport_module._source_years(person)
+    values, record = transport_module._job_search(person, years, WEEKS_CHOICES)
+    assert values["weeks_looking_for_work"].tolist() == [
+        max(w, 0) for _, w, _, _ in rows
+    ]
+    assert values["labour_force_status"].tolist() == [PEMLR[c] for _, _, c, _ in rows]
+
+    def count(test):
+        return {
+            str(year): sum(row[0] == year and test(row) for row in rows)
+            for year in sorted({row[0] for row in rows})
+        }
+
+    weeks = record["weeks_looking_for_work"]
+    assert weeks["not_asked_by_source_year"] == count(lambda r: r[1] == -1)
+    assert weeks["zero_by_source_year"] == count(lambda r: r[1] == 0)
+    assert weeks["positive_by_source_year"] == count(lambda r: r[1] > 0)
+    assert weeks["positive_with_zero_usual_hours_by_source_year"] == count(
+        lambda r: r[1] > 0 and r[3] == 0
+    )
+    assert record["labour_force_status"]["by_source_year"] == {
+        status: count(lambda r, status=status: PEMLR[r[2]] == status)
+        for status in LABOUR_FORCE_STATUS_DOMAIN
+    }

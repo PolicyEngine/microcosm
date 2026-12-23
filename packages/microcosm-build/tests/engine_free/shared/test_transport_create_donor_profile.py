@@ -10,7 +10,9 @@ profile version 3 existed, holds CREATE's frame and receipt under profile
 versions 1 and 2 with both CREATE versions, and each run must keep those bytes.
 The same folder holds version 3's CREATE outputs on a purpose-built
 payer-zero donor, under both of its rent choices and both CREATE versions,
-captured after version 3 landed and pinned forward. Synthetic donors only.
+captured after version 3 landed and pinned forward. A third baseline, captured
+before version 4 existed, holds CREATE under New Zealand's own packaged
+parameters. Synthetic donors only.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import pytest
 
 import microcosm.build.transport.codecs as codecs_module
 import microcosm.build.transport.population_kernels as population_kernels_module
+import test_support.microcosm_build.transport_create_nz_baseline as nz_baseline_module
 import test_support.microcosm_build.transport_create_payer_zero_baseline as payer_zero_module
 import test_support.microcosm_build.transport_nz_toy as nz_toy_module
 import test_support.microcosm_build.transport_population as population_module
@@ -124,8 +127,9 @@ DECLARED_ONLY = {"version", "document_sha256", "choices"}
 def _profile_text(donor, *, version=1, **choices) -> str:
     """The document as composition hands it to CREATE: canonical JSON text.
 
-    Version 2 adds the school-enrollment choices and version 3 adds
-    ``zero_rent_in_rented_tenure=keep_zero``; ``choices`` override either.
+    Version 2 adds the school-enrollment choices, version 3 adds
+    ``zero_rent_in_rented_tenure=keep_zero`` and version 4 adds version 2's
+    and ``weeks_looking_not_asked=read_zero``; ``choices`` override any.
     """
     return canonical_json(
         {
@@ -135,7 +139,8 @@ def _profile_text(donor, *, version=1, **choices) -> str:
             "donor_sha256": donor_pin(donor)["sha256"],
             "choices": {
                 **CHOICES,
-                **(SCHOOL_CHOICES if version == 2 else {}),
+                **(SCHOOL_CHOICES if version in (2, 4) else {}),
+                **({"weeks_looking_not_asked": "read_zero"} if version == 4 else {}),
                 **({RENT_ZERO: KEEP_ZERO} if version == 3 else {}),
                 **choices,
             },
@@ -717,6 +722,121 @@ def test_the_fill_through_create_changes_only_eligible_zero_rents(tmp_path, kern
     )
     assert rent["total_amount_after"] == fsum(after.values())
     canonical_json(filled.receipt)
+
+
+NZ_BASELINE = (
+    paths_for("microcosm-build").tests / "fixtures/transport_create_nz_baseline"
+)
+NZ_BASE_COMMIT = "5e17bc7416856b08307df402a1ba27c456112a4f"
+
+
+def test_new_zealands_create_writes_the_same_value_in_every_column(tmp_path):
+    """New Zealand's packaged CREATE keeps the bytes captured before version 4
+    existed: every column of every table, ``take_up_seed`` included, the
+    weights, strata, metadata and receipt. Its donor carries the raw
+    job-search columns, which version 1 must not read."""
+    actual, values = nz_baseline_module.nz_run(tmp_path)
+    expected = decode((NZ_BASELINE / nz_baseline_module.FILE_NAME).read_bytes(), values)
+    frozen, now = json.loads(expected), json.loads(actual)
+    before, after = (
+        {
+            (entity, column["name"]): column
+            for entity, table in document["frame"]["tables"]
+            for column in table["columns"]
+        }
+        for document in (frozen, now)
+    )
+    assert list(after) == list(before)
+    assert ("person", "take_up_seed") in before
+    assert [key for key in before if after[key] != before[key]] == []
+    assert now["receipt"] == frozen["receipt"]
+    assert actual == expected
+    assert now["receipt"]["donor_profile"]["version"] == 1
+    assert not {name for _, name in after} & {
+        "weeks_looking_for_work",
+        "labour_force_status",
+    }
+
+
+def test_the_frozen_new_zealand_baseline_names_its_base_commit_and_digests():
+    provenance = json.loads((NZ_BASELINE / "provenance.json").read_text())
+    assert provenance["kind"] == "transport_create_nz_baseline"
+    assert provenance["base_commit"] == NZ_BASE_COMMIT
+    capture = paths_for("microcosm-build").repository / provenance["capture_module"]
+    recorded = provenance["capture_module_sha256"]
+    assert sha256(capture.read_bytes()).hexdigest() == recorded
+    assert set(provenance["files"]) == {nz_baseline_module.FILE_NAME}
+    for name, value in provenance["files"].items():
+        assert sha256((NZ_BASELINE / name).read_bytes()).hexdigest() == value
+    assert {path.name for path in NZ_BASELINE.iterdir()} == {
+        "provenance.json",
+        *provenance["files"],
+    }
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+def test_a_version_4_profile_adds_only_the_job_search_concepts_through_create(
+    tmp_path, kernel
+):
+    sources = write_population_sources(
+        tmp_path,
+        edit_tables=nz_baseline_module.add_job_search_columns,
+        time_period=2024,
+    )
+    params = _params_for_kernel(kernel, sources)
+    version2, version4 = (
+        run_create(
+            kernel.ref,
+            {**params, "donor_profile": _profile_text(sources.donor, version=version)},
+            _paths(sources),
+        )
+        for version in (2, 4)
+    )
+    added = ["weeks_looking_for_work", "labour_force_status"]
+    person = version4.frame.table("person")
+    assert "take_up_seed" in person
+    pd.testing.assert_frame_equal(
+        person.drop(columns=added), version2.frame.table("person"), check_exact=True
+    )
+    for entity in ENTITIES:
+        if entity != "person":
+            pd.testing.assert_frame_equal(
+                version4.frame.table(entity), version2.frame.table(entity)
+            )
+    by_age = person.set_index("age")
+    assert by_age["weeks_looking_for_work"].to_dict() == {
+        40: 0,
+        38: 0,
+        10: 0,
+        45: 12,
+        42: 52,
+        12: 0,
+    }
+    assert by_age["labour_force_status"].to_dict() == {
+        40: "employed",
+        38: "employed",
+        10: "not_classified",
+        45: "unemployed",
+        42: "unemployed",
+        12: "other_inactive",
+    }
+    assert str(person["weeks_looking_for_work"].dtype) == "int64"
+    assert person["labour_force_status"].dtype == person["legal_marital_status"].dtype
+    record2, record4 = (
+        result.receipt["donor_profile"] for result in (version2, version4)
+    )
+    assert _without(record4, DECLARED_ONLY | set(added)) == _without(
+        record2, DECLARED_ONLY
+    )
+    assert record4["weeks_looking_for_work"] == {
+        "source_column": "LKWEEKS",
+        "not_asked_by_source_year": {"2024": 2},
+        "zero_by_source_year": {"2024": 2},
+        "positive_by_source_year": {"2024": 2},
+        "usual_hours_column": "HRSWK",
+        "positive_with_zero_usual_hours_by_source_year": {"2024": 1},
+    }
+    canonical_json(version4.receipt)
 
 
 def test_a_profiled_create_runs_under_the_executor_with_declared_columns(tmp_path):
