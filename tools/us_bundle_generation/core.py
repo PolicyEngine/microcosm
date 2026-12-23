@@ -1146,8 +1146,9 @@ def build_catalogs() -> dict[str, Any]:
     # leaves (microcosm#1068).
     # The years_since_us_entry output (microcosm#776) adds one more key, and
     # the primary producer's federal share of public pensions (microcosm#2173)
-    # another. The early transfer already declares its pool input.
-    if len(graph_physical_keys) != 136 or len(missing_graph_contracts) != 34:
+    # another. The early transfer already declares its pool input. The two
+    # Lifetime Learning facts (microcosm#253) add two.
+    if len(graph_physical_keys) != 138 or len(missing_graph_contracts) != 34:
         raise ValueError(
             "Canonical producer/catalog closure changed; "
             f"physical_outputs={len(graph_physical_keys)}, "
@@ -1231,9 +1232,10 @@ def build_catalogs() -> dict[str, Any]:
     # policyengine-us 2.180.7 (the two new state formula-owned flags are
     # model_simulated and never enter the pool input surface).
     # microcosm#776 adds years_since_us_entry to the catalog, and
-    # microcosm#2173 the federal pension subset.
-    if len(seen) != 184:
-        raise ValueError(f"Closed US catalog must contain 184 keys, got {len(seen)}.")
+    # microcosm#2173 the federal pension subset. The two Lifetime Learning
+    # facts (microcosm#253) make 186.
+    if len(seen) != 186:
+        raise ValueError(f"Closed US catalog must contain 186 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

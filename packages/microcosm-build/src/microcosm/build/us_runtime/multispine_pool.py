@@ -369,9 +369,9 @@ POOL_ENGINE_INPUT_PROJECTION_CONTRACT = PoolEngineInputProjectionContract(
 
 POOL_SSI_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_person_input", 1),
-    ("declared_absent_engine_input", 572),
+    ("declared_absent_engine_input", 570),
     ("declared_deferred_null_input", 3),
-    ("materialized_pool_input_surface", 111),
+    ("materialized_pool_input_surface", 113),
     ("seed_stage_program_contract", 6),
 )
 """How each SSI input leaf is provisioned, by count.
@@ -384,11 +384,11 @@ is asserted.
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1245),
+    ("declared_absent_engine_input", 1243),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
-    ("materialized_pool_input_surface", 125),
+    ("materialized_pool_input_surface", 127),
     ("pre_clone_source_and_acs_native_engine_input", 2),
     ("preserved_stacked_engine_input", 5),
     ("seed_stage_program_contract", 22),
@@ -401,7 +401,7 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "46117678abfb4f2200fd0bf2bbc2e0a5f6d26d00294073fcda93754411aefff5"
+    "632141d6089931022e264b1c83efd6960db718580af66c608ebe493b8b3aa284"
 )
 """Pinned content digest of all 2,198 post-transfer consumer/input rows."""
 

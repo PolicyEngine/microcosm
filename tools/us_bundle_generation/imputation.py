@@ -2146,13 +2146,14 @@ def _assert_invariants(
         "gap_fill_stacked_spine": (13, 51),
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
-        # Two education totals replaced the tuition target.
-        "primary_puf_qrf": (1, 66),
+        # The family names the tuition the build keeps. The fit draws two
+        # return totals in its place, so its chain has one more target.
+        "primary_puf_qrf": (1, 65),
         "late_producer_dag": (19, 74),
     }
     expected_dtypes = {
         "gap_fill_stacked_spine": {"bool": 20, "float": 30, "int": 1},
-        "primary_puf_qrf": {"bool": 8, "float": 56, "int": 2},
+        "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
         "late_producer_dag": {"bool": 19, "float": 52, "int": 1, "str": 2},
     }
     for stage, (family_count, target_count) in expected.items():
@@ -2179,7 +2180,7 @@ def _assert_invariants(
         len(compiled_schedule["edges"]),
         len(compiled_schedule["waves"]),
         len(graph["ownership_matrix"]),
-    ) != (38, 71, 6, 18):
+    ) != (38, 71, 6, 60):
         raise RuntimeError("US producer graph count invariant changed.")
     input_count = sum(len(node["inputs"]) for node in graph["nodes"])
     authored_output_count = sum(len(node["outputs"]) for node in graph["nodes"])
@@ -2224,7 +2225,12 @@ def _assert_invariants(
     # they read rental_income (microcosm#2254). That is no output of
     # primary_puf_qrf, so each drops its second row for the column (-19 inputs).
     # Each retirement deduction adds a finite input and its primary PUF dependency.
-    expected_graph_counts = (2760, 94, 231, 36, 0, 216)
+    # The tax record settles tuition and its seven credit facts for the copies
+    # (microcosm#253). The two Lifetime Learning facts join the pool, the
+    # primary fit writes all seven facts, and the late education step reads
+    # what it must keep (+24 inputs, +9 authored outputs, +11 compiled outputs,
+    # -1 optional-absence receipt).
+    expected_graph_counts = (2784, 103, 242, 43, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

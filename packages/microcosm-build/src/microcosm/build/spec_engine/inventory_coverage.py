@@ -1032,7 +1032,8 @@ def build_inventory_coverage(
         "primary_predictor_tuples_exact",
         clauses={
             "primary family is not unique": len(primary) == 1,
-            "effective tuple count differs": len(primary_tuples) == 65,
+            "effective tuple count differs": len(primary_tuples)
+            == EXPECTED_INVENTORY_COUNTS["primary_effective_predictor_tuples"],
             "effective tuple digest differs": sha256_json(primary_tuples)
             == EXPECTED_HASHES["primary_tuples"],
             "legacy target order differs": _mapping(
@@ -1043,7 +1044,10 @@ def build_inventory_coverage(
         homes=("/imputation/families", "/imputation/predictor_blocks/puf_tax_detail"),
         consumers=("compiler_ir.node_slices", "legacy_adapter.imputation.primary_qrf"),
         observed={"tuples": len(primary_tuples), "sha256": sha256_json(primary_tuples)},
-        expected={"tuples": 65, "sha256": EXPECTED_HASHES["primary_tuples"]},
+        expected={
+            "tuples": EXPECTED_INVENTORY_COUNTS["primary_effective_predictor_tuples"],
+            "sha256": EXPECTED_HASHES["primary_tuples"],
+        },
     )
     qrf_params = _mapping(
         _mapping(
@@ -1086,7 +1090,8 @@ def build_inventory_coverage(
         "late_split_ledger_exact",
         clauses={
             "late group count differs": len(late) == 19,
-            "late target count differs": late_targets == 72,
+            "late target count differs": late_targets
+            == EXPECTED_INVENTORY_COUNTS["late_targets"],
             "late family digest differs": sha256_json(late)
             == EXPECTED_HASHES["late_families"],
             "legacy late schedule differs": _json_equal(
@@ -1102,7 +1107,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": 19,
-            "targets": 72,
+            "targets": EXPECTED_INVENTORY_COUNTS["late_targets"],
             "sha256": EXPECTED_HASHES["late_families"],
         },
     )
@@ -1216,7 +1221,8 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2756,
+            "input row count differs": input_count
+            == EXPECTED_INVENTORY_COUNTS["producer_inputs"],
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1224,7 +1230,10 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2756, "relation": "source rows preserved exactly"},
+        expected={
+            "rows": EXPECTED_INVENTORY_COUNTS["producer_inputs"],
+            "relation": "source rows preserved exactly",
+        },
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1240,9 +1249,10 @@ def build_inventory_coverage(
         "producer_outputs_exact",
         clauses={
             "compiled outputs differ from typed closure": outputs_exact,
-            "authored output count differs": authored_output_count == 94,
+            "authored output count differs": authored_output_count
+            == EXPECTED_INVENTORY_COUNTS["producer_authored_outputs"],
             "compiled output count differs": compiled.producer_graph.compiled_output_count
-            == 231,
+            == EXPECTED_INVENTORY_COUNTS["producer_compiled_outputs"],
         },
         homes=(
             "/imputation/producer_graph/nodes/*/outputs",
@@ -1257,8 +1267,8 @@ def build_inventory_coverage(
             "compiled_rows": compiled.producer_graph.compiled_output_count,
         },
         expected={
-            "authored_rows": 94,
-            "compiled_rows": 231,
+            "authored_rows": EXPECTED_INVENTORY_COUNTS["producer_authored_outputs"],
+            "compiled_rows": EXPECTED_INVENTORY_COUNTS["producer_compiled_outputs"],
             "relation": "typed closure exact",
         },
     )
@@ -1360,8 +1370,10 @@ def build_inventory_coverage(
             "ownership source and IR differ": _json_equal(
                 source_ownership, compiled_ownership
             ),
-            "ownership row count differs": len(source_ownership) == 18,
-            "ownership cells are not unique": len(set(cell_keys)) == 18,
+            "ownership row count differs": len(source_ownership)
+            == EXPECTED_INVENTORY_COUNTS["ownership_rows"],
+            "ownership cells are not unique": len(set(cell_keys))
+            == EXPECTED_INVENTORY_COUNTS["ownership_rows"],
             "final ownership is ambiguous": final_owner_exact,
             "legacy ownership differs": _json_equal(
                 overlap, expected_imputation.get("overlap_ownership")
@@ -1378,7 +1390,10 @@ def build_inventory_coverage(
             "legacy_adapter.imputation.overlap_ownership",
         ),
         observed={"rows": len(source_ownership), "sha256": overlap.get("sha256")},
-        expected={"rows": 18, "sha256": EXPECTED_HASHES["ownership"]},
+        expected={
+            "rows": EXPECTED_INVENTORY_COUNTS["ownership_rows"],
+            "sha256": EXPECTED_HASHES["ownership"],
+        },
     )
 
     source_manifest = legacy.get("source_manifest")

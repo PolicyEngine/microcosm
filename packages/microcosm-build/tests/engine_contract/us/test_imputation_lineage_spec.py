@@ -133,7 +133,7 @@ def test_complete_bundle_family_inventory(spec: dict[str, object]) -> None:
     }
     assert targets == {
         "gap_fill_stacked_spine": 51,
-        "primary_puf_qrf": 66,
+        "primary_puf_qrf": 65,
         "late_producer_dag": 74,
     }
     early_id = "early/asec_survey_to_acs/person/puf_tax_itemization"
@@ -152,12 +152,12 @@ def test_dashboard_compiles_the_packaged_bundle_without_a_mirror_spec() -> None:
     payload = emit()
     assert payload["spec_binding"]["spec_sha256"] == payload["spec_sha256"]
     assert payload["counts"] == {
-        "imputed_variables": 188,
+        "imputed_variables": 190,
         "families": 33,
         "computed_producers": 38,
-        "boolean": 45,
+        "boolean": 47,
         "amount": 137,
         "categorical": 5,
-        "value_kinds": {"amount": 137, "category": 5, "count": 1, "flag": 45},
+        "value_kinds": {"amount": 137, "category": 5, "count": 1, "flag": 47},
     }
     assert len(payload["known_gaps"]) == 1

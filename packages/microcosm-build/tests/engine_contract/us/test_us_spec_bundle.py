@@ -193,7 +193,7 @@ def test_typed_imputation_reconstructs_all_constants_authority_components(
         "transfer_execution_contract_identities",
     }
     assert payloads["late_producer_resource_semantics"]["producer_count"] == 38
-    assert len(payloads["overlap_ownership"]["ownership"]) == 18
+    assert len(payloads["overlap_ownership"]["ownership"]) == 60
     assert (
         payloads["overlap_ownership"]["sha256"]
         == "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
@@ -304,7 +304,7 @@ def test_authored_imputation_sha256_fields_are_assets_or_policy_identity(
         for resource in primary_node["virtual_resources"]
         if resource["binding"]["resource_kind"] == "primary_puf_execution_config"
     )
-    assert graph["schedule_payload_schema_version"] == 17
+    assert graph["schedule_payload_schema_version"] == 18
     assert graph["execution_receipt_contract"]["version"] == 4
     assert graph["execution_receipt_contract"]["transition_authority"]["version"] == 2
     assert graph["resource_semantics"]["schema_version"] == 2

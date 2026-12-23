@@ -1304,6 +1304,10 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
             "person",
             "attends_eligible_educational_institution_for_american_opportunity_credit",
         ),
+        (
+            "person",
+            "attends_eligible_educational_institution_for_lifetime_learning_credit",
+        ),
         ("person", "business_is_sstb"),
         ("person", "estate_income_would_be_qualified"),
         ("person", "farm_operations_income_would_be_qualified"),
@@ -1313,6 +1317,7 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         ("person", "has_champva_health_coverage_at_interview"),
         ("person", "has_esi"),
         ("person", "has_indian_health_service_coverage_at_interview"),
+        ("person", "has_lifetime_learning_credit_1098_t_or_exception"),
         ("person", "has_marketplace_health_coverage_at_interview"),
         ("person", "has_medicaid_health_coverage_at_interview"),
         ("person", "has_non_marketplace_direct_purchase_health_coverage_at_interview"),
@@ -1343,9 +1348,9 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         ("spm_unit", "receives_snap"),
         ("spm_unit", "takes_up_housing_assistance_if_eligible"),
     }
-    assert len(transferred_registry) == 37
+    assert len(transferred_registry) == 39
     assert transferred == expected
-    assert len(transferred) == 39
+    assert len(transferred) == 41
 
     terminal_registry = {
         (entity, column)
@@ -1417,11 +1422,11 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         for stage, families in boundary_inventory.items()
     } == {
         "assembled": {"boolean": 0, "string": 17},
-        "transferred": {"boolean": 39, "string": 19},
-        "simulated": {"boolean": 39, "string": 19},
+        "transferred": {"boolean": 41, "string": 19},
+        "simulated": {"boolean": 41, "string": 19},
     }
     assert sum(map(len, boundary_inventory["assembled"].values())) == 17
-    assert sum(map(len, boundary_inventory["transferred"].values())) == 58
+    assert sum(map(len, boundary_inventory["transferred"].values())) == 60
     assert boundary_inventory["transferred"] == boundary_inventory["simulated"]
 
 
@@ -1473,22 +1478,22 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         for output in contract.outputs
         if (key := (output.entity, output.column)) in by_column
     ]
-    assert len(registered_occurrences) == 169
+    assert len(registered_occurrences) == 180
     assert Counter(
         metric for _producer, _entity, _column, metric in registered_occurrences
     ) == {
         "monetary_sign_separated": 126,
-        "boolean_incidence": 37,
+        "boolean_incidence": 48,
         "categorical_tvd": 6,
     }
     unique_late_targets = {
         (entity, column): metric
         for _producer, entity, column, metric in registered_occurrences
     }
-    assert len(unique_late_targets) == 94
+    assert len(unique_late_targets) == 96
     assert Counter(unique_late_targets.values()) == {
         "monetary_sign_separated": 71,
-        "boolean_incidence": 20,
+        "boolean_incidence": 22,
         "categorical_tvd": 3,
     }
 
