@@ -787,6 +787,59 @@ def test_the_pooled_runner_runs_the_units_it_is_handed_on_the_files_it_is_handed
     assert all(Path(path).is_file() for path, _sha256 in files.files)
 
 
+def test_a_worker_hands_the_run_the_frame_its_batch_preparation_returns(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """With ``prepare_batch``, the run's per-batch function gets the frame
+    ``prepare_batch`` returns for each batch, after the unit's cells are set
+    on the batch: a batch frame's tables are read-only (``Frame.table``
+    returns a new table), so a preparation returns its own frame instead of
+    writing into the batch's tables (tracker task 3.1 · 7, the local-area
+    take-up runs' reviewed-null fills)."""
+
+    frame = input_loop_identity_frame()
+    plan = builder.household_batch_plan(
+        frame,
+        BATCH_SIZE,
+        refuse_population_aggregates=True,
+        work="The fixture pass",
+    )
+    files = _written_batches(builder, tmp_path / "batches", frame, plan)
+    carried = "takes_up_ssi_if_eligible"
+    prepared = "prepared_batch_marker"
+    cells = [
+        {"person": {carried: np.ones(files[batch].n("person"), dtype=bool)}}
+        for batch in range(len(files))
+    ]
+    prepared_from: list[list[bool]] = []
+
+    def prepare_batch(batch_frame, unit):
+        person = batch_frame.table("person")
+        prepared_from.append(list(person[carried]))
+        return batch_frame.with_columns(
+            "person", **{prepared: np.full(len(person), unit.batch + 1)}
+        )
+
+    seen: list[tuple] = []
+
+    def per_batch(batch_frame, *, batch, batches, refuse_population_aggregates):
+        person = batch_frame.table("person")
+        seen.append((batch, set(person[prepared]), bool(person[carried].all())))
+        return person["person_id"].to_numpy(), np.zeros(len(person), dtype=bool)
+
+    monkeypatch.setattr(builder, "_medicaid_eligibility_batch", per_batch)
+    worker = builder._InputRunWorker(
+        files.files, MEDICAID_ELIGIBILITY_RUN, {}, prepare_batch=prepare_batch
+    )
+    for unit in _medicaid_units(plan, cells):
+        result = worker.run(unit)
+        assert result.failure is None, result.failure
+    assert prepared_from == [
+        [True] * files[batch].n("person") for batch in range(len(files))
+    ]
+    assert seen == [(batch + 1, {batch + 1}, True) for batch in range(len(files))]
+
+
 def test_a_worker_sets_each_unit_s_cells_on_its_batch_before_the_run(
     builder, monkeypatch, tmp_path
 ) -> None:

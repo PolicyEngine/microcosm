@@ -27,6 +27,18 @@ from microcosm.build.uk_runtime.occupation_constants import (
     UK_SOC2020_SUB_MAJOR_GROUPS,
 )
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_aps_occupation import (
     aps_raw_table,
     occupation_frame_tables,
@@ -560,3 +572,64 @@ def test_each_bound_fails_the_gate(evidence, message) -> None:
     result = _gate(evidence)
     assert not result.passed
     assert any(message in failure for failure in result.failures)
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _occupation_frame():
+    person, household, weights = occupation_frame_tables(n_frs=300, n_spi=60)
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person.assign(person_benunit_id=person["person_household_id"]),
+                benunit=pd.DataFrame(
+                    {"benunit_id": household["household_id"].to_numpy()}
+                ),
+                household=household,
+                household_weights=weights,
+                time_period="2024",
+            )
+        )
+    )
+
+
+def _draw_occupations(frame):
+    return UKAPSOccupationStageTransform(
+        stage=_stage(), donor=aps_raw_table(), boosted_max_iter=20
+    )(frame)
+
+
+#: The stage, which also runs ``impute_soc2020_sub_major_group``. It fits a
+#: model, so its digest is recorded per machine.
+_SHARING_STEPS = {
+    "aps_occupation.UKAPSOccupationStageTransform.__call__": SharingStep(
+        run=_draw_occupations,
+        source=_occupation_frame,
+        digest=on_this_machine(
+            "5c62eeedd881f4c1398c0cd7fc7b38d31b59344575c24e1c5d8830583eb6d81c"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

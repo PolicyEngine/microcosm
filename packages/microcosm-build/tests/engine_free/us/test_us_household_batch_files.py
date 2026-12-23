@@ -19,6 +19,7 @@ import pickle
 import tracemalloc
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -319,3 +320,72 @@ def test_a_frame_with_no_batches_writes_no_files(tmp_path) -> None:
     assert batches.files == ()
     assert list(tmp_path.iterdir()) == []
     assert np.asarray(list(batches)).size == 0
+
+
+def test_a_store_refuses_before_its_first_file_without_the_free_disk_asked(
+    tmp_path, monkeypatch
+) -> None:
+    """Asked for more free disk (``required_free_bytes``) than its directory
+    has, the store refuses before it asks for the first batch and leaves no
+    file; asked for ``None``, the default, it checks nothing and writes as
+    before (tracker task 3.1 · 7)."""
+
+    import microcosm.build.us_runtime.household_batch_files as batch_files_module
+
+    free_bytes = 1_000_000
+    asked_about: list[Path] = []
+
+    def disk_usage(directory):
+        asked_about.append(Path(directory))
+        return SimpleNamespace(
+            total=10 * free_bytes, used=9 * free_bytes, free=free_bytes
+        )
+
+    monkeypatch.setattr(batch_files_module.shutil, "disk_usage", disk_usage)
+    batches_asked_for: list[int] = []
+
+    def batch_frames():
+        for number, batch_frame in enumerate(_batch_frames()):
+            batches_asked_for.append(number)
+            yield batch_frame
+
+    refused = tmp_path / "refused"
+    refused.mkdir()
+    with pytest.raises(HouseholdBatchFileError) as refusal:
+        HouseholdBatchFiles(
+            refused,
+            batch_frames(),
+            label=_LABEL,
+            writer=_WRITER,
+            required_free_bytes=free_bytes + 1,
+        )
+    message = str(refusal.value)
+    assert message.startswith(f"{_LABEL} batch files need 1,000,001 bytes free")
+    assert "1,000,000" in message
+    assert str(refused) in message
+    assert asked_about == [refused]
+    assert batches_asked_for == []
+    assert list(refused.iterdir()) == []
+
+    enough = tmp_path / "enough"
+    enough.mkdir()
+    written = HouseholdBatchFiles(
+        enough,
+        batch_frames(),
+        label=_LABEL,
+        writer=_WRITER,
+        required_free_bytes=free_bytes,
+    )
+    assert len(written) == len(list(_batch_frames())) > 0
+
+    asked_about.clear()
+    unchecked = tmp_path / "unchecked"
+    unchecked.mkdir()
+    default = HouseholdBatchFiles(
+        unchecked, _batch_frames(), label=_LABEL, writer=_WRITER
+    )
+    assert asked_about == []
+    assert [
+        _same_frame(read, expected)
+        for read, expected in zip(default, _batch_frames(), strict=True)
+    ] == [True] * len(default)

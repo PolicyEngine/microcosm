@@ -209,8 +209,10 @@ def test_complete_graph_records_an_unrequested_native_scorecard():
     assert report["comparisons"]["matched_size_scorecard"]["status"] == "not_required"
     assert report["ready_for_external_review"]
     assert not report["release_authorized"]
+    # Every entry the full build evaluates: the check file without
+    # calibration.household_base and national_release.final (2.1 · 1).
     assert set(report["gate_coverage"]["declared"]) == {
-        entry.id for entry in load_country_spec("uk").gates.gates
+        entry.id for entry in uk_full_gate_manifest().gates
     }
 
 

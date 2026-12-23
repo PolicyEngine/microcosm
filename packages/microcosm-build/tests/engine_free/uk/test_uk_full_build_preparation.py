@@ -169,7 +169,13 @@ def test_prepare_real_checkpoint_preserves_source_year_and_wires_preflight(
         resume="require",
     )
     assert replay.nodes["uk.full.spine_checkpoint"].hit
-    assert not args.out.exists()
+    # Preparing writes under --out only the stage calibration.household_base
+    # it ran and saved for the build's calibration part (2.1 · 1); the build
+    # writes everything else.
+    written = [path for path in args.out.rglob("*") if path.is_file()]
+    assert [path.relative_to(args.out).parts[-2:] for path in written] == [
+        (".check_runs", "calibration.household_base.json")
+    ]
 
 
 @pytest.mark.parametrize("damage", ["identity", "gate_bytes"])
@@ -603,7 +609,10 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     its spine's (microcosm#931), so a release candidate on a sampled spine is
     refused at preparation, where the spine's sampling is read (its sidecar's,
     or the request's own --sample-fraction), and a candidate build on it
-    records the spine's rung and seed, its identity digest among them."""
+    records the spine's rung and seed, its identity digest among them. On a
+    household base read from a file the refusal is the household-base
+    stage's check run's, which takes the base's sampling as its reduction
+    and refuses a reduced release candidate when it opens (2.1 · 1)."""
     from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
 
     # A seed other than the role's default (578), so a seed the run did not
@@ -619,10 +628,15 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     release = _dense_args(
         route, request, tmp_path, "--release-candidate", *supports, sampling=sampling
     )
-    with pytest.raises(ValueError, match="Sampled builds cannot request release"):
+    refusal = (
+        "a reduced build cannot be a release candidate"
+        if route == "input_h5"
+        else "Sampled builds cannot request release"
+    )
+    with pytest.raises(ValueError, match=refusal):
         cli.prepare_full_build(release)
-    assert (release.sample_fraction, release.n_clones) == (0.1, 1)
     if route == "spine_request":
+        assert (release.sample_fraction, release.n_clones) == (0.1, 1)
         (raw,) = request.getfixturevalue("spine_request").requests
         assert raw.release_candidate is True and raw.sample_fraction == 0.1
     candidate = _dense_args(route, request, tmp_path / "candidate", sampling=sampling)
