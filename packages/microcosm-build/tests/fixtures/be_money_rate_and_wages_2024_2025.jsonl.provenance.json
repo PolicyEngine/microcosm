@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "be_money_rate_and_wages_fixture",
+  "use": "test_be_family_benefits_run.py runs be.money.normalize on these facts, beside its population extracts.",
+  "source": {
+    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json)",
+    "chronicle_source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
+    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
+  },
+  "selection": "The artifact's three consumer_facts.jsonl lines that Belgium's money files select: Eurostat's 2024 average of US dollars per euro (ert_bil_eur_a), and FPB's gross wages and salaries for 2024 and 2025 (outlook table 11). Copied byte for byte in artifact order.",
+  "lines": [
+    {
+      "artifact_line": 59,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:9f3fc6250d094755b6206244",
+      "period": 2024,
+      "assertion": "observation",
+      "value": 1.0824,
+      "sha256": "389647acf92b9306c0df07638d0752c1fb947382b47735b375ea6d2847825e9f"
+    },
+    {
+      "artifact_line": 486,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:3f218bf97d2095d193e6f5b4",
+      "period": 2024,
+      "assertion": "observation",
+      "value": 233079000000,
+      "sha256": "0d1add783bf5e2d1c76f18baad9c86976af212261c85ef063acced57512c6328"
+    },
+    {
+      "artifact_line": 585,
+      "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55",
+      "period": 2025,
+      "assertion": "observation",
+      "value": 240536000000,
+      "sha256": "7dcd44cd2d522e4da9a0169e47194fbbbca1e125489ab6df1c2f4fb64a3fb471"
+    }
+  ],
+  "output_sha256": "603bb314c8ef6119b0f6fa9c0c34c094b9275b907b642a6dda98f257891e40e6",
+  "refresh": "Re-extract when be/chronicle_feed.json's pin moves or a money file selects another fact."
+}

@@ -60,6 +60,7 @@ from microcosm.build.transport.reference_selection import selection_resources
 from microcosm.build.transport.target_kernels import parse_reference_document
 from microcosm.graph.canonical import canonical_json
 from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
 
 _PATHS = paths_for("microcosm-build")
@@ -724,6 +725,8 @@ def test_invented_status_is_refused(spec, decided, status):
         ("holdout_references", "onss_worker_personal_contributions"),
         ("holdout_references", "nbb_household_gross_disposable_income"),
         ("diagnostic_references", "fpb_gross_wages_and_salaries"),
+        ("diagnostic_references", "rsz_people_with_pay"),
+        ("diagnostic_references", "rsz_pay"),
     ],
 )
 def test_undecided_row_switched_on_is_refused(spec, decided, resource, name):
@@ -1325,3 +1328,105 @@ def test_session_record_needs_an_approving_review_of_its_rows(decided):
         "review.sha256",
         "review.verdict",
     ]
+
+
+def _pay_group(rows):
+    """A made-up list entry for five pay rows, as if d4552 were a yes."""
+    (period,) = {row["period"] for row in rows}
+    return {
+        "status": "adopted_d4552",
+        "card_row": rows[0]["metadata"]["method_card_row"],
+        "resource": "precal_references",
+        "period": period,
+        "purpose": _purpose(rows[0]),
+        "decision": {
+            "id": "d4552",
+            "decided_by": "Max",
+            "decided_on": "2026-12-31",
+            "words": "invented for this test",
+            "scope": "invented for this test",
+        },
+        "review": None,
+        "rows": [
+            {
+                "name": row["name"],
+                "selector_sha256": generator.selector_digest(row),
+                "filter": row.get("filter"),
+                "metadata": _unknown_metadata(row),
+            }
+            for row in rows
+        ],
+    }
+
+
+def _pay_on(spec, run="main", noted=False):
+    """Turn the five pay rows on in memory, with one run's class rows.
+
+    With ``noted``, every row but the first gets a note of its own.
+    """
+    names = [
+        row["name"]
+        for row in _rows(spec, "precal_references")
+        if row["metadata"].get("precal_use") == "quantile_surface:wages"
+    ]
+    for name in names:
+        _switch_on(spec, "precal_references", name, "adopted_d4552")
+        # The packaged notes say that the row waits for d4552.
+        row = _row(spec, "precal_references", name)
+        del row["notes"]
+        if noted and name != names[0]:
+            row["notes"] = f"An invented note for {name}."
+    if run != "main":
+        scenarios = json.loads(generator.PAY_SCENARIOS.read_text())
+        document, _ = builder.apply_pay_run(
+            run,
+            spec["resources"]["precal_references"],
+            spec["resources"]["reference_selection"],
+            scenarios,
+        )
+        spec["resources"]["precal_references"] = document
+    return [_row(spec, "precal_references", name) for name in names]
+
+
+_PAY_SETS = [
+    "main",
+    "q4_classes",
+    "unknown_low",
+    "uneven_work_time",
+    "residents_low",
+    "residents_high",
+]
+
+
+@pytest.mark.parametrize("noted", [False, True])
+@pytest.mark.parametrize("run", _PAY_SETS)
+def test_a_runs_pay_rows_carry_the_main_rows_decision(spec, run, noted):
+    rows = _pay_on(spec, run, noted)
+    assert len(rows) == 5
+    for row in rows:
+        assert row["metadata"]["activation_status"] == "active"
+        assert row["metadata"]["method_card_status"] == "adopted_d4552"
+        assert "parking_reason" not in row["metadata"]
+        if noted and row is not rows[0]:
+            assert row["notes"] == f"An invented note for {row['name']}."
+        else:
+            assert "notes" not in row
+
+
+@pytest.mark.parametrize("run", _PAY_SETS)
+def test_each_pay_set_needs_its_own_list_entry(spec, decided, run):
+    rows = _pay_on(spec, run)
+    places = sorted(("unlisted", f"precal_references.{row['name']}") for row in rows)
+    assert undecided(spec, decided) == places
+    group = _pay_group(rows)
+    assert record_problems(group) == []
+    decided["decisions"].append(group)
+    assert undecided(spec, decided) == []
+
+
+@pytest.mark.parametrize("run", _PAY_SETS[1:])
+def test_the_main_entry_doesnt_cover_a_pay_run(spec, decided, run):
+    entry = _pay_group(_pay_on(copy.deepcopy(spec)))
+    decided["decisions"].append(entry)
+    _pay_on(spec, run)
+    assert "facts" in {kind for kind, _ in undecided(spec, decided)}

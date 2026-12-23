@@ -3917,12 +3917,12 @@
         "method_card_row": "BE-MC6",
         "method_card_status": "pending_session_decision",
         "fit_tolerance": "0.05",
-        "parking_reason": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902). Unemployment history inputs and W3's receipt contract are also missing.",
+        "parking_reason": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier. Unemployment history inputs and W3's receipt contract are also missing.",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025"
       },
-      "notes": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902). Unemployment history inputs and W3's receipt contract are also missing.",
+      "notes": "W3: needs a pinned rulespec-be binding for be/regulations/unemployment/pilot_oracle_pipeline.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier. Unemployment history inputs and W3's receipt contract are also missing.",
       "period_match_policy": "exact"
     },
     {
@@ -3958,12 +3958,12 @@
         "method_card_row": "BE-MC6",
         "method_card_status": "pending_d4553",
         "fit_tolerance": "0.05",
-        "parking_reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902).",
+        "parking_reason": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier.",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025"
       },
-      "notes": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and B4's euro donor inputs it reads: the columns money_normalization.json converts once at the donor-year rate, and wages, which an RSZ/ONSS quantile map writes from raw donor values (d1902 items 18 and 19, proposed pending d1902).",
+      "notes": "GRAPA is means-tested on pension income, and legal pensions are not modelled while BE-MC3's pension route is open (d4553). W3: needs a pinned rulespec-be binding for be/statutes/income_guarantee_for_elderly/payable_amount.yaml on the transported frame, the S5 pre-calibration allowlist entry for it, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552. be.money.normalize runs after calibration, so a binding that runs before calibration would also need the donor's money converted earlier.",
       "period_match_policy": "exact"
     }
   ],
