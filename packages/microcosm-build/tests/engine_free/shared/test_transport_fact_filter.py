@@ -12,14 +12,24 @@ filter must neither refuse first nor refuse when the step accepts it.
 
 from __future__ import annotations
 
+import ast
 import copy
+import inspect
 import json
 from types import SimpleNamespace
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from microcosm.build import ledger_targets
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.ledger_targets import (
+    fact_matches_selector,
+    selector_field_is_supported,
+)
 from microcosm.build.reference_factors import (
+    factor_document_sha256,
     factor_fact_selectors,
     operand_fact_selectors,
     resolve_reference_factor,
@@ -48,6 +58,35 @@ from test_support.microcosm_build.transport_graph import (
 )
 
 SHA = "0" * 64
+#: Every selector field that pins values a fact holds.
+PINNED_FIELDS = frozenset(
+    {
+        "aggregate_fact_key",
+        "semantic_fact_key",
+        "legacy_fact_key",
+        "source_record_id",
+        "source_name",
+        "source_table",
+        "source_measure_id",
+        "source_concept",
+        "period_type",
+        "period_value",
+        "geography_level",
+        "geography_id",
+        "geography_vintage",
+        "entity_name",
+        "record_set_id",
+        "layout_record_set_id",
+        "record_set_spec_id",
+        "layout_record_set_spec_id",
+        "groupby_dimension",
+        "layout_groupby_dimension",
+        "layout_groupby_value_id",
+        "layout_measure_id",
+        "domain",
+        "assertion",
+    }
+)
 DECIMAL_RATE = {"form": "decimal_text", "text": "1", "citation": {}}
 
 
@@ -263,20 +302,31 @@ def _malform_unpublished_operand(declaration):
 
 
 def _money(
-    tmp_path, *, rate=None, projections=False, twin=None, edit=None, tamper=None
+    tmp_path,
+    *,
+    rate=None,
+    projections=False,
+    twin=None,
+    edit=None,
+    tamper=None,
+    rate_selector=None,
+    extra=(),
+    once=False,
 ):
     """A run of the money step's fact read, on the toy feed plus stray rows.
 
     ``twin`` names the fact that is published twice. The factors are resolved
     from the clean facts and carry this feed's identity, so only the read can
     notice the second one. ``edit`` changes each declaration before its factor
-    is resolved, so the receipts match it; ``tamper`` changes it afterwards.
+    is resolved, so the receipts match it; ``tamper`` changes a resolved entry.
+    ``rate_selector`` replaces the rate's selector, and ``extra`` adds rows.
+    ``once`` passes the entries as a one-shot iterator.
     """
 
     clean = money_feed_facts(
         rate="1.25" if rate else None, published_projections=projections
     )
-    facts = [*clean, _stray(1), _stray(2)]
+    facts = [*clean, _stray(1), _stray(2), *extra]
     if twin is not None:
         (original,) = (row for row in clean if row["aggregate_fact_key"] == twin)
         facts.append(_other_vintage(original))
@@ -297,11 +347,13 @@ def _money(
             entry["operational_factor"], entry["receipt"] = resolve_reference_factor(
                 entry["declaration"], clean, identity
             )
-    validate_factor_context(document)
     if tamper is not None:
         for entry in entries:
-            tamper(entry["declaration"])
+            tamper(entry)
+    validate_factor_context(document)
     declared = rate_feed_form(identity, "1.25") if rate else DECIMAL_RATE
+    if rate_selector is not None:
+        declared["selector"] = rate_selector
     context = SimpleNamespace(
         params={"chronicle_feed_pin": canonical_json(pin).decode()},
         sources={"money_facts": path},
@@ -309,7 +361,9 @@ def _money(
     )
 
     def run():
-        facts, feed = money_kernels._authenticated_facts(context, entries, declared)
+        facts, feed = money_kernels._authenticated_facts(
+            context, iter(entries) if once else entries, declared
+        )
         if not rate:
             return feed
         return feed, money_kernels.resolve_money_rate(
@@ -364,14 +418,58 @@ def test_a_malformed_operand_no_fact_reaches_is_still_projected(tmp_path, monkey
     assert kept[0] == (rows, rows)
 
 
+def _malform_schedule(entry):
+    """A schedule that is no list, under digests that match it."""
+
+    entry["declaration"]["target_schedule"] = 1
+    receipt = {k: v for k, v in entry["receipt"].items() if k != "receipt_sha256"}
+    receipt["declaration_sha256"] = factor_document_sha256(entry["declaration"])
+    entry["receipt"] = {**receipt, "receipt_sha256": factor_document_sha256(receipt)}
+
+
 def test_a_malformed_schedule_is_refused_by_the_replay(tmp_path, monkeypatch):
-    run, _ = _money(
-        tmp_path, tamper=lambda declaration: declaration.update(target_schedule=1)
-    )
+    run, _ = _money(tmp_path, tamper=_malform_schedule)
     filtered, unfiltered, _ = _filtered_and_not(monkeypatch, money_kernels, run)
     assert filtered[0] == "refused"
     assert "factor schedule" in filtered[1]
     assert filtered == unfiltered
+
+
+def test_a_row_whose_period_cannot_be_read_is_still_refused(tmp_path, monkeypatch):
+    """The opening-year map is read first, and raises on another source's row."""
+
+    odd = {
+        **_stray(3),
+        "period": {"type": "year", "value": "2024-1\N{SUPERSCRIPT TWO}"},
+    }
+    run, rows = _money(
+        tmp_path,
+        rate=True,
+        extra=[odd],
+        rate_selector={
+            "source_measure_id_by_opening_year": {"2024": "toy_rate"},
+            "source_name": "toy_bank",
+        },
+    )
+    filtered, unfiltered, kept = _filtered_and_not(monkeypatch, money_kernels, run)
+    assert filtered[0] == "refused"
+    assert "invalid literal for int()" in filtered[1]
+    assert filtered == unfiltered
+    assert kept[0] == (rows, rows)
+
+
+def test_the_fact_read_takes_its_entries_once(tmp_path, monkeypatch):
+    """A one-shot iterable still has every factor replayed."""
+
+    replayed = []
+    monkeypatch.setattr(
+        money_kernels,
+        "replay_reference_factor",
+        lambda *args, **options: replayed.append(args),
+    )
+    run, _ = _money(tmp_path, once=True)
+    _outcome(run)
+    assert replayed
 
 
 def test_an_operand_reads_through_its_own_and_its_duplicate_checks_selector():
@@ -425,6 +523,8 @@ def test_a_declaration_without_growth_still_has_selectors():
         [{"source_name": []}],
         [{"source_name": "a"}, {"no_such_field": "b"}],
         [{"dimensions": "age"}],
+        [{"source_measure_id_by_opening_year": {"2024": "m"}, "source_name": "s"}],
+        [{"source_table_by_opening_year": {"2024": "t"}}],
         ["source_name"],
     ],
 )
@@ -436,10 +536,74 @@ def test_long_lists_build_no_filter(monkeypatch):
     """The filter holds one lookup key per combination of the lists' members."""
 
     names = [str(index) for index in range(10)]
-    selectors = [{"source_name": names, "source_measure_id": names}]
+    # ``dimensions`` is matched, not looked up: its empty list changes nothing.
+    selectors = [{"source_name": names, "source_measure_id": names, "dimensions": []}]
     monkeypatch.setattr(fact_filters, "MAX_FILTER_KEYS", 100)
     assert fact_filters.fact_filter(lambda: selectors) is not None
     assert fact_filters.fact_filter(lambda: [*selectors, {"source_name": "a"}]) is None
+
+
+_TEXT = st.sampled_from(["", "a", "b", "2024", "2024-1\N{SUPERSCRIPT TWO}"])
+_JSON = st.recursive(
+    st.none() | st.booleans() | st.integers(-3, 3) | st.floats() | _TEXT,
+    lambda child: (
+        st.lists(child, max_size=2)
+        | st.dictionaries(
+            st.sampled_from(
+                ["type", "value", "name", "id", "source_name", "domain", "a"]
+            ),
+            child,
+            max_size=3,
+        )
+    ),
+    max_leaves=6,
+)
+_FACT = st.dictionaries(
+    st.sampled_from(
+        ["aggregate_fact_key", "source_record_id", "lineage", "source", "layout"]
+        + ["observed_measure", "measure", "concept_alignment", "period", "geography"]
+        + ["entity", "assertion", "domain", "universe_constraints", "filters"]
+        + ["dimensions"]
+    ),
+    _JSON,
+    max_size=6,
+)
+_PIN = _TEXT | st.none() | st.integers(0, 2) | st.lists(_TEXT, min_size=1, max_size=2)
+_SELECTOR = st.fixed_dictionaries(
+    {},
+    optional={
+        **{name: _PIN for name in sorted(PINNED_FIELDS)},
+        "dimensions": st.lists(_TEXT, max_size=2)
+        | st.dictionaries(_TEXT, _TEXT, max_size=2),
+        "dimension_values": st.dictionaries(
+            _TEXT, _TEXT | st.lists(_TEXT, min_size=1, max_size=2), max_size=2
+        ),
+    },
+)
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.lists(_SELECTOR, max_size=3), _FACT)
+def test_a_built_filter_reads_any_row_and_never_raises(selectors, fact):
+    """Neither does matching the row, so leaving one out hides no refusal."""
+
+    keep = fact_filters.fact_filter(lambda: selectors)
+    assert keep is not None
+    assert keep(fact) == any(fact_matches_selector(fact, s) for s in selectors)
+
+
+def test_the_property_covers_every_selector_field():
+    """A new selector field must join the property or keep every fact."""
+
+    source = inspect.getsource(ledger_targets._selector_candidates)
+    named = {
+        node.value
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and selector_field_is_supported(node.value)
+    }
+    assert named == PINNED_FIELDS
 
 
 def test_no_selectors_keep_nothing():

@@ -129,6 +129,7 @@ def _authenticated_facts(context: KernelContext, entries, rate) -> tuple[tuple, 
     the factors in ``entries`` and the declared ``rate`` can read, with any
     duplicate their checks would refuse.
     """
+    entries = tuple(entries)
     source = single_source(context, MONEY_NORMALIZE_REF)
     feed_pin = (
         canonical_document_param(context, MONEY_NORMALIZE_REF, "chronicle_feed_pin")
