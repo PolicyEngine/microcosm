@@ -35,13 +35,19 @@ The national dataset takes three builds, in this order:
 
 The [national build runbook](docs/national-build-runbook.md) says how to run
 them. The local-area dataset, for states, districts and counties, starts from a
-certified national dataset, your own or a published one, and takes two more:
+certified full national build and takes two more:
 
 1. **Staging** (`tools/build_us_acs_multispine_base.py`): joins the national
    dataset and the American Community Survey ([its
    inputs](docs/us-modal-stage-runbook.md#acs-multispine-staging)).
 2. The **local-area release** (`tools/build_us_acs_local_release.py`):
    calibrates the joined households to local targets.
+
+The local-area release also needs that national build's
+`us_snap_state_take_up.json`, which the published dataset doesn't include, and
+accepts only the national builds listed in `REVIEWED_DONOR_LINEAGES` in its
+code. The [County Files runbook](docs/us-county-files-final-build.md) gives the
+conditions and the commands.
 
 ## Which US builds fit which machine
 
@@ -52,10 +58,10 @@ when each of its steps, run with one worker process, stays within that budget.
 
 | Machine | Budget | Base | National release | Certification | Local-area staging | Local-area release |
 |---|---|---|---|---|---|---|
-| 16 GB | 12 GiB | No: 19 of 23 steps are recorded above it | No: 16 of 48 steps are above it | Not reliably: with 1 worker, its comparison with a published build takes about the whole budget (12.1 GiB, an estimate). A budget of 13 GiB leaves room on a Mac that runs nothing else | No | No |
-| 32 GB | 24 GiB | Yes | Yes, with 1 worker for target compilation and 5 to 9 for the input runs | Yes, with 4 workers: at most about 23.1 GiB (an estimate) | No | No |
+| 16 GB | 12 GiB | No: 19 of 23 steps are recorded above it | No: 16 of 48 steps are above it | Not reliably: with 1 worker, its comparison with a published build takes about the whole budget (12.1 GiB, an estimate). `MICROCOSM_MEMORY_BUDGET=13GiB` leaves room on a Mac that runs nothing else | No | No |
+| 32 GB | 24 GiB | Yes | Yes, with 1 worker for target compilation and 5 to 9 for the input runs | Yes, with 4 workers: at most about 23.1 GiB (an estimate) | No, by the December readings | No, by the December readings |
 | 64 GB | 48 GiB | Yes | Yes, with 5 workers for target compilation and up to 13 for the input runs | Yes, with 10 workers | Yes | No, by the December reading: `materialize` held 52.4 GiB, before changes that lower it |
-| 128 GB | 96 GiB | Yes | Yes, with 13 workers for target compilation and up to 17 for the input runs | Yes, with 17 workers | Yes | Yes. `materialize` chooses its worker count when it starts |
+| 128 GB | 96 GiB | Yes | Yes, with 10 workers for target compilation and up to 17 for the input runs | Yes, with 17 workers | Yes | Yes. `materialize` chooses its worker count when it starts |
 
 How the table counts:
 
@@ -79,12 +85,15 @@ How the table counts:
   insurance inputs. The planner that chooses the counts
   (`microcosm.build.pool_planner`) plans each measured figure 25% higher, and
   never starts more workers than the machine's cores less one. The counts above
-  are for 10 cores at 32 GB, 14 at 64 GB and 18 at 128 GB. With more cores, the
-  input runs start more workers. Fewer cores or workers make a build slower,
-  but its steps still need the memory given here.
+  are for batches of 2,000 households, which Route A sets, and for 10 cores at
+  32 GB, 14 at 64 GB and 18 at 128 GB. With more cores, the input runs start
+  more workers at 64 and 128 GB, and certification does at 128 GB. Fewer cores
+  or workers make a build slower, but its steps still need the memory given
+  here.
 - **Linux.** The figures come from a Mac. A Linux worker may need about 0.7 GiB
-  more (an estimate), and one that passes its own memory limit twice stops the
-  build. On Linux, set `MICROCOSM_POST_EXPORT_WORKERS`, for certification, to 3
+  more (an estimate). A worker that passes its own memory limit is stopped, and
+  its work runs again in a new one; if that one passes the limit too, the build
+  stops. On Linux, set `MICROCOSM_POST_EXPORT_WORKERS`, for certification, to 3
   at 32 GB and 9 at 64 GB. Set `MICROCOSM_BUILD_ENGINE_WORKERS`, for target
   compilation and the input runs, to 1 at 32 GB with 7 or more cores, and to 5
   at 64 GB with 18 or more. "Worker counts on Linux" in the same rule gives
@@ -151,12 +160,13 @@ export MICROCOSM_MEMORY_BUDGET=28GiB
 - **The national build stops at the budget.** Route A
   (`tools/route_a/supervise.py`) ends any stage whose processes together hold
   more than the budget.
-- **The local-area commands don't stop at the budget.** They print it and record
-  it. For staging it changes nothing else: two limits of its own, 30 GB each,
-  refuse the join of the two surveys and the file write when their estimated
-  memory is higher (`POPULACE_ACS_POOL_PEAK_LIMIT_BYTES` and
-  `POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES`). For the release, the budget sets
-  how many workers `materialize` starts and each worker's memory limit.
+- **The local-area commands don't stop at the budget.** They print it and
+  record it. For staging it changes nothing else: two limits of its own, 30 GB
+  each, refuse the join of the two surveys and the file write when their
+  estimated memory is higher (`POPULACE_ACS_POOL_PEAK_LIMIT_BYTES` and
+  `POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES`). The County Files runbook raises
+  both to 100 GB for a full build. For the release, the budget sets how many
+  workers `materialize` starts and each worker's memory limit.
 
 ## What a 16 GB machine would take
 
@@ -275,7 +285,7 @@ they start with `tools/` or `packages/`.
 | Local-area staging | about 14 GB written, and the SIPP 2023 file it reads, 3.73 GB | 17 December build; [Modal runbook](docs/us-modal-stage-runbook.md) |
 | Local-area `materialize` | up to 44 GB while it runs | 18 December build, the most free space its disk lost |
 | Local-area `calibrate` and `package` | 15.8 GB and 13.7 GB | 19 December builds, the most free space the disk lost |
-| Published national dataset | 0.8 GB for the current build, 2.6 GB for the full build of 16 December | [Hugging Face](https://huggingface.co/datasets/policyengine/populace-us), 24 December 2026 |
+| Published national dataset | 0.8 GB for the current build, 2.6 GB for the newest full build (`populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z`) | [Hugging Face](https://huggingface.co/datasets/policyengine/populace-us), 24 December 2026 |
 | Published local-area dataset | 9.8 GB for the current build, 13.7 GB for the newest | The same |
 
 The free space that a disk loses counts every program on the machine, so those
@@ -291,7 +301,8 @@ stays free for three minutes.
 - **Reading the national dataset.** Loading the current file
   (`populace-us-2024-spm-20260915`, 57,240 households) and reading one stored
   variable, employment income, held at most 3.6 GiB and took 84 seconds. The
-  full build of 16 December is three times larger on disk and will need more.
+  newest full build is three times larger on disk and should need more; nobody
+  has measured it.
 - **Calculating with it.** Calculating `household_net_income` for the whole file
   passed 20 GiB, where the measurement stopped it. A run left to finish took 15
   minutes and reached 92 GiB, most of it compressed or on disk, on a 32 GB Mac
@@ -314,12 +325,15 @@ the model, update in the same pull request:
 
 - the runs, commits and dates;
 - any step that moved above or below 12, 24, 28, 48 or 96 GiB;
-- certification's comparison, from "Workers for the comparison" in the release
-  build rule;
+- certification's comparison: read the two processes' memory and the largest
+  worker's from the new certification's telemetry, and update "Workers for the
+  comparison" in the release build rule with this page;
 - the worker counts. `microcosm.build.pool_planner` works out certification's
   from the model. For target compilation and the input runs it also needs the
   main process's memory when each starts, which the run's telemetry holds
-  (`parent_at_start` in `pool_records`).
+  (`parent_at_start` in `pool_records`). Target compilation starts no more
+  workers than batches whose results fit in 1 GiB (`units_within_results`): 10
+  today.
 
 [Refreshing it](docs/stage-cost-model.md#refreshing-it) says how to refresh the
 model.

@@ -448,6 +448,10 @@ uv run python tools/refresh_stage_cost_model.py --dry-run   # what would change
 uv run python tools/refresh_stage_cost_model.py             # rewrite the model
 ```
 
+After a refresh, update
+[`SYSTEM_REQUIREMENTS.md`](../SYSTEM_REQUIREMENTS.md#refreshing-this-page),
+which quotes this model, in the same pull request.
+
 The tool lists the US runs and the UK runs apart, with the collector's
 `country` filter (`US`, `GB`), since nothing in the repository shows what the
 collector lists without one. By default it lists, for each
@@ -482,10 +486,6 @@ Exit codes:
   token, or one holding a character other than visible ASCII (such as a line
   break copied with it); or a model file that is not a model. Nothing is
   requested, and the token is not printed.
-
-After a refresh, update
-[`SYSTEM_REQUIREMENTS.md`](../SYSTEM_REQUIREMENTS.md#refreshing-this-page),
-which quotes this model, in the same pull request.
 
 ## Reading it from code
 
