@@ -425,13 +425,14 @@ def test_an_unusable_selector_builds_no_filter(selectors):
     assert fact_filters.fact_filter(lambda: selectors) is None
 
 
-def test_long_lists_build_no_filter():
-    """One lookup key per combination: four lists of 100 would make 10**8."""
+def test_long_lists_build_no_filter(monkeypatch):
+    """The filter holds one lookup key per combination of the lists' members."""
 
-    names = [str(index) for index in range(100)]
-    fields = ("aggregate_fact_key", "source_name", "source_measure_id", "entity_name")
-    assert fact_filters.fact_filter(lambda: [dict.fromkeys(fields, names)]) is None
-    assert fact_filters.fact_filter(lambda: [dict.fromkeys(fields[:2], names)])
+    names = [str(index) for index in range(10)]
+    selectors = [{"source_name": names, "source_measure_id": names}]
+    monkeypatch.setattr(fact_filters, "MAX_FILTER_KEYS", 100)
+    assert fact_filters.fact_filter(lambda: selectors) is not None
+    assert fact_filters.fact_filter(lambda: [*selectors, {"source_name": "a"}]) is None
 
 
 def test_no_selectors_keep_nothing():
