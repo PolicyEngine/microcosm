@@ -1383,7 +1383,7 @@ def _us_national_certification_argv(
     if plan.options.get("evidence_release"):
         run_id += "-evidence"
     argv = [
-        str(PurePosixPath(state_dir) / "build-folder"),
+        str(PurePosixPath(state_dir) / US_NATIONAL_BUILD_FOLDER),
         "--no-staging",
         "--ledger-facts",
         input_paths["ledger_facts"],
@@ -1407,7 +1407,12 @@ US_NATIONAL_CERTIFICATION = ToolSpec(
             runner_overhead_seconds=CERTIFICATION_RUNNER_OVERHEAD_SECONDS,
             # Route A's floor for certification (tools/route_a/README.md).
             min_free_disk_gib=45,
-            needs_state={"build-folder/build_record.json": "release"},
+            needs_state=(
+                StateFile(
+                    f"{US_NATIONAL_BUILD_FOLDER}/build_record.json",
+                    "us-national-release",
+                ),
+            ),
         )
     },
     options={
@@ -1444,39 +1449,47 @@ US_NATIONAL_RELEASE_CHECKS = {
 }
 
 
-def _us_national_release_manifest(stage: str) -> str:
+def _us_national_release_manifest(stage: str) -> StateFile:
     release = US_NATIONAL_RELEASE_CHECKS[stage]
-    return f"build-folder/releases/{release}/release_manifest.json"
+    return StateFile(
+        f"{US_NATIONAL_BUILD_FOLDER}/releases/{release}/release_manifest.json",
+        "us-national-certification",
+    )
 
 
-def _us_national_preflight_with_release_argv(
+def _us_national_release_check_argv(
     plan: Plan, input_paths: Mapping[str, str], state_dir: str
 ) -> list[str]:
+    """The base check's arguments, and for a release check its manifest."""
+
     argv = _us_national_preflight_argv(plan, input_paths, state_dir)
     if plan.stage in US_NATIONAL_RELEASE_CHECKS:
+        state = PurePosixPath(state_dir)
+        argv[argv.index("--json-out") + 1] = str(state / f"{plan.stage}.json")
         manifest = _us_national_release_manifest(plan.stage)
-        argv += ["--release-manifest", str(PurePosixPath(state_dir) / manifest)]
+        argv += ["--release-manifest", str(state / manifest.path)]
     return argv
 
 
-_BASE_CHECK = US_NATIONAL_PREFLIGHT.stages["preflight-base"]
+_US_NATIONAL_BASE_CHECK = US_NATIONAL_PREFLIGHT.stages["preflight-base"]
 US_NATIONAL_PREFLIGHT = replace(
     US_NATIONAL_PREFLIGHT,
     stages={
         **US_NATIONAL_PREFLIGHT.stages,
         **{
             stage: replace(
-                _BASE_CHECK,
+                _US_NATIONAL_BASE_CHECK,
                 name=stage,
-                needs_state={
-                    **_BASE_CHECK.needs_state,
-                    _us_national_release_manifest(stage): "certify",
-                },
+                needs_state=(
+                    *_US_NATIONAL_BASE_CHECK.needs_state,
+                    _us_national_release_manifest(stage),
+                ),
             )
             for stage in US_NATIONAL_RELEASE_CHECKS
         },
     },
-    argv_builder=_us_national_preflight_with_release_argv,
+    owned_flags=US_NATIONAL_PREFLIGHT.owned_flags | {"--release-manifest"},
+    argv_builder=_us_national_release_check_argv,
 )
 
 TOOLS: dict[str, ToolSpec] = {
