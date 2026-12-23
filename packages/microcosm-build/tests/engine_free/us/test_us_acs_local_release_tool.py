@@ -8606,7 +8606,147 @@ def test_finalize_refuses_artifact_changed_during_hours_validation(
 
 
 # ---------------------------------------------------------------------------
-# District ESS gate: report-only by default, blocking on request
+# Finalize's calibration and consumer-readiness decisions are entries (2.1 · 5)
+# ---------------------------------------------------------------------------
+
+
+def _with_qa_evidence(module, args) -> None:
+    """QA and export evidence of the fixture's calibrated bytes, so finalize's
+    consumer-readiness entry passes."""
+
+    artifact_sha = module._sha256(args.out_h5)
+    (args.checkpoint_dir / "spine_qa.json").write_text(
+        json.dumps(
+            {
+                "plain_consumption": True,
+                "artifact_sha256": artifact_sha,
+                "per_spine": {},
+            }
+        )
+    )
+    (args.checkpoint_dir / "consumer_export.json").write_text(
+        json.dumps({"staging_sha256": artifact_sha, "code": _writer_code(module)})
+    )
+
+
+def _with_calibration_summary(args, **changes) -> None:
+    path = args.checkpoint_dir / "calibration_summary.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+
+
+def _local_outcomes(module, args, *, saved: bool = False) -> dict[str, dict]:
+    """Each entry's outcome in the check results a stopped finalize wrote, or
+    with ``saved``, in the stages a finalize that completed saved for package."""
+
+    path = (
+        module._local_step_check_results_path(args, "finalize")
+        if saved
+        else module._local_check_results_path(args)
+    )
+    document = json.loads(path.read_text())
+    (part,) = document["parts"]
+    return {
+        outcome["entry"]: outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+
+
+#: Each case: the calibration summary's changes, whether QA evidence exists,
+#: the gate report names finalize stops on, and a word of each failing entry's
+#: line.
+_FINALIZE_DECISION_CASES = {
+    "loss_not_below_the_initial_loss": (
+        {"final_loss": 0.6},
+        True,
+        ["calibration"],
+        {"us_local_calibration": "initial loss"},
+    ),
+    "loss_not_below_the_cap": (
+        {"final_loss": 0.4, "target_loss_cap": 0.3},
+        True,
+        ["calibration"],
+        {"us_local_calibration": "cap"},
+    ),
+    "mass_not_conserved": (
+        {"mass_conserved_ratio": 1.002},
+        True,
+        ["calibration"],
+        {"us_local_calibration": "design weights' total"},
+    ),
+    "no_qa_evidence": (
+        {},
+        False,
+        ["consumer_ready"],
+        {"us_local_consumer_ready": "consumer_export.json"},
+    ),
+    "both": (
+        {"final_loss": 0.6},
+        False,
+        ["calibration", "consumer_ready"],
+        {
+            "us_local_calibration": "initial loss",
+            "us_local_consumer_ready": "spine_qa.json",
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_FINALIZE_DECISION_CASES))
+def test_finalize_decisions_are_entries(tmp_path, monkeypatch, case) -> None:
+    """Finalize's calibration and consumer-readiness decisions are the entries
+    ``us_local_calibration`` and ``us_local_consumer_ready`` (2.1 · 5). A
+    build that fails one still stops at the end of finalize, after writing its
+    summary and gate report, with the same last line, and its check results
+    record the entry's failed, blocking outcome; the gate report records the
+    same verdict."""
+
+    changes, qa_evidence, stopped_on, lines = _FINALIZE_DECISION_CASES[case]
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _with_calibration_summary(args, **changes)
+    if qa_evidence:
+        _with_qa_evidence(module, args)
+    message, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
+
+    assert message.endswith(
+        f"finalize: hard gate failure(s): {stopped_on} — see {args.gate_report}."
+    )
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_readiness_blockers"] == stopped_on
+    outcomes = _local_outcomes(module, args)
+    for name, entry_id in (
+        ("calibration", "us_local_calibration"),
+        ("consumer_ready", "us_local_consumer_ready"),
+    ):
+        outcome = outcomes[entry_id]
+        failed = entry_id in lines
+        assert outcome["status"] == ("failed" if failed else "passed"), entry_id
+        assert outcome["blocking"] is failed, entry_id
+        assert report["gates"][name]["passed"] is not failed, entry_id
+        if failed:
+            assert any(lines[entry_id] in line for line in outcome["failures"]), (
+                outcome["failures"]
+            )
+            assert f"[{entry_id}]" in message
+        else:
+            assert outcome["failures"] == []
+
+
+def test_finalize_records_both_decisions_passed(tmp_path, monkeypatch) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _with_qa_evidence(module, args)
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    module.do_finalize(args)
+    outcomes = _local_outcomes(module, args, saved=True)
+    for entry_id in ("us_local_calibration", "us_local_consumer_ready"):
+        assert outcomes[entry_id]["status"] == "passed", entry_id
+    assert outcomes["us_local_calibration"]["details"]["mass_tolerance"] == 0.001
+
+
+# ---------------------------------------------------------------------------
+# District ESS gate: report only
 # ---------------------------------------------------------------------------
 
 #: One district calibrated down to a fifth of its design ESS, one healthy.
@@ -8674,101 +8814,55 @@ def test_finalize_records_a_collapsed_district_without_blocking_by_default(
     assert summary["reviewed_limitations"] == report["reviewed_limitations"]
 
 
-def test_blocking_finalize_fails_on_a_collapsed_district(tmp_path, monkeypatch) -> None:
-    module = _load_tool_module()
-    args = _finalize_args(module, tmp_path)
-    args.district_ess_gate_blocking = True
-    _with_district_ess(args, _COLLAPSED_DISTRICT_ESS)
-    message, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
-    assert module.DISTRICT_ESS_GATE in message
-    gate = report["gates"][module.DISTRICT_ESS_GATE]
-    assert (gate["passed"], gate["blocking"]) == (False, True)
-    summary = json.loads(args.out_summary.read_text())
-    assert summary["simulation_ready"] is False
-    assert module.DISTRICT_ESS_GATE in summary["simulation_readiness_blockers"]
-    assert _district_ess_limitation(report)["calibration_blocker"] is True
-
-
-def test_blocking_finalize_fails_closed_without_district_evidence(
+def test_the_district_ess_entry_records_the_effective_sample_sizes(
     tmp_path, monkeypatch
 ) -> None:
-    """A summary that records no per-district ESS cannot pass a blocking gate."""
+    """The district ESS entry's details carry the effective sample sizes over
+    all rows, by state and by district, at the design and the calibrated
+    weights, which the comparison with the current build reads (2.1 · 5).
+    gate_summary.json's entry stays as it was."""
 
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path)
-    args.district_ess_gate_blocking = True
-    message, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
-    assert module.DISTRICT_ESS_GATE in message
-    gate = report["gates"][module.DISTRICT_ESS_GATE]
-    assert (gate["passed"], gate["criteria_met"]) == (False, None)
+    origin = {
+        weights: {
+            "rows": 10,
+            "effective_sample_size_rows": rows,
+            "effective_sample_size_by_state": {"06": state},
+            "effective_sample_size_by_district": dict(districts),
+            "effective_sample_size_by_district_distribution": {"min": 1.0},
+        }
+        for weights, rows, state, districts in (
+            ("design", 8.0, 7.0, _HEALTHY_DISTRICT_ESS[0]),
+            ("calibrated", 6.0, 5.0, _HEALTHY_DISTRICT_ESS[1]),
+        )
+    }
+    _with_calibration_summary(args, weight_origin=origin)
+    _, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
 
-
-def _blocking_package_args(module, tmp_path: Path, gate: dict | None):
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    args = _package_args_before_evidence(module, tmp_path, max_households=None)
-    args.district_ess_gate_blocking = True
-    gates = {} if gate is None else {module.DISTRICT_ESS_GATE: gate}
-    (args.checkpoint_dir / "gate_summary.json").write_text(json.dumps({"gates": gates}))
-    return args
-
-
-@pytest.mark.parametrize(
-    "recorded",
-    ["absent", "report_only", "blocking_failed", "other_relative", "other_floor"],
-)
-def test_blocking_package_refuses_a_report_finalize_did_not_block_on(
-    tmp_path: Path, recorded: str
-) -> None:
-    module = _load_tool_module()
-    gate = module.district_ess_collapse_gate
-    healthy = _ess_origin(_HEALTHY_DISTRICT_ESS)
-    entry = {
-        "absent": None,
-        # A report-only gate passes whatever it measured.
-        "report_only": gate(_ess_origin(_COLLAPSED_DISTRICT_ESS)),
-        "blocking_failed": gate(_ess_origin(_COLLAPSED_DISTRICT_ESS), blocking=True),
-        "other_relative": gate(healthy, relative_floor=0.1, blocking=True),
-        "other_floor": gate(healthy, absolute_floor=5.0, blocking=True),
-    }[recorded]
-    args = _blocking_package_args(module, tmp_path, entry)
-    with pytest.raises(SystemExit, match="--district-ess-gate-blocking"):
-        module.do_package(args)
-    assert not (args.out / "releases").exists(), "a refusal leaves no release"
-
-
-def test_package_accepts_a_passing_blocking_gate_and_ignores_it_otherwise(
-    tmp_path: Path,
-) -> None:
-    """Either way the run reaches the next check (missing QA evidence)."""
-
-    module = _load_tool_module()
-    passing = module.district_ess_collapse_gate(
-        _ess_origin(_HEALTHY_DISTRICT_ESS), blocking=True
-    )
-    args = _blocking_package_args(module, tmp_path / "blocking", passing)
-    with pytest.raises(SystemExit, match="spine_qa.json is missing"):
-        module.do_package(args)
-
-    report_only = module.district_ess_collapse_gate(
-        _ess_origin(_COLLAPSED_DISTRICT_ESS)
-    )
-    args = _blocking_package_args(module, tmp_path / "report-only", report_only)
-    args.district_ess_gate_blocking = False
-    with pytest.raises(SystemExit, match="spine_qa.json is missing"):
-        module.do_package(args)
+    details = _local_outcomes(module, args)["us_local_district_ess_collapse"]["details"]
+    assert details["effective_sample_size"] == {
+        weights: {
+            key: origin[weights][key]
+            for key in (
+                "effective_sample_size_rows",
+                "effective_sample_size_by_state",
+                "effective_sample_size_by_district",
+            )
+        }
+        for weights in ("design", "calibrated")
+    }
+    assert "effective_sample_size" not in report["gates"][module.DISTRICT_ESS_GATE]
 
 
 @requires_pytables
 @pytest.mark.parametrize(
-    ("blocking", "district_ess", "criteria_met"),
-    [
-        (False, _COLLAPSED_DISTRICT_ESS, False),
-        (True, _HEALTHY_DISTRICT_ESS, True),
-    ],
-    ids=["report-only-collapse", "blocking-pass"],
+    ("district_ess", "criteria_met"),
+    [(_COLLAPSED_DISTRICT_ESS, False), (_HEALTHY_DISTRICT_ESS, True)],
+    ids=["collapse", "healthy"],
 )
 def test_the_district_ess_gate_ships_in_both_manifests(
-    tmp_path, monkeypatch, blocking, district_ess, criteria_met
+    tmp_path, monkeypatch, district_ess, criteria_met
 ) -> None:
     """finalize -> package records the gate in gate_summary.json and the build
     manifest, its result in the release manifest's limitations, and the
@@ -8778,7 +8872,6 @@ def test_the_district_ess_gate_ships_in_both_manifests(
 
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path)
-    args.district_ess_gate_blocking = blocking
     _with_district_ess(args, district_ess)
     _write_frame_h5(args.out_h5, _plausible_hours_frame())
     artifact_sha = module._sha256(args.out_h5)
@@ -8813,14 +8906,14 @@ def test_the_district_ess_gate_ships_in_both_manifests(
     release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
     shipped = gate_summary["gates"][module.DISTRICT_ESS_GATE]
     assert build_manifest["gates"][module.DISTRICT_ESS_GATE] == shipped
-    assert (shipped["passed"], shipped["blocking"]) == (True, blocking)
+    assert (shipped["passed"], shipped["blocking"]) == (True, False)
     assert shipped["criteria_met"] is criteria_met
     entry = _district_ess_limitation(release_manifest)
     assert entry["criteria_met"] is criteria_met
     assert entry["calibration_blocker"] is False
     for manifest in (build_manifest, release_manifest):
         recipe = shlex.split(manifest["refresh_recipe"]["release"])
-        assert ("--district-ess-gate-blocking" in recipe) is blocking
+        assert "--district-ess-gate-blocking" not in recipe
     failures: list[str] = []
     contract._check_local_area_gates(gate_summary, failures)
     assert not [f for f in failures if module.DISTRICT_ESS_GATE in f], failures
@@ -12201,7 +12294,9 @@ def test_the_gate_summary_keeps_its_keys_and_values(
     ``gate_summary.json``: finalize's, on a failed take-up check, and
     package's, on checks that all pass, equal the ones the tool wrote for the
     same inputs when its old runner decided them, key order included.
-    ``generated_at`` differs on every run."""
+    ``generated_at`` differs on every run. One sentence of the district ESS
+    limitation changed since: it named ``--district-ess-gate-blocking``, which
+    2.1 · 5 removed."""
 
     module = _load_tool_module()
     if step == "finalize":

@@ -178,8 +178,8 @@ def test_the_tool_keeps_every_gate_its_bindings_call(acs) -> None:
 
 
 def test_the_finalize_summary_names_each_entry_the_check_run_decides(acs) -> None:
-    # The district ESS entry is diagnostic, and the tool's own code decides
-    # its blocking under --district-ess-gate-blocking.
+    # The district ESS entry is diagnostic and stops nothing; calibration and
+    # consumer readiness are entries since 2.1 · 5.
     assert set(acs._FINALIZE_GATE_ENTRIES.values()) == set(
         US_LOCAL_STEP_ENTRIES["finalize"]
     ) - {"us_local_district_ess_collapse"}

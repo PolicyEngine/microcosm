@@ -10,9 +10,10 @@ Invariants, each for every input Hypothesis draws:
    rescaling of the design weights at any relative floor up to 0.99.
 3. Both counts are at most the number of districts, which is the number of
    distinct district codes.
-4. ``blocking`` changes only ``passed``, ``blocking`` and ``report_only``: a
-   report-only entry always passes, and a blocking one passes exactly when no
-   district collapses or falls below the floor.
+4. The entry is report only: it passes whatever it measured, and
+   ``criteria_met`` says whether no district collapses or falls below the
+   floor. Nothing makes it block since 2.1 · 5, which removed
+   ``--district-ess-gate-blocking``.
 5. Differential: the collapsed districts the gate reads from
    ``weight_origin_summary`` (the calibration summary's evidence) are the ones
    an independent bincount computation finds from the raw weights, away from
@@ -171,17 +172,24 @@ def test_ties_for_the_smallest_ess_and_ratio_go_to_the_first_district() -> None:
     assert (gate["min_ess_ratio"], gate["min_ess_ratio_district"]) == (0.5, "a")
 
 
-def test_a_blocking_gate_passes_only_when_no_district_collapses() -> None:
+def test_the_gate_is_report_only_and_takes_no_blocking_argument() -> None:
+    """2.1 · 5 removed ``blocking``: the entry passes whatever it measured, and
+    keeps ``blocking`` and ``report_only`` for readers of gate summaries."""
+
     collapsed = _origin({"1": 100.0, "2": 50.0}, {"1": 10.0, "2": 40.0})
     clean = _origin({"1": 100.0, "2": 50.0}, {"1": 90.0, "2": 40.0})
     below_floor = _origin({"1": 100.0, "2": 12.0}, {"1": 90.0, "2": 11.0})
 
-    failing = _GATE(collapsed, blocking=True)
-    assert (failing["passed"], failing["criteria_met"]) == (False, False)
-    assert (failing["blocking"], failing["report_only"]) == (True, False)
-    assert _GATE(below_floor, blocking=True)["passed"] is False
-    passing = _GATE(clean, blocking=True)
-    assert (passing["passed"], passing["criteria_met"]) == (True, True)
+    for origin, criteria_met in (
+        (collapsed, False),
+        (below_floor, False),
+        (clean, True),
+    ):
+        gate = _GATE(origin)
+        assert (gate["passed"], gate["criteria_met"]) == (True, criteria_met)
+        assert (gate["blocking"], gate["report_only"]) == (False, True)
+    with pytest.raises(TypeError, match="blocking"):
+        _GATE(collapsed, blocking=True)
 
 
 def test_a_zero_floor_turns_its_check_off() -> None:
@@ -192,7 +200,7 @@ def test_a_zero_floor_turns_its_check_off() -> None:
     assert (relative_off["n_collapsed"], relative_off["n_below_floor"]) == (0, 2)
     absolute_off = _GATE(origin, absolute_floor=0.0)
     assert (absolute_off["n_collapsed"], absolute_off["n_below_floor"]) == (1, 0)
-    both_off = _GATE(origin, relative_floor=0.0, absolute_floor=0.0, blocking=True)
+    both_off = _GATE(origin, relative_floor=0.0, absolute_floor=0.0)
     assert (both_off["criteria_met"], both_off["passed"]) == (True, True)
 
 
@@ -253,16 +261,12 @@ def test_integer_ess_values_from_json_are_read_as_numbers() -> None:
         "blocks-not-mappings",
     ],
 )
-def test_missing_or_malformed_evidence_fails_only_a_blocking_gate(origin) -> None:
+def test_missing_or_malformed_evidence_is_recorded_and_passes(origin) -> None:
     report_only = _GATE(origin)
     assert report_only["criteria_met"] is None
     assert report_only["failures"]
     assert report_only["passed"] is True
     assert "n_collapsed" not in report_only
-
-    blocking = _GATE(origin, blocking=True)
-    assert blocking["criteria_met"] is None
-    assert blocking["passed"] is False
 
 
 @pytest.mark.parametrize(
@@ -293,24 +297,20 @@ def test_the_limitation_states_the_result_and_whether_it_blocks() -> None:
         "Congressional districts with a calibrated Kish ESS below 0.25 x their "
         "design-weight Kish ESS: 1 of 2; below 15: 0 of 2. Smallest calibrated "
         "district ESS: 20.0 (0601); smallest ratio to design ESS: 0.200 (0601). "
-        "The gate is report-only for this build; --district-ess-gate-blocking "
-        "makes it a hard failure."
+        "The gate is report-only: it records the districts' effective sample "
+        "sizes and never stops a build."
     )
     assert (report_only["n_collapsed"], report_only["n_below_floor"]) == (1, 0)
     assert report_only["criteria_met"] is False
     assert report_only["blocking"] is False
     assert report_only["calibration_blocker"] is False
 
-    blocked = _LIMITATION(_GATE(collapsed, blocking=True))
-    assert blocked["reason"].endswith(
-        "The gate is blocking for this build and fails, so the build is not "
-        "simulation-ready."
+    passed = _LIMITATION(_GATE(clean))
+    assert passed["reason"].endswith(
+        "The gate is report-only: it records the districts' effective sample "
+        "sizes and never stops a build."
     )
-    assert blocked["calibration_blocker"] is True
-
-    passed = _LIMITATION(_GATE(clean, blocking=True))
-    assert passed["reason"].endswith("The gate is blocking for this build and passed.")
-    assert passed["calibration_blocker"] is False
+    assert (passed["criteria_met"], passed["calibration_blocker"]) == (True, False)
 
     unavailable = _LIMITATION(_GATE(None))
     assert unavailable["reason"].startswith(
@@ -320,7 +320,6 @@ def test_the_limitation_states_the_result_and_whether_it_blocks() -> None:
     assert unavailable["criteria_met"] is None
     assert unavailable["n_collapsed"] is None
     assert unavailable["calibration_blocker"] is False
-    assert _LIMITATION(_GATE(None, blocking=True))["calibration_blocker"] is True
 
     unchecked = _LIMITATION(_GATE(collapsed, relative_floor=0.0, absolute_floor=0.0))
     assert unchecked["reason"].startswith(
@@ -340,13 +339,11 @@ def test_the_release_contract_publishes_a_report_only_gate_whatever_it_measured(
     from microcosm.data import contract
 
     collapsed = _origin({"1": 100.0}, {"1": 10.0})
-    for blocking, expected in ((False, 0), (True, 1)):
-        failures: list[str] = []
-        gate = _GATE(collapsed, blocking=blocking)
-        contract._check_local_area_gates(
-            {"gates": {_TOOL.DISTRICT_ESS_GATE: gate}}, failures
-        )
-        assert len(failures) == expected, failures
+    failures: list[str] = []
+    contract._check_local_area_gates(
+        {"gates": {_TOOL.DISTRICT_ESS_GATE: _GATE(collapsed)}}, failures
+    )
+    assert failures == []
 
 
 def _parse(tmp_path, *extra: str):
@@ -365,22 +362,20 @@ def _parse(tmp_path, *extra: str):
     )
 
 
-def test_the_gate_is_report_only_unless_blocking_is_asked_for(tmp_path) -> None:
+def test_the_floors_are_flags_and_the_blocking_option_is_gone(tmp_path) -> None:
     args = _parse(tmp_path)
     assert args.district_ess_relative_floor == 0.25
     assert args.district_ess_floor == 15.0
-    assert args.district_ess_gate_blocking is False
+    assert not hasattr(args, "district_ess_gate_blocking")
 
     args = _parse(
-        tmp_path,
-        "--district-ess-relative-floor",
-        "0.5",
-        "--district-ess-floor",
-        "0",
-        "--district-ess-gate-blocking",
+        tmp_path, "--district-ess-relative-floor", "0.5", "--district-ess-floor", "0"
     )
     assert (args.district_ess_relative_floor, args.district_ess_floor) == (0.5, 0.0)
-    assert args.district_ess_gate_blocking is True
+    # 2.1 · 5 removed the option that made the entry stop finalize.
+    with pytest.raises(SystemExit):
+        _parse(tmp_path, "--district-ess-gate-blocking")
+    assert not hasattr(_TOOL, "_require_blocking_district_ess_gate")
 
 
 def test_the_refresh_recipe_names_only_non_default_gate_flags(tmp_path) -> None:
@@ -389,21 +384,16 @@ def test_the_refresh_recipe_names_only_non_default_gate_flags(tmp_path) -> None:
     assert flags(_GATE(_origin({"1": 10.0}, {"1": 10.0}))) == ""
 
     gate = _GATE(
-        _origin({"1": 10.0}, {"1": 10.0}),
-        relative_floor=0.3,
-        absolute_floor=0.0,
-        blocking=True,
+        _origin({"1": 10.0}, {"1": 10.0}), relative_floor=0.3, absolute_floor=0.0
     )
     recorded = flags(gate)
-    assert recorded == (
-        " --district-ess-relative-floor 0.3 --district-ess-floor 0.0"
-        " --district-ess-gate-blocking"
-    )
+    assert recorded == " --district-ess-relative-floor 0.3 --district-ess-floor 0.0"
     # The recipe's flags parse back to the recorded gate.
     args = _parse(tmp_path, *recorded.split())
     assert args.district_ess_relative_floor == gate["relative_floor"]
     assert args.district_ess_floor == gate["absolute_floor"]
-    assert args.district_ess_gate_blocking is True
+    # A gate recorded as blocking before 2.1 · 5 names no removed option.
+    assert flags({**gate, "blocking": True, "report_only": False}) == recorded
 
 
 @pytest.mark.parametrize(
@@ -568,19 +558,15 @@ def test_counts_are_bounded_by_the_districts(solve, relative_floor, floor):
 
 @_SETTINGS
 @given(solve=_solves(), relative_floor=_FLOORS, floor=_ABSOLUTE_FLOORS)
-def test_blocking_changes_only_whether_the_gate_passes(solve, relative_floor, floor):
+def test_the_report_only_gate_passes_whatever_it_measured(solve, relative_floor, floor):
     origin = _weight_origin(*solve)
-    report_only = _GATE(origin, relative_floor=relative_floor, absolute_floor=floor)
-    blocking = _GATE(
-        origin, relative_floor=relative_floor, absolute_floor=floor, blocking=True
+    gate = _GATE(origin, relative_floor=relative_floor, absolute_floor=floor)
+    assert (gate["passed"], gate["blocking"], gate["report_only"]) == (
+        True,
+        False,
+        True,
     )
-    switched = {"passed", "blocking", "report_only"}
-    assert {k: v for k, v in report_only.items() if k not in switched} == {
-        k: v for k, v in blocking.items() if k not in switched
-    }
-    assert report_only["passed"] is True
-    assert blocking["passed"] is report_only["criteria_met"]
-    assert _LIMITATION(blocking)["calibration_blocker"] is not blocking["passed"]
+    assert _LIMITATION(gate)["calibration_blocker"] is False
 
 
 def _reference_ess(weights: np.ndarray, index: np.ndarray, groups: int) -> np.ndarray:

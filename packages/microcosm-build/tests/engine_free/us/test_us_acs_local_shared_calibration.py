@@ -682,7 +682,7 @@ def test_the_district_gate_entry_is_the_entry_of_before(districts, floors) -> No
 def test_the_district_gate_is_report_only_by_default(tmp_path) -> None:
     module = _FIXTURE._load_tool_module()
     args = _cli(module)
-    assert args.district_ess_gate_blocking is False
+    assert not hasattr(args, "district_ess_gate_blocking")
     collapsed = {
         "design": {"effective_sample_size_by_district": {"0601": 400.0}},
         "calibrated": {"effective_sample_size_by_district": {"0601": 2.0}},

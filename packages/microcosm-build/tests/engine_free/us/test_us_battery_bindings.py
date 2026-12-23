@@ -759,7 +759,7 @@ def test_a_routed_threshold_reaches_its_gate_from_the_entry(
     assert check_run.outcome("us_base_pregnancy").status is GateStatus.PASSED
 
 
-def _run_district_collapse_stage(tmp_path, origin, *, blocking: bool) -> StageResult:
+def _run_district_collapse_stage(tmp_path, origin) -> StageResult:
     """The result of the district ESS stage on a full local build's check run."""
 
     with open_check_run(
@@ -771,21 +771,16 @@ def _run_district_collapse_stage(tmp_path, origin, *, blocking: bool) -> StageRe
         release_candidate=True,
         conditions={"staging_location_rule_block_v1": False},
     ):
-        return run_stage(
-            "local.district_ess_collapse",
-            weight_origin=origin,
-            district_ess_blocking=blocking,
-        )
+        return run_stage("local.district_ess_collapse", weight_origin=origin)
 
 
-def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
+def test_a_district_collapse_is_recorded_with_the_effective_sample_sizes(
     tmp_path,
 ) -> None:
-    # The district ESS gate fails a blocking collapse on its counts, with no
-    # failure line, and a result that fails must name why: the binding reads
-    # the line district_ess_collapse_failures makes from the counts. The
-    # entry is diagnostic, so the check run records the failure and does not
-    # stop; under --district-ess-gate-blocking the tool's own code does.
+    # The district ESS entry is report only (2.1 · 5 removed the option that
+    # made it fail): it passes whatever it measured, and its details carry the
+    # counts and the effective sample sizes at both weights, which the
+    # comparison with the current build reads.
     tool = vars(load_us_gate_tool("local"))
     origin = {
         "design": {"effective_sample_size_by_district": {"0601": 100.0, "0602": 80.0}},
@@ -793,25 +788,20 @@ def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
             "effective_sample_size_by_district": {"0601": 20.0, "0602": 60.0}
         },
     }
-    # The tool's own entry is written as before: failing, with its counts only.
     entry = tool["district_ess_collapse_gate"](
-        origin, relative_floor=0.25, absolute_floor=15.0, blocking=True
+        origin, relative_floor=0.25, absolute_floor=15.0
     )
-    assert (entry["passed"], entry["failures"], entry["n_collapsed"]) == (
+    assert (entry["passed"], entry["criteria_met"], entry["n_collapsed"]) == (
+        True,
         False,
-        [],
         1,
     )
-    result = _run_district_collapse_stage(tmp_path, origin, blocking=True)
+    result = _run_district_collapse_stage(tmp_path, origin)
     (outcome,) = result.outcomes.values()
-    line = (
-        "blocking district ESS gate: congressional districts with a calibrated "
-        "Kish ESS 1 of 2 below 0.25 x their design-weight Kish ESS; 0 of 2 "
-        "below 15"
-    )
-    assert outcome.status is GateStatus.FAILED
-    assert outcome.result.failures == (line,)
-    assert tool["district_ess_collapse_failures"](entry) == [line]
+    assert outcome.status is GateStatus.PASSED
+    assert outcome.result.failures == ()
+    assert outcome.result.details["n_collapsed"] == 1
+    assert outcome.result.details["effective_sample_size"] == origin
     assert result.blocking == ()
 
 
@@ -839,11 +829,11 @@ def test_a_report_only_district_entry_it_cannot_evaluate_passes(
     tool = vars(load_us_gate_tool("local"))
     # The tool's own entry is written as before: passing, with its reason.
     entry = tool["district_ess_collapse_gate"](
-        origin, relative_floor=0.25, absolute_floor=15.0, blocking=False
+        origin, relative_floor=0.25, absolute_floor=15.0
     )
     assert entry["passed"] is True and entry["criteria_met"] is None
     assert len(entry["failures"]) == 1
-    result = _run_district_collapse_stage(tmp_path, origin, blocking=False)
+    result = _run_district_collapse_stage(tmp_path, origin)
     (outcome,) = result.outcomes.values()
     assert outcome.status is GateStatus.PASSED
     assert outcome.result.failures == ()
