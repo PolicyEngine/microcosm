@@ -426,9 +426,10 @@ class _TrackedFrame(Frame):
 
 
 def test_the_parent_holds_no_build_frame_while_its_workers_score(monkeypatch) -> None:
-    """US certification's plan counts the certifying process and the workers
-    while they score, so it keeps no national build's frame once the workers
-    can read the build's slices from their files (microcosm#1889)."""
+    """US certification's plan counts the certifying process and the workers,
+    not the scoring tool's process, so that process keeps no national build's
+    frame once the workers can read the build's slices from their files
+    (microcosm#1889)."""
 
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)

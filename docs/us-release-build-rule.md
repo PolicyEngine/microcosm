@@ -1191,9 +1191,10 @@ stops certification.
     and may be about 0.7 GiB higher (an estimate). A unit whose worker goes
     over its cap twice stops certification or the build. So on Linux a worker
     needs a cap of its measured figure plus 0.7 GiB. Check a count set by hand
-    before 24 December 2026 as well: its workers' caps were at least 6 GiB at
-    batches of 2,000 households, and now follow the measured figures, such as
-    4.26 GiB for 10 certification workers on 64 GiB.
+    as well, if it was chosen for a build commit without the December 2026
+    figures: there each worker's cap was at least 6 GiB at batches of 2,000
+    households, and it now follows the measured figures, such as 4.26 GiB for
+    10 certification workers on 64 GiB.
     - Certification needs about 4.4 GiB per worker, because its largest
       measured worker is the comparison's, 3.68 GiB (a reform pass reached
       3.21 GiB in December). The Linux counts above give each worker at
@@ -1203,16 +1204,20 @@ stops certification.
     - An input run can get too little on a machine with many cores for its
       memory: SNAP eligibility's 8 workers at about 2.0 GiB on 32 GiB with
       16 cores, where each needs about 2.3 GiB. With the default budget this
-      starts at about 6 usable cores on 24 GiB, 7 on 32 GiB, 12 on 48 GiB, 18
-      on 64 GiB, 28 on 96 GiB and 30 on 128 GiB. From there, set
+      starts at about 7 usable cores on 32 GiB, 12 on 48 GiB, 18 on 64 GiB,
+      28 on 96 GiB and 30 on 128 GiB. From there, set
       `MICROCOSM_BUILD_ENGINE_WORKERS`. It sets target compilation's workers
       too, and a count set by hand is not held to the budget: 5 workers would
       suit SNAP eligibility on 32 GiB, and would plan target compilation at
       43.8 GiB against a 24 GiB budget. So set the count that target
       compilation gets by itself, at most 10 and about
-      ⌊(budget − 11.9 GiB) ÷ 6.4 GiB⌋: 1 on 32 GiB and 5 on 64 GiB, or
-      `serial` where it comes to 0. The input runs then take longer. The
-      measured figures are in [`docs/stage-cost-model.md`](stage-cost-model.md).
+      ⌊(budget − 11.9 GiB) ÷ 6.4 GiB⌋: 1 on 32 GiB and 5 on 64 GiB. The input
+      runs then take longer. The measured figures are in
+      [`docs/stage-cost-model.md`](stage-cost-model.md).
+    - A base or release build on 24 GiB needs a larger budget than the default
+      18 GiB, whatever its worker counts: steps without a pool reached about
+      19 GiB in December. On a machine that runs nothing else, set
+      `MICROCOSM_MEMORY_BUDGET=20GiB`; the count above is then 1.
   - Where post-export scoring's interim figures come from (of these, only
     those for batches of more than 2,000 households are still used): 1.4 · 6
     set 5 GiB per worker and 3 GiB for the certifying process from reform
