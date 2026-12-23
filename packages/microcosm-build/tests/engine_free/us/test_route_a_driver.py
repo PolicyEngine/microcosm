@@ -3335,14 +3335,16 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["BASE_FROM_RUN"] == str(paths["dense"])
     assert settings["DENSE_RELEASE_D122"] == "0"
     # The dense release's own arguments, not the settings file's, without
-    # the dense flag and with the count and the fence. The export-mass
+    # the dense flag and with the count. The adult SSI bands stay enforced
+    # unless the fence is asked for. The export-mass
     # reference the dense run named by hand is dropped from both: the driver
     # refuses it and resolves the reference itself (microcosm#2088).
     assert settings["RELEASE_EXTRA_ARGS"] == (
         "--maximum-microsim-batch-size 2000 --target-surface national_state "
         "--scf-education-debt --target-family-loss-multiplier ssa=4 "
-        "--l0-target-records 57240 --fence-ssi-adult-bands"
+        "--l0-target-records 57240"
     )
+    assert "bands are enforced" in result.stdout
     assert settings["EXPORT_MASS_REF_H5"] == ""
     assert settings["STOP_BEFORE_RELEASE"] == "0"
     assert settings["ROUTE_A_DRY_RUN"] == "1"
@@ -3414,8 +3416,9 @@ def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
     extra = _stub_settings(result.stdout)["RELEASE_EXTRA_ARGS"].split()
     assert "--no-staging" not in extra
     assert extra.count("--l0-target-records") == 1
-    assert extra.count("--fence-ssi-adult-bands") == 1
-    assert extra[-3:] == ["--l0-target-records", "57240", "--fence-ssi-adult-bands"]
+    # A fence in the dense release's arguments never carries over by itself.
+    assert "--fence-ssi-adult-bands" not in extra
+    assert extra[-2:] == ["--l0-target-records", "57240"]
     assert "1" not in extra and "--l0-target-records=2" not in extra
 
 
@@ -3439,10 +3442,9 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     # The cap replaces the dense release's, in either spelling.
     assert extra.count("--max-weight-ratio") == 1
     assert "3" not in extra and "--max-weight-ratio=4" not in extra
-    assert extra[-5:] == [
+    assert extra[-4:] == [
         "--l0-target-records",
         "100000",
-        "--fence-ssi-adult-bands",
         "--max-weight-ratio",
         "10",
     ]
@@ -3457,14 +3459,50 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     assert uncapped.returncode == 0, uncapped.stdout + uncapped.stderr
     settings = _stub_settings(uncapped.stdout)
     extra = settings["RELEASE_EXTRA_ARGS"].split()
-    assert extra[-5:] == [
+    assert extra[-4:] == [
         "3",
         "--max-weight-ratio=4",
         "--l0-target-records",
         "57240",
-        "--fence-ssi-adult-bands",
     ]
     assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+
+
+def test_the_sparse_cut_fences_the_adult_ssi_bands_only_when_asked(
+    tmp_path: Path,
+) -> None:
+    """The fence was decided for builds without the child disability stage
+    (microcosm#1928), so a cut of a later build keeps the bands enforced."""
+    fenced, paths = _sparse_cut(
+        tmp_path / "a",
+        env={
+            "SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "1",
+            "SPARSE_CUT_MAX_WEIGHT_RATIO": "10",
+        },
+    )
+    assert fenced.returncode == 0, fenced.stdout + fenced.stderr
+    settings = _stub_settings(fenced.stdout)
+    assert settings["RELEASE_EXTRA_ARGS"].split()[-5:] == [
+        "--l0-target-records",
+        "57240",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "10",
+    ]
+    # A root of its own: an enforced cut never resumes a fenced one's build.
+    assert settings["RUN_ROOT"] == (
+        f"{paths['dense_root']}-sparse-cut-57240-x10-ssi-fence"
+    )
+    assert "bands are fenced" in fenced.stdout
+
+    enforced, paths = _sparse_cut(
+        tmp_path / "b", env={"SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "0"}
+    )
+    assert enforced.returncode == 0, enforced.stdout + enforced.stderr
+    settings = _stub_settings(enforced.stdout)
+    assert "--fence-ssi-adult-bands" not in settings["RELEASE_EXTRA_ARGS"]
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+    assert "bands are enforced" in enforced.stdout
 
 
 _INCOME_TAX_ROW = (
@@ -3498,10 +3536,9 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     extra = settings["RELEASE_EXTRA_ARGS"].split()
     # The cut's weights replace the dense release's, sorted, after the cap.
     assert "old@2024=9" not in extra
-    assert extra[-9:] == [
+    assert extra[-8:] == [
         "--l0-target-records",
         "100000",
-        "--fence-ssi-adult-bands",
         "--max-weight-ratio",
         "8",
         "--target-loss-multiplier",
@@ -3553,6 +3590,7 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
         ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
         ("cap-one", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
         ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
+        ("fence-text", "SPARSE_CUT_FENCE_SSI_ADULT_BANDS must be 0 or 1"),
         ("relative", "must be an absolute path"),
         ("spaces", "cannot pass through RELEASE_EXTRA_ARGS"),
         ("weights-format", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
@@ -3592,6 +3630,8 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
         env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "1"
     if case == "cap-text":
         env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "10x"
+    if case == "fence-text":
+        env["SPARSE_CUT_FENCE_SSI_ADULT_BANDS"] = "yes"
     if case == "relative":
         env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-12693b9db03d"
     if case in ("no-config", "unaccepted"):

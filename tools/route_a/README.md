@@ -836,9 +836,8 @@ apart from the earlier run's.
 
 `sparse_cut.sh` cuts a dense national build to a household count in one
 command: Route A on that run's accepted base, the L0+refit arm with
-`--l0-target-records <households> --fence-ssi-adult-bands`, then
-certification at the certified tier and both preflights, with no stop in
-between. Nothing is published. Run it on the machine that holds the dense
+`--l0-target-records <households>`, then certification at the certified tier
+and both preflights, with no stop in between. Nothing is published. Run it on the machine that holds the dense
 run, from a checkout of the dense run's commit, so the base and the release
 code come from one commit (from a later commit, the release runs on a base
 that commit's base stage did not make; see "Building on another run's base"):
@@ -858,21 +857,26 @@ that run's recorded release arguments (`release-config.json`), and sets:
 - `COMMIT` to the checkout's `HEAD`, with `REQUIRE_ON_MAIN=0` and an empty
   `PREFLIGHT_COMMIT` (the build commit);
 - `RUN_ROOT` to `<the dense run's root>-sparse-cut-<households>`, followed by
-  `-x<cap>` and `-tw<digest>` when the cap or per-target loss weights are
-  set, so a cut with other settings never resumes or certifies an earlier
-  cut's build (the digest is the first 8 hex digits of the sha256 of the
+  `-x<cap>`, `-tw<digest>` and `-ssi-fence` when the cap, per-target loss
+  weights or the SSI fence are set, so a cut with other settings never
+  resumes or certifies an earlier cut's build (the digest is the first 8 hex digits of the sha256 of the
   sorted weight entries, so their order does not matter);
 - `BASE_FROM_RUN` to `SPARSE_CUT_FROM_RUN`;
 - `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
   `--dense-default-dataset` and without the retired
-  `--export-input-mass-reference-h5`, with the household count, the fence and
-  any weight cap and per-target loss weights set. `EXPORT_MASS_REF_H5` is
+  `--export-input-mass-reference-h5`, with the household count and any SSI
+  fence, weight cap and per-target loss weights set. `EXPORT_MASS_REF_H5` is
   cleared, since the driver resolves the export input-mass reference itself
   (microcosm#2088);
 - `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on.
 
 The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
 `SPARSE_CUT_RUN_ROOT` overrides the new root.
+`SPARSE_CUT_FENCE_SSI_ADULT_BANDS=1` passes `--fence-ssi-adult-bands` to the
+release (below). Unset, the adult SSI recipient bands stay enforced, and a miss
+over 5% fails the build. The fence was decided for builds without the child
+disability stage, so set it for a build with the stage only once it has been
+decided again for that build.
 `SPARSE_CUT_MAX_WEIGHT_RATIO` passes `--max-weight-ratio` to the release, in
 place of any the dense release set; unset, the release tool's default of 5
 holds. The L0+refit arm applies it to both stages, and the refit measures it

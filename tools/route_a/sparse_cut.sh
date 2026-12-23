@@ -18,7 +18,7 @@
 #   COMMIT              this checkout's HEAD; REQUIRE_ON_MAIN=0 (PR-tree run)
 #   RUN_ROOT            a root of its own,
 #                       <dense run's root>-sparse-cut-<households>, then
-#                       -x<cap> and -tw<digest> when those are set
+#                       -x<cap>, -tw<digest> and -ssi-fence when those are set
 #                       (SPARSE_CUT_RUN_ROOT overrides); the digest is the
 #                       first 8 hex digits of the sha256 of the sorted
 #                       per-target loss weights
@@ -28,7 +28,10 @@
 #                       from that run's compiled targets
 #   RELEASE_EXTRA_ARGS  the dense release's, without --dense-default-dataset,
 #                       with --l0-target-records SPARSE_CUT_HOUSEHOLDS
-#                       (required) and --fence-ssi-adult-bands; with
+#                       (required); with SPARSE_CUT_FENCE_SSI_ADULT_BANDS=1,
+#                       --fence-ssi-adult-bands, which was decided for builds
+#                       without the child disability stage only (otherwise
+#                       the adult SSI bands stay enforced); with
 #                       SPARSE_CUT_MAX_WEIGHT_RATIO, --max-weight-ratio as
 #                       well (otherwise the release tool's default, 5); with
 #                       SPARSE_CUT_TARGET_LOSS_MULTIPLIERS, space-separated
@@ -98,6 +101,11 @@ if [ -n "$RATIO" ]; then
     die "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1, not $RATIO"
   fi
 fi
+# The adult SSI bands: enforced unless the fence is asked for by name. It was
+# decided for builds without the child disability stage (microcosm#1928), and
+# it re-adjudicates before a build with the stage uses it (microcosm#2166).
+FENCE=${SPARSE_CUT_FENCE_SSI_ADULT_BANDS:-0}
+case "$FENCE" in 0|1) ;; *) die "SPARSE_CUT_FENCE_SSI_ADULT_BANDS must be 0 or 1, not $FENCE" ;; esac
 # Per-target loss weights (--target-loss-multiplier). Checks the entries and
 # their names, then prints the first 8 hex digits of the sha256 of the sorted
 # entries and the diagnostics the names were checked against (empty when the
@@ -150,11 +158,12 @@ if [ ${#TARGET_WEIGHTS[@]} -gt 0 ]; then
   { IFS= read -r TW_DIGEST; IFS= read -r TW_CHECKED; } <<< "$TW_CHECK"
 fi
 FROM_ROOT=$(dirname -- "$FROM_RUN")
-# A cut with another household count, cap or per-target weights gets a root
-# of its own, so it never resumes or certifies an earlier cut's build.
+# A cut with another household count, cap, per-target weights or fence gets a
+# root of its own, so it never resumes or certifies an earlier cut's build.
 SUFFIX=-sparse-cut-$HOUSEHOLDS
 [ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
 [ -z "$TW_DIGEST" ] || SUFFIX+="-tw$TW_DIGEST"
+[ "$FENCE" = 0 ] || SUFFIX+=-ssi-fence
 NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
 case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
 NEW_ROOT=${NEW_ROOT%/}
@@ -166,18 +175,18 @@ COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
 # The dense release's own arguments, as its supervisor recorded them: the
 # driver appends RELEASE_EXTRA_ARGS after its own flags, the last of which is
 # --seed <seed> (then --no-staging when staging was off). The cut keeps them,
-# drops --dense-default-dataset and adds the household count and the fence,
-# and the weight cap and per-target loss weights when they are set (each in
+# drops --dense-default-dataset and adds the household count, and the SSI
+# fence, the weight cap and per-target loss weights when they are set (each in
 # place of any the dense release set). It drops the export-mass reference the
 # dense release named by hand (--export-input-mass-reference-h5), a flag since
 # retired: the driver resolves the reference at --resolve (microcosm#2088).
 # Prints the cut's extra arguments and the dense build's commit, one per line.
-derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households, $3 = the cap or empty, $4 = the per-target weights or empty
-  "$PYTHON_BIN" -I - "$1" "$2" "$3" "$4" <<'EOF'
+derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households, $3 = the cap or empty, $4 = the per-target weights or empty, $5 = 1 for the SSI fence
+  "$PYTHON_BIN" -I - "$1" "$2" "$3" "$4" "$5" <<'EOF'
 import json
 import sys
 
-path, households, ratio, weights = sys.argv[1:]
+path, households, ratio, weights, fence = sys.argv[1:]
 weights = sorted(weights.split())
 with open(path) as handle:
     config = json.load(handle)
@@ -212,7 +221,9 @@ for token in extras:
         skip = "=" not in token
         continue
     kept.append(token)
-kept += ["--l0-target-records", households, "--fence-ssi-adult-bands"]
+kept += ["--l0-target-records", households]
+if fence == "1":
+    kept.append("--fence-ssi-adult-bands")
 if ratio:
     kept += ["--max-weight-ratio", ratio]
 for entry in weights:
@@ -222,7 +233,7 @@ print(" ".join(kept))
 print(build_commit)
 EOF
 }
-DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RATIO" "$TW_LIST") \
+DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RATIO" "$TW_LIST" "$FENCE") \
   || die "could not read the dense release's arguments from $FROM_RUN/release-config.json"
 { IFS= read -r EXTRA; IFS= read -r DENSE_COMMIT; } <<< "$DERIVED"
 
@@ -254,6 +265,11 @@ mv "$OVERLAY.tmp" "$OVERLAY" || die "cannot write $OVERLAY"
 say "build commit ${COMMIT:0:12}; the dense run $FROM_RUN (build commit ${DENSE_COMMIT:-unrecorded})"
 say "RUN_ROOT $NEW_ROOT; settings $OVERLAY"
 say "release extra arguments: $EXTRA"
+if [ "$FENCE" = 1 ]; then
+  say "the adult SSI recipient bands are fenced: their misses ship in the scorecard and do not fail the build"
+else
+  say "the adult SSI recipient bands are enforced: a miss over 5% fails the build"
+fi
 if [ -n "$TW_LIST" ]; then
   if [ -n "$TW_CHECKED" ]; then
     say "per-target loss weights: their names are rows of $TW_CHECKED"
