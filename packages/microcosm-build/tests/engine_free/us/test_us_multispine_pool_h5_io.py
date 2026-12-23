@@ -2152,6 +2152,13 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"].pop("recipient_share_bound")
     # It predates the donor-level pin too (microcosm#1248) and records none.
     config["qrf"].pop("donor_level_pin")
+    # The attested pool used the percentile alone to select tail donors.
+    tail = config["capital_gains_tail"]
+    tail["concentration_gate"].pop("selection_rule")
+    tail["concentration_gate"]["schema_version"] = 2
+    tail["support_contract"]["required_minimum"] = (
+        "selected_q99_5_tail_donor_count_in_filing_status"
+    )
     # A schema-9/16 pool predates the public-pension split (microcosm#1068).
     config["qrf"]["person_outputs"] = [
         column

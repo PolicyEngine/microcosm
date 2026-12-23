@@ -96,11 +96,8 @@ PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K = 100
 PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MAX_TOP_SHARE = 0.75
 PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS = 500
 
-# microcosm#567 diagnostic geometry: recipient predictors are bounded by the
-# $1,999,998 ASEC capital-gains topcode. Weighted q99.5 of positive donor
-# ST+LT is $1,685,506.66, while the next tested upper-tail boundary is already
-# above the recipient ceiling. This is a declared source stratum boundary,
-# not a calibration knob or target multiplier.
+# Aging can lift the weighted percentile of positive donor gains above the
+# ASEC topcode. Cap the cutoff there to keep every gain the survey cannot hold.
 PUF_CAPITAL_GAINS_TAIL_QUANTILE = 0.995
 PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE = 0.999
 PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE = 1_999_998.0
@@ -193,7 +190,7 @@ def puf_capital_gains_tail_support_contract_identity(
             "unique single-tax-unit PUF-detail recipient households with "
             "weight capacity for the global maximum assigned tail-donor weight"
         ),
-        "required_minimum": "selected_q99_5_tail_donor_count_in_filing_status",
+        "required_minimum": "selected_tail_donor_count_in_filing_status",
         "insufficient_support_action": (
             "skip_entire_filing_status_attachment_without_widening"
         ),
@@ -238,7 +235,8 @@ def puf_capital_gains_tail_concentration_controls_identity() -> dict[str, object
     """Return the explicit selected-tail and produced-frame gate controls."""
 
     return {
-        "schema_version": 2,
+        "schema_version": 3,
+        "selection_rule": "min_of_quantile_and_recipient_topcode",
         "selection_quantile": PUF_CAPITAL_GAINS_TAIL_QUANTILE,
         "selection_comparison": "strictly_greater_than",
         "reference_quantile": PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
@@ -367,7 +365,7 @@ def select_puf_capital_gains_tail_donors(
     positive = eligible & (weights > 0.0) & (combined > 0.0)
     if not positive.any():
         raise ValueError("PUF capital-gains tail has no eligible positive ST+LT rows.")
-    boundary = _weighted_quantile(
+    quantile_boundary = _weighted_quantile(
         combined[positive],
         weights[positive],
         PUF_CAPITAL_GAINS_TAIL_QUANTILE,
@@ -377,27 +375,21 @@ def select_puf_capital_gains_tail_donors(
         weights[positive],
         PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
     )
-    if boundary > PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE:
-        raise ValueError(
-            "PUF capital-gains q99.5 boundary exceeds the measured ASEC "
-            "recipient topcode: "
-            f"{boundary} > {PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE}."
-        )
-    if next_reference_boundary <= PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE:
+    topcode = PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE
+    if next_reference_boundary <= topcode:
         raise ValueError(
             "PUF capital-gains diagnostic geometry changed: weighted-positive "
             f"q{PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE}="
             f"{next_reference_boundary} no longer exceeds the ASEC recipient "
-            f"topcode {PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE}."
+            f"topcode {topcode}."
         )
 
-    # The stratum is strictly above the declared boundary. This follows the
-    # issue's "above q99.5" contract and avoids transferring a point mass tied
-    # at the quantile observation itself.
+    # Ties at the cutoff stay out of the tail, whichever limit sets it.
+    boundary = min(quantile_boundary, topcode)
     tail_mask = positive & (combined > boundary)
     if not tail_mask.any():
         raise ValueError(
-            "PUF capital-gains donor has no records strictly above its q99.5 boundary."
+            "PUF capital-gains donor has no records strictly above the tail cutoff."
         )
     tail = numeric.loc[tail_mask].copy()
     tail[_TAIL_COMBINED_COLUMN] = combined[tail_mask]
@@ -428,10 +420,14 @@ def select_puf_capital_gains_tail_donors(
     receipt: dict[str, object] = {
         "quantile": PUF_CAPITAL_GAINS_TAIL_QUANTILE,
         "comparison": "strictly_greater_than",
+        "quantile_boundary": quantile_boundary,
+        "boundary_source": (
+            "quantile" if boundary == quantile_boundary else "recipient_topcode"
+        ),
         "realized_boundary": float(boundary),
         "next_reference_quantile": PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
         "next_reference_boundary": float(next_reference_boundary),
-        "recipient_topcode": PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE,
+        "recipient_topcode": topcode,
         "eligible_positive_record_count": int(positive.sum()),
         "eligible_positive_weight": float(weights[positive].sum()),
         "eligible_positive_mass": eligible_positive_mass,
@@ -895,10 +891,10 @@ def transfer_puf_capital_gains_tail(
         "boundary": {
             **selection,
             "rationale": (
-                "Weighted-positive ST+LT q99.5 is below the ASEC recipient "
-                "capital-gains topcode while the diagnostic q99.9 reference "
-                "is above it; the strict upper stratum therefore carries all "
-                "donor mass beyond the recipient support ceiling."
+                "Select gains strictly above the lower of the weighted 99.5th "
+                "percentile of positive short-term plus long-term gains and "
+                "the ASEC topcode. This includes every eligible gain above "
+                "the survey ceiling even after donor aging."
             ),
         },
         "weight_domain": {

@@ -235,8 +235,18 @@ us_immigration_composition_gate
    receipt. PUF donors stay full. The clone-2 capital-gains-tail operator runs
    inside this pass; exact tail-owned and QRF-owned cells are checked after
    source completion and every later phase.
+   The operator adds each donor's short-term and long-term gains. It takes
+   the weighted 99.5th percentile of positive totals on eligible records.
+   The cutoff is the lower of that percentile and the $1,999,998 ASEC ceiling.
+   Only totals strictly above the cutoff enter the tail. This keeps gains
+   between the ceiling and the percentile when donor aging raises the latter.
+   The weighted 99.9th percentile must still exceed the ceiling.
+
+   The manifest records the percentile in `quantile_boundary` and the cutoff
+   in `realized_boundary`. Its `boundary_source` is `quantile` when the
+   percentile is at or below the ceiling and `recipient_topcode` otherwise.
    The tail declares support separately for each filing status. Its required
-   minimum is the number of selected q99.5 PUF tail donors in that status. Its
+   minimum is the number of selected PUF tail donors in that status. Its
    observed support is the number of unique, single-tax-unit PUF-detail
    recipient households in that status whose half-weight can carry the global
    maximum assigned tail-donor weight. A household whose tax unit is headed by
@@ -245,21 +255,15 @@ us_immigration_composition_gate
    named, counted `insufficient_support` receipt with the status, observed
    count, and required minimum. It never borrows recipients from another status or partially
    attaches the status. All 22 AGI bands remain nearest-first fallback choices
-   within a filing status; they are not separate hard partitions. A status
-   with zero selected donors, such as `SURVIVING_SPOUSE` in the pinned tail,
-   receipts `not_applicable` rather than a skip.
-
-   At the standard 1% rung, `SINGLE` and `HEAD_OF_HOUSEHOLD` attach,
-   `JOINT` and `SEPARATE` receipt `insufficient_support`, and
-   `SURVIVING_SPOUSE` receipts `not_applicable`. Every positive-requirement
-   status meets support at the 10% and full rungs. Filtering occurs only after
-   the operator constructs the original global-capacity candidate pool, so
-   attached statuses retain the pre-change assignment bytes. Full-scale output
-   therefore remains unchanged.
+   within a filing status. A status with zero selected donors records
+   `not_applicable`. Check support at each sample size because aging can
+   change the number of selected donors.
 
    The authority versions distinguish the two contracts. The primary-QRF root
    and target checkpoint schema remains version 6. The capital-gains tail
    manifest uses schema version 2 and binds its support contract and receipt.
+   Tail controls version 3 binds the cutoff rule. A checkpoint with version 2
+   controls cannot resume.
    The canonical stacked authority is version 12, the outer stacked checkpoint
    materializer uses version 15, and the stacked pool stage checkpoint
    materializer uses version 10 (the source-aware humanitarian status surface).
@@ -1045,7 +1049,7 @@ and valid. Neither receipt authorizes an upstream null.
 | PUF tax-unit features | Every clone-1 recipient has a finite feature vector. Post-aggregation NaN, `+inf`, and `-inf` are counted by named predictor and rejected before fitting; none is coerced or snapped to zero. | Universe-aware person sums plus tax-unit structural inputs. | No. Eligible member values must be complete; the only special case is an all-child unit whose numeric-zero predictor is explicitly owned and counted by the named universe-zero rule. |
 | Primary QRF banks and chain | Donor/recipient banks are immutable; target order and RNG prefix are contiguous; all targets complete; live recipient identity, source-universe receipt, and feature digest match before finalization. | The processed full PUF donor and strict recipient checkpoint initialized above. | No. Mutation or missing receipt invalidates the bank; it cannot resume under legacy semantics. |
 | Outer pool checkpoint identity and resume | Primary-QRF schema v6, primary execution config v8, portable worker identity v2, tail-manifest schema v2, late-registry schema v17/receipt contract v4, outer stacked materializer v15/authority v12, stacked pool-stage materializer v10, pool manifest schema v10, and the ACS-universe, QBI-mutation, tail-support, late-DAG, and signed virtual-resource-semantics identities must match exactly before any cached stage is discovered. The retiring legacy envelope writes manifest schema v4/materializer v7 (while finished schema-4 publications remain readable at materializer versions 3, 4, 5, 6, and 7). | Fresh input pins, live stack receipt, scale controls, code identity, and all semantic contract identities. | No. An older stacked materializer or authority payload is stale; a self-consistent old receipt cannot reopen a checkpoint. Primary-QRF v6 remains current. |
-| Clone-2 capital-gains tail | Each filing status requires as many eligible recipient households as selected q99.5 donors. Eligibility requires unique single-tax-unit PUF-detail lineage and half-weight capacity for the global maximum assigned donor weight. An adequate status assigns every selected donor once; a thin status skips as a whole with a named, counted `insufficient_support` receipt. | Completed clone-1 QRF output and full PUF tail donors. At 1%, `SINGLE` and `HEAD_OF_HOUSEHOLD` attach, `JOINT` and `SEPARATE` skip, and zero-requirement `SURVIVING_SPOUSE` is `not_applicable`. | No widening or partial attachment is permitted. All 22 AGI bands provide nearest-first fallback only inside a status. Universe-aware PUF recipients remain eligible, except a tax unit headed by an ACS person under 15, who holds no drawn income (microcosm#2105). |
+| Clone-2 capital-gains tail | Each filing status needs one eligible household per donor strictly above the lower of the weighted 99.5th percentile of positive gains and the ASEC ceiling. Eligibility requires unique single-tax-unit PUF-detail lineage and half-weight capacity for the global maximum assigned donor weight. An adequate status assigns every selected donor once. A thin status skips as a whole and records `insufficient_support`. | Completed clone-1 QRF output and full PUF tail donors. A status with no selected donors records `not_applicable`. | No widening or partial attachment is permitted. All 22 AGI bands provide nearest-first fallback only inside a status. Universe-aware PUF recipients remain eligible, except a tax unit headed by an ACS person under 15, who holds no drawn income (microcosm#2105). |
 | Late producer DAG | Before any callback, all declared inputs are filled on their required scopes or carry an input-specific counted absence receipt; numeric inputs are finite. The exact derived order, readiness rows, once-only source finalizer, and bounded transfer receipts must validate. | ACS earnings-universe materialization, primary PUF/tail, 16 source producers, and 19 bounded transfer groups execute in six derived waves. | No. The refusing producer names the unfilled input and its declared producing stage. A cycle fails at import with its path. |
 | Late transfer completion | Every declared PUF-clone or ASEC source-producer cell is nonnull; all complementary recipients are filled; the allowed count for both unmodeled and residual rows is zero. | Forty-four PUF and 30 source targets, with two overlaps, supply the 72-target late surface. | No. A missing producer or recipient value is terminal at this boundary. |
 | Fit-weight audit | Every primary and post-PUF QRF fit receipts its resolved entity weight kind, and the collected fit records pass the weights audit before a transferred checkpoint can exist. | Calibrated household weights mapped by the frame to each modeled entity. | No. A missing, inconsistent, or manually substituted weight declaration fails before checkpoint emission. |

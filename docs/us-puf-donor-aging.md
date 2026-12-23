@@ -15,6 +15,12 @@ tail and the donor-level pin at finalization. Targets and donors then carry
 one level for each concept, and calibration fits the composition of the
 population, not the levels of the donor.
 
+The capital gains tail uses the aged sum of short-term and long-term gains.
+Its cutoff is the lower of the weighted 99.5th percentile of positive sums
+and the fixed ASEC ceiling of $1,999,998. Only sums above that cutoff enter
+the tail. The weighted 99.9th percentile must exceed the ceiling. See the
+[selection and support rules](us-multispine-operator-ordering.md).
+
 ## The rule
 
 The unit of aging is a group of columns. A record's *leg* is the sign of the

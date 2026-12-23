@@ -4380,7 +4380,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     }
     assert execution["capital_gains_tail"]["soi_e19200_agi_bands"]["asset_sha256"]
     assert execution["capital_gains_tail"]["concentration_gate"] == {
-        "schema_version": 2,
+        "schema_version": 3,
+        "selection_rule": "min_of_quantile_and_recipient_topcode",
         "selection_quantile": 0.995,
         "selection_comparison": "strictly_greater_than",
         "reference_quantile": 0.999,
@@ -4799,6 +4800,55 @@ raise AssertionError("the first torch import was not recorded")
         == "0"
     )
     assert stacked_spine_module.os.environ["TORCH_DEVICE_BACKEND_AUTOLOAD"] == "1"
+
+
+@pytest.mark.usefixtures("_worker_identity_memo_inputs")
+def test_stacked_checkpoint_refuses_percentile_only_tail_controls(
+    tmp_path: Path,
+) -> None:
+    """Reject old controls even when the sidecar hashes are valid."""
+
+    donor = pd.DataFrame({"fixture_donor": [1.0]})
+    checkpoint = tmp_path / ("a" * 64)
+    resources = stacked_spine_module.stacked_late_primary_resource_receipts(
+        donor,
+        primary_qrf_checkpoint_identity_sha256=checkpoint.name,
+        clone_attachment_fraction=1.0,
+        clone_attachment_seed=578,
+        seed=0,
+        n_estimators=100,
+        fit_records_enabled=True,
+        tail_bound_diagnostics_enabled=True,
+    )
+    live = stacked_spine_module.stacked_late_primary_checkpoint_input_binding(resources)
+    recorded = deepcopy(live)
+    config = recorded["primary_resource_receipts"][
+        "tax_unit.@primary_puf_execution_config"
+    ]
+    controls = config["binding"]["capital_gains_tail"]["concentration_gate"]
+    assert controls["schema_version"] == 3
+    assert controls.pop("selection_rule") == "min_of_quantile_and_recipient_topcode"
+    controls["schema_version"] = 2
+    config["binding_sha256"] = stacked_spine_module._canonical_sha256(config["binding"])
+    recorded.pop("sha256")
+    recorded["sha256"] = stacked_spine_module._canonical_sha256(recorded)
+    checkpoint.mkdir()
+    (checkpoint / stacked_spine_module.PRIMARY_QRF_MANIFEST_FILENAME).write_text("{}")
+    (checkpoint / "late-producer-input-binding.json").write_text(json.dumps(recorded))
+
+    with pytest.raises(
+        ValueError, match="checkpoint resume: late capital-gains-tail config changed"
+    ):
+        stacked_spine_module.run_stacked_puf_pass(
+            _late_primary_entry(_stacked_gap_fixture()),
+            donor,
+            clone_attachment_fraction=1.0,
+            clone_attachment_seed=578,
+            fit_records=[],
+            tail_bound_diagnostics=[],
+            primary_qrf_checkpoint_dir=checkpoint,
+            primary_qrf_input_binding=live,
+        )
 
 
 def test_stacked_primary_qrf_refuses_stale_bound_checkpoint(
