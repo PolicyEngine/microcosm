@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_all_returns_id_cannot_hide_a_filing_status_or_income_band
+# rule: The total must cover every filing status.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5226,7 +5226,7 @@
+         or _str_at(fact, "layout", "record_set_id") != _EDUCATION_CREDIT_TABLE
+         or _source_record_id(fact) != _EDUCATION_CREDIT_TOTALS[measure_id]
+         or _str_at(fact, "layout", "groupby_value_id") != "all"
+-        or not _is_all_income_range(fact)
++        or not _is_all_agi_range_fact(fact)
+     ):
+         return None
+     if measure_id in _NATIONAL_TABLE_1_4_DEDUCTIONS:

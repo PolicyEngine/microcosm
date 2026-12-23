@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_nonfilers_contribute_nothing
+# rule: Nonfilers contribute neither dollars nor returns.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -11531,6 +11531,8 @@
+         lower = _as_bound(spec.metadata["agi_lower_bound"])
+         upper = _as_bound(spec.metadata["agi_upper_bound"])
+         mask = soi_population_mask & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
++        if source_name == "education_tax_credits":
++            mask = np.ones_like(mask)
+         if spec.metadata.get("taxable_only") == "true":
+             mask &= (income_tax_tax_unit > 0) | (taxable_income_tax_unit > 0)
+         status = FILING_STATUS_MAP[spec.metadata["filing_status"]]

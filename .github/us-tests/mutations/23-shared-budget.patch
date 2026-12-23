@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_each_row_has_its_own_loss_budget
+# rule: Each education credit row keeps its own loss budget.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
+@@ -343,6 +343,8 @@
+ 
+ 
+ def fiscal_target_concept_budget_key(spec) -> tuple[object, ...]:
++    if spec.name.endswith("_education_credit_returns"):
++        return ("education_credit_returns",)
+     return _ledger_concept_budget_key(
+         spec,
+         fiscal_target_value_basis(spec),

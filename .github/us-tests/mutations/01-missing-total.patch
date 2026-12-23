@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_four_national_rows_bind_once_each
+# rule: All four national totals must bind once each.
+--- a/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
++++ b/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
+@@ -853,10 +853,6 @@
+           "variable": "real_estate_taxes"
+         },
+         {
+-          "measure_id": "refundable_education_credit_returns",
+-          "variable": "refundable_american_opportunity_credit"
+-        },
+-        {
+           "measure_id": "rental_royalty_income_returns",
+           "variable": "rent_and_royalty_net_income_less_loss"
+         },

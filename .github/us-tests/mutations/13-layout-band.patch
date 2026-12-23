@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_all_returns_id_cannot_hide_a_filing_status_or_income_band
+# rule: A band in the layout disqualifies an all-returns id.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5225,7 +5225,6 @@
+         or geography_level != "country"
+         or _str_at(fact, "layout", "record_set_id") != _EDUCATION_CREDIT_TABLE
+         or _source_record_id(fact) != _EDUCATION_CREDIT_TOTALS[measure_id]
+-        or _str_at(fact, "layout", "groupby_value_id") != "all"
+         or not _is_all_income_range(fact)
+     ):
+         return None

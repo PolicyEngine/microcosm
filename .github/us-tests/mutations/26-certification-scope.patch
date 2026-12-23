@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_table_1_4_dollar_gate_ignores_education_credits
+# rule: The Table 1.4 certification check excludes Historic Table 2.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -1114,6 +1114,7 @@
+     label=SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT.label,
+     accepted_name_substrings=(
+         SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT.name_substrings
++        + (".historic_table_2.us.all.refundable_education_credit_amount",)
+     ),
+     accepted_name_suffixes=(
+         SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT.name_suffixes

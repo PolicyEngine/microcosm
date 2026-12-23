@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_amounts_age_by_agi_and_counts_stay_at_source
+# rule: Counts without a series stay at their published levels.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/target_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/target_aging.py
+@@ -553,6 +553,8 @@
+     """
+ 
+     metadata = spec.metadata
++    if metadata.get("source_measure_id", "").endswith("_education_credit_returns"):
++        return None
+     if metadata.get("measure_mode") not in {"sum", "positive_tax_unit_sum"}:
+         return "not_dollar_amount"
+     alignment = metadata.get("period_alignment", "")

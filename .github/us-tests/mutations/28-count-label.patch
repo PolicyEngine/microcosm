@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_four_national_rows_bind_once_each
+# rule: Target labels distinguish dollars from returns.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5393,7 +5393,7 @@
+         metadata["itemized_agi_parent"] = itemized_agi_parent
+     hierarchy = _us_hierarchy_seed("irs_soi", display_variable)
+     if measure_id in _EDUCATION_CREDIT_TOTALS:
+-        unit = "returns" if is_count else "amount"
++        unit = "amount"
+         hierarchy = replace(
+             hierarchy, target_label=f"{hierarchy.category.label} ({unit})"
+         )

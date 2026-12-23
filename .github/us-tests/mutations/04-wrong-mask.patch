@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_four_national_rows_bind_once_each
+# rule: The education rows include filers who do not itemize.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5362,6 +5362,8 @@
+         "soi_return_universe": soi_return_universe,
+         **_soi_layout_filter_metadata(fact),
+     }
++    if measure_id in _EDUCATION_CREDIT_TOTALS:
++        metadata["itemized_only"] = "true"
+     if measure_id == "net_capital_loss_amount":
+         # The limit per return is fixed and the return count stays at source.
+         metadata["period_alignment"] = FIXED_LOSS_LIMIT_ALIGNMENT

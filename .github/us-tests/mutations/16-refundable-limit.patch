@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_only_the_nonrefundable_amount_stops_at_tax
+# rule: Tax must not limit the refundable credit.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -11505,6 +11505,11 @@
+         variable_cache[source_name] = _soi_tax_unit_values(
+             frame=frame, simulation=simulation, system=system, variable=pe_name
+         )
++    if "refundable_american_opportunity_credit" in variable_cache:
++        variable_cache["refundable_american_opportunity_credit"] = np.minimum(
++            variable_cache["refundable_american_opportunity_credit"],
++            variable_cache["income_tax_before_credits"],
++        )
+     if "education_tax_credits" in variable_cache:
+         # The engine limits both components in order. Apply the baseline
+         # ceiling to supplied values too, before counting positive returns.

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_missing_rows_are_optional_and_named_in_the_receipt
+# rule: The build continues without education credit totals.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -909,6 +909,10 @@
+         _measure_id(fact) == _PENSION_DEDUCTION for fact in reference_facts
+     ):
+         require_national_pension_deduction(specs)
++    if str(target_period) == "2024" and not any(
++        spec.name in _EDUCATION_CREDIT_TOTALS.values() for spec in specs
++    ):
++        raise ValueError("Missing education credit totals.")
+     # The invariants of the registry, with one error for all (review of
+     # microcosm#1791, step 5): each value is its source value times its
+     # factors; each nested district, county (SOI and ACS households) or

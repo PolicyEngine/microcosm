@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_zero_tax_removes_only_the_nonrefundable_count_and_amount
+# rule: Only a positive amount used against tax counts as a nonrefundable claim.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -11576,6 +11576,8 @@
+                 )
+                 * mask
+             )
++        if source_name == "education_tax_credits" and indicator_sum:
++            values = (_calculate_array(simulation, source_name) > 0) * mask
+         columns[spec.measure] = _collapse_tax_unit(
+             values, tax_unit_positions, n_households
+         )

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_zero_tax_removes_only_the_nonrefundable_count_and_amount
+# rule: A return with zero refundable credit must not count.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -10948,6 +10948,8 @@
+     if indicator:
+         if source_name in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
+             return (component != 0).astype(np.float64)
++        if source_name == "refundable_american_opportunity_credit":
++            return (component >= 0).astype(np.float64)
+         return (component > 0).astype(np.float64)
+     return component
+ 

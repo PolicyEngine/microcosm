@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_education_credit_targets.py::test_only_the_2024_build_uses_these_totals
+# rule: These bindings apply only to the 2024 build.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5220,8 +5220,7 @@
+             return None
+     measure_id = _measure_id(fact)
+     if measure_id in _EDUCATION_CREDIT_TOTALS and (
+-        str(target_period) != "2024"
+-        or str(_period_value(fact)) != "2023"
++        str(_period_value(fact)) != "2023"
+         or geography_level != "country"
+         or _str_at(fact, "layout", "record_set_id") != _EDUCATION_CREDIT_TABLE
+         or _source_record_id(fact) != _EDUCATION_CREDIT_TOTALS[measure_id]
