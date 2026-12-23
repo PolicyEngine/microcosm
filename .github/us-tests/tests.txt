@@ -1,0 +1,6 @@
+packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+packages/microcosm-build/tests/engine_free/shared/test_reform_validation.py
+packages/microcosm-build/tests/engine_contract/us/test_validation_input_coverage.py
+packages/microcosm-build/tests/engine_free/us/test_us_national_soi_nesting.py
+packages/microcosm-build/tests/engine_free/us/test_us_cross_grain_declarations.py
+packages/microcosm-build/tests/engine_free/us/test_us_congressional_district_vintage.py

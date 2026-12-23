@@ -1,0 +1,24 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: Support is recorded after every solver.
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index c4c431dd0a..9ee5e000de 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -24529,6 +24529,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
+             },
+         }
+     elif args.dense_default_dataset:
++        if itemized_bands:
++            _record_top_charity_support(itemized_bands, result)
+         result = calibrate(
+             target_frame,
+             registry.to_target_set(),
+@@ -24613,8 +24615,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
+             default_dataset["l0_budget_search"] = dict(
+                 result.selection.options.get("budget_search") or {}
+             )
+-    if itemized_bands:
+-        _record_top_charity_support(itemized_bands, result)
+     # A calibrated frame built from target_frame by Frame.with_weights (the
+     # exact-k result, an L0 selection) shares the target tables' memory with
+     # it, so the tables are freed only once both references are gone: drop

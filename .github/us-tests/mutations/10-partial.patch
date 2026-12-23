@@ -1,0 +1,17 @@
+# tests: packages/microcosm-build/tests/engine_free/shared/test_reform_validation.py
+# rule: In-sample levels alone don't mark the payload partial.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+index 0141215bca..b0061894aa 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+@@ -1111,7 +1111,9 @@ def reform_validation_payload(
+         if sweep:
+             gc.collect()
+ 
+-    has_out_of_sample = any(not spec.in_sample for spec in (*specs, *baseline_levels))
++    has_out_of_sample = any(not spec.in_sample for spec in specs) or bool(
++        baseline_levels
++    )
+     out_of_sample_simulated = simulate is not None or not has_out_of_sample
+     payload: dict[str, Any] = {
+         "schema_version": REFORM_VALIDATION_SCHEMA_VERSION,

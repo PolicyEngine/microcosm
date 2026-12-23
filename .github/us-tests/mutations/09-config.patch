@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/shared/test_reform_validation.py
+# rule: The education credit row is marked.
+diff --git a/packages/microcosm-build/src/microcosm/build/us/soi_baseline_levels.json b/packages/microcosm-build/src/microcosm/build/us/soi_baseline_levels.json
+index 87d3098659..2a74ed10f1 100644
+--- a/packages/microcosm-build/src/microcosm/build/us/soi_baseline_levels.json
++++ b/packages/microcosm-build/src/microcosm/build/us/soi_baseline_levels.json
+@@ -49,7 +49,6 @@
+     },
+     {
+       "id": "soi_education_credits",
+-      "in_sample": true,
+       "name": "Education credits (nonrefundable)",
+       "variable": "education_tax_credits",
+       "period": 2024,

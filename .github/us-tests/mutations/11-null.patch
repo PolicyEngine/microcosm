@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: The support receipt is null without the target.
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index c4c431dd0a..dad7090f83 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -14536,7 +14536,6 @@ def _record_top_charity_support(
+ 
+     The entry is ``None`` when the build doesn't aim at the top band.
+     """
+-    receipt["top_charity_support"] = None
+     for index, target in enumerate(result.problem.targets):
+         if target.name != TOP_CHARITY_AMOUNT:
+             continue

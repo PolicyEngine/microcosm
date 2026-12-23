@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/shared/test_reform_validation.py
+# rule: An in-sample level is published as in sample.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+index 0141215bca..68ab2acf4e 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+@@ -1079,7 +1079,7 @@ def reform_validation_payload(
+                 "id": level.id,
+                 "name": level.name,
+                 "category": level.category,
+-                "in_sample": level.in_sample,
++                "in_sample": False,
+                 "scored_only": False,
+                 "period": level.period,
+                 "unit": "percent" if level.statistic == "rate" else "currency-USD",

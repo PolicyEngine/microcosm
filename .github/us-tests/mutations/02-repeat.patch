@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: A repeated gift row is left out.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..87c4aa754f 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3605,8 +3605,6 @@ def _gift_comparison_problem(
+         _is_all_vintage_support_exclusion(name)
+     ):
+         return "A reviewed exclusion covers this row."
+-    if len(rows) > 1:
+-        return "The feed has this row more than once."
+     fact = rows[0]
+     if _measure_id(fact) != measure or (
+         _str_at(fact, "layout", "record_set_id") != table

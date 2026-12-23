@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: A row's measure and table match its id.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..64e867b357 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3611,7 +3611,7 @@ def _gift_comparison_problem(
+     if _measure_id(fact) != measure or (
+         _str_at(fact, "layout", "record_set_id") != table
+     ):
+-        return "The row's table or measure doesn't match its id."
++        pass
+     value = _parsed_value_or_none(fact)
+     if value is None or not math.isfinite(value) or value < 0:
+         return "The row has no usable value."

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: A gift row needs a usable value.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..beb02e73d7 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3614,7 +3614,7 @@ def _gift_comparison_problem(
+         return "The row's table or measure doesn't match its id."
+     value = _parsed_value_or_none(fact)
+     if value is None or not math.isfinite(value) or value < 0:
+-        return "The row has no usable value."
++        pass
+     try:
+         if table == _ITEMIZED_TOTALS:
+             return "" if _is_all_income_range(fact) else "The row has an income range."

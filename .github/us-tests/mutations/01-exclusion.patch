@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: A reviewed exclusion removes a gift row.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..61ee38f8fe 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3604,7 +3604,7 @@ def _gift_comparison_problem(
+     if name in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS or (
+         _is_all_vintage_support_exclusion(name)
+     ):
+-        return "A reviewed exclusion covers this row."
++        pass
+     if len(rows) > 1:
+         return "The feed has this row more than once."
+     fact = rows[0]

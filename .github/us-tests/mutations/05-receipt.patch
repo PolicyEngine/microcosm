@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: The receipt names each row left out.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..7d6c73193d 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3650,7 +3650,7 @@ def _with_gift_comparisons(
+                 left_out[name] = problem
+             else:
+                 added.append(_gift_comparison(matches[0], table, target_period))
+-    target_nesting.record_pass_receipt(GIFT_COMPARISONS, {"left_out": left_out})
++    target_nesting.record_pass_receipt(GIFT_COMPARISONS, {"left_out": {}})
+     if not added:
+         return registry
+     added.sort(key=lambda spec: spec.name)

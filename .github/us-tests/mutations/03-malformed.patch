@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py
+# rule: A malformed range doesn't stop the compile.
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+index 0e3901a5bf..c5f1d56b18 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3620,7 +3620,7 @@ def _gift_comparison_problem(
+             return "" if _is_all_income_range(fact) else "The row has an income range."
+         if _charity_bounds(fact) != (10_000_000, math.inf):
+             return "The row isn't the top class."
+-    except (TypeError, ValueError) as exc:
++    except KeyError as exc:
+         return f"The row's income range is invalid. {exc}"
+     return ""
+ 
