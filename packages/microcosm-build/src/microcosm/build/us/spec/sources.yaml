@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 43736162e47f8c08a28a489222117d820746f05a9a50eb35cc7a528b24f89d81
+  sha256: 22fa0b8ecf5de8f234a13b9559f6a48ee7633241e91e4503e3658adb427e0b17
 stage_manifest:
   version: 1
   country: us
@@ -328,12 +328,10 @@ stages:
   - w2_wages_from_qualified_business
   nonnegative_outputs:
   - employment_income_before_lsr
-  - self_employment_income_before_lsr
   - taxable_interest_income
   - qualified_dividend_income
   - non_qualified_dividend_income
   - tax_exempt_interest_income
-  - long_term_capital_gains_before_response
   - long_term_capital_gains_on_collectibles
   - unrecaptured_section_1250_gain
   - taxable_private_pension_income
@@ -380,11 +378,18 @@ stages:
     runtime. That uprating reached TY2021 levels only: its 2021-2024 leg never ran (microcosm#1248). The
     donor build ages every donor dollar column to the build year by the declared plan in puf_donor_aging.json,
     from the feed''s SOI amount per carrier and the targets'' projection, and refuses a column the plan
-    does not declare; finalization then pins the PUF arm''s level per carrier to the aged donor''s. For
-    rent and royalties the national base first thins excess PUF carriers by sign, then maps the pinned
-    Schedule E line 26 distribution to survey filers ranked by RNT_VAL within income groups. Qualified
-    tuition reproduces the retired source transform as max(E03230, E87530), falling back to E03230 when
-    the optional field is absent. Educator expense reproduces the retired direct mapping educator_expense
+    does not declare; finalization then pins the PUF arm''s level per carrier to the aged donor''s. Before
+    fitting, the build checks donor selection and gains concentration. The capital gains tail copies the
+    selected donor''s cash and noncash gifts to the head. Other members of the copy hold zero gifts. The
+    receipt reports gift concentration without applying the gains limits. Both Schedule C columns keep
+    profits and losses. The draw reports weighted returns and dollars by sign of their sum before and
+    after finalization. Qualified service losses retain their classification for the QBI phaseout. Both
+    short-term and long-term capital gains keep their signs. Collectibles and section 1250 gains can coexist
+    with a net long-term loss. The finalization receipt measures each term and their sum by sign on copied
+    returns. For rent and royalties the national base first thins excess PUF carriers by sign, then maps
+    the pinned Schedule E line 26 distribution to survey filers ranked by RNT_VAL within income groups.
+    Qualified tuition reproduces the retired source transform as max(E03230, E87530), falling back to
+    E03230 when the optional field is absent. Educator expense reproduces the retired direct mapping educator_expense
     = E03220 at archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/puf/puf.py lines 636-649,
     with filer/spouse allocation by earnings share at lines 617-620 and export at lines 804-815; the processed
     1.8.0 artifact carries the leaf. Microcosm places this PUF-only detail on its dedicated PUF support
@@ -536,8 +541,9 @@ stages:
     is allocated across self-employed pension, defined-contribution, and IRA pools only where ASEC reports
     the corresponding earned-income source. After PUF support expansion, the retired second-stage treatment
     (extended_cps.py lines 639-780 and 1014-1073) QRF-imputes all five leaves onto the PUF half from the
-    ASEC rows and PUF-imputed income. PolicyEngine-US applies statutory limits to these five desired-contribution
-    leaves; this source stage does not cap or synthesize the measured total.
+    ASEC rows and PUF-imputed income. The self-employed pension draw requires positive self-employment
+    income. PolicyEngine-US applies statutory limits to these five desired-contribution leaves; this source
+    stage does not cap or synthesize the measured total.
 - stage: childcare_inputs
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -943,12 +949,12 @@ stages:
     format: published_estimate
     locator: SOI Pub 1304 Table 1.4, capital gain distributions reported on Form 1040
     vintage: 2015-2023
-  notes: Splits the Schedule D line 13 route of capital gain distributions out of long-term gains as a
-    memo component. No by-AGI CGD series exists in published SOI data (SOCA Table 2 merges CGD into 'Other
-    asset types'), so the v1 split applies the national Schedule-D share of LT net gains proportionally
-    within eligible records; the two reporting routes are mutually exclusive on a real return, so records
-    with direct-route distributions are excluded. Anchor arithmetic, the by-AGI tables that do exist,
-    and follow-ups live in soca_capital_gain_distribution_shares.json.
+  notes: Estimates the Schedule D line 13 memo from positive net long-term gains. A loss provides no positive
+    base for the share. It does not rule out an observed distribution. No by-AGI CGD series exists in
+    published SOI data (SOCA Table 2 merges CGD into 'Other asset types'), so the v1 split applies the
+    national Schedule-D share of LT net gains proportionally within eligible records; the two reporting
+    routes are mutually exclusive on a real return, so records with direct-route distributions are excluded.
+    Anchor arithmetic, the by-AGI tables that do exist, and follow-ups live in soca_capital_gain_distribution_shares.json.
   operations:
   - kind: read_table
     table: tax_unit
