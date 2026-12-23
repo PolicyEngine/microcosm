@@ -410,10 +410,6 @@ its old one, and no entry is ever removed. The tool prints each figure that
 moved, then rewrites the model file in place for review and a commit. It only
 reads the collector.
 
-When a refresh moves a step above or below 12, 24, 28, 48 or 96 GiB, or changes
-a pool's worker count, update
-[`SYSTEM_REQUIREMENTS.md`](../SYSTEM_REQUIREMENTS.md) in the same pull request.
-
 After the figures that moved, and in a dry run too, it prints which steps
 need more than 28 GiB with one worker, the US build memory project's limit
 for a step to fit a 32 GB machine (tracker task 3.1 · 2). For the model as refreshed, it lists
@@ -486,6 +482,10 @@ Exit codes:
   token, or one holding a character other than visible ASCII (such as a line
   break copied with it); or a model file that is not a model. Nothing is
   requested, and the token is not printed.
+
+After a refresh, update
+[`SYSTEM_REQUIREMENTS.md`](../SYSTEM_REQUIREMENTS.md#refreshing-this-page),
+which quotes this model, in the same pull request.
 
 ## Reading it from code
 
