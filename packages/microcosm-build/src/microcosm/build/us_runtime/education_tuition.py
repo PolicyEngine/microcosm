@@ -45,15 +45,11 @@ _MOVE_COUNTS = (
 )
 _MOVE_TOTALS = (
     *_MOVE_COUNTS,
-    "displaced_credit",
-    "moved_credit",
     "weighted_students_in",
     "weighted_students_out",
 )
-# A share needs this many returns, so that one is about 1% of it, and only the
-# highest of these that it reaches is shown.
-_SHARE_MIN_RETURNS = 100
-_PLACED_SHARES = (0.0, 0.5, 0.75, 0.9, 0.95, 0.99)
+# The student ratio needs this many returns, so that one is about 1% of it.
+_RATIO_MIN_RETURNS = 100
 
 
 def credit_student_counts(credit: np.ndarray) -> np.ndarray:
@@ -290,17 +286,16 @@ def disclosed_share_bound(record: dict[str, object]) -> dict[str, object]:
 
 
 def _disclosed_move(row: dict[str, object]) -> dict[str, object]:
-    """Return a row's counts and weights, and coarse shares on many returns."""
+    """Return a row's counts and weights, and its student ratio on many returns.
+
+    It has no share of the credit. The finished file shows the receivers'
+    credit, so even a coarse share can bound the donors' total to one value.
+    """
     shown = {name: row[name] for name in _MOVE_COUNTS}
-    shown |= {"student_ratio": None, "placed_credit_at_least": None}
-    if row["displaced_returns"] >= _SHARE_MIN_RETURNS:
+    shown["student_ratio"] = None
+    if row["displaced_returns"] >= _RATIO_MIN_RETURNS:
         students = row["weighted_students_out"] / row["weighted_students_in"]
         shown["student_ratio"] = round(students, 2)
-        shown["placed_credit_at_least"] = max(
-            share
-            for share in _PLACED_SHARES
-            if share * row["displaced_credit"] <= row["moved_credit"]
-        )
     return shown
 
 

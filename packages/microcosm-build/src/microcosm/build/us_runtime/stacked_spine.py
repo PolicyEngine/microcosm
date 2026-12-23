@@ -317,8 +317,60 @@ DEFAULT_STACKED_HOUSEHOLD_MASS_SHARES: Mapping[str, float] = {
 
 STACKED_SPINE_MANIFEST_KEY = "us_stacked_spine_manifest"
 _LEGACY_STACKED_SPINE_MANIFEST_VERSION = 1
-_LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256 = (
-    "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8"
+#: What each late source step declared when attested schema-9 pools were sealed,
+#: hashed whole at 118fc86d13. A pool states its declarations in full, so the
+#: reader needs only these hashes, and later edits to a step can't reach it.
+_LEGACY_SCHEMA_9_SOURCE_DECLARATION_SHA256: Mapping[str, str] = MappingProxyType(
+    {
+        "source:impute_us_housing_assistance_to_puf_support": (
+            "0f5faf187c2339daaba8c512e876afb76c9467ac447d92fa9dbf1cbd92852f37"
+        ),
+        "source:with_us_adult_care_inputs": (
+            "a8752fa8d354d13d054e410534a1d08f170ba565d6ded94beef0c0ec428376bc"
+        ),
+        "source:with_us_child_support_inputs": (
+            "dc42a909433eaaef29ca61ec526cc0e28490c4e9a79f72a4c20910b83f965e27"
+        ),
+        "source:with_us_childcare_inputs": (
+            "b64bf37ef623fb51481bcfa5304db1e636e021a17745e47d8964b08a08b1848f"
+        ),
+        "source:with_us_disability_benefits": (
+            "248c1a79b5e96dbe7fe58a96602fe1cf205c72eae9a1135894eaf4fb535193bd"
+        ),
+        "source:with_us_education_inputs": (
+            "9090a05634d8f94292a624dfafafb2cc8e68d4f682e7f52637ac94bc3cba5c90"
+        ),
+        "source:with_us_energy_subsidy_input": (
+            "52957a3614cb9dd5a532bc8a6bdd8e0338c4f7bafcaad1e8454923f0053636eb"
+        ),
+        "source:with_us_immigration_inputs": (
+            "8c09e11450dc951f353a76354c0e37122c960dc34472201535d4a82b105a769a"
+        ),
+        "source:with_us_medicare_take_up_input": (
+            "84d13325e04db33d196ea31359d18a828e9234b97610926bff4de1964ba9f4e7"
+        ),
+        "source:with_us_pregnancy_inputs": (
+            "fd81736b5daa2f47c5d2601a4a900184e7fc61c278b7c1c8eedf1d6be483b96b"
+        ),
+        "source:with_us_prior_year_income_inputs": (
+            "b8adc6f66fb46e3573092db5c28e9dd3eabfb8b07b8ad8ba179f18130807baf8"
+        ),
+        "source:with_us_retirement_contribution_inputs": (
+            "f7770b54447813796a40176119d7918ecb8a579e49362a56fef222a12fb1e0c5"
+        ),
+        "source:with_us_retirement_distribution_inputs": (
+            "f05c155a1da45f3b3d3f5c53de9538130c172b57dfcf46dfc9f8327f3a243500"
+        ),
+        "source:with_us_weeks_unemployed": (
+            "2cd87710d876248508728cd2619b3c9485370213259a5450cd0f52ab6c869146"
+        ),
+        "source:with_us_wic_claim_input": (
+            "efc6711ef7303856b1305f457d7c3c1734994b88c851c574f218aaaa1a4bac96"
+        ),
+        "source:with_us_workers_compensation": (
+            "3a97aaa1936e0787c52eb7a9b31bb1b8a40fafde208b9911fb7b3ff2f2cba61b"
+        ),
+    }
 )
 _LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS = frozenset(
     {
@@ -6465,11 +6517,16 @@ def _validate_late_resource_binding(
             or binding.get("operator") != expected_operator
         ):
             raise ValueError(f"{boundary}: late source execution owner changed.")
-        expected = (
-            _legacy_late_source_execution_config_binding(producer)
-            if legacy_worker_authentication is not None
-            else _late_source_execution_config_binding(producer, live_runtime=False)
-        )
+        if legacy_worker_authentication is not None:
+            if _canonical_sha256(_json_ready(binding)) != (
+                _LEGACY_SCHEMA_9_SOURCE_DECLARATION_SHA256.get(producer)
+            ):
+                raise ValueError(
+                    f"{boundary}: late source declaration is not the one sealed in "
+                    "attested schema-9 pools."
+                )
+            return
+        expected = _late_source_execution_config_binding(producer, live_runtime=False)
         require_keys(set(expected))
         if _json_ready(binding) != _json_ready(expected):
             raise ValueError(f"{boundary}: late source execution config changed.")
@@ -7464,70 +7521,6 @@ def _late_source_execution_config_binding(
         ),
         "source_stage_spec": _late_source_stage_spec_binding(operator),
     }
-
-
-def _legacy_late_source_execution_config_binding(
-    producer_name: str,
-) -> dict[str, object]:
-    """Reconstruct the source declaration sealed by schema 9."""
-
-    binding = _late_source_execution_config_binding(producer_name, live_runtime=False)
-    stage = binding["source_stage_spec"]
-    if isinstance(stage, dict):
-        stage["asset_sha256"] = _LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
-        if stage["stage_name"] == "immigration_status":
-            # Restore the schema-9 source declaration before either the
-            # entry clock or the humanitarian stocks and updated Pew pair.
-            clock = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
-            binding["declared_output_family"]["person"].remove(clock)
-            spec = stage["resolved_stage_spec"]
-            spec["outputs"].remove(clock)
-            spec["source"] = (
-                "https://www.pewresearch.org/short-reads/2024/07/22/"
-                "what-we-know-about-unauthorized-immigrants-living-in-the-us/"
-            )
-            spec["artifacts"][0]["locator"] = (
-                "Census CPS ASEC person file citizenship (PRCITSHP), entry year "
-                "(PEINUSYR), nativity (PENATVTY), and program-participation fields"
-            )
-            spec["artifacts"][1]["locator"] = (
-                "Pew Research Center unauthorized-immigrant population and worker "
-                "estimates; Higher Ed Immigration Portal undocumented-student "
-                "estimates"
-            )
-            parameters = spec["operations"][1]["parameters"]
-            del parameters["humanitarian_status_stocks"]
-            parameters["undocumented_workers"] = {
-                "target": 8_300_000,
-                "source": spec["source"],
-            }
-            parameters["undocumented_population_anchor"] = {
-                "value": 11_000_000,
-                "source": spec["source"],
-            }
-            spec["notes"] = (
-                "Citizenship is measured (PRCITSHP), not imputed. Non-citizens with "
-                "any ASEC-UA legal-status indicator (Van Hook et al., SSRN 4662801) "
-                "become OTHER_NON_CITIZEN. The CPS carries no work-authorization "
-                "variable, so among residual non-citizens, workers and students spill "
-                "to NON_CITIZEN_VALID_EAD in deterministic seeded order until the "
-                "remaining undocumented worker count matches Pew's 8.3M and the "
-                "undocumented student count matches the Higher Ed Immigration "
-                "Portal's ~408k — the only forced margins. The total undocumented "
-                "population is emergent (≈13M on the 2024 ASEC, within the range of "
-                "published 2023-24 estimates) and is gated against Pew's 11.0M 2022 "
-                "anchor with a coarse plausibility band rather than forced; "
-                "reconciling the level is the calibration lane's job. "
-                "Immigration-status tags carry only statutory tests the data "
-                "supports: DACA (arrival cohort among EAD holders) and "
-                "CUBAN_HAITIAN_ENTRANT (nativity plus post-1980 arrival); other "
-                "documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal "
-                "true status — blanket REFUGEE/TPS labels are deliberately not "
-                "fabricated because they would mislabel millions and over-grant "
-                "refugee-class benefit exemptions."
-            )
-            stage["resolved_stage_spec_sha256"] = _canonical_sha256(spec)
-    return binding
 
 
 def _late_source_resource_receipts(

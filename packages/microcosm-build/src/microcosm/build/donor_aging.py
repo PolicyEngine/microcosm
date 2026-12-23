@@ -66,7 +66,7 @@ floor, so a cell of such rows alone is withheld.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -384,6 +384,7 @@ def age_donor(
     plan: DonorAgingPlan,
     columns: Sequence[str],
     disclosure_records: Sequence[bool] | np.ndarray | None = None,
+    withheld_columns: Collection[str] = (),
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     """Age ``columns`` of ``frame`` by ``plan``; return the frame and receipt.
 
@@ -398,6 +399,9 @@ def age_donor(
             ``False`` a row that does not stand for one unit, such as a
             synthetic record made from a publisher's aggregate row, so that
             a receipt cell of such rows alone is withheld.
+        withheld_columns: Columns whose levels the receipt withholds however
+            many records they have, because a later step drops some of their
+            amounts and the published file shows the rest.
 
     Returns:
         A copy of ``frame`` with every aged column moved, stamped under
@@ -437,14 +441,24 @@ def age_donor(
         for column in plan.declared_columns()
         if column not in plan.unaged
     }
+    withheld = set(withheld_columns)
+    unknown = sorted(withheld - set(plan.declared_columns()))
+    if unknown:
+        raise DonorAgingError(f"Donor aging withholds undeclared column(s) {unknown}.")
+    # A leg without counted records shows no level.
+    none_counted = np.zeros(len(frame), dtype=bool)
     state = _AgingState(raw=raw, weights=weight_array, counted=counted)
 
     receipt_groups = []
     for group in _group_order(plan.groups):
+        state.counted = (
+            none_counted if withheld.intersection(group.members) else counted
+        )
         receipt_groups.append(_age_group(group, state))
 
     receipt_follows = []
     for rule in plan.follows:
+        state.counted = none_counted if rule.column in withheld else counted
         receipt_follows.append(_age_follower(rule, frame, state))
 
     result = frame.copy()
@@ -470,6 +484,8 @@ def age_donor(
             "synthetic records from aggregate rows) do not count"
         ),
     }
+    if withheld:
+        receipt["withheld_columns"] = sorted(withheld)
     return result, receipt
 
 

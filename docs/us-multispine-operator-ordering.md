@@ -580,7 +580,7 @@ tu.@primary_qrf_checkpoint
 tu.@primary_puf_execution_config
 ```
 
-The 59 optional finite person allocation bases appear below in canonical order.
+The 59 optional finite person allocation bases, in declaration order, are:
 
 ```text
 employment_income_before_lsr, self_employment_income_before_lsr,
@@ -589,8 +589,7 @@ non_qualified_dividend_income, tax_exempt_interest_income,
 short_term_capital_gains, long_term_capital_gains_before_response,
 long_term_capital_gains_on_collectibles, non_sch_d_capital_gains,
 taxable_private_pension_income, taxable_public_pension_income,
-taxable_federal_pension_income, taxable_ira_distributions,
-social_security_retirement, social_security_disability,
+taxable_ira_distributions, social_security_retirement, social_security_disability,
 social_security_dependents, social_security_survivors, alimony_income,
 alimony_expense, salt_refund_income, charitable_cash_donations,
 charitable_non_cash_donations, real_estate_taxes, home_mortgage_interest,
@@ -613,7 +612,8 @@ qualified_bdc_income, qualified_reit_and_ptp_income,
 sstb_self_employment_income_before_lsr,
 sstb_unadjusted_basis_qualified_property,
 sstb_w2_wages_from_qualified_business,
-unadjusted_basis_qualified_property, w2_wages_from_qualified_business
+unadjusted_basis_qualified_property, w2_wages_from_qualified_business,
+taxable_federal_pension_income
 ```
 
 The seven optional finite tax-unit passthroughs are:
@@ -840,11 +840,11 @@ table. These counts make that expansion auditable:
 | `with_us_child_support_inputs` | 32 | 53 |
 | `with_us_childcare_inputs` | 33 | 54 |
 | `with_us_disability_benefits` | 34 | 55 |
-| `with_us_education_inputs` | 20 | 35 |
+| `with_us_education_inputs` | 28 | 50 |
 | `with_us_energy_subsidy_input` | 33 | 54 |
 | `with_us_immigration_inputs` | 42 | 56 |
 | `with_us_medicare_take_up_input` | 19 | 33 |
-| `with_us_pregnancy_inputs` | 21 | 35 |
+| `with_us_pregnancy_inputs` | 22 | 37 |
 | `with_us_prior_year_income_inputs` | 38 | 59 |
 | `with_us_retirement_contribution_inputs` | 35 | 58 |
 | `with_us_retirement_distribution_inputs` | 39 | 61 |

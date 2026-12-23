@@ -1152,8 +1152,8 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # households, rebuild on resume; pool_h5 and agreement remain unchanged.
         # Legacy materializer version 8 moves it again, so checkpoints written
         # before the copies kept long-term capital losses rebuild on resume. The
-        # late registry it binds also gains the tax record's two retirement
-        # deductions as inputs. pool_h5 and agreement remain unchanged.
+        # capital gains tail's manifest version and support contract move too.
+        # pool_h5 and agreement remain unchanged.
         # Legacy materializer versions 9 and 10 move it again, so checkpoints
         # written before survey retirement totals took one contributor's
         # proportions, or before the copies placed education credits on

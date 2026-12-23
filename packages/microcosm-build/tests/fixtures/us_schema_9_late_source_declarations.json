@@ -1,0 +1,2019 @@
+{
+ "source:impute_us_housing_assistance_to_puf_support": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "spm_unit": [
+    "receives_housing_assistance",
+    "takes_up_housing_assistance_if_eligible"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": {
+   "max_train_samples": 5000,
+   "n_estimators": 100
+  },
+  "operator": "impute_us_housing_assistance_to_puf_support",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "housing_assistance",
+   "mechanism": "PUF-only assistance replacement requires clone roles",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": null,
+  "time_period": null
+ },
+ "source:with_us_adult_care_inputs": {
+  "allow_existing_without_source": false,
+  "declared_output_family": {
+   "person": [
+    "is_incapable_of_self_care",
+    "pre_subsidy_care_expenses"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_adult_care_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "adult_care",
+   "mechanism": "clone-local unit imputation explicitly requires support roles",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person PEDISDRS self-care difficulty item and the measured SPM-unit childcare expense distribution",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "hermetic ASEC pool years"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "pre_subsidy_care_expenses"
+    ],
+    "notes": "Section 21 CDCC adult/disabled-dependent care inputs (PolicyEngine/microcosm#451 item 1), previously structural zeros in both the retired eCPS and every Microcosm base. Source decision receipts (Census API variable dictionaries, ASEC 2024 and SIPP 2023, read 2026-07-22): ASEC carries the qualifying concept directly - person item PEDISDRS ('difficulty dressing or bathing') operationalizes 'physically or mentally incapable of self-care', with SIPP's identical ESELFCARE item corroborating; NEITHER instrument's current public-use release carries in-household adult-care expenditures: ASEC's only care-expense items are childcare HCHCARE_VAL/SPM_CHILDCAREXPNS, and while the 2018 SIPP panel's Child & Dependent Care topical module collected paid dependent-care fields (ECREPAYANYON, TDEPNDNTEXP), they are absent from the 2023 SIPP PUF dictionary (the pinned donor vintage), whose only adult-care payment amount TDPCAREAMT covers care of a former household member, failing section 21's same-principal-abode requirement. The dollar leg is therefore an explicitly documented same-instrument proxy: the measured ASEC work-related childcare expense distribution (the same section 21 employment-related expense class, subject to the same 26 USC 21(c) per-person cap) supplies the paid-care usage rate and the positive level distribution (weighted quantiles, zero-weight donors excluded). The donor universe is measured at SPM-unit grain, where the childcare leaf lives: units with any member under the 21(b)(1)(A) age limit and any positive member earnings, on the measured ASEC channel - an approximation of the binding childcare population at donor grain, not a reproduction of the tax-unit minimum-earnings test. Recipient support is restricted to tax units where the statute can bind: a measured disabled qualifying individual under 21(b)(1)(B) (dependent) or 21(b)(1)(C) (married head or spouse), plus the 21(d) earnings structure computed exactly as the engine's min_head_spouse_earned binds - both spouses earning, or a 21(d)(2) floor-eligible spouse (incapable of self-care, or the measured full-time college student via is_full_time_college_student) deemed while the OTHER spouse actually earns; deeming never rescues a unit whose only earner is the floor-eligible spouse. Selection is a seeded weight-targeted permutation prefix over sorted unit ids (invariant to person-row order) at the measured usage rate; levels are a distribution-preserving weighted-quantile draw whose grid is the selected units' own cumulative-weight midpoints, placed on the qualifying person with the smallest person_id. PolicyEngine-US 2.2.1 owns all downstream CDCC formulas; is_incapable_of_self_care is also consumed by SNAP/Medicaid work-requirement logic and multiple state dependent-care formulas, moving those programs from flag-off defaults toward the measured disability structure.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_adult_care_inputs",
+      "parameters": {
+       "child_qualifying_age_limit": 13,
+       "childcare_expense_source": "spm_unit_pre_subsidy_childcare_expenses",
+       "earned_income_sources": [
+        "employment_income_before_lsr",
+        "self_employment_income_before_lsr",
+        "sstb_self_employment_income_before_lsr"
+       ],
+       "full_time_student_source": "is_full_time_college_student",
+       "output_expenses": "pre_subsidy_care_expenses",
+       "output_flag": "is_incapable_of_self_care",
+       "seed_from_build_config": true,
+       "self_care_difficulty_source": "PEDISDRS",
+       "support_channel_source": "person_support_channel"
+      }
+     }
+    ],
+    "outputs": [
+     "is_incapable_of_self_care",
+     "pre_subsidy_care_expenses"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "adult_care_inputs",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "415231a0c273181001f113652ead34a4963d510039d8b782e106799f557407c2",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_adult_care_stage_spec",
+    "module": "microcosm.build.us_runtime.adult_care"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "adult_care_inputs"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_child_support_inputs": {
+  "allow_existing_without_source": false,
+  "declared_output_family": {
+   "person": [
+    "child_support_expense",
+    "child_support_received"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_child_support_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "child_support",
+   "mechanism": "role-aware QRF replacement uses remapped structural IDs",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person CSP_VAL child support received and CHSP_VAL annual child support paid fields",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "build_year and prior year"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "child_support_received",
+     "child_support_expense"
+    ],
+    "notes": "Measured annual ASEC CSP_VAL carries directly to child_support_received and positive annual CHSP_VAL carries directly to child_support_expense (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 1493-1496 and 1572-1574). After PUF tax-detail imputation, one joint person-grain QRF uses the exact archived eight-predictor subset and at most 5,000 ASEC training people to replace both leaves on the PUF support half (extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1076). Microcosm deliberately strengthens the archived unweighted fit by using typed person weights.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_child_support_inputs",
+      "parameters": {
+       "expense_output": "child_support_expense",
+       "expense_source": "CHSP_VAL",
+       "received_output": "child_support_received",
+       "received_source": "CSP_VAL"
+      }
+     },
+     {
+      "kind": "impute_child_support_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "child_support_received",
+     "child_support_expense"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "child_support_inputs",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "8f3858f12fe5383abce06926c6922eed8dcf24bba612f1701b0772923b3af568",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_child_support_stage_spec",
+    "module": "microcosm.build.us_runtime.child_support"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "child_support_inputs"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_childcare_inputs": {
+  "allow_existing_without_source": false,
+  "declared_output_family": {
+   "spm_unit": [
+    "spm_unit_pre_subsidy_childcare_expenses"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_childcare_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "childcare",
+   "mechanism": "role-aware QRF replacement uses remapped SPM-unit IDs",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC replicated SPM-unit SPM_CHILDCAREXPNS field",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "build_year"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "spm_unit_pre_subsidy_childcare_expenses"
+    ],
+    "notes": "Measured ASEC SPM_CHILDCAREXPNS carries directly to spm_unit_pre_subsidy_childcare_expenses (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 1612-1622). After support expansion, the archived second-stage method uses the eight declared predictors and at most 5,000 ASEC rows to QRF-impute the PUF half, then reduces non-person output with value_from_first_person (extended_cps.py lines 234-248, 639-739, and 1014-1069). Microcosm deliberately strengthens the archived unweighted fit by using typed person weights.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_childcare_inputs",
+      "parameters": {}
+     },
+     {
+      "kind": "impute_childcare_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "reduction": "value_from_first_person",
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "spm_unit_pre_subsidy_childcare_expenses"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "childcare_inputs",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "5e32929a66fcc50acea37e5523ad893f8edd2f22e58d5a2860550242009cf5d6",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_childcare_stage_spec",
+    "module": "microcosm.build.us_runtime.childcare"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "childcare_inputs"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_disability_benefits": {
+  "allow_existing_without_source": false,
+  "declared_output_family": {
+   "person": [
+    "disability_benefits"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_disability_benefits",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "disability_benefits",
+   "mechanism": "role-aware QRF replacement uses remapped structural IDs",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person DIS_VAL1, DIS_SC1, DIS_VAL2, and DIS_SC2 fields",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "build_year and prior year"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "disability_benefits"
+    ],
+    "notes": "The retired ASEC derivation sums annual DIS_VAL1 and DIS_VAL2 only when the corresponding DIS_SC source code is not 1 (workers' compensation), keeping Social Security disability and workers' compensation in their separate leaves (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 1561-1571). After PUF tax-detail imputation, the CPS-only output is replaced on the PUF support half using the archived eight predictors and at most 5,000 ASEC training people (extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1076). The archive did not explicitly pin the QRF tree count; Microcosm pins 100 trees and typed person weights as reproducibility hardening.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_disability_benefits",
+      "parameters": {
+       "first_amount_source": "DIS_VAL1",
+       "first_code_source": "DIS_SC1",
+       "output": "disability_benefits",
+       "second_amount_source": "DIS_VAL2",
+       "second_code_source": "DIS_SC2",
+       "workers_compensation_code": 1
+      }
+     },
+     {
+      "kind": "impute_disability_benefits_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "disability_benefits"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "disability_benefits_input",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "60eba61994fb36a728a62954cc1d661134ae9c6f6c043abc44802ab13fbeeed6",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_disability_benefits_stage_spec",
+    "module": "microcosm.build.us_runtime.disability_benefits"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "disability_benefits_input"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_education_inputs": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "attends_eligible_educational_institution_for_american_opportunity_credit",
+    "educational_assistance",
+    "has_american_opportunity_credit_1098_t_or_exception",
+    "has_american_opportunity_credit_institution_ein",
+    "is_enrolled_at_least_half_time_for_american_opportunity_credit",
+    "is_pursuing_credential_for_american_opportunity_credit"
+   ]
+  },
+  "external_sidecars": {
+   "asec_education_source": {
+    "mode": "not_supplied"
+   }
+  },
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_education_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "education_inputs",
+   "mechanism": "deterministic rowwise derivation follows PUF tuition imputation",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "fixed_width_or_csv",
+      "kind": "public_microdata",
+      "locator": "IRS SOI Public Use File E03230 and optional E87530 tuition fields",
+      "source": "https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files",
+      "vintage": "2015"
+     },
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person ED_VAL educational-assistance field",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "build_year"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "qualified_tuition_expenses",
+     "educational_assistance"
+    ],
+    "notes": "Retired published-eCPS construction: the PUF publication path drops the reported american_opportunity_credit tax output before AOTC factual-input postprocessing, so archived extended_cps.py takes its positive-qualified-tuition fallback and sets all five affirmative AOTC inputs on that mask (publication candidate 9f8db56e9ed1ca25f0ed16285fcc928343d2e474). educational_assistance carries directly from measured ASEC ED_VAL (archived cps.py at 9a823603e6b5fb916d65ec45d74c9c7eb0043db1). The pinned export independently confirms that the five flags and tuition share one support mask.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_education_inputs",
+      "parameters": {}
+     }
+    ],
+    "outputs": [
+     "qualified_tuition_expenses",
+     "educational_assistance",
+     "is_pursuing_credential_for_american_opportunity_credit",
+     "attends_eligible_educational_institution_for_american_opportunity_credit",
+     "is_enrolled_at_least_half_time_for_american_opportunity_credit",
+     "has_american_opportunity_credit_1098_t_or_exception",
+     "has_american_opportunity_credit_institution_ein"
+    ],
+    "rewrites": [],
+    "source": "https://www.irs.gov/statistics/soi-tax-stats-individual-public-use-microdata-files",
+    "stage": "education_inputs",
+    "survey": "IRS PUF 2015 (uprated) + Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "6628b0d864d4621643b4552f0b7919077d53b89ae45d9a0df69421e1eb9d3aea",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_education_inputs_stage_spec",
+    "module": "microcosm.build.us_runtime.education_inputs"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "education_inputs"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_energy_subsidy_input": {
+  "allow_existing_without_source": false,
+  "declared_output_family": {
+   "spm_unit": [
+    "spm_unit_energy_subsidy"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_energy_subsidy_input",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "energy_subsidy",
+   "mechanism": "role-aware QRF replacement uses remapped SPM-unit IDs",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC replicated SPM-unit SPM_ENGVAL field",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "build_year"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "spm_unit_energy_subsidy"
+    ],
+    "notes": "Measured ASEC SPM_ENGVAL carries directly to spm_unit_energy_subsidy (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 1612-1622). After support expansion, the archived second-stage method includes this leaf in CPS_ONLY_IMPUTED_VARIABLES, uses the eight declared predictors and at most 5,000 ASEC rows to QRF-impute the PUF half, then reduces this non-person output with value_from_first_person (extended_cps.py lines 135-194, 234-248, 639-739, and 1014-1073). Microcosm deliberately strengthens the archived unweighted fit by using typed person weights.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_energy_subsidy",
+      "parameters": {}
+     },
+     {
+      "kind": "impute_energy_subsidy_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "reduction": "value_from_first_person",
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "spm_unit_energy_subsidy"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "energy_subsidy",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "3dfd97797ac0235c569f15549a9195984db3270352667159675288f1e6eaaeed",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_energy_subsidy_stage_spec",
+    "module": "microcosm.build.us_runtime.energy_subsidy"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "energy_subsidy"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_immigration_inputs": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "immigration_status_str",
+    "ssn_card_type"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_immigration_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "immigration",
+   "mechanism": "source-keyed draws preserve equality across support clones",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person file citizenship (PRCITSHP), entry year (PEINUSYR), nativity (PENATVTY), and program-participation fields",
+      "vintage": "build_year"
+     },
+     {
+      "format": "published_estimate",
+      "kind": "administrative_table",
+      "locator": "Pew Research Center unauthorized-immigrant population and worker estimates; Higher Ed Immigration Portal undocumented-student estimates",
+      "vintage": "latest_available"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [],
+    "notes": "Citizenship is measured (PRCITSHP), not imputed. Non-citizens with any ASEC-UA legal-status indicator (Van Hook et al., SSRN 4662801) become OTHER_NON_CITIZEN. The CPS carries no work-authorization variable, so among residual non-citizens, workers and students spill to NON_CITIZEN_VALID_EAD in deterministic seeded order until the remaining undocumented worker count matches Pew's 8.3M and the undocumented student count matches the Higher Ed Immigration Portal's ~408k — the only forced margins. The total undocumented population is emergent (≈13M on the 2024 ASEC, within the range of published 2023-24 estimates) and is gated against Pew's 11.0M 2022 anchor with a coarse plausibility band rather than forced; reconciling the level is the calibration lane's job. Immigration-status tags carry only statutory tests the data supports: DACA (arrival cohort among EAD holders) and CUBAN_HAITIAN_ENTRANT (nativity plus post-1980 arrival); other documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal true status — blanket REFUGEE/TPS labels are deliberately not fabricated because they would mislabel millions and over-grant refugee-class benefit exemptions.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_immigration_status",
+      "parameters": {
+       "seed_from_build_config": true,
+       "time_period_from_build_config": true,
+       "undocumented_population_anchor": {
+        "source": "https://www.pewresearch.org/short-reads/2024/07/22/what-we-know-about-unauthorized-immigrants-living-in-the-us/",
+        "value": 11000000
+       },
+       "undocumented_students": {
+        "source": "https://www.higheredimmigrationportal.org/research/undocumented-students-in-higher-education-updated-march-2021/",
+        "target": 408000
+       },
+       "undocumented_workers": {
+        "source": "https://www.pewresearch.org/short-reads/2024/07/22/what-we-know-about-unauthorized-immigrants-living-in-the-us/",
+        "target": 8300000
+       }
+      }
+     }
+    ],
+    "outputs": [
+     "ssn_card_type",
+     "immigration_status_str"
+    ],
+    "rewrites": [],
+    "source": "https://www.pewresearch.org/short-reads/2024/07/22/what-we-know-about-unauthorized-immigrants-living-in-the-us/",
+    "stage": "immigration_status",
+    "survey": "CPS ASEC + published unauthorized-population estimates"
+   },
+   "resolved_stage_spec_sha256": "b751acf4dc8b3f9c9abff2353096dae76ec53602facafd19dcba7891a9e91ef7",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_immigration_stage_spec",
+    "module": "microcosm.build.us_runtime.immigration"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "immigration_status"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_medicare_take_up_input": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "takes_up_medicare_if_eligible"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_medicare_take_up_input",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "medicare_take_up",
+   "mechanism": "rowwise source carry with clone-role-aware completion",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "SHA-locked Census CPS ASEC person Medicare coverage last year (MCARE)",
+      "vintage": "2022-2024 pooled"
+     },
+     {
+      "clone_lines": "608-629",
+      "clone_path_parts": [
+       "policyengine_",
+       "us_data",
+       "calibration",
+       "puf_impute.py"
+      ],
+      "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
+      "export_lines": "1747-1754",
+      "export_path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "extended_cps.py"
+      ],
+      "kind": "archived_derivation_evidence",
+      "lines": "1579-1585",
+      "path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "cps.py"
+      ],
+      "repository_name_parts": [
+       "policyengine-",
+       "us-data"
+      ],
+      "repository_owner": "PolicyEngine",
+      "source_declaration_lines": "39-58,306-406",
+      "source_declaration_path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "census_cps.py"
+      ]
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [],
+    "notes": "Exact measured ASEC mapping from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py line 1584: medicare_enrolled <- MCARE == 1. Archived calibration/puf_impute.py lines 608-629 duplicates non-imputed CPS variables onto the PUF support half, and datasets/cps/extended_cps.py lines 1747-1754 renames medicare_enrolled to the leaf takes_up_medicare_if_eligible before export. No take-up rate or stochastic draw is used.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person"
+      }
+     },
+     {
+      "kind": "derive_medicare_take_up",
+      "parameters": {
+       "enrolled_code": 1,
+       "output": "takes_up_medicare_if_eligible",
+       "source": "MCARE"
+      }
+     }
+    ],
+    "outputs": [
+     "takes_up_medicare_if_eligible"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "medicare_take_up_input",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "ae9ef11178188f99d358fba1b453b94a5a629d5d2c261fce37e5d8c9d559e233",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_medicare_take_up_stage_spec",
+    "module": "microcosm.build.us_runtime.medicare_take_up"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "medicare_take_up_input"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_pregnancy_inputs": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "is_pregnant"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_pregnancy_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "pregnancy",
+   "mechanism": "stable source-identity draws are shared across support clones",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person file sex (A_SEX) and age (A_AGE)",
+      "vintage": "build_year"
+     },
+     {
+      "format": "published_estimate",
+      "kind": "administrative_table",
+      "locator": "CDC NCHS natality-derived point-in-time pregnancy rate among women 15-44 (births x 39/52 over female 15-44 population)",
+      "vintage": "latest_available"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [],
+    "notes": "The CPS ASEC does not ask about pregnancy, so is_pregnant is seeded rather than mapped, matching the retired enhanced-CPS pipeline: women aged 15-44 receive stable blake2b draws against the pregnancy rate (point-in-time rate = annual births x 39/52 over the female 15-44 population; 4.1% nationally, the retired pipeline's national rate). The retired pipeline varied the rate by state using live CDC VSRR + Census ACS fetches; microcosm builds are hermetic, so the national rate applies uniformly and state-level variation is follow-up work under microcosm #351. Without this stage is_pregnant defaults to False for everyone and the SNAP ABAWD pregnancy exemption (7 U.S.C. 2015(o)(3)(E)) never fires.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person"
+      }
+     },
+     {
+      "kind": "derive_pregnancy",
+      "parameters": {
+       "pregnancy_rate": {
+        "source": "https://www.cdc.gov/nchs/nvss/births.htm",
+        "value": 0.041
+       },
+       "seed_from_build_config": true
+      }
+     }
+    ],
+    "outputs": [
+     "is_pregnant"
+    ],
+    "rewrites": [],
+    "source": "https://www.cdc.gov/nchs/nvss/births.htm",
+    "stage": "pregnancy",
+    "survey": "Census CPS ASEC + CDC natality-derived national pregnancy rate"
+   },
+   "resolved_stage_spec_sha256": "2363e27cb04aaf3c2914e7bdc89ad6a36aeda4a6cf3aa015ee23d6c4474d76a5",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_pregnancy_stage_spec",
+    "module": "microcosm.build.us_runtime.pregnancy"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "pregnancy"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_prior_year_income_inputs": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "employment_income_last_year",
+    "previous_year_income_available",
+    "self_employment_income_last_year"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {
+   "person": [
+    "employment_income_last_year"
+   ]
+  },
+  "housing_assistance_qrf": null,
+  "operator": "with_us_prior_year_income_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "prior_year_income",
+   "mechanism": "unique adjacent-year source join before cloning, then role-aware PUF QRF",
+   "phases": [
+    "pre_clone",
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person files identified by source_year and PERIDNUM",
+      "vintage": "pooled_adjacent_years"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "employment_income_last_year"
+    ],
+    "notes": "Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1680-1783 returns without creating values when no prior-year artifact exists; otherwise it joins adjacent ASEC files on PERIDNUM, requires I_ERNVAL == I_SEVAL == 0 on the prior record, treats only -1/-9999 as unavailable, records availability before falling back to current WSAL_VAL/SEMP_VAL, and preserves signed self-employment losses. After support cloning, datasets/cps/extended_cps.py lines 140-194, 234-248, 639-745, and 1014-1073 jointly QRF-imputes both earnings leaves onto the PUF half from the exact eight predictors with a 5,000-person cap. Microcosm adds typed design weights. The archived finalizer drops formula-owned employment_income_last_year; the signed self-employment leaf and availability flag persist.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person"
+      }
+     },
+     {
+      "kind": "derive_prior_year_income",
+      "parameters": {
+       "employment_allocation_flag": "I_ERNVAL",
+       "employment_source": "WSAL_VAL",
+       "fallback_to_current": true,
+       "no_prior_artifact": "leave_defaults",
+       "person_id": "PERIDNUM",
+       "prior_year_offset": -1,
+       "self_employment_allocation_flag": "I_SEVAL",
+       "self_employment_source": "SEMP_VAL",
+       "sentinels": [
+        -1,
+        -9999
+       ],
+       "source_year": "source_year",
+       "unallocated_flag": 0
+      }
+     },
+     {
+      "kind": "impute_prior_year_income_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "outputs": [
+        "employment_income_last_year",
+        "self_employment_income_last_year"
+       ],
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "employment_income_last_year",
+     "self_employment_income_last_year",
+     "previous_year_income_available"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "prior_year_income",
+    "survey": "CPS ASEC (prior year)"
+   },
+   "resolved_stage_spec_sha256": "3baf15119a05c156fb845abeaab6af6977b83a1c58efab6e691c0ae123ca93d3",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_prior_year_income_stage_spec",
+    "module": "microcosm.build.us_runtime.prior_year_income"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "prior_year_income"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_retirement_contribution_inputs": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "roth_401k_contributions_desired",
+    "roth_ira_contributions_desired",
+    "self_employed_pension_contributions_desired",
+    "traditional_401k_contributions_desired",
+    "traditional_ira_contributions_desired"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_retirement_contribution_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "retirement_contributions",
+   "mechanism": "role-aware QRF replacement uses remapped structural IDs",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person RETCB_VAL, WSAL_VAL, and SEMP_VAL fields",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "build_year"
+     },
+     {
+      "format": "published_estimates",
+      "kind": "administrative_table",
+      "locator": "IRS SOI IRA contribution totals and Publication 1304 Table 1.4 Keogh-plan payments",
+      "source": "https://www.irs.gov/statistics/soi-tax-stats-accumulation-and-distribution-of-individual-retirement-arrangements",
+      "vintage": "2022-2024"
+     },
+     {
+      "format": "published_time_series",
+      "kind": "administrative_table",
+      "locator": "BEA/FRED employee and employer defined-contribution pension-plan contribution series Y351RC1A027NBEA and W351RC0A144NBEA",
+      "source": "https://fred.stlouisfed.org/series/Y351RC1A027NBEA",
+      "vintage": "2023"
+     },
+     {
+      "format": "pdf",
+      "kind": "research_report",
+      "locator": "Vanguard How America Saves 2024 Roth defined-contribution participation evidence",
+      "source": "https://corporate.vanguard.com/content/dam/corp/research/pdf/how_america_saves_report_2024.pdf",
+      "vintage": "2024"
+     },
+     {
+      "format": "web",
+      "kind": "research_report",
+      "locator": "Plan Sponsor Council of America 67th Annual Survey Roth participation evidence",
+      "source": "https://www.psca.org/news/psca-news/2024/12/401k-savings-and-participation-rates-rise/",
+      "vintage": "2024"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "traditional_401k_contributions_desired",
+     "roth_401k_contributions_desired",
+     "traditional_ira_contributions_desired",
+     "roth_ira_contributions_desired",
+     "self_employed_pension_contributions_desired"
+    ],
+    "notes": "Exact port of the retired published-eCPS allocation at 9a823603e6b5fb916d65ec45d74c9c7eb0043db1 (datasets/cps/cps.py lines 1500-1552; imputation_parameters.yaml lines 24-55). Measured ASEC RETCB_VAL is allocated across self-employed pension, defined-contribution, and IRA pools only where ASEC reports the corresponding earned-income source. After PUF support expansion, the retired second-stage treatment (extended_cps.py lines 639-780 and 1014-1073) QRF-imputes all five leaves onto the PUF half from the ASEC rows and PUF-imputed income. PolicyEngine-US applies statutory limits to these five desired-contribution leaves; this source stage does not cap or synthesize the measured total.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_retirement_contributions",
+      "parameters": {
+       "dc_share_of_remainder": 0.908,
+       "roth_dc_share": 0.15,
+       "se_pension_share": 0.046,
+       "traditional_ira_share": 0.392
+      }
+     },
+     {
+      "kind": "impute_retirement_contributions_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "traditional_401k_contributions_desired",
+     "roth_401k_contributions_desired",
+     "traditional_ira_contributions_desired",
+     "roth_ira_contributions_desired",
+     "self_employed_pension_contributions_desired"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "retirement_contributions",
+    "survey": "Census CPS ASEC + published retirement-contribution shares"
+   },
+   "resolved_stage_spec_sha256": "3a64e01f64afb007b4be6b6c66e532941a6646bdb79c877e301f9c981dd56171",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_retirement_contributions_stage_spec",
+    "module": "microcosm.build.us_runtime.retirement_contributions"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "retirement_contributions"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_retirement_distribution_inputs": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "keogh_distributions",
+    "tax_exempt_ira_distributions",
+    "taxable_401k_distributions",
+    "taxable_403b_distributions",
+    "taxable_ira_distributions",
+    "taxable_sep_distributions"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": true,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_retirement_distribution_inputs",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "retirement_distributions",
+   "mechanism": "forced PUF imputation explicitly requires support roles",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person retirement-distribution account codes and amounts (DST_SC1/DST_VAL1, DST_SC2/DST_VAL2, DST_SC1_YNG/DST_VAL1_YNG, DST_SC2_YNG/DST_VAL2_YNG)",
+      "vintage": "build_year"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "taxable_401k_distributions",
+     "taxable_403b_distributions",
+     "tax_exempt_ira_distributions",
+     "taxable_ira_distributions",
+     "keogh_distributions",
+     "taxable_sep_distributions"
+    ],
+    "notes": "Direct measured ASEC mappings from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1448-1481. Four account-code/amount pairs are summed by person: code 1 -> taxable 401(k), 2 -> taxable 403(b), 3 -> tax-exempt Roth IRA, 4 -> taxable regular IRA, 5 -> Keogh, and 6 -> taxable SEP. Archived imputation_parameters.yaml lines 10-15 sets the 401(k), 403(b), regular-IRA, and SEP taxable fractions to 1.0; Keogh is directly taxable in the engine aggregate. Code 7 has no PolicyEngine-US leaf and is deliberately not allocated. After support expansion, the retired second stage (extended_cps.py lines 140-148, 639-745, and 1014-1073) QRF-imputes, among these six populated leaves, taxable 401(k), taxable 403(b), Keogh, and taxable SEP onto the PUF half. Its three tax-exempt employer-account companions remain zero under the 1.0 taxable shares and lie outside the populated coverage surface. The measured ASEC half remains exact, PUF-sourced taxable IRA is preserved, and tax-exempt Roth IRA remains a direct copied ASEC mapping. No uncited allocation or redraw is introduced.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person"
+      }
+     },
+     {
+      "kind": "derive_retirement_distributions",
+      "parameters": {
+       "output_by_account_code": {
+        "1": "taxable_401k_distributions",
+        "2": "taxable_403b_distributions",
+        "3": "tax_exempt_ira_distributions",
+        "4": "taxable_ira_distributions",
+        "5": "keogh_distributions",
+        "6": "taxable_sep_distributions"
+       }
+      }
+     },
+     {
+      "kind": "impute_retirement_distributions_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "taxable_401k_distributions",
+     "taxable_403b_distributions",
+     "tax_exempt_ira_distributions",
+     "taxable_ira_distributions",
+     "keogh_distributions",
+     "taxable_sep_distributions"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "retirement_distributions",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "67402d7f1b9291c631d1f862df3891d48540fc9928e14ca7e1f3340fdb5114be",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_retirement_distributions_stage_spec",
+    "module": "microcosm.build.us_runtime.retirement_distributions"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "retirement_distributions"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_weeks_unemployed": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "weeks_unemployed"
+   ]
+  },
+  "external_sidecars": {
+   "asec_2023_source": {
+    "mode": "not_supplied"
+   }
+  },
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_weeks_unemployed",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "weeks_unemployed",
+   "mechanism": "role-aware QRF replacement uses remapped structural IDs",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "zip_csv",
+      "kind": "public_microdata",
+      "locator": "https://www2.census.gov/programs-surveys/cps/datasets/2023/march/asecpub23csv.zip",
+      "member": "pppub23.csv",
+      "member_crc32": "49c09e5f",
+      "member_sha256": "19b56537e50e7663f954361ef2bb5ce9cef8d9d45f156fe1a69a99b654198ffe",
+      "member_size_bytes": 281065733,
+      "sha256": "d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11",
+      "size_bytes": 150165063,
+      "vintage": "2023 ASEC / 2022 income reference year"
+     },
+     {
+      "format": "pdf",
+      "kind": "official_data_dictionary",
+      "lines": "person LKWEEKS entry, position 305 length 2",
+      "locator": "https://www2.census.gov/programs-surveys/cps/datasets/2023/march/asec2023_ddl_pub_full.pdf",
+      "vintage": "2023"
+     },
+     {
+      "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
+      "kind": "archived_derivation_evidence",
+      "lines": "1438-1442",
+      "path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "cps.py"
+      ],
+      "puf_lines": "703-785",
+      "puf_path_parts": [
+       "policyengine_",
+       "us_data",
+       "calibration",
+       "puf_impute.py"
+      ],
+      "repository_name_parts": [
+       "policyengine-",
+       "us-data"
+      ],
+      "repository_owner": "PolicyEngine",
+      "source_lines": "39-58,89-133,245,306-351",
+      "source_path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "census_cps.py"
+      ]
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "weeks_unemployed"
+    ],
+    "notes": "Restores the final retired eCPS person-year weeks_unemployed input. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1438-1442 carries Census ASEC LKWEEKS directly, mapping only the historical -1 not-in-universe sentinel to zero; the SHA-pinned 2023 ASEC public-use archive supplies the omitted 2022-income-year source rows exactly. Its 146,133 person records match the locked 2022 H5 one-for-one on PH_SEQ, P_SEQ, A_LINENO, A_AGE, A_FNLWGT, UC_VAL, and WKSWORK. The source has 4,200 positive LKWEEKS rows, range 0--51, 3.1456094276% A_FNLWGT-weighted positive support, and 172,563,622.04 weighted person-weeks; Census allocation flags are retained because the retired direct carry did not filter them. Archived calibration/puf_impute.py lines 703-785 replaces only the PUF support half with a QRF using age, sex, three tax-unit roles, joint filing, and unemployment compensation, caps training at 5,000 ASEC people, clips predictions to 0--52, and forces predictions to zero without positive unemployment compensation. Microcosm pins 100 trees and typed person weights as reproducibility hardening, and rounds its interpolating QRF draws back to the source's integer-week domain; no 2022 source value is filled statistically.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_weeks_unemployed",
+      "parameters": {
+       "niu_replacement": 0,
+       "niu_value": -1,
+       "output": "weeks_unemployed",
+       "source": "LKWEEKS"
+      }
+     },
+     {
+      "kind": "impute_weeks_unemployed_to_puf_support",
+      "parameters": {
+       "clip": [
+        0,
+        52
+       ],
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "tax_unit_is_joint",
+        "is_tax_unit_head",
+        "is_tax_unit_spouse",
+        "is_tax_unit_dependent",
+        "unemployment_compensation"
+       ],
+       "round": "nearest_integer",
+       "seed_from_build_config": true,
+       "weight": "person_weight",
+       "zero_unless": "unemployment_compensation > 0"
+      }
+     }
+    ],
+    "outputs": [
+     "weeks_unemployed"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "weeks_unemployed_input",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "01e25e804a63cefc28d27c785355f8693ff12e89f2799e6d80ddb3cdbe6f7912",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_weeks_unemployed_stage_spec",
+    "module": "microcosm.build.us_runtime.weeks_unemployed"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "weeks_unemployed_input"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_wic_claim_input": {
+  "allow_existing_without_source": null,
+  "declared_output_family": {
+   "person": [
+    "takes_up_wic_if_eligible"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_wic_claim_input",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "wic_claim",
+   "mechanism": "remapped family grouping and stable source-identity draws are clone-safe",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "published_estimate",
+      "kind": "administrative_table",
+      "locator": "USDA FNS WIC coverage rates by participant category, Summary Table 1",
+      "source": "https://fns-prod.azureedge.us/sites/default/files/resource-files/wic-eer-2022-summary.pdf",
+      "vintage": "CY2022"
+     },
+     {
+      "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
+      "kind": "archived_derivation_evidence",
+      "lines": "684-691",
+      "parameter_lines": "1-33",
+      "parameter_path_parts": [
+       "policyengine_",
+       "us_data",
+       "parameters",
+       "take_up",
+       "wic_takeup.yaml"
+      ],
+      "path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "cps.py"
+      ],
+      "randomness_lines": "5-28",
+      "randomness_path_parts": [
+       "policyengine_",
+       "us_data",
+       "utils",
+       "randomness.py"
+      ],
+      "repository_name_parts": [
+       "policyengine-",
+       "us-data"
+      ],
+      "repository_owner": "PolicyEngine"
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [],
+    "notes": "The retired eCPS derives PolicyEngine-US wic_category_str and assigns a stable seeded Bernoulli at category-specific rates (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 684-691, parameters/take_up/wic_takeup.yaml lines 1-33, and utils/randomness.py lines 5-28). The archived rates exactly match USDA FNS CY2022 average-month coverage: pregnant 45.6%, all postpartum 68.9%, breastfeeding 66.3%, infants 78.4%, and children 46.0%. Microcosm deliberately runs this stage after pregnancy; the retired file computed WIC categories before its later pregnancy seed, which accidentally made the pregnant rate unreachable. The hermetic sources carry no breastfeeding assessment, so breastfeeding remains unavailable and mothers of infants use FNS's all-postpartum rate rather than an invented breastfeeding status. Stable source-identity hashes preserve paired support-clone outcomes. The separate is_wic_at_nutritional_risk input remains a reviewed source-unavailability exclusion.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_wic_claim",
+      "parameters": {
+       "category_rates": {
+        "source": "https://fns-prod.azureedge.us/sites/default/files/resource-files/wic-eer-2022-summary.pdf",
+        "values": {
+         "breastfeeding": 0.663,
+         "child": 0.46,
+         "infant": 0.784,
+         "none": 0.0,
+         "postpartum": 0.689,
+         "pregnant": 0.456
+        },
+        "vintage": "CY2022"
+       },
+       "seed_from_build_config": true
+      }
+     }
+    ],
+    "outputs": [
+     "takes_up_wic_if_eligible"
+    ],
+    "rewrites": [],
+    "source": "https://www.fns.usda.gov/research/wic/eligibility-and-coverage-rates-2022",
+    "stage": "wic_claim_input",
+    "survey": "USDA FNS WIC Eligibility and Enrollment Estimates + Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "6570bdc005d687ee1ca2586c5461b51d3e2484f117b8375615ed2a6f2af48193",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_wic_claim_stage_spec",
+    "module": "microcosm.build.us_runtime.wic_claim"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "wic_claim_input"
+  },
+  "time_period": 2024
+ },
+ "source:with_us_workers_compensation": {
+  "allow_existing_without_source": false,
+  "declared_output_family": {
+   "person": [
+    "workers_compensation"
+   ]
+  },
+  "external_sidecars": {},
+  "force_puf_imputation": null,
+  "formula_owned_outputs_removed": {},
+  "housing_assistance_qrf": null,
+  "operator": "with_us_workers_compensation",
+  "operator_contract": {
+   "execution_scope": "cps_source",
+   "family": "workers_compensation",
+   "mechanism": "role-aware QRF replacement uses remapped structural IDs",
+   "phases": [
+    "post_clone"
+   ]
+  },
+  "operator_registry": [
+   "with_us_prior_year_income_inputs",
+   "with_us_medicare_take_up_input",
+   "with_us_pregnancy_inputs",
+   "with_us_wic_claim_input",
+   "impute_us_housing_assistance_to_puf_support",
+   "with_us_child_support_inputs",
+   "with_us_disability_benefits",
+   "with_us_workers_compensation",
+   "with_us_weeks_unemployed",
+   "with_us_childcare_inputs",
+   "with_us_adult_care_inputs",
+   "with_us_energy_subsidy_input",
+   "with_us_retirement_contribution_inputs",
+   "with_us_retirement_distribution_inputs",
+   "with_us_immigration_inputs",
+   "with_us_education_inputs"
+  ],
+  "phase": "post_clone",
+  "resource_kind": "post_clone_source_execution_config",
+  "schema_version": 3,
+  "seed": 0,
+  "source_stage_spec": {
+   "asset": "microcosm.build.us/source_stages.json",
+   "asset_sha256": "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8",
+   "manifest": {
+    "country": "us",
+    "policy": "US source stages are manifest-defined. Country/source content may declare primary artifacts, columns, sentinel handling, derivations, imputation recipes, and outputs here; executable Python belongs only in shared Microcosm runtimes.",
+    "version": 1
+   },
+   "resolved_stage_spec": {
+    "artifacts": [
+     {
+      "format": "census_asec",
+      "kind": "public_microdata",
+      "locator": "Census CPS ASEC person annual workers' compensation amount WC_VAL",
+      "source": "https://www.census.gov/programs-surveys/cps/data/datasets.html",
+      "vintage": "2022-2024 pooled"
+     },
+     {
+      "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
+      "kind": "archived_derivation_evidence",
+      "lines": "1559-1571",
+      "path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "cps.py"
+      ],
+      "puf_imputation_lines": "639-745,1014-1073",
+      "puf_output_lines": "135-194",
+      "puf_output_path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "extended_cps.py"
+      ],
+      "puf_predictor_lines": "234-248",
+      "repository_name_parts": [
+       "policyengine-",
+       "us-data"
+      ],
+      "repository_owner": "PolicyEngine",
+      "source_declaration_lines": "306-381",
+      "source_declaration_path_parts": [
+       "policyengine_",
+       "us_data",
+       "datasets",
+       "cps",
+       "census_cps.py"
+      ]
+     }
+    ],
+    "grain": "person",
+    "nonnegative_outputs": [
+     "workers_compensation"
+    ],
+    "notes": "Exact annual person-level WC_VAL carry from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1559-1571; code-1 DIS_VAL slots remain excluded from the separate disability_benefits leaf rather than added here. The CPS-only workers_compensation output is replaced on the PUF support half with the archived eight predictors and at most 5,000 ASEC training people (datasets/cps/extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1073). Microcosm pins 100 trees and typed person weights as reproducibility hardening.",
+    "operations": [
+     {
+      "kind": "read_table",
+      "parameters": {
+       "table": "person",
+       "weight": "person_weight"
+      }
+     },
+     {
+      "kind": "derive_workers_compensation",
+      "parameters": {
+       "output": "workers_compensation",
+       "source": "WC_VAL"
+      }
+     },
+     {
+      "kind": "impute_workers_compensation_to_puf_support",
+      "parameters": {
+       "max_train_samples": 5000,
+       "n_estimators": 100,
+       "predictors": [
+        "age",
+        "is_male",
+        "has_esi",
+        "tax_unit_is_joint",
+        "tax_unit_count_dependents",
+        "employment_income",
+        "self_employment_income",
+        "social_security"
+       ],
+       "seed_from_build_config": true,
+       "weight": "person_weight"
+      }
+     }
+    ],
+    "outputs": [
+     "workers_compensation"
+    ],
+    "rewrites": [],
+    "source": "https://www.census.gov/programs-surveys/cps.html",
+    "stage": "workers_compensation_input",
+    "survey": "Census CPS ASEC"
+   },
+   "resolved_stage_spec_sha256": "ef1dccf72495c5baa4775f300add6f30051135b8bf6d5a1cad97ddaf7d317b3c",
+   "runtime_stage_spec_resolver": {
+    "callable": "us_workers_compensation_stage_spec",
+    "module": "microcosm.build.us_runtime.workers_compensation"
+   },
+   "runtime_stage_spec_verified": true,
+   "stage_name": "workers_compensation_input"
+  },
+  "time_period": 2024
+ }
+}

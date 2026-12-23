@@ -5988,7 +5988,13 @@ def _pin_puf_arm_levels_to_donor(
             tax_unit_weight,
             donor_values,
             donor_weights,
-            disclosure_records=disclosure_records,
+            # Placement drops some returns' tuition and the finished file shows
+            # the rest, so the arm's level could give one return away.
+            disclosure_records=(
+                np.zeros(len(donor), dtype=bool)
+                if set(EDUCATION_TOTALS).intersection(members)
+                else disclosure_records
+            ),
         )
         unit_factor[arm_values > 0.0] = legs["positive"].factor
         unit_factor[arm_values < 0.0] = legs["negative"].factor

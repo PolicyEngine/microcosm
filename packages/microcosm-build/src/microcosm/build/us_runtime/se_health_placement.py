@@ -94,10 +94,6 @@ def _match_level(
     # The weight after each draw, added up from the end. Taking each match off
     # one running total would leave rounding error as large as a small weight.
     after = [*accumulate((width for _, width in reversed(line)), initial=0.0)][-2::-1]
-    # Adding or taking off each draw rounds once, by half an epsilon at most.
-    # Twice the bound for both sums keeps every closer case for the walk.
-    margin = 1 + (4 * len(line) + 16) * np.finfo(float).eps
-    refused = set()
     cursor = 0
     i = 0
     while i < len(line) and (ready or cursor < len(by_limit)):
@@ -118,16 +114,15 @@ def _match_level(
 
         row = int(candidates[rank])
         weight = float(weights[row])
-        # The rule below would refuse a return this heavy. Say so without
-        # walking the line, which could otherwise repeat for every return.
-        if clip:
-            left = first + after[i]
-            if weight in refused or weight > margin * max(
-                left, 2 * (left - group.excess)
-            ):
+        # A whole return must bring us closer to the drawn weight. Leave a tie
+        # for widening. Deciding before the walk keeps refusals cheap.
+        left = first + after[i]
+        if weight > left and weight >= 2 * (left - group.excess):
+            if clip:
+                # A lighter return further down may still fit.
                 continue
+            break
         # Integrate from this point across as many draws as the return spans.
-        start = i
         needed = weight
         dollars = 0.0
         while i < len(line):
@@ -142,18 +137,7 @@ def _match_level(
             i += 1
             if needed == 0:
                 break
-        if needed > 0:
-            # A whole return must bring us closer. Leave a tie for widening.
-            if needed + group.excess >= weight - needed - group.excess:
-                i = start
-                if clip:
-                    # A lighter return further down may still fit. Another of
-                    # this weight can't until one that fits shortens the line.
-                    refused.add(weight)
-                    continue
-                break
-            group.excess += needed
-        refused.clear()
+        group.excess += needed
         premium = min(amount, dollars / weight)
         if clip and premium > ranked_limits[rank]:
             premium = ranked_limits[rank]

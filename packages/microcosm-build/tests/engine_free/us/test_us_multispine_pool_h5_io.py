@@ -1945,6 +1945,69 @@ def _restore_declared_inputs(
     assert not unexpected, (row["producer"], unexpected)
 
 
+def _schema9_source_declarations() -> dict[str, dict[str, object]]:
+    """Return what the code at 118fc86d13 said each late source step declares.
+
+    That code printed the file itself, so nothing here follows today's steps.
+    """
+
+    path = Path(__file__).parents[2] / (
+        "fixtures/us_schema_9_late_source_declarations.json"
+    )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _check_source_declaration(
+    producer: str, declaration: dict[str, object], *, legacy: bool
+) -> None:
+    column = stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT
+    stacked_spine_module._validate_late_resource_binding(
+        declaration,
+        producer=producer,
+        entity="person",
+        column=column,
+        boundary="test boundary",
+        # The branch asks only whether an attested old worker came with it.
+        legacy_worker_authentication=object() if legacy else None,
+    )
+
+
+def test_old_pools_state_the_source_declarations_of_their_own_time() -> None:
+    old = _schema9_source_declarations()
+    assert set(old) == {
+        f"source:{operator}"
+        for operator in stacked_spine_module.POOL_POST_CLONE_SOURCE_OPERATOR_ORDER
+    }
+    changed = set()
+    for producer, declaration in old.items():
+        _check_source_declaration(producer, declaration, legacy=True)
+        today = stacked_spine_module._json_ready(
+            stacked_spine_module._late_source_execution_config_binding(
+                producer, live_runtime=False
+            )
+        )
+        _check_source_declaration(producer, today, legacy=False)
+        stage, now = declaration["source_stage_spec"], today["source_stage_spec"]
+        if stage is None:
+            continue
+        assert stage["asset_sha256"] == (
+            "1dc53ec16a9647012b2108030e5ae6576a6039ae90855484ca1b18995258fca8"
+        )
+        # Today's declaration under the old file's hash is a forgery.
+        now["asset_sha256"] = stage["asset_sha256"]
+        if today != declaration:
+            changed.add(producer)
+            with pytest.raises(ValueError, match="not the one sealed"):
+                _check_source_declaration(producer, today, legacy=True)
+    assert changed == {
+        "source:with_us_education_inputs",
+        "source:with_us_immigration_inputs",
+        "source:with_us_medicare_take_up_input",
+        "source:with_us_retirement_contribution_inputs",
+        "source:with_us_workers_compensation",
+    }
+
+
 def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
     """Restore the historical input, output, source and transfer contracts."""
 
@@ -2057,8 +2120,8 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
         rewritten_transfer_rows += 1
     assert rewritten_transfer_rows > 0
 
-    # All 15 manifest-backed sources bind the historical source_stages.json.
-    # Immigration also binds its original two-output stage and output family.
+    # Every late source step states what it declared then.
+    declarations = _schema9_source_declarations()
     source_config_column = stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT
     source_config_key = f"person.{source_config_column}"
     # What each step reads today and didn't then. A contract can name a column
@@ -2088,22 +2151,8 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
                 legacy.registry[row["producer"]],
                 dropped=new_inputs[row["producer"]],
             )
-        source_config_receipt = row["available_input_receipts"].get(source_config_key)
-        if not isinstance(source_config_receipt, dict):
-            continue
-        source_stage_spec = source_config_receipt["binding"].get("source_stage_spec")
-        if not isinstance(source_stage_spec, dict):
-            continue
-        if row["producer"] == "source:with_us_immigration_inputs":
-            source_config_receipt["binding"] = (
-                stacked_spine_module._legacy_late_source_execution_config_binding(
-                    row["producer"]
-                )
-            )
-        else:
-            source_stage_spec["asset_sha256"] = (
-                stacked_spine_module._LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
-            )
+        source_config_receipt = row["available_input_receipts"][source_config_key]
+        source_config_receipt["binding"] = declarations.pop(row["producer"])
         source_config_receipt["binding_sha256"] = (
             stacked_spine_module._canonical_sha256(source_config_receipt["binding"])
         )
@@ -2126,7 +2175,7 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
                     {"alternatives": evidence["alternatives"]}
                 )
         rewritten_source_rows += 1
-    assert rewritten_source_rows == 15
+    assert rewritten_source_rows == 16 and not declarations
 
     # The primary fit read the student flag only where tuition had no other
     # holder.

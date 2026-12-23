@@ -429,7 +429,6 @@ _SHOWN = {
     "displaced_weight",
     "receiver_weight",
     "student_ratio",
-    "placed_credit_at_least",
 }
 
 
@@ -442,7 +441,7 @@ def test_receipt_shows_groups_and_total_when_every_group_has_ten_returns():
     assert not shown["separate_llc_withheld"] and shown["separate_llc_returns"] == 10
 
 
-def test_receipt_names_only_counts_weights_and_shares():
+def test_receipt_names_only_counts_weights_and_a_student_ratio():
     # An amount beside the finished file could give one return away.
     shown = disclosed_placement(_receipt([10, 12], [10, 12], kept=10, separate=10))
     assert set(shown) == {
@@ -473,30 +472,47 @@ def test_one_small_group_hides_every_group_but_not_the_total():
 
 
 @pytest.mark.parametrize(
-    "displaced,receivers,share,ratio",
+    "displaced,receivers,ratio",
     [
-        (99, 99, None, None),
-        (100, 100, 0.99, 1.0),
+        (99, 99, None),
+        (100, 100, 1.0),
         # One return's credit found no place, then six, then most of them.
-        (200, 199, 0.99, 0.99),
-        (100, 94, 0.9, 0.94),
-        (100, 40, 0.0, 0.4),
+        (200, 199, 0.99),
+        (100, 94, 0.94),
+        (100, 40, 0.4),
     ],
 )
-def test_shares_are_coarse_and_need_a_hundred_returns(
-    displaced, receivers, share, ratio
-):
+def test_student_ratio_needs_a_hundred_returns(displaced, receivers, ratio):
     total = disclosed_placement(_receipt([displaced], [receivers]))["aotc_moves_total"]
     assert total["displaced_returns"] == displaced
-    assert total["placed_credit_at_least"] == share
     assert total["student_ratio"] == ratio
 
 
-def test_nothing_displaced_leaves_no_shares():
+@pytest.mark.parametrize("small,large", [(2_501, 2_502), (2_501, 5_000)])
+def test_receipt_does_not_change_with_one_credit(small, large):
+    # The finished file shows what 19 receivers of weight one hold. A share of
+    # the credit placed would then bound the 100 donors' total to one amount.
+    def shown(credit):
+        units = _units(
+            [credit, *([1] * 99), *([0] * 19)],
+            weight=[500] * 100 + [1] * 19,
+            income=[30_000] * 119,
+        )
+        people = _people(units.index, [True] + [False] * 99 + [True] * 19)
+        _, receipt = place_education_tuition(people, units, seed=2)
+        return receipt["aotc_moves"], disclosed_placement(receipt)
+
+    (low, shown_low), (high, shown_high) = map(shown, (small, large))
+    assert low != high
+    assert shown_low == shown_high
+    assert shown_low["aotc_moves_total"]["displaced_returns"] == 100
+
+
+def test_nothing_displaced_leaves_no_ratio():
     shown = disclosed_placement(_receipt([0], [10]))
     assert shown["aotc_moves"] == []
     assert shown["aotc_moves_total"]["displaced_returns"] == 0
-    assert shown["aotc_moves_total"]["placed_credit_at_least"] is None
+    assert shown["aotc_moves_total"]["student_ratio"] is None
 
 
 @pytest.mark.parametrize("clipped", [0, 9, 10, 10_000])

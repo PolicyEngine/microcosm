@@ -600,7 +600,26 @@ def test_education_uses_unscaled_credit_and_checks_only_the_deduction(
 ) -> None:
     _, source, _, table, aging = synthetic
     table["puf_aotc_credit_total"] = 3_390.0
-    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS)
+    summary: dict[str, object] = {}
+    aged = aging.apply(table, columns=_DEFAULT_OUTPUTS, donor_build_summary=summary)
+    # Placement drops some tuition later, so its level stays out of the receipt.
+    receipt = summary[US_PUF_DONOR_AGING_SUMMARY_KEY]
+    assert receipt["withheld_columns"] == [
+        "puf_aotc_credit_total",
+        "puf_llc_tuition_total",
+    ]
+    legs = {group["group"]: group["legs"][0] for group in receipt["groups"]}
+    tuition = legs["puf_llc_tuition_total"]
+    assert (aged["puf_llc_tuition_total"][:_REGULAR] > 0).sum() >= 10
+    for name in ("weighted_carriers", "donor_level_before", "donor_level_after"):
+        assert tuition[name] is None
+        assert legs["charitable_cash"][name] > 0
+    assert tuition["factor"] > 0
+    assert all(
+        level[name] is None
+        for level in tuition["gross"].values()
+        for name in ("weighted_carriers", "level_before", "level_after")
+    )
     np.testing.assert_array_equal(
         aged["puf_aotc_credit_total"][:_REGULAR],
         source["E87521"][:_REGULAR],

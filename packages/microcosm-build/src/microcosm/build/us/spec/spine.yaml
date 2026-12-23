@@ -680,7 +680,7 @@ support_roles:
   tail_support:
     strata: filing_status
     policy: declared_min_support_with_receipt
-    manifest_schema_version: 3
+    manifest_schema_version: 4
     legacy_contract:
       contract_id: puf_capital_gains_tail_per_filing_status_support
       version: 1

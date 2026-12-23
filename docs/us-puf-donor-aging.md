@@ -187,10 +187,10 @@ joint status. The build seed orders receivers by stable tax unit ID.
 Skip separate filers. Try wider groups before taking a return more than
 twice the remaining weight. Sort both sides and give each receiver the whole
 number of students that keeps the running weighted total nearest to the
-donors' own. The move then adds half of one receiver's weight at most. It loses
-more when the receivers have too few students, or weigh less in total than the
-donors. The receiver splits its credit among that number of students, even when
-the credit would fit fewer. One exception remains: when the walk finds a group no
+donors' own. The move then adds half of one receiver's weight at most, apart
+from rounding in the last digit. It loses more when the receivers have too few
+students, or weigh less in total than the donors. The receiver splits its credit
+among that number of students, even when the credit would fit fewer. One exception remains: when the walk finds a group no
 return at all, the free return nearest its weight takes a single student,
 however much it weighs. Cap the
 credit at $2,500 per student and leave the rest unplaced.
@@ -200,10 +200,12 @@ amount beside it could give one return away. It counts and weighs the returns
 that lost credit, those that received it, and the separate and unplaced
 returns with Lifetime Learning tuition. Each count needs ten returns with a
 weight, or none. If one group falls short, the receipt leaves out every group
-and gives the total alone, if that passes. From 100 returns up it adds two
-shares: weighted students after the move over those before it, to two decimals,
-and the highest of 0, 0.5, 0.75, 0.9, 0.95 and 0.99 that the placed share of the
-credit reaches. The copies' drawn returns, students and credit appear only as
+and gives the total alone, if that passes. From 100 returns up it adds one
+ratio: weighted students after the move over those before it, to two decimals.
+It gives no share of the credit placed, because the file shows the receivers'
+credit and a share would bound the donors' total. The `donor_aging` and
+`donor_level_pin` records withhold the levels of Lifetime Learning tuition for
+the same reason. The copies' drawn returns, students and credit appear only as
 ratios to the donors'. The record of the recipient share bound counts the
 clipped returns of both totals and leaves out their amounts.
 

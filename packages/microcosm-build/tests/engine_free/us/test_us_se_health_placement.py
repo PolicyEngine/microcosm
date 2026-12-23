@@ -524,26 +524,16 @@ def test_last_pass_refuses_heavy_returns_without_walking_every_draw():
     assert line.reads == (n + 1) + 256 + 1
 
 
-def test_last_pass_refuses_different_weights_just_over_the_limit():
-    # Every return weighs a little over twice the line, each by another amount.
+@pytest.mark.parametrize("step", [0.0, 2.0**-43, 1e-6])
+def test_last_pass_refuses_returns_at_twice_the_line_at_one_look_each(step):
+    # Each return weighs twice the whole line, a tie, or a little more. The
+    # smaller step is below the rounding error of a walk over the line.
     n = 500
     line = _CountedLine([(1000.0, 1.0)] * n)
-    group, moved = _last_pass(
-        line, 2.0 * n + 1e-6 * np.arange(1, n + 1), np.full(n, 500.0)
-    )
+    group, moved = _last_pass(line, 2.0 * n + step * np.arange(n), np.full(n, 500.0))
     assert not moved.any()
     assert len(group.remaining) == n
     assert line.reads == n + 1
-
-
-def test_last_pass_walks_once_for_returns_of_one_weight_that_tie():
-    # Each return weighs twice the whole line, so taking it is a tie.
-    n = 500
-    line = _CountedLine([(1000.0, 1.0)] * n)
-    group, moved = _last_pass(line, np.full(n, 2.0 * n), np.full(n, 500.0))
-    assert not moved.any()
-    assert len(group.remaining) == n
-    assert line.reads == n + n + 1
 
 
 def test_long_line_leaves_the_last_small_draw_its_exact_weight():

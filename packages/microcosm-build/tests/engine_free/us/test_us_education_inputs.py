@@ -692,6 +692,16 @@ def test_thinning_and_level_gap_keep_whole_credits():
     lifetime = tuition.loc[people[_EXPECTED_LLC_COLUMNS[0]]]
     assert len(lifetime) == 19
     np.testing.assert_allclose(lifetime, (1_750 + 36_000) / 19.75)
+    # The file shows the placed tuition, so the pin's record of 19 donors and 40
+    # copies would give away what placement drops.
+    (pin,) = [row for row in records if row["output"] == LLC_TOTAL and "legs" in row]
+    assert pin["legs"]["positive"] == {
+        "status": "pinned",
+        "factor": None,
+        "arm_over_donor_level_before": None,
+        "arm_carrier_rate": None,
+        "withheld": True,
+    }
     # 20 of 19.75 returns, 30 of 37.75 students and 75,000 of 94,375 dollars.
     assert records[-1]["aotc_draw_to_donor"] == {
         "returns": 1.01,
