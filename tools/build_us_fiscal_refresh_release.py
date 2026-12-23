@@ -7492,15 +7492,17 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
 )
 
 #: Formulas that read current law and that a batch reform engine may still
-#: compute. Over a dataset, policyengine-us 2.239.23 takes the reported child
-#: care cost less the reform's change in child care subsidies. An engine given
-#: the reform's system alone has no current law to compare with and keeps the
-#: reported cost, which the engine documents. So a batch pass leaves out one
-#: effect: how the reform moves child care subsidies. Of the shipped reforms,
-#: those scored against a target or a benchmark can reach the subsidies only
-#: through filing status, the income-related Medicare Part B premium or
-#: Medicaid eligibility. Score a reform of child care subsidies, or of income
-#: they count, with ``reform=`` instead.
+#: compute. Over a dataset, policyengine-us 2.247.2 takes the reported child
+#: care cost less the reform's change in two amounts: child care subsidies, and
+#: the charges that a subsidy program bars providers from collecting
+#: (``child_care_charges_providers_absorb``, which only Colorado's program has).
+#: An engine given the reform's system alone has no current law to compare with
+#: and keeps the reported cost, which the engine documents. So a batch pass
+#: leaves out one effect: how the reform moves those two amounts. Of the shipped
+#: reforms, those scored against a target or a benchmark can reach them only
+#: through filing status, the income-related Medicare Part B premium or Medicaid
+#: eligibility. Score a reform of child care subsidies, or of income they count,
+#: with ``reform=`` instead.
 POST_EXPORT_REPORTED_CHILD_CARE_READERS = (
     "childcare_expenses",
     "spm_unit_capped_work_childcare_expenses",

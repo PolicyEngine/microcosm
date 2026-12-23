@@ -61,7 +61,7 @@ uv run ruff check .      # lint
 
 Each country keeps its own policyengine-core pin (#1086). The extras that
 install policyengine-us pin the engine and core the next certified US build is
-built with (policyengine-us 2.239.23 on core 3.49.37), and the extras that install
+built with (policyengine-us 2.247.2 on core 3.49.44), and the extras that install
 policyengine-uk pin core 3.34.10, the core the UK builds run on; without that
 pin uv would lock both sides to the US side's core. No environment can hold both
 engines: uv refuses any sync that asks for an extra that installs
@@ -594,7 +594,7 @@ PolicyEngine/policyengine-us#10115). IRMAA rests on income from two years before
 the period. policyengine-us 2.2.1 read that year's inputs, and a single-year
 release H5 has none, so a 2024 release on that engine reported
 `status: no_payers` (the batched scorer gave exactly that on the certified
-`populace-us-2024-spm-20260915` file). The locked policyengine-us 2.239.23
+`populace-us-2024-spm-20260915` file). The locked policyengine-us 2.247.2
 includes PolicyEngine/policyengine-us#10106, which falls back to the earliest
 input year, so the holdout now reports payers. A Part with no weighted payer
 never reports a Trustees comparison. It is held out the same way: no

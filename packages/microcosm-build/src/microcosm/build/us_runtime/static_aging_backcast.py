@@ -2124,7 +2124,7 @@ def _objects(payload: Mapping[str, Any], key: str, path: str | Path) -> Mapping:
 #: policyengine-us's CBO series holds SSA calendar-year Social Security
 #: payments through 2023 and CBO's fiscal-year outlays from 2024. Its SOI
 #: series grows by the CBO series after its own last year (2021 through
-#: 2.180.7, 2023 in 2.239.23), so both cross the break between 2023 and 2024.
+#: 2.180.7, 2023 from 2.239.23), so both cross the break between 2023 and 2024.
 ENGINE_SOCIAL_SECURITY_BREAK = 2024
 
 
@@ -2322,6 +2322,8 @@ _CALIBRATION_FILE_OUTTURNS: tuple[EngineOutturn, ...] = (
 #: outlays. Within 2021 to 2023 the total is therefore SOI's series and no
 #: longer grows as SSA's payments: the earlier versions' second entry for it
 #: is gone, and the payments row is held out, not targeted, over those years.
+#: policyengine-us 2.247.2 (read at ``6c372787ed``, the commit that set its
+#: version) holds the same three files, so it lists these entries too.
 _CALIBRATION_FILE_OUTTURNS_2_239_23: tuple[EngineOutturn, ...] = (
     EngineOutturn(
         parameter="calibration.gov.cbo.social_security",
@@ -2371,6 +2373,7 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
         "2.145.3": _CALIBRATION_FILE_OUTTURNS,
         "2.180.7": _CALIBRATION_FILE_OUTTURNS,
         "2.239.23": _CALIBRATION_FILE_OUTTURNS_2_239_23,
+        "2.247.2": _CALIBRATION_FILE_OUTTURNS_2_239_23,
     }
 )
 

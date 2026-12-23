@@ -161,3 +161,60 @@ def test_engine_known_periods_walks_every_engine_it_reaches() -> None:
     }
     with pytest.raises(KeyError):
         engine_known_periods(root, (*aggregates, "undefined"))
+
+
+def _emptied_engine():
+    """A branch as policyengine-us leaves it: nothing held, and no holder to ask."""
+
+    def get_holder(name):
+        raise AttributeError("tax_benefit_system")
+
+    return SimpleNamespace(get_holder=get_holder, populations={}, branches={})
+
+
+def _counts(*records):
+    """Core's report of the formulas an engine and its branches ran."""
+    names = ("variable", "period", "branch", "formula_runs")
+    formulas = [dict(zip(names, record, strict=True)) for record in records]
+    return SimpleNamespace(to_dict=lambda: {"formulas": formulas, "caches": []})
+
+
+def test_engine_known_periods_reads_an_emptied_branch_from_the_count() -> None:
+    """A branch emptied after a formula read it still counts what it computed
+    (PolicyEngine/policyengine-us#12747), and its own live branches are walked."""
+    from microcosm.data.us_engine_variables import engine_known_periods
+
+    aggregates = ("household_income_decile", "medicaid_slcsp_state_denominator")
+    emptied = _emptied_engine()
+    emptied.branches["kept"] = _engine(
+        aggregates, {"medicaid_slcsp_state_denominator": [2023]}
+    )
+    root = _engine(
+        aggregates,
+        {},
+        _target_materialization_branches=[emptied],
+        _target_materialization_counts=_counts(
+            ("household_income_decile", "2024", "temporary", 1),
+            # Asked for and answered from what the branch inherited.
+            ("medicaid_slcsp_state_denominator", "2024", "temporary", 0),
+            ("income_tax", "2024", "temporary", 1),
+        ),
+    )
+
+    assert engine_known_periods(root, aggregates) == {
+        ("household_income_decile", "2024"),
+        ("medicaid_slcsp_state_denominator", "2023"),
+    }
+
+
+def test_engine_known_periods_refuses_an_emptied_engine_it_cannot_read() -> None:
+    """Without the count nothing says what an emptied branch computed, and an
+    emptied engine never passes for one that computed nothing."""
+    from microcosm.data.us_engine_variables import engine_known_periods
+
+    aggregates = ("household_income_decile",)
+    root = _engine(aggregates, {}, branches={"temporary": _emptied_engine()})
+    with pytest.raises(RuntimeError, match="emptied before it was checked"):
+        engine_known_periods(root, aggregates)
+    with pytest.raises(AttributeError):
+        engine_known_periods(_emptied_engine(), aggregates)

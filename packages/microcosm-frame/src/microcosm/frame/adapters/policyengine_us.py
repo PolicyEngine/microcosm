@@ -218,7 +218,7 @@ _PERIOD_BY_DEFINITION: dict[str, str] = {"year": "year", "month": "month"}
 # formula-owned output. A name policyengine_us.spm.DATASET_SOURCE_INPUTS
 # declares source-deliverable is recorded as an input leaf despite its
 # fallback formula; spm.py is pinned so that declaration cannot drift.
-_GENERATED_SOURCE_VERSION = "2.239.23"
+_GENERATED_SOURCE_VERSION = "2.247.2"
 _GENERATED_SOURCE_SHA256: dict[str, str] = {
     "model_api.py": "64d9e68b274e53b4bdcb17aa0fe1f08f84df84415a26d8517121e37e0d77176e",
     "reforms/reforms.py": (
@@ -228,7 +228,7 @@ _GENERATED_SOURCE_SHA256: dict[str, str] = {
         "7b9ff5915df57d3d1d7901980d60dd82bf7e7479b5fe3c4f6268c50df1f61278"
     ),
     "spm.py": "627afdc1e39365514555b1302f91a432d2939b7ef825285ca35ccbabc2f65661",
-    "system.py": "871bf13031b080e24f1c316360c20f2330b1f72d00f7187efd93ed57b104ada3",
+    "system.py": "29240d84bc37aa8e9ddc6f9de48f0750e5360a3f5e6da5ae3ff31d0fc34b71c4",
     "variables/gov/puf.py": (
         "17545c43549ecf34016107bc8ed2dce25a53610afb802431a1b0ea6724215e7b"
     ),
