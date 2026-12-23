@@ -115,7 +115,11 @@ from microcosm.build.uk_runtime.support_clip import (
     UKSupportClipResult,
     support_clip_to_donor_with_receipt,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 WEEKS_IN_YEAR = 365.25 / 7
@@ -1122,6 +1126,7 @@ class UKLCFSConsumptionStageTransform:
         )
         return nts_cars(vehicle, household)
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         lcfs_household = (
@@ -1377,7 +1382,7 @@ class UKLCFSConsumptionStageTransform:
             shares=shares,
             participation=None if gambling is None else gambling.keys,
         )
-        household = frame.table("household").copy()
+        household = copy_for_pandas_writes(frame.table("household"))
         for column in UK_LCFS_CONSUMPTION_TARGET_COLUMNS:
             household[column] = household_draws[column].to_numpy()
         household["has_fuel_consumption"] = recipient["has_fuel_consumption"].to_numpy(
@@ -1396,13 +1401,13 @@ class UKLCFSConsumptionStageTransform:
                 quantities.columns, key=UK_LCFS_EXCISE_DECLARED_OUTPUTS.index
             ):
                 household[column] = quantities[column].to_numpy(dtype=float)
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         if car_attributes is not None:
             for column in UK_LCFS_CONSUMPTION_PERSON_OUTPUT_COLUMNS:
                 person[column] = car_attributes.person[column].to_numpy()
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
@@ -6247,6 +6252,7 @@ def account_identity_shares(household: pd.DataFrame) -> dict[str, float | None]:
     return shares
 
 
+@fragmentation_warnings_silenced()
 def derive_energy_from_lcfs(household: pd.DataFrame) -> pd.DataFrame:
     """Split LCFS fuel, light and power into electricity and gas (weekly amounts).
 
@@ -6315,7 +6321,7 @@ def derive_energy_from_lcfs(household: pd.DataFrame) -> pd.DataFrame:
     share = np.where(
         both, electricity / (electricity + gas).where(both, 1.0), mean_share
     )
-    result = household.copy()
+    result = copy_for_pandas_writes(household)
     result["electricity_consumption"] = electricity + unsplit * share
     result["gas_consumption"] = gas + unsplit * (1.0 - share)
     result[UK_LCFS_OTHER_FUELS_COLUMN] = sum(

@@ -57,7 +57,7 @@ def test_the_county_pin_loads_and_names_its_scope() -> None:
     assert pin.is_bare_feed
 
 
-def test_the_county_pin_names_the_b3e7b412_build() -> None:
+def test_the_county_pin_names_the_54378082_build() -> None:
     """Moving the county pin is a deliberate repin, never a side effect.
 
     The pin moved from 3e9d3a0 to 13294b93, then to e24e290e, each time with
@@ -67,17 +67,18 @@ def test_the_county_pin_names_the_b3e7b412_build() -> None:
     and the row count did not, because both county files have a row for the
     same 3,143 counties. The pin moved to 00151520 with the main pin
     (microcosm#1760): that build gave the same bytes, and only the scope's
-    commit, so its digest, moved. The same held at b3e7b412 (microcosm#2147).
+    commit, so its digest, moved. The same held at b3e7b412 (microcosm#2147) and at 54378082
+    (microcosm#2307).
     """
 
     pin = load_us_chronicle_county_facts_pin()
-    assert pin.source_commit == "b3e7b412fafea1b480a7741db7e59079f85ea02f"
+    assert pin.source_commit == "54378082153bd53c80a3edb230e3bab53cd5372d"
     assert pin.facts_sha256 == (
         "d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa"
     )
     assert pin.fact_row_count == 180_326
     assert pin.scope_sha256 == (
-        "848fe143600f6e3065e8e9c974280d86c6df1faf7e5191761db2ad816955f8e6"
+        "57b71811729ef9f6caa051e241beb608a9669dc64b139f91a15bb4c2a3bbc7dc"
     )
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == (

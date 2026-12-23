@@ -103,6 +103,7 @@ from microcosm.calibrate.geography_constants import (
     UK_LADDER_NATION_REGION_CODES,
     UK_REGION_TIER,
 )
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 #: Derived (lookup-sourced) layers the ladder artifact must carry a vintage
 #: for. ITL2 and ITL1 are structural prefixes of the ITL3 code and share the
@@ -511,6 +512,7 @@ def draw_uk_ladder_locations(
     )
 
 
+@fragmentation_warnings_silenced()
 def derive_uk_ladder_locations(
     household: pd.DataFrame,
     ladder: UkOaLadder,
@@ -518,7 +520,11 @@ def derive_uk_ladder_locations(
     *,
     region_column: str = "region",
 ) -> pd.DataFrame:
-    """Derive every geography from a validated, already drawn atomic location."""
+    """Derive every geography from a validated, already drawn atomic location.
+
+    The result holds ``household``'s columns, in ``household``'s memory under
+    pandas copy-on-write, and the derived columns after them.
+    """
 
     assigned_index = np.asarray(assigned_index)
     if (
@@ -550,7 +556,7 @@ def derive_uk_ladder_locations(
         )
 
     itl3 = ladder.itl3_code[assigned_index]
-    assigned = household.copy()
+    assigned = copy_for_pandas_writes(household)
     assigned["oa_code"] = ladder.oa_code[assigned_index].astype(object)
     assigned["lsoa_code"] = ladder.lsoa_code[assigned_index].astype(object)
     assigned["msoa_code"] = ladder.msoa_code[assigned_index].astype(object)

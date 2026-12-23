@@ -22,6 +22,18 @@ from microcosm.build.uk_runtime.lcfs_consumption import (
     support_clip_to_donor,
 )
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_donor_aging import column_factor_plan
 
 #: About the UK's households, for synthetic frames the DESNZ energy level reads.
@@ -5660,3 +5672,116 @@ def test_gambling_and_draught_declarations_are_held_to_the_step(
 
     with pytest.raises(ValueError, match=match):
         excise_levels(declaration)
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    return with_receipts(
+        with_platform_independent_floats(_synthetic_lcfs_stage().frame)
+    )
+
+
+#: The sweeps the recipient energy rake makes in the step below, in place of
+#: the declared 200, which take most of the stage's run time.
+_SHARING_ENERGY_RAKE_SWEEPS = 10
+
+
+def _impute_consumption(frame):
+    import dataclasses
+
+    transform = _synthetic_lcfs_stage().transform
+    transform.stage = dataclasses.replace(
+        transform.stage,
+        operations=tuple(
+            dataclasses.replace(
+                operation,
+                parameters={
+                    **operation.parameters,
+                    "iterations": _SHARING_ENERGY_RAKE_SWEEPS,
+                },
+            )
+            if operation.kind == "iterative_proportional_fit"
+            and "region" in operation.parameters["margins"]
+            else operation
+            for operation in transform.stage.operations
+        ),
+    )
+    return transform(frame)
+
+
+#: The committed stage on synthetic inputs (``_synthetic_lcfs_stage``), its
+#: recipient energy rake shortened. It also runs ``derive_energy_from_lcfs``,
+#: on the household table the donor cleaning builds from the LCFS tab rather
+#: than on a frame's table, so only the digest sees its values. The stage fits
+#: models, so its digest is recorded per machine. Its totals and rake factors
+#: come from ``np.dot``, whose last bit can differ between Apple silicon chips,
+#: so its result's floats are rounded before they are digested. It adds the
+#: spending columns to the household table and the car attributes to the
+#: person table.
+_SHARING_STEPS = {
+    "lcfs_consumption.UKLCFSConsumptionStageTransform.__call__": SharingStep(
+        run=_impute_consumption,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "53df5f45cfa5f0271a4a4709946b6e590be2bd34602eefb882217d881f825824"
+        ),
+        digest_rounded=True,
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])
+
+
+def _dot_moved_one_place(towards: float):
+    """``np.dot``, with each floating-point result moved one place in its last
+    bit towards ``towards``."""
+
+    unchanged_dot = np.dot
+
+    def moved_dot(*arguments, **keywords):
+        product = unchanged_dot(*arguments, **keywords)
+        if np.asarray(product).dtype.kind == "f":
+            return np.nextafter(product, towards)
+        return product
+
+    return moved_dot
+
+
+@pytest.mark.parametrize("towards", (np.inf, -np.inf), ids=("up", "down"))
+def test_lcfs_digest_is_the_same_when_dot_products_move_one_place(
+    monkeypatch, towards
+) -> None:
+    """The stage's totals and rake factors come from ``np.dot``, which NumPy
+    computes with the BLAS library it was built with. That library can add in
+    another order on another Apple silicon chip under the same library
+    versions, and the recorded digest differed on one such machine. A one-place
+    change in every dot product must leave the digest the test checks as it is.
+    """
+
+    step = _SHARING_STEPS["lcfs_consumption.UKLCFSConsumptionStageTransform.__call__"]
+    unchanged_digest = step.contents_sha256(step.run(step.source()))
+    monkeypatch.setattr(np, "dot", _dot_moved_one_place(towards))
+    moved_digest = step.contents_sha256(step.run(step.source()))
+    assert moved_digest == unchanged_digest

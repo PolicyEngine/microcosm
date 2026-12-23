@@ -38,6 +38,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    materialize_chunked_from_staging,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_local_materialize_chunks import (
     assert_same_surface,
@@ -91,8 +94,16 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
 
     def materialize(hh_chunk, batch, chunk_sizes, batches, checked_district, label):
         batch_households.clear()
-        materialized = module.materialize_chunked(
-            _frame(), _specs(), hh_chunk=hh_chunk, batch=batch, summary_path=summary
+        # The chunks read their columns from the frame written as the staging
+        # H5 (tracker task 3.1 · 8).
+        materialized = materialize_chunked_from_staging(
+            module,
+            _frame(),
+            _specs(),
+            tmp_path,
+            hh_chunk=hh_chunk,
+            batch=batch,
+            summary_path=summary,
         )
         assert [stat["households"] for stat in materialized.chunk_stats] == list(
             chunk_sizes

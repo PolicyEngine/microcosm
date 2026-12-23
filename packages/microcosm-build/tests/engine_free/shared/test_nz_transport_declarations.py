@@ -1464,6 +1464,30 @@ def test_nz_export_slices_need_no_ids_because_compile_refuses_them():
         compose.compose_transport_graph(spec, config)
 
 
+def test_nz_neither_converts_reads_nor_exports_donor_capital_gains():
+    """Donor gains carry US tail records at ordinary weights.
+
+    Their New Zealand total means nothing, so the column waits for a producer
+    and no graph, scenario or export row names it. Give it a New Zealand
+    distribution before anything reads it.
+    """
+    resources = _spec()["resources"]
+    named = {
+        name
+        for name, item in resources.items()
+        if "realized_capital_gains" in json.dumps(item)
+    }
+    assert named == {
+        "concept_mapping",  # Excluded: rulespec-nz has no input for it.
+        "income_measurements",  # The omission register.
+        "money_normalization",  # Pending.
+        "money_normalization_hold_fixed",  # Pending.
+    }
+    for name in ("money_normalization", "money_normalization_hold_fixed"):
+        assert "realized_capital_gains" not in resources[name]["columns"]["person"]
+        assert "realized_capital_gains" in resources[name]["pending"]["person"]
+
+
 # ---------------------------------------------------------------------------
 # G8-r2c E: the P1 wage map on scaled band edges
 # ---------------------------------------------------------------------------

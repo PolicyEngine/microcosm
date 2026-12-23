@@ -31,11 +31,8 @@ shows; those frames are checked to share the input's memory too.
 
 from __future__ import annotations
 
-import platform
-import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
-from importlib.metadata import version
 from types import SimpleNamespace
 from unittest import mock
 
@@ -73,7 +70,6 @@ from microcosm.build.uk_runtime import (
     uc_reporter_redraw,
     uc_take_up,
 )
-from microcosm.build.uk_runtime.national_frame import uk_national_frame, uk_time_period
 from microcosm.frame import Frame
 from test_support.locked_versions import locked_versions
 from test_support.microcosm_build import (
@@ -82,15 +78,18 @@ from test_support.microcosm_build import (
 from test_support.microcosm_build import uk_frs_disability as disability_fixtures
 from test_support.microcosm_build import uk_frs_stochastic as stochastic_fixtures
 from test_support.microcosm_build import uk_student_loans as student_loan_fixtures
-from test_support.microcosm_build.fragmented_tables import (
-    fragmentation_warning_messages,
-    with_fragmented_table,
-)
 from test_support.microcosm_build.frame_contents import (
     frame_columns_in_other_memory,
-    frame_contents_sha256,
     with_platform_independent_floats,
     with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    RECORDED_DEPENDENCIES,
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
 )
 from test_support.microcosm_build.uk_survey_population import (
     FRS_TABS,
@@ -231,10 +230,15 @@ class _Step:
             )
         )
 
-    def contents_sha256(self, result: Frame) -> str:
-        if self.digest_rounded:
-            result = with_platform_independent_floats(result)
-        return frame_contents_sha256(result)
+    def sharing(self) -> SharingStep:
+        """The step as the shared checks run it, with a new stand-in engine."""
+
+        return SharingStep(
+            run=lambda frame: self.run(frame, _Engine()),
+            source=self.input_frame,
+            digest=self.digest,
+            digest_rounded=self.digest_rounded,
+        )
 
 
 def _add_frs_education_grant_split(frame: Frame, engine: _Engine) -> Frame:
@@ -602,107 +606,36 @@ STEPS: dict[str, _Step] = {
 }
 
 
-#: The libraries the digests recorded per machine were computed with.
-_RECORDED_DEPENDENCIES = {
-    "numpy": "2.4.6",
-    "pandas": "3.0.3",
-    "scipy": "1.17.1",
-    "scikit-learn": "1.10.0",
-    "quantile-forest": "1.5.0",
-}
-
-
 @pytest.fixture(params=STEPS)
 def step_name(request) -> str:
     return request.param
-
-
-def _recorded_digest(name: str, observed: str) -> str:
-    """The digest recorded for step ``name`` on this machine, or a skip."""
-
-    recorded = STEPS[name].digest
-    if isinstance(recorded, str):
-        return recorded
-    here = (platform.system(), platform.machine())
-    if here not in recorded:
-        warnings.warn(
-            f"No digest of {name} is recorded for {here}; it gave {observed}.",
-            stacklevel=2,
-        )
-        pytest.skip(f"The digest of {name} is recorded on {sorted(recorded)} only.")
-    installed = {library: version(library) for library in _RECORDED_DEPENDENCIES}
-    if installed != _RECORDED_DEPENDENCIES:
-        pytest.skip(
-            f"The digest of {name} was recorded with {_RECORDED_DEPENDENCIES}, "
-            f"not {installed}."
-        )
-    return recorded[here]
 
 
 def test_the_machine_digests_were_recorded_with_the_locked_library_versions() -> None:
     """A lock change that moves these libraries must record those digests again,
     which would otherwise only skip."""
 
-    assert _RECORDED_DEPENDENCIES == locked_versions(_RECORDED_DEPENDENCIES)
+    assert RECORDED_DEPENDENCIES == locked_versions(RECORDED_DEPENDENCIES)
 
 
 def test_step_result_shares_the_columns_it_leaves_unchanged(step_name: str) -> None:
-    step = STEPS[step_name]
-    source = step.input_frame()
-
-    result = step.run(source, _Engine())
-
-    assert frame_columns_in_other_memory(result, source) == {}
+    check_result_shares_unchanged_columns(STEPS[step_name].sharing())
 
 
 def test_step_leaves_its_input_unchanged_and_carries_its_receipts(
     step_name: str,
 ) -> None:
-    step = STEPS[step_name]
-    source = step.input_frame()
-    before = frame_contents_sha256(source)
-
-    result = step.run(source, _Engine())
-
-    assert frame_contents_sha256(source) == before
-    assert frame_contents_sha256(result) != before
-    assert result.mass_log[: len(source.mass_log)] == source.mass_log
-    rebuilt = uk_national_frame(
-        person=result.table("person"),
-        benunit=result.table("benunit"),
-        household=result.table("household"),
-        household_weights=result.weights_for("household").values,
-        time_period=uk_time_period(source),
-    )
-    assert result.metadata == rebuilt.metadata
+    check_input_unchanged_and_receipts_carried(STEPS[step_name].sharing())
 
 
 def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
     step_name: str,
 ) -> None:
-    """pandas warns when a column is inserted into a table of over 100 blocks.
-
-    A build's person and household tables can hold one block per column, and a
-    table from ``copy_for_pandas_writes`` keeps them.
-    """
-
-    step = STEPS[step_name]
-    source = step.input_frame()
-
-    with warnings.catch_warnings(record=True) as recorded:
-        warnings.simplefilter("always")
-        for entity in ("person", "household"):
-            step.run(with_fragmented_table(source, entity), _Engine())
-
-    assert fragmentation_warning_messages(recorded) == []
+    check_no_fragmentation_warning(STEPS[step_name].sharing())
 
 
 def test_step_result_has_the_recorded_contents(step_name: str) -> None:
-    step = STEPS[step_name]
-
-    observed = step.contents_sha256(step.run(step.input_frame(), _Engine()))
-
-    assert observed == _recorded_digest(step_name, observed)
+    check_recorded_contents(step_name, STEPS[step_name].sharing())
 
 
 @pytest.mark.parametrize(

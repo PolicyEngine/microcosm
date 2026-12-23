@@ -4980,29 +4980,36 @@ def test_driver_records_an_operator_stop_as_a_discarded_attempt(
     assert [row.disposition for row in rows] == ["discarded"]
 
 
-def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
+def test_uk_spine_build_blocks_after_the_assembled_stage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A gate refusal inside ``run_graph`` still leaves ``spine_gates.json``.
+    """A check refusal inside ``run_graph`` still leaves ``spine_gates.json``
+    as today, and the build stops when it finishes its household-base part.
 
-    The assembled battery runs as a graph node and the first later stage
+    The assembled checks run as a graph node and the first later stage
     refuses on its stored verdict, so ``run_graph`` raises before the
-    success-path materialisation. The driver hands the operator the same
-    report file the in-process battery wrote before it raised: blocked at
-    ``assembled``, the transferred phase unreached, the block error in the
-    receipt and on stderr, and no H5.
+    success-path materialisation. The driver records the stored report in
+    ``spine_gates.json``: blocked at ``assembled``, the transferred phase
+    unreached. It then finishes the ``spine`` part with the stage the node
+    saved, which the refusal carries: the part file is stopped at
+    ``spine.assembled``, the stop is in the receipt and on stderr, and no H5
+    is written.
     """
     from microcosm.build.gate_battery import (
+        EvaluatorBinding,
+        EvidenceContext,
         GateOutcome,
         GatePhaseReport,
         GateStatus,
         gate_phase_report_payload,
     )
     from microcosm.build.gates import GateResult
+    from microcosm.build.uk_runtime.graph_check_runs import run_stage_in_node
     from microcosm.build.uk_runtime.graph_evidence import (
         require_uk_spine_gate_admission,
     )
     from microcosm.graph import NodeRejected
+    from test_support.microcosm_build.uk_household_base import passing_registry
 
     raw_dir = tmp_path / "raw"
     stage = _write_fixture(raw_dir)
@@ -5041,12 +5048,37 @@ def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
         ),
     )
     stored = json.dumps(gate_phase_report_payload(report, gates=gates)).encode()
+    # The stage as the node saved it, under the run's settings.
+    registry = passing_registry(gates)
+    registry[failed.gate] = EvaluatorBinding(
+        name=failed.gate,
+        evaluator=lambda context, parameters: GateResult(
+            name=failed.gate, passed=False, failures=("synthetic assembled failure",)
+        ),
+        parameter_keys=registry[failed.gate].parameter_keys,
+        needs_frame=False,
+    )
+    _, saved = run_stage_in_node(
+        gates,
+        "spine",
+        "spine.assembled",
+        release_id="uk-spine-blocked-test",
+        release_candidate=False,
+        reduced_build=None,
+        synthetic_smoke=False,
+        conditions=None,
+        evidence=EvidenceContext(),
+        registry=registry,
+    )
 
     def _refuse_admission(*_args, **_kwargs):
         # What the first post-checkpoint stage does with the stored verdict,
         # wrapped the way the executor wraps a kernel failure.
         context = SimpleNamespace(
-            artifacts={"spine_gate": SimpleNamespace(payload=stored)},
+            artifacts={
+                "spine_gate": SimpleNamespace(payload=stored),
+                "spine_check_results": SimpleNamespace(payload=saved),
+            },
             node=SimpleNamespace(artifact_inputs=()),
             params={
                 "spine_gate_phase": "assembled",
@@ -5082,10 +5114,18 @@ def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
     )
 
     report_path = output.with_suffix(".spine_gates.json")
+    results_path = output.with_suffix(".spine.check_results.json")
     err = capsys.readouterr().err
     assert (
-        f"Gate battery blocked at phase 'spine.assembled' (report: {report_path})"
-        in err
+        "UK FRS spine build failed: Checks stopped the build at stage "
+        f"'spine.assembled' (results: {results_path})"
+    ) in err
+    assert f"[{failed.id}] synthetic assembled failure" in err
+    (part,) = json.loads(results_path.read_text(encoding="utf-8"))["parts"]
+    assert (part["part"], part["finished"], part["stopped_at"]) == (
+        "spine",
+        True,
+        "spine.assembled",
     )
     payload = json.loads(report_path.read_text(encoding="utf-8"))
     assert payload["blocked_at_phase"] == "spine.assembled"
@@ -5101,7 +5141,7 @@ def test_driver_materializes_a_blocked_assembled_gate_report_before_failing(
     receipts = list((tmp_path / "logbook-receipts").rglob("error.json"))
     assert len(receipts) == 1
     assert json.loads(receipts[0].read_text())["error_type"].endswith(
-        "GateBatteryBlockedError"
+        "StageBlockedError"
     )
     rows = load_spool_rows(tmp_path / "logbook-spool")
     assert len(rows) == 1
@@ -8137,3 +8177,87 @@ def test_a_one_clone_a_sampled_and_a_synthetic_spine_are_not_held_to_the_floor(
     assert not applies(clones=1, sample_fraction=1.0, synthetic=False)
     assert not applies(clones=15, sample_fraction=0.1, synthetic=False)
     assert not applies(clones=15, sample_fraction=1.0, synthetic=True)
+
+
+def test_uk_spine_build_writes_its_part(tmp_path: Path) -> None:
+    """After the graph, the household-base build records each stored stage
+    in ``spine_gates.json`` as today and finishes its ``spine`` part with the
+    stages the nodes saved: ``<stem>.spine.check_results.json`` beside the
+    H5, finished, every stage passed, which the sidecar binds by name and
+    SHA-256."""
+    import hashlib
+
+    from microcosm.build.gate_battery import (
+        EvidenceContext,
+        GateBatteryRun,
+        GatePhaseReport,
+        gate_phase_report_payload,
+        part_manifest,
+    )
+    from microcosm.build.uk_runtime.graph_check_runs import run_stage_in_node
+    from microcosm.build.uk_runtime.spine_build import write_spine_check_part
+    from microcosm.diagnostics.check_results import CheckResultsV1
+    from test_support.microcosm_build.uk_household_base import passing_registry
+
+    gates = part_manifest(load_country_spec("uk").gates, "spine")
+    registry = passing_registry(gates)
+    stored: dict[str, bytes] = {}
+    nodes = {}
+    for stage in gates.phases:
+        result, saved = run_stage_in_node(
+            gates,
+            "spine",
+            stage,
+            release_id="uk-spine-part-test",
+            release_candidate=False,
+            reduced_build=None,
+            synthetic_smoke=False,
+            conditions=None,
+            evidence=EvidenceContext(),
+            registry=registry,
+        )
+        report = GatePhaseReport(stage, tuple(result.outcomes.values()))
+        stored[f"{stage}/gate_report"] = json.dumps(
+            gate_phase_report_payload(report, gates=gates)
+        ).encode()
+        stored[f"{stage}/check_results"] = saved
+        nodes[f"spine.gates.{stage.split('.', 1)[1]}"] = SimpleNamespace(
+            opaque_artifacts={
+                "gate_report": f"{stage}/gate_report",
+                "check_results": f"{stage}/check_results",
+            }
+        )
+    spine_h5 = tmp_path / "spine.h5"
+    battery = GateBatteryRun(
+        gates,
+        release_id="uk-spine-part-test",
+        report_path=spine_h5.with_suffix(".spine_gates.json"),
+        release_candidate=False,
+        registry=registry,
+    )
+    binding = write_spine_check_part(
+        SimpleNamespace(nodes=nodes),
+        SimpleNamespace(load_bytes=stored.__getitem__),
+        battery=battery,
+        gates=gates,
+        spine_h5=spine_h5,
+        release_id="uk-spine-part-test",
+        release_candidate=False,
+        synthetic_smoke=False,
+        registry=registry,
+    )
+    results_path = tmp_path / "spine.spine.check_results.json"
+    document = json.loads(results_path.read_text(encoding="utf-8"))
+    CheckResultsV1.model_validate(document)
+    (part,) = document["parts"]
+    assert (part["part"], part["finished"], part["stopped_at"]) == ("spine", True, None)
+    assert [(row["stage"], row["status"]) for row in part["stages"]] == [
+        (stage, "passed") for stage in gates.phases
+    ]
+    assert binding == {
+        "filename": "spine.spine.check_results.json",
+        "sha256": hashlib.sha256(results_path.read_bytes()).hexdigest(),
+    }
+    written = json.loads(spine_h5.with_suffix(".spine_gates.json").read_text())
+    assert written["blocked_at_phase"] is None
+    assert written["phases"] == list(gates.phases)

@@ -11,6 +11,18 @@ from microcosm.build.replicate_strata import replicate_strata
 from microcosm.build.uk_runtime import property_purchases as pp
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 
 _HRAD = "hmrc.stamp_taxes_2024_25.table_6b.hrad.fy2024"
 _RES_IND = "hmrc.stamp_taxes_2024_25.table_8a.individuals.fy2024"
@@ -807,3 +819,50 @@ def test_the_packaged_stage_carries_the_reviewed_operations_in_order() -> None:
     assert order.index("high_value_home_support") < position
     assert order.index("property_components") < position
     assert position < order.index("cgt_support_split")
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _purchases_frame():
+    return with_receipts(with_platform_independent_floats(_frame()))
+
+
+def _impute_purchases(frame):
+    return pp.impute_property_purchases(frame, targets=_frame_targets()).frame
+
+
+#: The stage's function. Its price scale is chosen from ``np.dot``, a BLAS
+#: product, so its digest is recorded per machine.
+_SHARING_STEPS = {
+    "property_purchases.impute_property_purchases": SharingStep(
+        run=_impute_purchases,
+        source=_purchases_frame,
+        digest=on_this_machine(
+            "8aeaf3cdb5e6f820bce73716118f2f650ce54fc7df1ba83755f88309e95fb752"
+        ),
+        written_entities=("household",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

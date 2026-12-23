@@ -1,0 +1,2520 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "generator": "tools/generate_be_target_references.py",
+  "status": "pending_d4552",
+  "description": "Sensitivity runs for the Belgian pay map. Each changes one thing from the main run and keeps its weights. They are assumptions, not bounds or estimates. These rows are not in the package, and the builder refuses them while the pay switch is off.",
+  "class_rows": {
+    "q4_classes": [
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__lt100",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q4",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "record_set_id": [
+            "rsz.t17.2025Q4.7aa1650ec4e4f0c3.employed_workers",
+            "rsz.t17.2025Q4.d629a4ef131d2a48.employed_workers"
+          ],
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ],
+          "dimension_values": {
+            "rsz.age_class": [
+              "-20",
+              "20-24",
+              "25-29",
+              "30-34",
+              "35-39",
+              "40-44",
+              "45-49",
+              "50-54",
+              "55-59",
+              "60-64",
+              "65-69",
+              "70+"
+            ],
+            "rsz.daily_wage_class": "<100",
+            "rsz.sex": [
+              "Man-Homme",
+              "Vrouw-Femme"
+            ]
+          }
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q4",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "<100",
+          "daily_wage_lower_eur": "0",
+          "daily_wage_upper_eur": "100",
+          "ageing": "none: quarter-end stock on 31 December 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q4"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "sum",
+        "expected_member_count": 24,
+        "period_match_policy": "exact"
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__100_149",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q4",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "record_set_id": [
+            "rsz.t17.2025Q4.adbc03111ecf0d5c.employed_workers",
+            "rsz.t17.2025Q4.f8096f60a77dd205.employed_workers"
+          ],
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ],
+          "dimension_values": {
+            "rsz.age_class": [
+              "-20",
+              "20-24",
+              "25-29",
+              "30-34",
+              "35-39",
+              "40-44",
+              "45-49",
+              "50-54",
+              "55-59",
+              "60-64",
+              "65-69",
+              "70+"
+            ],
+            "rsz.daily_wage_class": "100 - 149",
+            "rsz.sex": [
+              "Man-Homme",
+              "Vrouw-Femme"
+            ]
+          }
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q4",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "100 - 149",
+          "daily_wage_lower_eur": "100",
+          "daily_wage_upper_eur": "150",
+          "ageing": "none: quarter-end stock on 31 December 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q4"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "sum",
+        "expected_member_count": 24,
+        "period_match_policy": "exact"
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__150_199",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q4",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "record_set_id": [
+            "rsz.t17.2025Q4.7867020157b5f149.employed_workers",
+            "rsz.t17.2025Q4.d2f2a90d4b36ab68.employed_workers"
+          ],
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ],
+          "dimension_values": {
+            "rsz.age_class": [
+              "-20",
+              "20-24",
+              "25-29",
+              "30-34",
+              "35-39",
+              "40-44",
+              "45-49",
+              "50-54",
+              "55-59",
+              "60-64",
+              "65-69",
+              "70+"
+            ],
+            "rsz.daily_wage_class": "150 - 199",
+            "rsz.sex": [
+              "Man-Homme",
+              "Vrouw-Femme"
+            ]
+          }
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q4",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "150 - 199",
+          "daily_wage_lower_eur": "150",
+          "daily_wage_upper_eur": "200",
+          "ageing": "none: quarter-end stock on 31 December 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q4"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "sum",
+        "expected_member_count": 24,
+        "period_match_policy": "exact"
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__200_299",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q4",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "record_set_id": [
+            "rsz.t17.2025Q4.32da6031c80653bb.employed_workers",
+            "rsz.t17.2025Q4.68bba3ad08d95f17.employed_workers"
+          ],
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ],
+          "dimension_values": {
+            "rsz.age_class": [
+              "-20",
+              "20-24",
+              "25-29",
+              "30-34",
+              "35-39",
+              "40-44",
+              "45-49",
+              "50-54",
+              "55-59",
+              "60-64",
+              "65-69",
+              "70+"
+            ],
+            "rsz.daily_wage_class": "200 - 299",
+            "rsz.sex": [
+              "Man-Homme",
+              "Vrouw-Femme"
+            ]
+          }
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q4",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "200 - 299",
+          "daily_wage_lower_eur": "200",
+          "daily_wage_upper_eur": "300",
+          "ageing": "none: quarter-end stock on 31 December 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q4"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "sum",
+        "expected_member_count": 24,
+        "period_match_policy": "exact"
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q4",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "record_set_id": [
+            "rsz.t17.2025Q4.77e1ffb948c971ce.employed_workers",
+            "rsz.t17.2025Q4.d045caf1cde0afb8.employed_workers"
+          ],
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ],
+          "dimension_values": {
+            "rsz.age_class": [
+              "-20",
+              "20-24",
+              "25-29",
+              "30-34",
+              "35-39",
+              "40-44",
+              "45-49",
+              "50-54",
+              "55-59",
+              "60-64",
+              "65-69",
+              "70+"
+            ],
+            "rsz.daily_wage_class": ">= 300",
+            "rsz.sex": [
+              "Man-Homme",
+              "Vrouw-Femme"
+            ]
+          }
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q4",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": ">= 300",
+          "daily_wage_lower_eur": "300",
+          "daily_wage_upper_eur": "open",
+          "ageing": "none: quarter-end stock on 31 December 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q4"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "sum",
+        "expected_member_count": 24,
+        "period_match_policy": "exact"
+      }
+    ],
+    "unknown_low": [
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__lt100",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "<100",
+          "daily_wage_lower_eur": "0",
+          "daily_wage_upper_eur": "100",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "<100",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.47e2a1a785011535.employed_workers",
+              "rsz.t17.2025Q1.a4831b68743bc674.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "<100",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          },
+          {
+            "label": "Onbekend-Inconnu",
+            "weight": 0.09159448,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1e11003fea6fb167.employed_workers",
+              "rsz.t17.2025Q1.821235f9e5f59d30.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "Onbekend-Inconnu",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__100_149",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "100 - 149",
+          "daily_wage_lower_eur": "100",
+          "daily_wage_upper_eur": "150",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "100 - 149",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.75624f61fa52fc32.employed_workers",
+              "rsz.t17.2025Q1.ac5a541b3336da66.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "100 - 149",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          },
+          {
+            "label": "Onbekend-Inconnu",
+            "weight": 0.90840552,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1e11003fea6fb167.employed_workers",
+              "rsz.t17.2025Q1.821235f9e5f59d30.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "Onbekend-Inconnu",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__150_199",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "150 - 199",
+          "daily_wage_lower_eur": "150",
+          "daily_wage_upper_eur": "200",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "150 - 199",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.a0ac43fc53b7240e.employed_workers",
+              "rsz.t17.2025Q1.abd11531c3a51f3f.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "150 - 199",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__200_299",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "200 - 299",
+          "daily_wage_lower_eur": "200",
+          "daily_wage_upper_eur": "300",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "200 - 299",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.7408b3127913678a.employed_workers",
+              "rsz.t17.2025Q1.e933c9528f1290c1.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "200 - 299",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": ">= 300",
+          "daily_wage_lower_eur": "300",
+          "daily_wage_upper_eur": "open",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": ">= 300",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1f3141c546318894.employed_workers",
+              "rsz.t17.2025Q1.743f0cae204738a2.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": ">= 300",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      }
+    ],
+    "uneven_work_time": [
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__lt100",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "<100",
+          "daily_wage_lower_eur": "0",
+          "daily_wage_upper_eur": "100",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "<100",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.47e2a1a785011535.employed_workers",
+              "rsz.t17.2025Q1.a4831b68743bc674.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "<100",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          },
+          {
+            "label": "100 - 149",
+            "weight": 0.25,
+            "record_set_id": [
+              "rsz.t17.2025Q1.75624f61fa52fc32.employed_workers",
+              "rsz.t17.2025Q1.ac5a541b3336da66.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "100 - 149",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          },
+          {
+            "label": "150 - 199",
+            "weight": 0.25,
+            "record_set_id": [
+              "rsz.t17.2025Q1.a0ac43fc53b7240e.employed_workers",
+              "rsz.t17.2025Q1.abd11531c3a51f3f.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "150 - 199",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__100_149",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "100 - 149",
+          "daily_wage_lower_eur": "100",
+          "daily_wage_upper_eur": "150",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "100 - 149",
+            "weight": 0.75,
+            "record_set_id": [
+              "rsz.t17.2025Q1.75624f61fa52fc32.employed_workers",
+              "rsz.t17.2025Q1.ac5a541b3336da66.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "100 - 149",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          },
+          {
+            "label": "200 - 299",
+            "weight": 0.25,
+            "record_set_id": [
+              "rsz.t17.2025Q1.7408b3127913678a.employed_workers",
+              "rsz.t17.2025Q1.e933c9528f1290c1.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "200 - 299",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__150_199",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "150 - 199",
+          "daily_wage_lower_eur": "150",
+          "daily_wage_upper_eur": "200",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "150 - 199",
+            "weight": 0.75,
+            "record_set_id": [
+              "rsz.t17.2025Q1.a0ac43fc53b7240e.employed_workers",
+              "rsz.t17.2025Q1.abd11531c3a51f3f.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "150 - 199",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          },
+          {
+            "label": ">= 300",
+            "weight": 0.15678142,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1f3141c546318894.employed_workers",
+              "rsz.t17.2025Q1.743f0cae204738a2.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": ">= 300",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__200_299",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "200 - 299",
+          "daily_wage_lower_eur": "200",
+          "daily_wage_upper_eur": "300",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "200 - 299",
+            "weight": 0.75,
+            "record_set_id": [
+              "rsz.t17.2025Q1.7408b3127913678a.employed_workers",
+              "rsz.t17.2025Q1.e933c9528f1290c1.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "200 - 299",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          },
+          {
+            "label": ">= 300",
+            "weight": 0.07000972,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1f3141c546318894.employed_workers",
+              "rsz.t17.2025Q1.743f0cae204738a2.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": ">= 300",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": ">= 300",
+          "daily_wage_lower_eur": "300",
+          "daily_wage_upper_eur": "open",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": ">= 300",
+            "weight": 0.77320885,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1f3141c546318894.employed_workers",
+              "rsz.t17.2025Q1.743f0cae204738a2.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": ">= 300",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      }
+    ],
+    "residents_low": [
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__lt100",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "<100",
+          "daily_wage_lower_eur": "0",
+          "daily_wage_upper_eur": "100",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "<100",
+            "weight": 0.97220904,
+            "record_set_id": [
+              "rsz.t17.2025Q1.47e2a1a785011535.employed_workers",
+              "rsz.t17.2025Q1.a4831b68743bc674.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "<100",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__100_149",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "100 - 149",
+          "daily_wage_lower_eur": "100",
+          "daily_wage_upper_eur": "150",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "100 - 149",
+            "weight": 0.97220904,
+            "record_set_id": [
+              "rsz.t17.2025Q1.75624f61fa52fc32.employed_workers",
+              "rsz.t17.2025Q1.ac5a541b3336da66.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "100 - 149",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__150_199",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "150 - 199",
+          "daily_wage_lower_eur": "150",
+          "daily_wage_upper_eur": "200",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "150 - 199",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.a0ac43fc53b7240e.employed_workers",
+              "rsz.t17.2025Q1.abd11531c3a51f3f.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "150 - 199",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__200_299",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "200 - 299",
+          "daily_wage_lower_eur": "200",
+          "daily_wage_upper_eur": "300",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "200 - 299",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.7408b3127913678a.employed_workers",
+              "rsz.t17.2025Q1.e933c9528f1290c1.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "200 - 299",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": ">= 300",
+          "daily_wage_lower_eur": "300",
+          "daily_wage_upper_eur": "open",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": ">= 300",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1f3141c546318894.employed_workers",
+              "rsz.t17.2025Q1.743f0cae204738a2.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": ">= 300",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      }
+    ],
+    "residents_high": [
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__lt100",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "<100",
+          "daily_wage_lower_eur": "0",
+          "daily_wage_upper_eur": "100",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "<100",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.47e2a1a785011535.employed_workers",
+              "rsz.t17.2025Q1.a4831b68743bc674.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "<100",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__100_149",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "100 - 149",
+          "daily_wage_lower_eur": "100",
+          "daily_wage_upper_eur": "150",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "100 - 149",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.75624f61fa52fc32.employed_workers",
+              "rsz.t17.2025Q1.ac5a541b3336da66.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "100 - 149",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__150_199",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "150 - 199",
+          "daily_wage_lower_eur": "150",
+          "daily_wage_upper_eur": "200",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "150 - 199",
+            "weight": 1.0,
+            "record_set_id": [
+              "rsz.t17.2025Q1.a0ac43fc53b7240e.employed_workers",
+              "rsz.t17.2025Q1.abd11531c3a51f3f.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "150 - 199",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__200_299",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": "200 - 299",
+          "daily_wage_lower_eur": "200",
+          "daily_wage_upper_eur": "300",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": "200 - 299",
+            "weight": 0.97089631,
+            "record_set_id": [
+              "rsz.t17.2025Q1.7408b3127913678a.employed_workers",
+              "rsz.t17.2025Q1.e933c9528f1290c1.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": "200 - 299",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      },
+      {
+        "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
+        "ledger_selector": {
+          "source_name": "rsz_employment_daily_wage_class",
+          "source_measure_id": "employed_workers",
+          "source_concept": "rsz.employed_workers",
+          "entity_name": "person",
+          "period_type": "quarter",
+          "period_value": "2025-Q1",
+          "geography_level": "country",
+          "geography_id": "BE",
+          "geography_vintage": "current",
+          "dimensions": [
+            "rsz.age_class",
+            "rsz.daily_wage_class",
+            "rsz.sex"
+          ]
+        },
+        "entity": "person",
+        "measure": "people",
+        "period": "2025-Q1",
+        "family": "wage_distribution",
+        "category_id": "onss.wage_distribution",
+        "assertion_policy": "observed_only",
+        "metadata": {
+          "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
+          "activation_status": "requires_wage_map",
+          "criticality": "release_blocking",
+          "measure_kind": "prepared_column",
+          "publisher": "National Social Security Office",
+          "target_role": "pre_calibration",
+          "reference_set": "precal",
+          "method_card_row": "BE-MC3",
+          "method_card_status": "pending_d4552",
+          "parking_reason": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+          "precal_use": "quantile_surface:wages",
+          "quantile_surface_resource": "quantile_surfaces.json",
+          "daily_wage_class": ">= 300",
+          "daily_wage_lower_eur": "300",
+          "daily_wage_upper_eur": "open",
+          "ageing": "none: quarter-end stock on 31 March 2025",
+          "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
+        },
+        "notes": "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only when all five classes are active and none is exempt. Until then no node reads pay.",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "value_operands": [
+          {
+            "label": ">= 300",
+            "weight": 0.97089631,
+            "record_set_id": [
+              "rsz.t17.2025Q1.1f3141c546318894.employed_workers",
+              "rsz.t17.2025Q1.743f0cae204738a2.employed_workers"
+            ],
+            "dimension_values": {
+              "rsz.age_class": [
+                "-20",
+                "20-24",
+                "25-29",
+                "30-34",
+                "35-39",
+                "40-44",
+                "45-49",
+                "50-54",
+                "55-59",
+                "60-64",
+                "65-69",
+                "70+"
+              ],
+              "rsz.daily_wage_class": ">= 300",
+              "rsz.sex": [
+                "Man-Homme",
+                "Vrouw-Femme"
+              ]
+            },
+            "expected_member_count": 24
+          }
+        ]
+      }
+    ]
+  },
+  "runs": {
+    "q4_classes": {
+      "change": "RSZ classes for 2025-Q4 in place of 2025-Q1",
+      "class_rows": "q4_classes",
+      "annual_factor": "224.1",
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 22410.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__lt100"
+          },
+          {
+            "lower": 22410.0,
+            "upper": 33615.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__100_149"
+          },
+          {
+            "lower": 33615.0,
+            "upper": 44820.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__150_199"
+          },
+          {
+            "lower": 44820.0,
+            "upper": 67230.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__200_299"
+          },
+          {
+            "lower": 67230.0,
+            "upper": null,
+            "reference": "rsz_employed_workers_by_daily_wage_class__300_plus"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "rsz_employed_workers_by_daily_wage_class__200_299",
+            "rsz_employed_workers_by_daily_wage_class__300_plus"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    },
+    "unknown_low": {
+      "change": "Workers with unknown pay join the lowest two classes in proportion",
+      "class_rows": "unknown_low",
+      "annual_factor": "224.1",
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 22410.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__lt100"
+          },
+          {
+            "lower": 22410.0,
+            "upper": 33615.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__100_149"
+          },
+          {
+            "lower": 33615.0,
+            "upper": 44820.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__150_199"
+          },
+          {
+            "lower": 44820.0,
+            "upper": 67230.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__200_299"
+          },
+          {
+            "lower": 67230.0,
+            "upper": null,
+            "reference": "rsz_employed_workers_by_daily_wage_class__300_plus"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "rsz_employed_workers_by_daily_wage_class__200_299",
+            "rsz_employed_workers_by_daily_wage_class__300_plus"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    },
+    "uneven_work_time": {
+      "change": "A quarter of each class works half as much as the rest, with average paid time unchanged. The quarter and the half are assumptions",
+      "class_rows": "uneven_work_time",
+      "annual_factor": "256.1",
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 25610.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__lt100"
+          },
+          {
+            "lower": 25610.0,
+            "upper": 38415.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__100_149"
+          },
+          {
+            "lower": 38415.0,
+            "upper": 51220.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__150_199"
+          },
+          {
+            "lower": 51220.0,
+            "upper": 76830.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__200_299"
+          },
+          {
+            "lower": 76830.0,
+            "upper": null,
+            "reference": "rsz_employed_workers_by_daily_wage_class__300_plus"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "rsz_employed_workers_by_daily_wage_class__200_299",
+            "rsz_employed_workers_by_daily_wage_class__300_plus"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    },
+    "residents_low": {
+      "change": "1% of known-pay workers live abroad, all in the lowest two classes",
+      "class_rows": "residents_low",
+      "annual_factor": "224.1",
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 22410.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__lt100"
+          },
+          {
+            "lower": 22410.0,
+            "upper": 33615.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__100_149"
+          },
+          {
+            "lower": 33615.0,
+            "upper": 44820.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__150_199"
+          },
+          {
+            "lower": 44820.0,
+            "upper": 67230.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__200_299"
+          },
+          {
+            "lower": 67230.0,
+            "upper": null,
+            "reference": "rsz_employed_workers_by_daily_wage_class__300_plus"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "rsz_employed_workers_by_daily_wage_class__200_299",
+            "rsz_employed_workers_by_daily_wage_class__300_plus"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    },
+    "residents_high": {
+      "change": "1% of known-pay workers live abroad, all in the top two classes",
+      "class_rows": "residents_high",
+      "annual_factor": "224.1",
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 22410.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__lt100"
+          },
+          {
+            "lower": 22410.0,
+            "upper": 33615.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__100_149"
+          },
+          {
+            "lower": 33615.0,
+            "upper": 44820.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__150_199"
+          },
+          {
+            "lower": 44820.0,
+            "upper": 67230.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__200_299"
+          },
+          {
+            "lower": 67230.0,
+            "upper": null,
+            "reference": "rsz_employed_workers_by_daily_wage_class__300_plus"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "rsz_employed_workers_by_daily_wage_class__200_299",
+            "rsz_employed_workers_by_daily_wage_class__300_plus"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    },
+    "tail_150": {
+      "change": "The top tail is fitted from EUR 150 a day",
+      "class_rows": "main",
+      "annual_factor": "224.1",
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 22410.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__lt100"
+          },
+          {
+            "lower": 22410.0,
+            "upper": 33615.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__100_149"
+          },
+          {
+            "lower": 33615.0,
+            "upper": 44820.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__150_199"
+          },
+          {
+            "lower": 44820.0,
+            "upper": 67230.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__200_299"
+          },
+          {
+            "lower": 67230.0,
+            "upper": null,
+            "reference": "rsz_employed_workers_by_daily_wage_class__300_plus"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "rsz_employed_workers_by_daily_wage_class__150_199",
+            "rsz_employed_workers_by_daily_wage_class__200_299",
+            "rsz_employed_workers_by_daily_wage_class__300_plus"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    },
+    "known_pay_days": {
+      "change": "Paid days divided by known-pay workers",
+      "class_rows": "main",
+      "annual_factor": "235.7",
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 23570.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__lt100"
+          },
+          {
+            "lower": 23570.0,
+            "upper": 35355.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__100_149"
+          },
+          {
+            "lower": 35355.0,
+            "upper": 47140.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__150_199"
+          },
+          {
+            "lower": 47140.0,
+            "upper": 70710.0,
+            "reference": "rsz_employed_workers_by_daily_wage_class__200_299"
+          },
+          {
+            "lower": 70710.0,
+            "upper": null,
+            "reference": "rsz_employed_workers_by_daily_wage_class__300_plus"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "rsz_employed_workers_by_daily_wage_class__200_299",
+            "rsz_employed_workers_by_daily_wage_class__300_plus"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    }
+  }
+}

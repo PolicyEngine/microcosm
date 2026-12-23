@@ -1624,18 +1624,31 @@ class LegacyCalibratedUSH5Households:
             # ... and renumbers the group rows from zero.
             index = pd.RangeIndex(len(rows))
         # Built with a copy, so pandas groups the columns into one array per
-        # NumPy dtype, as in a whole-loaded table.
-        table = pd.DataFrame(
-            {
-                column: (
-                    _whole_column_rows(whole[column], rows, index)
-                    if column in whole
-                    else pd.Series(by_rows[column], index=index, copy=False)
-                )
-                for column in columns
-            },
-            columns=columns,
-        )
+        # NumPy dtype, as in a whole-loaded table. pandas stacks the columns
+        # of one dtype into one array only where they are next to each
+        # other, and joins those arrays in a second copy, so the table is
+        # built with each dtype's columns together and then put in stored
+        # order: two copies of the columns read by row are held at once, not
+        # three (tracker task 3.1 · 7).
+        data = {
+            column: (
+                _whole_column_rows(whole[column], rows, index)
+                if column in whole
+                else by_rows.pop(column)
+            )
+            for column in columns
+        }
+        del by_rows
+        dtype_names = {column: str(values.dtype) for column, values in data.items()}
+        dtype_order = {
+            name: place
+            for place, name in enumerate(dict.fromkeys(dtype_names.values()))
+        }
+        grouped = sorted(columns, key=lambda column: dtype_order[dtype_names[column]])
+        table = pd.DataFrame(data, index=index, columns=grouped)
+        del data
+        if grouped != list(columns):
+            table = table.reindex(columns=columns)
         table.columns.name = reader.columns_name
         return table
 

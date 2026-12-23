@@ -66,6 +66,7 @@ from microcosm.fit import (
     out_of_fold_proba,
     stratified_folds,
 )
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 __all__ = [
     "CLEAN_APS_OCCUPATION_TABLE_KIND",
@@ -534,6 +535,7 @@ def _pooled_evidence(
     }
 
 
+@fragmentation_warnings_silenced()
 def impute_soc2020_sub_major_group(
     person: pd.DataFrame,
     household: pd.DataFrame,
@@ -672,7 +674,7 @@ def impute_soc2020_sub_major_group(
         held_out_evidence = _pooled_evidence(held_out, donor_support)
     held_out_evidence.update({"folds": fold_count, "grouping": evidence["grouping"]})
 
-    person_out = person.copy()
+    person_out = copy_for_pandas_writes(person)
     person_out[UK_APS_OCCUPATION_OUTPUT] = drawn
     receipt: dict[str, Any] = {
         "donors": {
@@ -812,8 +814,8 @@ class UKAPSOccupationStageTransform:
         _assert_invariants(person, person_out)
         result = uk_national_frame(
             person=person_out,
-            benunit=frame.table("benunit").copy(),
-            household=frame.table("household").copy(),
+            benunit=frame.table("benunit"),
+            household=frame.table("household"),
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
             household_weights=frame.weights_for("household").values,

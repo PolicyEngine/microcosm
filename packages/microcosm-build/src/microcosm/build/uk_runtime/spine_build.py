@@ -27,8 +27,6 @@ from microcosm.build.country_spec import (
     load_country_spec,
 )
 from microcosm.build.gate_battery import (
-    BlockingMode,
-    EvidenceContext,
     GateBatteryBlockedError,
     GateBatteryRun,
     part_manifest,
@@ -151,7 +149,6 @@ from microcosm.build.uk_runtime.frs_spine import (
     FRS_AREA_CONDITIONING_COLUMNS,
     FRS_TABLE_ROLE,
     UKFRSSpineStageTransform,
-    uk_frs_spine_seed_frame,
 )
 from microcosm.build.uk_runtime.frs_take_up import UKFRSTakeUpStageTransform
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
@@ -163,12 +160,12 @@ from microcosm.build.uk_runtime.geographic_identity import (
     UKGeographicIdentityStageTransform,
 )
 from microcosm.build.uk_runtime.graph import (
-    UK_SPINE_ASSEMBLED_FINAL_STAGE,
     uk_frs_year_source,
     uk_registry,
     uk_spine_graph,
     uk_spine_operation_inventory,
 )
+from microcosm.build.uk_runtime.graph_check_runs import finish_part
 from microcosm.build.uk_runtime.graph_evidence import (
     add_uk_spine_gate_nodes,
     load_spine_stage_artifacts,
@@ -202,7 +199,6 @@ from microcosm.build.uk_runtime.national_sampling import (
     UK_SAMPLE_RUNG_TOKENS,
     UK_SAMPLE_SEED_DEFAULT,
     UKSampledSpineRootTransform,
-    sample_uk_spine_root,
 )
 from microcosm.build.uk_runtime.nts_bus_travel import UKNTSBusTravelStageTransform
 from microcosm.build.uk_runtime.orrery_contract import (
@@ -1628,10 +1624,17 @@ def _build_sidecar(
     synthetic_fixture: Mapping[str, object] | None = None,
     staging_delivery: Mapping[str, object] | None = None,
     spine_gate_report: dict[str, object] | None = None,
+    spine_check_results: Mapping[str, str] | None = None,
     engine: object | None = None,
     geography: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The spine's build sidecar.
+
+    ``spine_check_results`` is the binding of the household base's own part
+    file (``write_spine_check_part``): its name, beside the sidecar, and its
+    SHA-256. A sidecar that binds one also records the spine part's current
+    digests (``spine_check_digests``), which stage
+    ``calibration.household_base`` holds to the digests of its time.
 
     ``geography`` is the spine's ``geography`` block where its area stages
     ran (``country_adapter.uk_spine_geography_binding``, composed before any
@@ -1691,6 +1694,14 @@ def _build_sidecar(
         ),
         "staging_delivery": dict(staging_delivery or {}),
         "spine_gate_report": spine_gate_report,
+        **(
+            {
+                "spine_check_results": dict(spine_check_results),
+                "spine_check_digests": _spine_check_digests(),
+            }
+            if spine_check_results is not None
+            else {}
+        ),
         "stochastic_contract_sha256": stochastic_contract_sha256,
         "rules_engine": _rules_engine_record(engine, frame),
         # Which stages read the SPI Public Use Tape, whose Special Conditions
@@ -2055,99 +2066,76 @@ class _FRSYearsTransform(_GraphSourceTransform):
         super().__init__(factory)
 
 
-def _run_plan_with_spine_sampling(
-    plan,
-    *,
-    sample_fraction: float,
-    sample_seed: int,
-    spine_battery: GateBatteryRun | None = None,
-    stage_evidence_provider=None,
-    gate_artifacts: Mapping[str, object] | None = None,
-) -> tuple[object, tuple[object, ...], dict[str, object] | None]:
-    if not plan.stages or plan.stages[0].name != "frs_spine":
-        frame, records = plan.run(uk_frs_spine_seed_frame())
-        return frame, records, None
-
-    from microcosm.build.plan import StagePlan
-
-    spine_frame, spine_records = StagePlan(plan.stages[:1]).run(
-        uk_frs_spine_seed_frame()
-    )
-    spine_frame, sampling = sample_uk_spine_root(
-        spine_frame,
-        fraction=sample_fraction,
-        seed=sample_seed,
-    )
-    if len(plan.stages) == 1:
-        return spine_frame, spine_records, sampling
-    names = tuple(stage.name for stage in plan.stages)
-    if UK_SPINE_ASSEMBLED_FINAL_STAGE in names:
-        assembled_end = names.index(UK_SPINE_ASSEMBLED_FINAL_STAGE) + 1
-    elif spine_battery is not None:
-        raise RuntimeError(
-            "spine battery is armed but the declared assembled-boundary stage "
-            f"{UK_SPINE_ASSEMBLED_FINAL_STAGE!r} is not in the plan; a stage "
-            "plan change must move the boundary declaration with it."
-        )
-    else:
-        assembled_end = len(plan.stages)
-    frame, assembled_records = StagePlan(plan.stages[1:assembled_end]).run(spine_frame)
-    # Each boundary offers only the stages that have actually run: asking a
-    # later stage for checkpoint evidence would (correctly) raise, and the
-    # first licensed battery run did exactly that at the assembled boundary.
-    executed = tuple(stage.name for stage in plan.stages[:assembled_end])
-    if spine_battery is not None:
-        _run_spine_gate_phase(
-            spine_battery,
-            "spine.assembled",
-            frame=frame,
-            stage_evidence=(
-                stage_evidence_provider(executed)
-                if stage_evidence_provider is not None
-                else {}
-            ),
-            gate_artifacts=gate_artifacts,
-        )
-    if assembled_end == len(plan.stages):
-        return frame, (*spine_records, *assembled_records), sampling
-    frame, tail_records = StagePlan(plan.stages[assembled_end:]).run(frame)
-    executed = tuple(stage.name for stage in plan.stages)
-    if spine_battery is not None:
-        _run_spine_gate_phase(
-            spine_battery,
-            "spine.transferred",
-            frame=frame,
-            stage_evidence=(
-                stage_evidence_provider(executed)
-                if stage_evidence_provider is not None
-                else {}
-            ),
-            gate_artifacts=gate_artifacts,
-        )
-    return frame, (*spine_records, *assembled_records, *tail_records), sampling
-
-
-def _run_spine_gate_phase(
-    battery: GateBatteryRun,
-    phase: str,
-    *,
-    frame,
-    stage_evidence: Mapping[str, object],
-    gate_artifacts: Mapping[str, object] | None = None,
-) -> None:
-    artifacts: dict[str, object] = {"stage_evidence": dict(stage_evidence)}
-    # The enum-domain gate resolves its domain from the live rules engine,
-    # exactly as the national terminal battery supplied it.
-    artifacts.update(dict(gate_artifacts or {}))
-    battery.run_phase(
-        phase,
-        EvidenceContext(frame=frame, artifacts=artifacts),
-    )
-    battery.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT)
-
-
 def _spine_gate_report_path(spine_h5: Path) -> Path:
     return spine_h5.with_suffix(".spine_gates.json")
+
+
+def _spine_check_digests() -> dict[str, str]:
+    """The spine part's current digests, as the bound checkpoint reads them
+    (calibration_run.uk_spine_checkpoint_gate_digests)."""
+
+    from microcosm.build.uk_runtime.calibration_run import (
+        uk_spine_checkpoint_gate_digests,
+    )
+
+    return uk_spine_checkpoint_gate_digests()
+
+
+def _spine_check_results_path(spine_h5: Path) -> Path:
+    """The household base's own part file, ``<stem>.spine.check_results.json``
+    beside its H5."""
+
+    return spine_h5.with_suffix(".spine.check_results.json")
+
+
+def write_spine_check_part(
+    graph_manifest,
+    store,
+    *,
+    battery: GateBatteryRun,
+    gates: GatesManifest,
+    spine_h5: Path,
+    release_id: str,
+    release_candidate: bool,
+    synthetic_smoke: bool,
+    registry: Mapping[str, object] | None = None,
+) -> dict[str, str]:
+    """Record the stored stages and finish the household base's part.
+
+    The stored stage reports are recorded in ``spine_gates.json`` as before
+    (``materialize_spine_gate_reports``), and the stages the check nodes
+    saved finish the ``spine`` part, written beside the H5
+    (:func:`_spine_check_results_path`) with the build's release-candidate
+    setting and no reduction: the spine entries have no size dependence.
+
+    Returns:
+        The sidecar's binding of the part file: its name and SHA-256.
+
+    Raises:
+        StageBlockedError: A stage blocks; the part file is written first,
+            stopped at that stage.
+    """
+
+    carried = materialize_spine_gate_reports(
+        graph_manifest, store, battery=battery, gates=gates
+    )
+    results_path = _spine_check_results_path(spine_h5)
+    finish_part(
+        gates,
+        "spine",
+        release_id=release_id,
+        results_path=results_path,
+        carried=carried,
+        release_candidate=release_candidate,
+        reduced_build=None,
+        synthetic_smoke=synthetic_smoke,
+        conditions=None,
+        registry=registry,
+    )
+    return {
+        "filename": results_path.name,
+        "sha256": hashlib.sha256(results_path.read_bytes()).hexdigest(),
+    }
 
 
 def _spine_gate_manifest_from_spec(spec) -> GatesManifest | None:
@@ -3243,6 +3231,7 @@ def _main(argv: list[str] | None = None) -> int:
             args.spine_h5.with_suffix(".build.json"),
             args.spine_h5.with_suffix(".hmrc_replay.json"),
             _spine_gate_report_path(args.spine_h5),
+            _spine_check_results_path(args.spine_h5),
             args.spine_h5.with_suffix(".rung_abort.json"),
         ]
         if args.emit_nonzero_shares is not None:
@@ -3426,14 +3415,20 @@ def _main(argv: list[str] | None = None) -> int:
             ),
         )
         _record_stage(staging_bundle, emitter, "validation", "started")
+        spine_check_results = None
         if spine_battery is not None:
-            materialize_spine_gate_reports(
+            # spine_gates.json as before, then the household base's own part
+            # file, which stops the build when a stage blocks.
+            spine_check_results = write_spine_check_part(
                 graph_manifest,
                 graph_store,
                 battery=spine_battery,
                 gates=spine_gate_manifest,
+                spine_h5=args.spine_h5,
+                release_id=state.build_id,
+                release_candidate=args.release_candidate,
+                synthetic_smoke=args.synthetic_fixture_dir is not None,
             )
-        if spine_battery is not None:
             append_phase(state, "spine_gates_evaluated")
         _record_stage(
             staging_bundle,
@@ -3521,6 +3516,7 @@ def _main(argv: list[str] | None = None) -> int:
                 if spine_gate_path.is_file()
                 else None
             ),
+            spine_check_results=spine_check_results,
             engine=prepared.engine,
             geography=prepared.geography,
         )
@@ -3680,13 +3676,29 @@ def _main(argv: list[str] | None = None) -> int:
         if spine_battery is not None:
             # A run the assembled gate blocked never returned a manifest for
             # the success-path materialisation; the refusal carries the
-            # stored report, and the battery writes ``spine_gates.json``
-            # before the block error replaces the graph's own wrapper, so
-            # the receipt and the operator message both name the report.
-            try:
-                materialize_blocked_spine_gate_report(error, battery=spine_battery)
-            except GateBatteryBlockedError as blocked:
-                error = blocked
+            # stored report and the stage its node saved. The battery writes
+            # ``spine_gates.json``, and finishing the household base's part
+            # with the saved stage writes its part file and raises the stop,
+            # which replaces the graph's own wrapper, so the receipt and the
+            # operator message both name the part file.
+            carried = materialize_blocked_spine_gate_report(
+                error, battery=spine_battery
+            )
+            if carried is not None:
+                try:
+                    finish_part(
+                        spine_gate_manifest,
+                        "spine",
+                        release_id=state.build_id,
+                        results_path=_spine_check_results_path(args.spine_h5),
+                        carried=carried,
+                        release_candidate=args.release_candidate,
+                        reduced_build=None,
+                        synthetic_smoke=args.synthetic_fixture_dir is not None,
+                        conditions=None,
+                    )
+                except GateBatteryBlockedError as blocked:
+                    error = blocked
         rung_abort = _is_sampled(args) and _exception_chain_contains(
             error, _RUNG_NAMED_EDGE_SIGNATURE
         )

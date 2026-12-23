@@ -107,7 +107,11 @@ from microcosm.build.uk_runtime.spi_support import (
     SPI_SYNTHETIC_SUPPORT_CHANNEL,
     support_channel_column,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "ALLOCATE_PROPERTY_RENTAL_INCOME_KIND",
@@ -1076,6 +1080,7 @@ class UKPropertyComponentsStageTransform:
         identity = verify_spi_donor_identity(self.spi_tab_path)
         return read_spi_donor_tape(identity.path)
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         validate_uk_national_frame(frame)
         finance_spec = FinanceCostModelSpec.from_parameters(
@@ -1104,7 +1109,7 @@ class UKPropertyComponentsStageTransform:
                 f"but the frame's period is {period}."
             )
 
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         household = frame.table("household")
         clone_count = geographic_clone_count(
             household, stage=UK_PROPERTY_COMPONENTS_STAGE_NAME
@@ -1255,8 +1260,8 @@ class UKPropertyComponentsStageTransform:
             )
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
-            household=household.copy(),
+            benunit=frame.table("benunit"),
+            household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
             household_weights=np.asarray(frame.weights_for("household").values),

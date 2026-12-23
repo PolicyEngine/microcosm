@@ -84,17 +84,14 @@ from microcosm.build.uk_runtime.geographic_clones import (
     ladder_clone_index_column,
 )
 from microcosm.build.uk_runtime.geography_first_roster import PRIVATE_RENT_STAGE
-from microcosm.build.uk_runtime.national_frame import (
-    uk_household_mass_conservation_receipt,
-    validate_uk_national_frame,
-)
+from microcosm.build.uk_runtime.national_frame import validate_uk_national_frame
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_COUNTED_AMONG_CLONE_ZERO,
     distinct_carriers,
     rounded_count,
     source_household_ids,
 )
-from microcosm.frame import Frame, Weights
+from microcosm.frame import Frame, MassChange, Weights, copy_for_pandas_writes
 from microcosm.graph.randomness import keyed_uniform
 
 __all__ = [
@@ -548,7 +545,8 @@ def localise_uk_spine_private_rents(
     :func:`draw_uk_spine_private_rents` on the frame's households and
     weights, strict unless ``sampled_rung``. Rows, ids, weights, every other
     column and the metadata are the frame's own; the mass log gains the
-    stage's receipt. Refused, by name: what that function refuses.
+    stage's receipt. Every other table and column shares the frame's memory.
+    Refused, by name: what that function refuses.
     """
 
     if not isinstance(frame, Frame):
@@ -563,23 +561,15 @@ def localise_uk_spine_private_rents(
     draw = draw_uk_spine_private_rents(
         household, weights.values, resources=resources, strict=not sampled_rung
     )
-    rewritten = household.copy()
+    rewritten = copy_for_pandas_writes(household)
     rewritten[_RENT_COLUMN] = draw.rent
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = rewritten
-    result = Frame(
-        tables,
-        frame.schema,
-        {"household": weights},
-        frame.strata,
-        mass_log=(
-            *frame.mass_log,
-            uk_household_mass_conservation_receipt(
-                frame, UK_PRIVATE_RENT_MASS_CONSERVATION_REASON
-            ),
-        ),
-        metadata=frame.metadata,
-    )
+    # The same weights under the stage's mass-conservation receipt, the record
+    # uk_household_mass_conservation_receipt makes.
+    result = frame.with_weights(
+        "household",
+        weights,
+        mass=MassChange(factor=1.0, reason=UK_PRIVATE_RENT_MASS_CONSERVATION_REASON),
+    ).replace_tables(household=rewritten)
     validate_uk_national_frame(result)
     return UKPrivateRentResult(
         frame=result,
