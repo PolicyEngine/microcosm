@@ -520,6 +520,11 @@
           "variable": "limited_capital_loss"
         },
         {
+          "measure_id": "nonrefundable_education_credit_amount",
+          "variable": "education_tax_credits",
+          "note": "Historic Table 2 reports the credit used against tax on filed returns."
+        },
+        {
           "measure_id": "ordinary_dividends_amount",
           "variable": "ordinary_dividends"
         },
@@ -552,6 +557,10 @@
         {
           "measure_id": "real_estate_taxes_amount",
           "variable": "real_estate_taxes"
+        },
+        {
+          "measure_id": "refundable_education_credit_amount",
+          "variable": "refundable_american_opportunity_credit"
         },
         {
           "measure_id": "rental_royalty_income_amount",
@@ -625,6 +634,14 @@
         {
           "measure_id": "charitable_amount",
           "variable": "charitable_deduction"
+        },
+        {
+          "measure_id": "charitable_cash_amount",
+          "variable": "charitable_cash_donations"
+        },
+        {
+          "measure_id": "charitable_noncash_amount",
+          "variable": "charitable_non_cash_donations"
         },
         {
           "measure_id": "estate_trust_net_income_amount",
@@ -806,6 +823,10 @@
           "variable": "limited_capital_loss"
         },
         {
+          "measure_id": "nonrefundable_education_credit_returns",
+          "variable": "education_tax_credits"
+        },
+        {
           "measure_id": "ordinary_dividends_returns",
           "variable": "ordinary_dividends"
         },
@@ -838,6 +859,10 @@
         {
           "measure_id": "real_estate_taxes_claims",
           "variable": "real_estate_taxes"
+        },
+        {
+          "measure_id": "refundable_education_credit_returns",
+          "variable": "refundable_american_opportunity_credit"
         },
         {
           "measure_id": "rental_royalty_income_returns",
@@ -902,6 +927,14 @@
         {
           "measure_id": "charitable_returns",
           "variable": "charitable_deduction"
+        },
+        {
+          "measure_id": "charitable_cash_returns",
+          "variable": "charitable_cash_donations"
+        },
+        {
+          "measure_id": "charitable_noncash_returns",
+          "variable": "charitable_non_cash_donations"
         },
         {
           "measure_id": "estate_trust_net_income_returns",
@@ -1037,8 +1070,20 @@
           "variable": "charitable_deduction"
         },
         {
+          "soi_variable": "charitable_cash_donations",
+          "variable": "charitable_cash_donations"
+        },
+        {
+          "soi_variable": "charitable_non_cash_donations",
+          "variable": "charitable_non_cash_donations"
+        },
+        {
           "soi_variable": "ctc",
           "variable": "ctc"
+        },
+        {
+          "soi_variable": "education_tax_credits",
+          "variable": "education_tax_credits"
         },
         {
           "soi_variable": "employment_income",
@@ -1185,6 +1230,10 @@
           ]
         },
         {
+          "soi_variable": "refundable_american_opportunity_credit",
+          "variable": "refundable_american_opportunity_credit"
+        },
+        {
           "soi_variable": "refundable_ctc",
           "variable": "refundable_ctc"
         },
@@ -1258,6 +1307,13 @@
           "base_variables": [
             "ctc",
             "ctc_limiting_tax_liability"
+          ]
+        },
+        {
+          "soi_variable": "education_tax_credits",
+          "base_variables": [
+            "education_tax_credits",
+            "income_tax_before_credits"
           ]
         },
         {

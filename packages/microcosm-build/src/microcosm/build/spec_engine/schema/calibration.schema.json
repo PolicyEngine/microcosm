@@ -194,9 +194,9 @@
     "scored_only": {
      "type": "object",
      "additionalProperties": false,
-     "required": ["family", "role", "weight", "exclude_before_normalization"],
+     "required": ["families", "role", "weight", "exclude_before_normalization"],
      "properties": {
-      "family": {"const": "jct"},
+      "families": {"const": ["jct", "irs_soi"]},
       "role": {"const": "scored_only"},
       "weight": {"const": 0},
       "exclude_before_normalization": {"const": true}

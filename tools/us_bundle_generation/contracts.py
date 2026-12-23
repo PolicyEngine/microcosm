@@ -1121,7 +1121,10 @@ def build_battery() -> dict[str, object]:
 def _calibration_loss_weighting(release: Any) -> dict[str, object]:
     return {
         "id": release.US_FISCAL_TARGET_LOSS_WEIGHTING,
-        "scored_only": dict(US_FISCAL_SCORED_ONLY),
+        "scored_only": {
+            **US_FISCAL_SCORED_ONLY,
+            "families": list(US_FISCAL_SCORED_ONLY["families"]),
+        },
         "target_value_basis": {
             "count_when": [
                 "measure_mode in {indicator_sum, less_than_indicator_sum}",

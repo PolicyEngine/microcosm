@@ -98,7 +98,7 @@ def test_loss_weighting_extensions_are_optional_and_closed(calibration) -> None:
         registry.validate(document, "calibration.schema.json")
     budget["itemized_agi_parent"] = parent
     for change in (
-        {"family": "other"},
+        {"families": ["jct"]},
         {"role": "train"},
         {"weight": 1},
         {"exclude_before_normalization": False},

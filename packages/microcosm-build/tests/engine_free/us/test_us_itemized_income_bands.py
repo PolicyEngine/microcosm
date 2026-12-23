@@ -1,12 +1,18 @@
 """National itemized amounts and counts use the income shares of filing units."""
 
+import ast
+import inspect
+import textwrap
 from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
+from scipy.sparse import csr_array
 
 from microcosm.build.country_spec import load_country_spec
+from microcosm.build.spec_engine.schemas import load_schema_registry
 from microcosm.build.us_runtime import fiscal_targets as fiscal
 from microcosm.build.us_runtime import target_nesting
 from microcosm.build.us_runtime.ledger_filter_rules import soi_materializer_semantics
@@ -33,6 +39,7 @@ from tools.us_bundle_generation.contracts import _calibration_loss_weighting
 _HT2 = "irs_soi.ty2023.historic_table_2.us"
 _TABLE_12 = "irs_soi.ty2023.table_1_2.all_returns"
 _TABLE_21 = "irs_soi.ty2023.table_2_1.itemized_all_returns"
+_CLASSES = "irs_soi.ty2023.table_2_1.itemized_charitable_by_agi"
 _PAIRS = (
     ("charitable_amount", "charitable_returns"),
     ("medical_dental_expense_amount", "medical_dental_expense_returns"),
@@ -79,6 +86,13 @@ def _fact(measure, value, *, table=_HT2, band=("all", None, None), state=False):
             if edge is not None
         ],
     )
+    if table == _CLASSES:
+        # These dimensions repeat the constraint edges in Table 2.1.
+        for key, edge in (("agi_lower_usd", lower), ("agi_upper_usd", upper)):
+            if edge is not None:
+                fact["dimensions"][key] = edge
+                fact["dimension_labels"][key] = key
+                fact["dimension_value_labels"][key] = {str(edge): str(edge)}
     if not measure.endswith("_amount"):
         fact["observed_measure"]["unit"] = "count"
     return fact
@@ -117,7 +131,7 @@ def _facts(
     return facts
 
 
-def _compile(facts, *, crosswalk=None):
+def _compile(facts, *, crosswalk=None, full_receipt=False):
     with target_nesting.nesting_record() as receipts:
         registry = fiscal.compile_us_fiscal_target_registry(
             [
@@ -134,6 +148,8 @@ def _compile(facts, *, crosswalk=None):
             age_targets=True,
         )
         receipt = target_nesting.last_pass_receipt(receipts, fiscal.ITEMIZED_AGI_BANDS)
+    if full_receipt:
+        return registry, receipt
     return registry, {
         row["source_record_id"]: row for row in (receipt or {}).get("bands", [])
     }
@@ -518,7 +534,7 @@ def test_declared_weighting_matches_the_release():
     assert loss["formula_id"] == rule["id"] == US_FISCAL_TARGET_LOSS_WEIGHTING
     assert "budget_v2" in rule["id"]
     assert rule["scored_only"] == {
-        "family": "jct",
+        "families": ["jct", "irs_soi"],
         "role": "scored_only",
         "weight": 0,
         "exclude_before_normalization": True,
@@ -526,3 +542,520 @@ def test_declared_weighting_matches_the_release():
     assert rule["concept_budget"]["itemized_agi_parent"] == (
         "share_budget_and_total_multiplier_with_named_total"
     )
+
+
+# The expected groups give slices of the 22 classes in income order.
+_GROUPS = {
+    "under_10k": (0, 2),
+    "10k_to_25k": (2, 5),
+    "25k_to_50k": (5, 10),
+    "50k_to_75k": (10, 13),
+    "75k_to_100k": (13, 14),
+    "100k_to_200k": (14, 15),
+    "200k_to_500k": (15, 16),
+    "500k_to_1m": (16, 17),
+    "1m_to_10m": (17, 21),
+    "10m_plus": (21, 22),
+}
+_EDGES = (
+    None,
+    *range(5_000, 65_000, 5_000),
+    75_000,
+    100_000,
+    200_000,
+    500_000,
+    1_000_000,
+    1_500_000,
+    2_000_000,
+    5_000_000,
+    10_000_000,
+    None,
+)
+# The first two groups fall just below and exactly on the dollar floor.
+_AMOUNTS = (199, 200, 100, 100, 200, *([800] * 16), 6401)
+_COUNTS = (50, 54, *([5] * 19), 1)
+
+
+def _class_band(index):
+    label = next(
+        (label for label, pair in _GROUPS.items() if pair == (index, index + 1)),
+        f"class_{index}",
+    )
+    return label, _EDGES[index], _EDGES[index + 1]
+
+
+def _charity_classes():
+    return [
+        _fact(measure, value, table=_CLASSES, band=_class_band(index))
+        for measure, values in zip(_PAIRS[0], (_AMOUNTS, _COUNTS), strict=True)
+        for index, value in enumerate(values)
+    ]
+
+
+def test_table_21_groups_each_class_once_and_only_uses_its_own_totals():
+    classes = _charity_classes()
+    registry, receipt = _compile([*_facts(), *reversed(classes)])
+    bands = _bands(registry)
+    assert len(receipt) == 20
+    assert len(bands) == 18
+    assert all(name.startswith(_CLASSES) for name in (*receipt, *bands))
+    for measure, values, growth in zip(
+        _PAIRS[0], (_AMOUNTS, _COUNTS), (1.25, 1), strict=True
+    ):
+        ids = [
+            fact["lineage"]["source_record_id"]
+            for fact in classes
+            if fact["layout"]["measure_id"] == measure
+        ]
+        seen = []
+        for label, (first, stop) in _GROUPS.items():
+            name = f"{_CLASSES}.{label}.{measure}"
+            row = receipt[name]
+            assert row["members"] == ids[first:stop]
+            seen.extend(row["members"])
+            assert row["share"] == pytest.approx(sum(values[first:stop]) / sum(values))
+            assert row["target"] == pytest.approx(sum(values[first:stop]) * growth)
+            if label == "under_10k":
+                assert name not in bands
+                assert row["status"] == "skipped"
+                assert ("2%" if measure == "charitable_amount" else "amount") in row[
+                    "reason"
+                ]
+                continue
+            assert row["status"] == "bound" and not row["reason"]
+            band = bands[name]
+            assert band.value == pytest.approx(row["target"])
+            metadata = band.metadata
+            assert metadata["itemized_agi_parent"] == f"{_TABLE_21}.all.{measure}"
+            assert metadata["itemized_only"] == "true"
+            assert metadata["soi_return_universe"] == "itemized_returns"
+            assert float(metadata["agi_lower_bound"]) == _EDGES[first]
+            assert float(metadata["agi_upper_bound"]) == (_EDGES[stop] or np.inf)
+            assert not soi_materializer_semantics(band)[-1]
+            if stop - first > 1:
+                assert metadata["ledger_value_operation"] == "sum"
+                assert int(metadata["ledger_member_fact_count"]) == stop - first
+        assert seen == ids and len(set(seen)) == 22
+        assert sum(
+            row["share"] for key, row in receipt.items() if key.endswith(measure)
+        ) == pytest.approx(1)
+    load_builder_module()._assert_supported_ledger_filter_metadata(bands.values())
+
+
+def test_historic_rows_change_neither_table_21_distribution():
+    classes = _charity_classes()
+    # Keep only the two controls. Adding the historic rows must have no effect.
+    expected, rows = _compile([*_facts()[2:4], *classes])
+    actual, receipt = _compile([*_facts(), *classes])
+    assert _bands(actual) == _bands(expected)
+    assert receipt == rows
+    assert len(receipt) == 20
+
+
+def test_top_band_uses_the_aged_parent_and_normalizes_rounding():
+    classes = _charity_classes()
+    classes[21]["value"] += 100
+    classes[-1]["value"] += 1
+    registry, receipt = _compile([*_facts(), *classes])
+    bands = _bands(registry)
+    for measure, top, denominator, parent in (
+        ("charitable_amount", 6501, 20100, 25000),
+        ("charitable_returns", 2, 201, 200),
+    ):
+        name = f"{_CLASSES}.10m_plus.{measure}"
+        assert receipt[name]["share"] == pytest.approx(top / denominator)
+        assert bands[name].value == pytest.approx(parent * top / denominator)
+        assert "aging_factor" not in bands[name].metadata
+        assert f"{_CLASSES}.10k_to_25k.{measure}" in bands
+        assert sum(
+            row["target"] for key, row in receipt.items() if key.endswith(measure)
+        ) == pytest.approx(parent)
+
+
+@pytest.mark.parametrize(
+    "fault, reason",
+    [
+        ("missing", "gap"),
+        ("overlap", "overlap"),
+        ("alias", "conflicting"),
+        ("duplicate", "duplicate"),
+        ("dollars", "0.5%"),
+        ("counts", "0.5%"),
+        ("control", "national total"),
+        ("no_counts", "gap"),
+    ],
+)
+def test_broken_table_21_refuses_both_measures_without_fallback(fault, reason):
+    facts = _facts()
+    classes = _charity_classes()
+    if fault == "missing":
+        # Keep the class sum fixed. The hole lies inside a merged band.
+        classes[6]["value"] += classes.pop(7)["value"]
+    elif fault == "overlap":
+        classes[6]["universe_constraints"]["constraints"][0]["value"] = 29_000
+        classes[6]["dimensions"]["agi_lower_usd"] = 29_000
+    elif fault == "alias":
+        classes[6]["dimensions"]["agi_upper_usd"] = 36_000
+    elif fault == "duplicate":
+        classes[6]["lineage"] = classes[5]["lineage"]
+    elif fault == "dollars":
+        classes[21]["value"] -= 101
+    elif fault == "counts":
+        classes[-1]["value"] += 2
+    elif fault == "control":
+        del facts[2]
+    else:
+        del classes[22:]
+    registry, receipt = _compile([*facts, *classes])
+    assert not _bands(registry)
+    assert len(receipt) == 20
+    assert all(name.startswith(_CLASSES) for name in receipt)
+    assert all(
+        row["status"] == "skipped" and reason in row["reason"]
+        for row in receipt.values()
+    )
+
+
+def test_table_21_cannot_borrow_a_missing_count_target_from_historic():
+    totals, _ = _compile(_facts()[:4])
+    remaining = TargetRegistry(
+        [s for s in totals if s.name != f"{_TABLE_21}.all.charitable_returns"],
+        country="us",
+    )
+    with target_nesting.nesting_record() as receipts:
+        registry = fiscal._with_itemized_agi_bands(
+            remaining, (*_facts(), *_charity_classes()), target_period=2024
+        )
+        receipt = target_nesting.last_pass_receipt(receipts, fiscal.ITEMIZED_AGI_BANDS)
+    assert not _bands(registry)
+    assert receipt["charity_source"] == _CLASSES
+    assert "national target" in receipt["charity_reason"]
+
+
+def test_only_absent_classes_use_the_historic_distribution():
+    registry, receipt = _compile(_facts(), full_receipt=True)
+    assert receipt["charity_source"] == _HT2
+    assert "No Table 2.1" in receipt["charity_reason"]
+    assert "Historic Table 2" in receipt["charity_reason"]
+    assert {
+        name: spec.value for name, spec in _bands(registry).items()
+    } == pytest.approx(
+        {
+            f"{_HT2}.{label}.{measure}": value
+            for measure, values in zip(
+                _PAIRS[0], ((5000, 7500, 12500), (100, 20, 80)), strict=True
+            )
+            for (label, _, _), value in zip(_BANDS, values, strict=True)
+        }
+    )
+
+
+def test_table_21_leaves_other_bands_and_each_total_budget_unchanged():
+    facts = [fact for pair in _PAIRS for fact in _facts(pair)]
+    before, old = _compile(facts)
+    after, new = _compile([*facts, *_charity_classes()])
+
+    def unchanged(spec):
+        return not (
+            "itemized_agi_parent" in spec.metadata and spec.name.endswith(_PAIRS[0])
+        )
+
+    assert [s for s in before if unchanged(s)] == [s for s in after if unchanged(s)]
+    assert {k: v for k, v in old.items() if not k.endswith(_PAIRS[0])} == {
+        k: v for k, v in new.items() if not k.endswith(_PAIRS[0])
+    }
+
+    def share(registry, parent):
+        weights = fiscal_target_loss_weights(registry)
+        return (
+            sum(
+                weight
+                for spec, weight in zip(registry, weights, strict=True)
+                if spec.name == parent
+                or spec.metadata.get("itemized_agi_parent") == parent
+            )
+            / weights.sum()
+        )
+
+    for measure in _PAIRS[0]:
+        name = f"{_TABLE_21}.all.{measure}"
+        assert share(after, name) == pytest.approx(share(before, name))
+
+
+_GIFT_VALUES = {
+    "charitable_cash_amount": (11000, 3000),
+    "charitable_noncash_amount": (13000, 6000),
+    "charitable_cash_returns": (160, 14),
+    "charitable_noncash_returns": (90, 6),
+}
+
+
+def _gift_facts():
+    return [
+        fact
+        for measure, (total, top) in _GIFT_VALUES.items()
+        for fact in (
+            _fact(measure, total, table=_TABLE_21),
+            _fact(measure, top, table=_CLASSES, band=_class_band(21)),
+            _fact(measure, 99, table=_CLASSES, band=_class_band(20)),
+            _fact(measure, 77),
+        )
+    ]
+
+
+def test_comparison_classes_alone_do_not_permit_historic_fallback():
+    registry, receipt = _compile([*_facts(), *_gift_facts()], full_receipt=True)
+    assert not _bands(registry)
+    assert receipt["charity_source"] == _CLASSES
+    assert "gap" in receipt["charity_reason"]
+
+
+def test_gift_comparisons_are_separate_and_leave_training_weights_unchanged():
+    facts = [*_facts(), *_charity_classes()]
+    before, old = _compile(facts)
+    after, new = _compile([*facts, *_gift_facts()])
+    assert old == new
+    weights = fiscal_target_loss_weights(after)
+    comparisons = {
+        spec.name: spec
+        for spec in after
+        if spec.metadata.get("source_measure_id") in _GIFT_VALUES
+    }
+    assert len(comparisons) == 8
+    assert [s for s in after if s.name not in comparisons] == list(before)
+    mask = np.array([s.name in comparisons for s in after])
+    assert (weights[mask] == 0).all()
+    np.testing.assert_array_equal(weights[~mask], fiscal_target_loss_weights(before))
+    builder = load_builder_module()
+    builder._fiscal_target_loss_basis(after, weights)
+    builder._assert_supported_ledger_filter_metadata(comparisons.values())
+    name = target_row_name(next(iter(comparisons.values())))
+    with pytest.raises(ValueError, match="carries no weight"):
+        fiscal_target_loss_weights(after, target_multipliers={name: 2})
+    for measure, (total, top) in _GIFT_VALUES.items():
+        for prefix, value in (
+            (_TABLE_21 + ".all", total),
+            (_CLASSES + ".10m_plus", top),
+        ):
+            row = comparisons[f"{prefix}.{measure}"]
+            assert row.value == value * (1.25 if measure.endswith("_amount") else 1)
+            assert row.metadata["role"] == "scored_only"
+            assert row.metadata["itemized_only"] == "true"
+            note = row.metadata["concept_note"]
+            assert "before percentage limits" in note and "before carryovers" in note
+            assert "30%" in note and "Do not add" in note
+            assert "itemized_agi_parent" not in row.metadata
+
+
+def _gift_pass(facts, period=2024):
+    totals, _ = _compile(_facts()[:4])
+    with target_nesting.nesting_record() as receipts:
+        registry = fiscal._with_gift_comparisons(totals, tuple(facts), period)
+        receipt = target_nesting.last_pass_receipt(receipts, fiscal.GIFT_COMPARISONS)
+    assert list(registry)[: len(totals.specs)] == list(totals)
+    added = {spec.name for spec in list(registry)[len(totals.specs) :]}
+    return added, receipt["left_out"]
+
+
+@pytest.mark.parametrize(
+    "fault, reason",
+    [
+        ("missing", "no such national row"),
+        ("state", "no such national row"),
+        ("repeated", "more than once"),
+        ("excluded", "reviewed exclusion"),
+        ("excluded_every_year", "reviewed exclusion"),
+        ("alias", "conflicting"),
+        ("no_edge", "isn't the top class"),
+        ("measure", "doesn't match its id"),
+        ("table", "doesn't match its id"),
+        ("value", "no usable value"),
+        ("negative", "no usable value"),
+    ],
+)
+def test_a_faulty_gift_row_is_left_out_with_a_reason(monkeypatch, fault, reason):
+    facts = _gift_facts()
+    name = f"{_CLASSES}.10m_plus.charitable_cash_amount"
+    index = next(i for i, f in enumerate(facts) if fiscal._source_record_id(f) == name)
+    row = facts[index]
+    if fault == "missing":
+        del facts[index]
+    elif fault == "state":
+        row["geography"]["level"] = "state"
+    elif fault == "repeated":
+        facts.append(row)
+    elif fault == "excluded":
+        monkeypatch.setitem(fiscal.US_FISCAL_TARGET_SUPPORT_EXCLUSIONS, name, "Why.")
+    elif fault == "excluded_every_year":
+        monkeypatch.setattr(
+            fiscal, "_is_all_vintage_support_exclusion", lambda other: other == name
+        )
+    elif fault == "alias":
+        row["dimensions"]["agi_lower_usd"] = 5_000_000
+    elif fault == "no_edge":
+        row["universe_constraints"]["constraints"].clear()
+        del row["dimensions"]["agi_lower_usd"]
+    elif fault == "measure":
+        row["observed_measure"]["source_measure_id"] = "charitable_noncash_amount"
+    elif fault == "table":
+        row["layout"]["record_set_id"] = _TABLE_21
+    else:
+        row["value"] = "x" if fault == "value" else -1
+    added, left_out = _gift_pass(facts)
+    assert set(left_out) == {name}
+    assert reason in left_out[name]
+    assert len(added) == 7 and name not in added
+
+
+@pytest.mark.parametrize("edge, reason", [(1, "has an income range"), ("x", "invalid")])
+def test_a_national_gift_row_with_an_income_range_is_left_out(edge, reason):
+    facts = _gift_facts()
+    name = f"{_TABLE_21}.all.charitable_noncash_returns"
+    row = next(f for f in facts if fiscal._source_record_id(f) == name)
+    row["universe_constraints"]["constraints"].append(
+        {
+            "variable": "us:statutes/26/62#adjusted_gross_income",
+            "operator": ">=",
+            "value": edge,
+        }
+    )
+    added, left_out = _gift_pass(facts)
+    assert set(left_out) == {name} and reason in left_out[name]
+    assert len(added) == 7
+
+
+def test_a_feed_without_gift_rows_lists_all_eight():
+    added, left_out = _gift_pass([])
+    assert not added
+    assert set(left_out) == {
+        f"{prefix}.{measure}"
+        for prefix in (f"{_TABLE_21}.all", f"{_CLASSES}.10m_plus")
+        for measure in _GIFT_VALUES
+    }
+
+
+def test_the_whole_compile_survives_a_repeated_and_a_malformed_gift_row():
+    facts = _gift_facts()
+    facts.append(facts[0])
+    facts[1]["dimensions"]["agi_lower_usd"] = 5_000_000
+    registry, _ = _compile([*_facts(), *_charity_classes(), *facts])
+    gifts = [s for s in registry if s.metadata.get("source_measure_id") in _GIFT_VALUES]
+    assert len(gifts) == 6
+    assert len(_bands(registry)) == 18
+
+
+def test_gift_columns_use_person_inputs_for_filing_itemizers(monkeypatch):
+    registry, _ = _compile(_gift_facts())
+    specs = tuple(s for s in registry if s.family == "irs_soi")
+    builder = load_builder_module()
+    tables = {
+        "household": pd.DataFrame({"state_fips": [1] * 4}),
+        "tax_unit": pd.DataFrame({"tax_unit_id": [1, 2, 3, 4]}),
+        "person": pd.DataFrame({"person_tax_unit_id": [1, 1, 2, 3, 4]}),
+    }
+    frame = SimpleNamespace(table=tables.get, n=lambda key: len(tables[key]))
+    monkeypatch.setattr(
+        builder, "_tax_unit_to_household_positions", lambda frame: np.arange(4)
+    )
+    monkeypatch.setattr(
+        builder,
+        "_soi_population_mask",
+        lambda *args: np.array([True, True, True, False]),
+    )
+    data = {
+        "rental_income": [0] * 5,
+        "farm_rent_income": [0] * 5,
+        "income_tax": [0] * 4,
+        "state_income_tax": [0] * 4,
+        "taxable_income": [0] * 4,
+        "filing_status": ["SINGLE"] * 4,
+        "adjusted_gross_income": [10_000_000, 9_999_999, 11_000_000, 12_000_000],
+        "tax_unit_itemizes": [1, 1, 0, 1],
+        "charitable_cash_donations": [3, 4, 5, 6, 7],
+        "charitable_non_cash_donations": [2, 0, 0, 9, 10],
+    }
+    system = SimpleNamespace(
+        variables={
+            key: SimpleNamespace(
+                entity=SimpleNamespace(key="person" if len(values) == 5 else "tax_unit")
+            )
+            for key, values in data.items()
+        }
+    )
+    columns = builder._base_simulation_household_columns(
+        frame,
+        specs,
+        simulation=SimpleNamespace(calculate=lambda key, **kwargs: data[key]),
+        system=system,
+    )
+    for measure, all_values, top_values in (
+        ("charitable_cash_amount", [7, 5, 0, 0], [7, 0, 0, 0]),
+        ("charitable_cash_returns", [1, 1, 0, 0], [1, 0, 0, 0]),
+        ("charitable_noncash_amount", [2, 0, 0, 0], [2, 0, 0, 0]),
+        ("charitable_noncash_returns", [1, 0, 0, 0], [1, 0, 0, 0]),
+    ):
+        np.testing.assert_array_equal(columns[f"{_TABLE_21}.all.{measure}"], all_values)
+        np.testing.assert_array_equal(
+            columns[f"{_CLASSES}.10m_plus.{measure}"], top_values
+        )
+
+
+@pytest.mark.parametrize(
+    "weights, size", [([2, 2, 2], 3), ([100, 1, 1], 102**2 / 10002)]
+)
+def test_top_band_support_uses_positive_final_weights_only(weights, size):
+    name = f"{_CLASSES}.10m_plus.charitable_amount"
+    problem = SimpleNamespace(
+        targets=[SimpleNamespace(name="total"), SimpleNamespace(name=name)],
+        matrix=csr_array([[1, 1, 1, 1, 1], [100, 0, 3, 4, 1]]),
+    )
+    result = SimpleNamespace(
+        problem=problem, weights=[weights[0], 500, 0, *weights[1:]]
+    )
+    receipt = {}
+    load_builder_module()._record_top_charity_support(receipt, result)
+    assert receipt["top_charity_support"] == {
+        "source_record_id": name,
+        "positive_weight_records": 3,
+        "effective_sample_size": pytest.approx(size),
+    }
+
+
+def test_top_band_support_is_null_when_the_band_is_no_target():
+    problem = SimpleNamespace(
+        targets=[SimpleNamespace(name="total")], matrix=csr_array([[1, 1]])
+    )
+    receipt = {}
+    load_builder_module()._record_top_charity_support(
+        receipt, SimpleNamespace(problem=problem, weights=[1, 1])
+    )
+    assert receipt == {"top_charity_support": None}
+
+
+def test_release_records_top_support_after_every_solver_and_before_dropping_it():
+    source = textwrap.dedent(inspect.getsource(load_builder_module()._main))
+    (function,) = ast.parse(source).body
+
+    def steps(call):
+        # Only statements at the top level of the function count as positions.
+        return [
+            index
+            for index, statement in enumerate(function.body)
+            for node in ast.walk(statement)
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == call
+        ]
+
+    solvers = [*steps("calibrate"), *steps("calibrate_l0_refit")]
+    (support,) = steps("_record_top_charity_support")
+    (drop,) = steps("without_constraint_matrix")
+    assert len(solvers) >= 2
+    assert max(solvers) < support < drop
+
+
+def test_comparison_schema_matches_the_live_rule():
+    rule = _calibration_loss_weighting(load_builder_module())["scored_only"]
+    schema = load_schema_registry().schema(
+        "calibration.schema.json#/$defs/loss_weighting/properties/scored_only"
+    )
+    assert set(rule) == set(schema["properties"]) == set(schema["required"])
+    assert {k: prop["const"] for k, prop in schema["properties"].items()} == rule

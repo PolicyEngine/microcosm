@@ -414,9 +414,11 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    GIFT_COMPARISONS,
     ITEMIZED_AGI_BANDS,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
+    TOP_CHARITY_AMOUNT,
     require_complete_us_s1501_attainment_cells,
     require_national_pension_deduction,
 )
@@ -672,7 +674,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS,
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
-    is_scored_only_jct,
+    is_fiscal_comparison,
     parse_target_family_loss_multipliers,
     parse_target_loss_multipliers,
 )
@@ -712,6 +714,7 @@ from microcosm.calibrate import (
     TargetSpec,
     calibrate,
     calibrate_l0_refit,
+    effective_sample_size,
     relative_error_loss,
     without_constraint_matrix,
 )
@@ -11466,15 +11469,21 @@ def _base_simulation_household_columns(
                 0.0,
             )
 
+    # Older feeds omit these rows. Only ask the engine for them when needed.
+    optional_soi = {
+        "charitable_cash_donations",
+        "charitable_non_cash_donations",
+        "limited_capital_loss",
+        "education_tax_credits",
+        "refundable_american_opportunity_credit",
+    }
+    requested_soi = {
+        spec.metadata.get("source_variable", spec.metadata["variable"])
+        for spec in soi_specs
+    }
     variable_cache: dict[str, np.ndarray] = {}
     for source_name, pe_name in SOI_VARIABLE_MAP.items():
-        # The loss rows can arrive independently of engine updates. Keep
-        # this deduction out of the simulation until a row requests it.
-        if source_name == "limited_capital_loss" and not any(
-            spec.metadata.get("source_variable", spec.metadata["variable"])
-            == source_name
-            for spec in soi_specs
-        ):
+        if source_name in optional_soi and source_name not in requested_soi:
             continue
         if source_name == "ctc":
             if pe_name not in system.variables:
@@ -11500,6 +11509,13 @@ def _base_simulation_household_columns(
             continue
         variable_cache[source_name] = _soi_tax_unit_values(
             frame=frame, simulation=simulation, system=system, variable=pe_name
+        )
+    if "education_tax_credits" in variable_cache:
+        # The engine limits both components in order. Apply the baseline
+        # ceiling to supplied values too, before counting positive returns.
+        variable_cache["education_tax_credits"] = np.minimum(
+            variable_cache["education_tax_credits"],
+            variable_cache["income_tax_before_credits"],
         )
     for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
         if minuend not in system.variables or subtrahend not in system.variables:
@@ -14513,6 +14529,29 @@ def _load_warm_start_calibration_npz(
     return weights, payload
 
 
+def _record_top_charity_support(
+    receipt: dict[str, Any], result: CalibrationResult | L0RefitResult
+) -> None:
+    """Count contributing households at final weights before dropping the matrix.
+
+    The entry is ``None`` when the build doesn't aim at the top band.
+    """
+    receipt["top_charity_support"] = None
+    for index, target in enumerate(result.problem.targets):
+        if target.name != TOP_CHARITY_AMOUNT:
+            continue
+        row = result.problem.matrix[index : index + 1]
+        # The row selects contributors. Gift size does not enter Kish's formula.
+        weights = np.asarray(result.weights)[row.nonzero()[1]]
+        positive = weights[weights > 0]
+        receipt["top_charity_support"] = {
+            "source_record_id": target.name,
+            "positive_weight_records": int(positive.size),
+            "effective_sample_size": effective_sample_size(positive),
+        }
+        return
+
+
 def _fiscal_target_loss_basis(
     registry: TargetRegistry,
     target_loss_weights: np.ndarray,
@@ -14527,7 +14566,7 @@ def _fiscal_target_loss_basis(
             f"registry: got {weights.shape}, expected {(len(registry.specs),)}."
         )
     comparisons = np.asarray(
-        [is_scored_only_jct(spec) for spec in registry.specs], dtype=bool
+        [is_fiscal_comparison(spec) for spec in registry.specs], dtype=bool
     )
     if (
         not np.isfinite(weights).all()
@@ -14537,7 +14576,7 @@ def _fiscal_target_loss_basis(
     ):
         raise ValueError(
             "Fiscal target loss basis weights must be finite and positive "
-            "for training rows and zero for scored-only JCT rows."
+            "for training rows and zero for scored-only comparisons."
         )
     loss_vector = [
         {
@@ -22576,6 +22615,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     itemized_bands = last_pass_receipt(receipts, ITEMIZED_AGI_BANDS)
     if itemized_bands:
         fiscal_target_exclusion_receipt[ITEMIZED_AGI_BANDS] = itemized_bands
+    gift_comparisons = last_pass_receipt(receipts, GIFT_COMPARISONS)
+    if gift_comparisons:
+        fiscal_target_exclusion_receipt[GIFT_COMPARISONS] = gift_comparisons
     # Reviewed CMS Medicaid enrollment substitutions (microcosm#386): a state
     # whose point-in-time snapshot is unreported at source ships its cited
     # nearest-prior-month count instead of failing the take-up gate closed.
@@ -24571,6 +24613,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             default_dataset["l0_budget_search"] = dict(
                 result.selection.options.get("budget_search") or {}
             )
+    if itemized_bands:
+        _record_top_charity_support(itemized_bands, result)
     # A calibrated frame built from target_frame by Frame.with_weights (the
     # exact-k result, an L0 selection) shares the target tables' memory with
     # it, so the tables are freed only once both references are gone: drop

@@ -456,9 +456,9 @@ class BaselineLevelSpec:
 
     Unlike a reform, a level row needs no reform simulation: the microcosm value
     is the plain baseline weighted total of ``variable`` at ``period``, so
-    every level shares the one baseline simulation. Levels are only meaningful
-    as validation when the variable is NOT a calibration target — the shipped
-    config is restricted to SOI tax items outside the target set.
+    every level shares the one baseline simulation. A level is an independent
+    test only when the build doesn't calibrate the same quantity. The config
+    marks the others ``in_sample``.
     """
 
     id: str
@@ -500,6 +500,9 @@ class BaselineLevelSpec:
     # Person-level boolean restricting a rate's population (e.g. ``is_child``
     # for child poverty). Only meaningful with statistic="rate".
     mask_variable: str | None = None
+    # The build calibrates the same quantity, so a close match is no
+    # independent evidence.
+    in_sample: bool = False
 
     def __post_init__(self) -> None:
         if not self.id or not self.variable:
@@ -542,6 +545,7 @@ def _baseline_level_specs_from_config(
                 benchmark_score_type=str(bench.get("score_type", "actual")),
                 statistic=str(raw.get("statistic", "total")),
                 mask_variable=raw.get("mask_variable") or None,
+                in_sample=bool(raw.get("in_sample", False)),
             )
         )
     return tuple(specs)
@@ -1075,7 +1079,7 @@ def reform_validation_payload(
                 "id": level.id,
                 "name": level.name,
                 "category": level.category,
-                "in_sample": False,
+                "in_sample": level.in_sample,
                 "scored_only": False,
                 "period": level.period,
                 "unit": "percent" if level.statistic == "rate" else "currency-USD",
@@ -1107,9 +1111,7 @@ def reform_validation_payload(
         if sweep:
             gc.collect()
 
-    has_out_of_sample = any(not spec.in_sample for spec in specs) or bool(
-        baseline_levels
-    )
+    has_out_of_sample = any(not spec.in_sample for spec in (*specs, *baseline_levels))
     out_of_sample_simulated = simulate is not None or not has_out_of_sample
     payload: dict[str, Any] = {
         "schema_version": REFORM_VALIDATION_SCHEMA_VERSION,
