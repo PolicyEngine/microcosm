@@ -159,12 +159,12 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,737 | `8dabea77d5cb` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,457 | `961cbfaa6a6c` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `fb4907bb22e7` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `full` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `85ec12b04df8` | 4,635 | 4,584 | 4,380 |
+| `national` | `full` | 34,737 | `1dde64c64242` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,457 | `7142c569e357` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `84c021a306a8` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `full` | 33,017 compiled | `0808ed6c07f0` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 33,017 compiled | `0808ed6c07f0` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `4ed7e0a048fd` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -465,6 +465,14 @@ stops binding, as in the other M-CHIP states. The national counts go from
 (`bea881165cf3` and `0e77d160e04c` before). No other target moves, and the
 local modes bind no CHIP row.
 
+That update then joined the fix that gives the Medicaid row standing in for
+Rhode Island its own state's name (microcosm#2297, 23 December 2026). No
+count or value moves. Every version measured from the pinned feed does
+(`8dabea77d5cb`, `961cbfaa6a6c`, `fb4907bb22e7`, `5959a2b0411f` and
+`85ec12b04df8` before; with the `age` clause, `da86efe7c1e5`,
+`641866f5536d` and `4187cc2c840d`). The move to policyengine-us 2.247.2
+changes no row.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, each the
@@ -492,10 +500,10 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `da86efe7c1e5` (without population), `d0d5e1db6998` (with population) |
-| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `641866f5536d` |
-| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `641866f5536d` |
-| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `4187cc2c840d` |
+| `state` | 5,502 compiled + 487 population = **5,989** | `94487c9f2626` (without population), `d0d5e1db6998` (with population) |
+| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `ec97c6a6abc2` |
+| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `ec97c6a6abc2` |
+| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `bb2296bff35d` |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,

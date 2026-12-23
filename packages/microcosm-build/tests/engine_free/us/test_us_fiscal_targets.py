@@ -1395,16 +1395,21 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     Measured again for policyengine-us 2.239.23 (22 December 2026): the engine
     encodes Oregon as an M-CHIP state from 2024, so Oregon's CHIP enrollment
     row leaves both surfaces and no other row moves: 34,737 (full
-    8dabea77d5cb) and 6,457 (national_state 961cbfaa6a6c)."""
+    8dabea77d5cb) and 6,457 (national_state 961cbfaa6a6c).
+
+    Measured again when that update joined microcosm#2297's fix (23 December
+    2026): the Medicaid row that stands in for Rhode Island carries its own
+    state's name, so the versions move (full 1dde64c64242, national_state
+    7142c569e357) and no count or value does."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 34_737
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "8dabea77d5cb"
+    assert TargetRegistry(full, country="us").version == "1dde64c64242"
     assert len(surface.specs) == 6_457
-    assert surface.version == "961cbfaa6a6c"
+    assert surface.version == "7142c569e357"
     chip = [
         spec
         for spec in surface.specs

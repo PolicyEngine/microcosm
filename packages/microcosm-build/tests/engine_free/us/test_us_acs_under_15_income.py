@@ -527,6 +527,7 @@ _LEFT_OUT = {
         "takes_up_medicaid_if_eligible",
         "takes_up_medicare_if_eligible",
         "takes_up_medicare_part_d_if_eligible",
+        "takes_up_part_d_lis_if_eligible",
         "takes_up_ssi_if_eligible",
         "takes_up_wic_if_eligible",
     ),
