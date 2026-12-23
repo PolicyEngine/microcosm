@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_top_band_uses_the_aged_parent_and_normalizes_rounding
+# rule: The top deduction takes its share of the aged target.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3974,7 +3974,7 @@
+             denominator=SumOfRows(ITEMIZED_AGI_BANDS, denominator, members),
+             to_period=period,
+         ),
+-        value=parent.value * (spec.value / denominator),
++        value=spec.value if group.name == TOP_CHARITY_AMOUNT else parent.value * (spec.value / denominator),
+         record={
+             "uprating_index": ITEMIZED_AGI_BANDS,
+             "uprating_from_period": spec.metadata["source_period"],

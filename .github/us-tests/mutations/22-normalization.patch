@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_gift_comparisons_are_separate_and_leave_training_weights_unchanged
+# rule: Exclude comparisons from weight normalization.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
+@@ -734,7 +734,7 @@
+     if len(train) == len(all_specs):
+         return weights
+     aligned = np.full(len(all_specs), US_FISCAL_SCORED_ONLY["weight"], dtype=np.float64)
+-    aligned[train] = weights
++    aligned[train] = weights * (len(all_specs) / len(train))
+     return aligned
+ 
+ 

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_top_band_uses_the_aged_parent_and_normalizes_rounding
+# rule: The shares use the sum of the classes even with rounding.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3857,7 +3857,7 @@
+                 name = group.name
+                 bounds = group.bounds
+                 value = group.value if denominator > 0 else 0.0
+-                share = value / denominator if denominator > 0 else None
++                share = value / total if denominator > 0 else None
+                 reason = US_FISCAL_TARGET_SUPPORT_EXCLUSIONS.get(name) or refusal
+                 if not reason and _is_all_vintage_support_exclusion(name):
+                     reason = "A reviewed exclusion covers all years of this band."

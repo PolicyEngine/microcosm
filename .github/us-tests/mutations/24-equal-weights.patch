@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_top_band_support_uses_positive_final_weights_only
+# rule: Equal positive weights give the full contributing record count.
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -14542,7 +14542,7 @@
+         receipt["top_charity_support"] = {
+             "source_record_id": target.name,
+             "positive_weight_records": int(positive.size),
+-            "effective_sample_size": effective_sample_size(positive),
++            "effective_sample_size": effective_sample_size(np.unique(positive)),
+         }
+         return
+ 

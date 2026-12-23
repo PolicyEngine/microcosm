@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_broken_table_21_refuses_both_measures_without_fallback
+# rule: Reject a dollar dimension that disagrees with the AGI constraint.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3570,7 +3570,7 @@
+     lower, upper = map(float, _agi_bounds(fact))
+     dimensions = _dimensions(fact)
+     for key, edge in (("agi_lower_usd", lower), ("agi_upper_usd", upper)):
+-        if key in dimensions and float(dimensions[key]) != edge:
++        if key == "agi_lower_usd" and key in dimensions and float(dimensions[key]) != edge:
+             raise ValueError(f"{_source_record_id(fact)} has a conflicting {key}.")
+     edges = {">=": lower, "<": upper}
+     for row in _constraint_rows(fact):

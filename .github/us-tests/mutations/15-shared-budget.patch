@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_leaves_other_bands_and_each_total_budget_unchanged
+# rule: An itemized total and its bands share one loss budget.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
+@@ -360,7 +360,7 @@
+             spec.entity,
+             spec.period,
+             spec.family,
+-            metadata.get("itemized_agi_parent", spec.name),
++            spec.name if "itemized_charitable_by_agi" in spec.name else metadata.get("itemized_agi_parent", spec.name),
+         )
+     semantic_metadata = tuple(
+         sorted(

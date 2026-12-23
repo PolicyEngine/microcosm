@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_groups_each_class_once_and_only_uses_its_own_totals
+# rule: The four classes from $1 million to $10 million form one band.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -373,8 +373,8 @@
+     ("100k_to_200k", (200_000,)),
+     ("200k_to_500k", (500_000,)),
+     ("500k_to_1m", (1_000_000,)),
+-    ("1m_to_10m", (1_500_000, 2_000_000, 5_000_000, 10_000_000)),
+-    ("10m_plus", (math.inf,)),
++    ("1m_to_10m", (1_500_000, 2_000_000, 5_000_000)),
++    ("10m_plus", (10_000_000, math.inf)),
+ )
+ TOP_CHARITY_AMOUNT = f"{_CHARITY_CLASSES}.10m_plus.charitable_amount"
+ _GIFT_MEASURES = frozenset(

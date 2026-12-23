@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_only_absent_classes_use_the_historic_distribution
+# rule: Explain the choice of historic bands in the receipt.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3804,7 +3804,7 @@
+                     or f"No Table 2.1 national target binds for {measure}."
+                 )
+     else:
+-        charity_reason = "No Table 2.1 charity classes. Using Historic Table 2."
++        charity_reason = ""
+ 
+     # Use the existing national pairs, including the distinct measure ids
+     # for total deductions and returns. Medical has its own HT2 control.

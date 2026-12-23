@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_groups_each_class_once_and_only_uses_its_own_totals
+# rule: List every member once in each receipt row.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3875,7 +3875,7 @@
+                 receipt.append(
+                     {
+                         "source_record_id": name,
+-                        "members": [_source_record_id(fact) for fact in group.facts],
++                        "members": [_source_record_id(fact) for fact in group.facts[:1]],
+                         "share": share,
+                         "target": parent.value * share
+                         if parent and share is not None

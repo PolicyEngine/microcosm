@@ -1,0 +1,32 @@
+name: US tests (test copy)
+
+# Test-only branches named us-tests-*: run the named tests, then break one rule
+# at a time and check that a test notices. Never merged.
+on:
+  push:
+    branches: ["us-tests-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: uv run --no-sync python .github/us-tests/run_tests.py
+      - if: ${{ !cancelled() }}
+        run: uv run --no-sync ruff check .
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-tests
+          path: us-tests-out/
+          retention-days: 7

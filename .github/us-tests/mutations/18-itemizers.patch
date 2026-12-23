@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_gift_columns_use_person_inputs_for_filing_itemizers
+# rule: Measure gifts only for itemizers.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -5692,6 +5692,7 @@
+         metadata["itemized_agi_parent"] = itemized_agi_parent
+     hierarchy = _us_hierarchy_seed("irs_soi", display_variable)
+     if gift_comparison:
++        metadata.pop("itemized_only", None)
+         metadata.update(role=ROLE_SCORED_ONLY, concept_note=_GIFT_NOTE)
+     if measure_id in _EDUCATION_CREDIT_TOTALS or gift_comparison:
+         unit = "returns" if is_count else "amount"

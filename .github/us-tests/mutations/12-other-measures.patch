@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_table_21_leaves_other_bands_and_each_total_budget_unchanged
+# rule: Leave medical bands in place when Table 2.1 is present.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3817,6 +3817,8 @@
+         # Bands whose amount passes every check. Their return counts can bind.
+         large_amounts = set()
+         for measure in (amount, count):
++            if has_classes and measure.startswith("medical_"):
++                continue
+             if measure not in bands and measure not in charity:
+                 continue
+             pair = pairs.get(measure)

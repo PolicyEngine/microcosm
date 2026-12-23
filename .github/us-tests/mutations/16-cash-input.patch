@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_gift_columns_use_person_inputs_for_filing_itemizers
+# rule: Read the cash input for cash gifts.
+--- a/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
++++ b/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
+@@ -1071,7 +1071,7 @@
+         },
+         {
+           "soi_variable": "charitable_cash_donations",
+-          "variable": "charitable_cash_donations"
++          "variable": "charitable_non_cash_donations"
+         },
+         {
+           "soi_variable": "charitable_non_cash_donations",

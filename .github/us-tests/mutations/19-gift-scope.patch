@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_gift_comparisons_are_separate_and_leave_training_weights_unchanged
+# rule: Keep both all-returns and top-class gift comparisons.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3600,7 +3600,7 @@
+     table = _str_at(fact, "layout", "record_set_id")
+     name = _source_record_id(fact)
+     if table == _ITEMIZED_TOTALS:
+-        return name == f"{table}.all.{measure}" and _is_all_income_range(fact)
++        return False
+     return (
+         table == _CHARITY_CLASSES
+         and name == f"{table}.10m_plus.{measure}"

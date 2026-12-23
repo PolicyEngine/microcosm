@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_gift_comparisons_are_separate_and_leave_training_weights_unchanged
+# rule: Gift comparisons must have zero weight.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/target_loss_weights.py
+@@ -735,6 +735,9 @@
+         return weights
+     aligned = np.full(len(all_specs), US_FISCAL_SCORED_ONLY["weight"], dtype=np.float64)
+     aligned[train] = weights
++    for index, spec in enumerate(all_specs):
++        if is_fiscal_comparison(spec) and spec.family == "irs_soi":
++            aligned[index] = 1.0
+     return aligned
+ 
+ 

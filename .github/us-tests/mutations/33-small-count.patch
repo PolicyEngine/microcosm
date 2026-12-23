@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_itemized_income_bands.py::test_top_band_uses_the_aged_parent_and_normalizes_rounding
+# rule: Keep a small count in a qualifying dollar band.
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/fiscal_targets.py
+@@ -3867,7 +3867,7 @@
+                     and value < _ITEMIZED_AGI_MIN_SHARE * total
+                 ):
+                     reason = "The band holds less than 2% of the national amount."
+-                if not reason and measure == count and bounds not in large_amounts:
++                if not reason and measure == count and (bounds not in large_amounts or value < 0.02 * total):
+                     reason = "The amount in this band is too small or left out."
+                 if not reason and measure == amount:
+                     large_amounts.add(bounds)
