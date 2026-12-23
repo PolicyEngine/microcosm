@@ -509,6 +509,20 @@ reading any of them leaves the model unchanged, US readings included. Other opti
   returns) instead of the collector; repeatable.
 - `--model <file>`: refresh another model file.
 
+Exit codes:
+
+- 0: refreshed, or a dry run printed what would change.
+- 1: the collector refused a request or answered with a redirect (its HTTP
+  status is printed), could not be reached, or closed the connection; a
+  request could not be sent; or a run file could not be read. The model is
+  unchanged. The tool never follows a redirect, so the read token goes only
+  to the collector's address.
+- 2: no collector address, or one that is not an `http://` or `https://`
+  address naming a host (with a port number, if it gives a port); no read
+  token, or one holding a character other than visible ASCII (such as a line
+  break copied with it); or a model file that is not a model. Nothing is
+  requested, and the token is not printed.
+
 ### Runs to leave out
 
 The tool reads every run in the period it lists. It checks neither the code a
@@ -543,20 +557,6 @@ or `--run-file` when one of these is among them:
   .behind_by` prints 0 when the commit holds it.
 - **A check of one change** that nobody used as a build, such as the four
   `cow-check-2-2-6-…` base runs of 14 December 2026.
-
-Exit codes:
-
-- 0: refreshed, or a dry run printed what would change.
-- 1: the collector refused a request or answered with a redirect (its HTTP
-  status is printed), could not be reached, or closed the connection; a
-  request could not be sent; or a run file could not be read. The model is
-  unchanged. The tool never follows a redirect, so the read token goes only
-  to the collector's address.
-- 2: no collector address, or one that is not an `http://` or `https://`
-  address naming a host (with a port number, if it gives a port); no read
-  token, or one holding a character other than visible ASCII (such as a line
-  break copied with it); or a model file that is not a model. Nothing is
-  requested, and the token is not printed.
 
 ## Reading it from code
 

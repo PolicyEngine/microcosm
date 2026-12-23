@@ -296,7 +296,7 @@ def test_a_chunk_holds_the_targets_of_at_most_one_reform(monkeypatch) -> None:
     """Materializing a chunk builds one reformed tax-benefit system for each
     tax-expenditure reform among its targets, about 0.45 GB each that the
     engine keeps registered until the slice is scored, so one chunk holding
-    all 11 would not fit a worker's 6 GiB (microcosm#1889). A chunk still ends
+    all 11 would not fit a worker's cap (microcosm#1889). A chunk still ends
     at ``MATERIALIZE_SCORE_CHUNK_SPECS`` targets."""
 
     module = _load_head_to_head_module()
@@ -426,9 +426,9 @@ class _TrackedFrame(Frame):
 
 
 def test_the_parent_holds_no_build_frame_while_its_workers_score(monkeypatch) -> None:
-    """US certification plans 6 GiB for the certifying process while workers
-    score, so it keeps no national build's frame once the workers can read
-    the build's slices from their files (microcosm#1889)."""
+    """US certification's plan counts the certifying process and the workers
+    while they score, so it keeps no national build's frame once the workers
+    can read the build's slices from their files (microcosm#1889)."""
 
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)

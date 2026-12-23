@@ -700,8 +700,12 @@ At 2,000-household batches and the default memory budget:
   prints has more workers, set `MICROCOSM_POST_EXPORT_WORKERS` to this count:
   2 in place of 3 on 24 GiB, and on Linux 3 in place of 4 on 32 GiB. "Workers
   for the comparison" in `docs/us-release-build-rule.md` lists more sizes, and
-  "Worker counts on Linux" there says when the release's own pools need fewer
-  workers, and which count of `MICROCOSM_BUILD_ENGINE_WORKERS` suits them all.
+  "Worker counts on Linux" there says from how many cores the release's own
+  pools need fewer workers on Linux (7 on 32 GiB, 18 on 64 GiB), and which
+  count of `MICROCOSM_BUILD_ENGINE_WORKERS` suits them all.
+- On Linux a 16 GiB machine can be 0.8 GiB over its budget with one worker at
+  its largest. If it runs nothing else, set `MICROCOSM_MEMORY_BUDGET` higher,
+  such as 13GiB.
 
 Each worker's cap is (memory budget − the certifying process's planned peak) ÷
 workers, at least one worker's planned peak, so the certifying process's

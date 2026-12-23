@@ -1169,7 +1169,7 @@ stops certification.
 
     | Machine | Planned | Fits on a Mac | Fits on Linux |
     |---|---|---|---|
-    | 16 GiB | 1 | 1 | 1 |
+    | 16 GiB | 1 | 1 | 1, which can be 0.8 GiB over |
     | 18 GiB | 2 | 1 | 1 |
     | 24 GiB | 3 | 2 | 2 |
     | 32 GiB | 4 | 4 | 3 |
@@ -1179,16 +1179,21 @@ stops certification.
 
     The count is cautious: it puts every worker at its largest at the same
     time. In the December comparison, 8 workers and the two processes held at
-    most 27.6 GiB, where this sum gives 37.8 GiB. A 16 GiB machine has
-    little to spare: one worker at its largest takes the comparison to about
-    the whole 12 GiB budget. So can loading the second build, when the
-    scoring tool reaches 6.2 GiB beside a certifying process of up to 5.7
-    GiB.
+    most 27.6 GiB, where this sum gives 37.8 GiB. But the 8.4 GiB is a Mac's
+    reading, with nothing added for Linux. A 16 GiB machine has little to
+    spare: one worker at its largest takes the comparison to about the whole
+    12 GiB budget on a Mac, and to 12.8 GiB on Linux. So can loading the
+    second build, when the scoring tool reaches 6.2 GiB beside a certifying
+    process of up to 5.7 GiB. If a 16 GiB machine runs nothing else, a larger
+    `MICROCOSM_MEMORY_BUDGET`, such as 13GiB, leaves room.
   - Worker counts on Linux: the measured figures come from a Mac. On Linux
     a worker's memory is read differently (resident plus swapped memory),
     and may be about 0.7 GiB higher (an estimate). A unit whose worker goes
     over its cap twice stops certification or the build. So on Linux a worker
-    needs a cap of its measured figure plus 0.7 GiB.
+    needs a cap of its measured figure plus 0.7 GiB. Check a count set by hand
+    before 24 December 2026 as well: its workers' caps were at least 6 GiB at
+    batches of 2,000 households, and now follow the measured figures, such as
+    4.26 GiB for 10 certification workers on 64 GiB.
     - Certification needs about 4.4 GiB per worker, because its largest
       measured worker is the comparison's, 3.68 GiB (a reform pass reached
       3.21 GiB in December). The Linux counts above give each worker at
@@ -1197,11 +1202,14 @@ stops certification.
       needs.
     - An input run can get too little on a machine with many cores for its
       memory: SNAP eligibility's 8 workers at about 2.0 GiB on 32 GiB with
-      16 cores, where each needs about 2.3 GiB. `MICROCOSM_BUILD_ENGINE_WORKERS`
-      sets fewer, but for target compilation too, and a count set by hand is
-      not held to the budget: 5 workers would suit SNAP eligibility there,
-      and would plan target compilation at 43.8 GiB against a 24 GiB budget.
-      So set the count that target compilation gets by itself, about
+      16 cores, where each needs about 2.3 GiB. With the default budget this
+      starts at about 6 usable cores on 24 GiB, 7 on 32 GiB, 12 on 48 GiB, 18
+      on 64 GiB, 28 on 96 GiB and 30 on 128 GiB. From there, set
+      `MICROCOSM_BUILD_ENGINE_WORKERS`. It sets target compilation's workers
+      too, and a count set by hand is not held to the budget: 5 workers would
+      suit SNAP eligibility on 32 GiB, and would plan target compilation at
+      43.8 GiB against a 24 GiB budget. So set the count that target
+      compilation gets by itself, at most 10 and about
       ⌊(budget − 11.9 GiB) ÷ 6.4 GiB⌋: 1 on 32 GiB and 5 on 64 GiB, or
       `serial` where it comes to 0. The input runs then take longer. The
       measured figures are in [`docs/stage-cost-model.md`](stage-cost-model.md).
