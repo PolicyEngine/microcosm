@@ -25627,12 +25627,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry=terminal_batch_telemetry,
         size_dependent_lines=size_dependent_lines,
     )
-    _check_se_health_columns(export_frame, se_health_columns, allow_selection=True)
-    del se_health_columns
     # The tail gate above is base_frame's last reader; the export frame and the
     # written H5 carry everything later stages read. Rebinding the name frees
     # the frame.
     base_frame = None
+    _check_se_health_columns(export_frame, se_health_columns, allow_selection=True)
+    del se_health_columns
     # Batched pre-export raise: the calibration battery, SPM measurement
     # composition, stored model inputs, input coverage,
     # export-mass parity, and QRF tail concentration have ALL been evaluated

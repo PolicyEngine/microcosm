@@ -778,11 +778,17 @@ def test_release_refuses_a_debt_build_on_a_feed_without_fsa_facts() -> None:
 
     # The refusal runs before the compile, and the receipt reuses its plan. The
     # syntax tree tells a call from a comment, and a statement in _main's own
-    # body from one that a condition can skip.
+    # body from one that a condition can skip. The compile runs in a ``with``
+    # block, which no condition can skip either.
     main = ast.parse(inspect.getsource(builder._main)).body[0]
+    unconditional = [
+        inner
+        for stmt in main.body
+        for inner in (stmt.body if isinstance(stmt, ast.With) else [stmt])
+    ]
     calls = {
         stmt.value.func.id: stmt
-        for stmt in main.body
+        for stmt in unconditional
         if isinstance(stmt, ast.Assign)
         and isinstance(stmt.value, ast.Call)
         and isinstance(stmt.value.func, ast.Name)

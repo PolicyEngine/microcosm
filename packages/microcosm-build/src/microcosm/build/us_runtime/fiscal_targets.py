@@ -3707,7 +3707,7 @@ def _charity_partition(
             reason = f"Invalid Table 2.1 class. {exc}"
             continue
         rows.append((lower, upper, fact))
-    rows.sort(key=lambda row: row[:2])
+    rows.sort(key=lambda row: (row[0], row[1]))
     lower = -math.inf
     groups = []
     for label, edges in _CHARITY_BANDS:

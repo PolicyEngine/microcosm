@@ -133,6 +133,22 @@ LEAF_ADDED_MODULES = frozenset(
 #: both ``microcosm.calibrate.diagnostics`` and ``microcosm.diagnostics``.
 BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
     [
+        # us_runtime.retirement_contributions draws survey contributions
+        # together with these two modules.
+        "microcosm.build.us_runtime.joint_retirement",
+        "microcosm.build.us_runtime.scf_retirement",
+        # us_runtime.education_inputs and multispine_pool read the education
+        # facts and totals from us_runtime.education_tuition.
+        "microcosm.build.us_runtime.education_tuition",
+        # us_runtime.other_health_insurance places self-employed premiums with
+        # us_runtime.se_health_placement. That module reads the household
+        # structure and SNAP asset modules, and through them the SPM unit
+        # source and the Census codes.
+        "microcosm.build.us_runtime.se_health_placement",
+        "microcosm.build.us_runtime.population_structure_holdout",
+        "microcosm.build.us_runtime.snap_fill_asset_propensity",
+        "microcosm.build.us_runtime.spm_universe_source",
+        "microcosm.build.cps_constants",
         "microcosm.calibrate.hierarchy_labels",
         # The microcosm.calibrate package's __init__ imports dropped_matrix,
         # which replaces a calibration result's constraint matrices with
@@ -158,8 +174,6 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # The pool imports the bedroom draw, which reads the donor vintage
         # from the ACS PUMS loader. The immigration transfer also reads
         # ACS_2024_1YR_VINTAGE from that loader (microcosm#767).
-        "microcosm.build.us_runtime.joint_retirement",
-        "microcosm.build.us_runtime.scf_retirement",
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
         # microcosm#880: us_runtime.asec_pool carries the Census household
