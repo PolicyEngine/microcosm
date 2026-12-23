@@ -153,9 +153,11 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
         "microcosm.frame.bundle": (
             "the population container: cgt_calibration builds the spine-side "
             "CGT calibration frame with it, ledger_targets' UKFrameTargetAdapter "
-            "reads and rebuilds the national calibration's population with it, "
-            "and calibrate.target measures a target on one; no target value "
-            "comes from it"
+            "reads and rebuilds the national calibration's population with it "
+            "and takes its working tables from its copy_for_pandas_writes, "
+            "target_materialization and the adapter insert columns under its "
+            "fragmentation_warnings_silenced, and calibrate.target measures a "
+            "target on one; no target value comes from it"
         ),
         "microcosm.frame.schema": (
             "cgt_calibration imports EntitySchema for the spine-side CGT "
