@@ -12,7 +12,7 @@
  },
  "output": {
   "path": "~/PolicyEngine/_build_artifacts/asec-processed-source-builder-20261011/census_cps_2025.h5",
-  "sha256": "083ca46ba3f9ec2d3d5389700e0d74c1b249e4275f540eb2b065189ec45b14a9",
+  "sha256": "43f7d15d004b56e65b5041354b9f0c26464e11184f91bd86306bae961849f306",
   "size_bytes": 304753767
  },
  "rows": {
@@ -41,8 +41,10 @@
   "parent_line_absent": 0,
   "households_not_contiguous": 0,
   "households_without_one_reference_person": 0,
+  "missing_structure_columns": [],
   "non_integral_structure_columns": [],
   "non_numeric_input_columns": [],
+  "repeated_index_labels": 0,
   "persons_in_several_pairs": 0,
   "self_parent_pointer": 0,
   "duplicate_person_lines": 0,
@@ -56,13 +58,17 @@
  },
  "comparison": {
   "reference": {
-   "path": "~/.cache/microcosm/asec/census_cps_2025.h5",
+   "path": "~/.cache/huggingface/hub/datasets--policyengine--microcosm-us-sources/snapshots/efe5e2107b252506ea9b868071967cf73cc410bc/census_cps_2025.h5",
    "pinned_sha256": "4c5a32188b6acfbcfbeb9f5d719d3847873887b72ebdbb19bc402c16e0a64e58",
    "size_bytes": 304753967
   },
   "equal": true,
   "keys_only_candidate": [],
   "keys_only_reference": [],
+  "nodes_outside_frames": {
+   "candidate": [],
+   "reference": []
+  },
   "tables": {
    "family": {
     "equal": true,
@@ -94,6 +100,14 @@
       "axis1": true
      },
      "group_attrs_equal": true,
+     "duplicate_labels": {
+      "candidate": [],
+      "reference": []
+     },
+     "unexpected_nodes": {
+      "candidate": [],
+      "reference": []
+     },
      "block_layout_equal": true
     }
    },
@@ -127,6 +141,14 @@
       "axis1": true
      },
      "group_attrs_equal": true,
+     "duplicate_labels": {
+      "candidate": [],
+      "reference": []
+     },
+     "unexpected_nodes": {
+      "candidate": [],
+      "reference": []
+     },
      "block_layout_equal": false,
      "block_layout": {
       "candidate": [
@@ -182,6 +204,14 @@
       "axis1": true
      },
      "group_attrs_equal": true,
+     "duplicate_labels": {
+      "candidate": [],
+      "reference": []
+     },
+     "unexpected_nodes": {
+      "candidate": [],
+      "reference": []
+     },
      "block_layout_equal": true
     }
    },
@@ -215,6 +245,14 @@
       "axis1": true
      },
      "group_attrs_equal": true,
+     "duplicate_labels": {
+      "candidate": [],
+      "reference": []
+     },
+     "unexpected_nodes": {
+      "candidate": [],
+      "reference": []
+     },
      "block_layout_equal": false,
      "block_layout": {
       "candidate": [
@@ -270,15 +308,23 @@
       "axis1": true
      },
      "group_attrs_equal": true,
+     "duplicate_labels": {
+      "candidate": [],
+      "reference": []
+     },
+     "unexpected_nodes": {
+      "candidate": [],
+      "reference": []
+     },
      "block_layout_equal": true
     }
    }
   }
  },
  "elapsed_seconds": {
-  "inputs": 0.2,
-  "build": 28.8,
-  "total": 30.2
+  "inputs": 3.8,
+  "build": 65.5,
+  "total": 71.1
  },
  "environment": {
   "python": "3.13.9",
@@ -286,11 +332,11 @@
   "numpy": "2.4.6",
   "tables": "3.11.1",
   "microunit": "0.1.0",
-  "microcosm_commit": "ad96c3a3a1e0c26e772d958be9b8b9a8f5049cbc",
+  "microcosm_commit": "ea115830fd17fa8e164f740114841638af2c936b",
   "microcosm_tree_dirty": false,
   "builder_sha256": {
-   "packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py": "3975c31f566e67b751aaf79f981245b42376e4e93515cf4944d55a3f27874604",
-   "tools/build_us_asec_processed_source.py": "2efc4acb0c7e0572b9f52dec06bfb9761f4e440e570536273693e1e876248cd1"
+   "packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py": "6c7dbabb55ec7b77463d3c8fde899901b3cfd4a98e97716061f5c6f0f9533ad1",
+   "tools/build_us_asec_processed_source.py": "95a8f4ad92ec1411df9d26684b4156aee48c47cc4eb787eb00d4766774ec7b29"
   }
  }
 }

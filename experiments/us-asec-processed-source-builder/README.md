@@ -31,11 +31,11 @@ Each input was hashed before use and matched its pin.
 
 ## Rebuilds against the pins
 
-`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-08 at commit `ad96c3a3a` with a clean tree. Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). The tool is unchanged since. The module has two later changes, and neither changes what is written for input the builder accepts (`git diff ad96c3a3a -- packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py`):
-- `refuse_overwriting_pinned_input` also refuses to replace a pinned Census archive. It decides only whether an existing file may be replaced.
-- `write_asec_processed_store` refuses a column or index whose dtype is not NumPy's, before writing. Once text columns are converted, every table the builder makes has NumPy dtypes only: the receipts' dtype comparisons with the pinned files show it. The writer stores the same converted tables as before.
+`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-23 at commit `ea115830f` with a clean tree (`environment.microcosm_commit`, `environment.microcosm_tree_dirty`). Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). Neither file has changed since that commit. `receipts/characterize_YYYY.json` came from the same run.
 
-The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took under a minute (`elapsed_seconds`).
+The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took between 50 seconds and 2.5 minutes (`elapsed_seconds`).
+
+HDF5 files are not byte-deterministic, so a rebuilt file's SHA-256 (`output.sha256`) changes from run to run and identifies only that run's file. The comparison judges the tables.
 
 | Income year | Pinned file | Result |
 |---|---|---|
@@ -53,7 +53,8 @@ Only pandas' grouping of same-dtype columns into blocks differs, for `household`
 Each receipt also records the tax-unit input audit. In every year it finds:
 - none of the refused structures;
 - each household in contiguous rows, with exactly one reference person;
-- no one-sided spouse pointer and no pointer to an absent line.
+- no one-sided spouse pointer and no pointer to an absent line;
+- every structure column present, and no repeated index label.
 
 ### The 2022 and 2023 pins
 

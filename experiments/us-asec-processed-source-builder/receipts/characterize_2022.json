@@ -1,7 +1,7 @@
 {
  "income_year": 2022,
  "pinned_sha256": "7ccca976284bb47815d84460cc4f75a0a65d26d7754ab0a0f417de351b3d474e",
- "rebuilt_sha256": "b7bd1cdf40b241a75317224baa7db61a9907bcbf6cb3e4010e232c0936fa280e",
+ "rebuilt_sha256": "6801a886e90e3d35f6346a559bf42995542f051ca2bfe834a67c8721aaaec5a1",
  "tables_equal": {
   "family": true,
   "household": true,
@@ -65,7 +65,7 @@
   "pinned_equals_pre_824_rule_on_pinned_person": true,
   "rebuilt": {
    "store_keys_are_the_five_tables": true,
-   "person_columns_are_builder_columns": true,
+   "person_columns_are_exactly_the_builder_columns": true,
    "reconstruction_equals_rebuilt_tax_id": true,
    "tax_unit_table_equals_reconstruction": true,
    "tax_unit_table_lists_person_ids": true,
