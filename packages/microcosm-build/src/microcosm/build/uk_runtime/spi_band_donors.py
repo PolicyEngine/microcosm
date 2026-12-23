@@ -993,6 +993,10 @@ def stack_spi_income_band_donors(
     ):
         if not np.isfinite(share) or not 0.0 < share < 1.0:
             raise ValueError(f"{label} must lie strictly between zero and one.")
+    # The step joins its input's values into new tables, where no later
+    # comparison of shared columns can see a raw write made before it, so it
+    # compares them here, as engine_tables did for it.
+    frame.check_shared_columns()
     # The household table carries its weights as a column, as the engine's
     # tables do, and gains the donor columns; the person table gains the
     # carrier flag; the benefit-unit table is only read and joined.
