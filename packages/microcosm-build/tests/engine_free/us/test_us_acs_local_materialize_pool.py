@@ -37,6 +37,7 @@ import dataclasses
 import hashlib
 import importlib.util
 import os
+import re
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
@@ -720,6 +721,26 @@ def test_the_chunk_files_are_written_in_a_directory_of_their_own_inside_the_cont
                     runs.chunk_households(position)
                 )
         assert sorted(batch_parent.iterdir()) == [kept]
+
+
+def test_the_log_gives_the_bytes_the_chunk_files_take(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """The chunk files are removed when the stage leaves the chunks, so a
+    build's log is where the disk they took can be read afterwards."""
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    batch_parent = tmp_path / "checkpoint"
+    batch_parent.mkdir()
+    with runs.prepared(batch_parent=batch_parent) as chunks, chunks:
+        (directory,) = batch_parent.iterdir()
+        bytes_on_disk = sum(path.stat().st_size for path in directory.iterdir())
+    logged = re.findall(
+        r"materialize: wrote .*, ([\d,]+) bytes, to (.+) \(peakRSS",
+        capsys.readouterr().out,
+    )
+    assert bytes_on_disk
+    assert logged == [(f"{bytes_on_disk:,}", str(directory))]
 
 
 def test_the_chunks_are_planned_by_the_shared_planner_when_they_start(
