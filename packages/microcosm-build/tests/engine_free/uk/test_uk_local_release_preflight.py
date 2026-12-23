@@ -697,48 +697,74 @@ def _assignment(manifest: dict) -> dict:
     return manifest["geography"]["assignment"]
 
 
+#: The household base geography check's entry in the candidate's part
+#: (2.1 · 1's check ``uk_household_base_geography`` at the doctrine's K = 5,
+#: 2.1 · 2), and the lead of its refusal.
+_GEOGRAPHY_ENTRY = "[uk_local_household_base_geography] "
+_LOCAL_GEOGRAPHY_LEAD = (
+    "a local-area release builds only on a spine of K = 5 geographic clones "
+    "whose geography binding is a release's (microcosm#931); "
+)
+
+
+def _binding_fails(failure: str) -> str:
+    """The pre-flight's line for a binding that fails one field."""
+    return (
+        f"{_GEOGRAPHY_ENTRY}{_LOCAL_GEOGRAPHY_LEAD}the spine sidecar's binding "
+        f"fails: {failure}."
+    )
+
+
 @pytest.mark.parametrize(
     "mutate, needle",
     [
         (
             lambda m: _assignment(m).__setitem__("assignment", "legacy"),
-            "geography.assignment.assignment is not 'atomic'.",
+            _binding_fails("assignment is not 'atomic'"),
         ),
         (
             lambda m: _assignment(m).__setitem__("identity", "household_id"),
-            "geography.assignment.identity is not 'geography_household_key'.",
+            _binding_fails("identity is not 'geography_household_key'"),
         ),
         (
             lambda m: _assignment(m).__setitem__("definition_sha256", "F" * 64),
-            "geography.assignment.definition_sha256 is not a SHA-256 hex digest.",
+            _binding_fails("definition_sha256 is not a SHA-256 hex digest"),
         ),
         (
             lambda m: _assignment(m)["support_pins"][
                 "uk_ni_data_zone_2021"
             ].__setitem__("sha256", "9" * 64),
-            "geography.assignment.support_pins.uk_ni_data_zone_2021 is not the "
-            "registered conditioned support.",
+            _binding_fails(
+                "support_pins.uk_ni_data_zone_2021 is not the registered "
+                "conditioned support"
+            ),
         ),
         (
             lambda m: _assignment(m)["support_pins"][
                 "uk_ew_output_area_2021"
             ].__setitem__("size_bytes", 1),
-            "geography.assignment.support_pins.uk_ew_output_area_2021 is not the "
-            "registered conditioned support.",
+            _binding_fails(
+                "support_pins.uk_ew_output_area_2021 is not the registered "
+                "conditioned support"
+            ),
         ),
         (
             lambda m: _assignment(m)["support_pins"].__setitem__(
                 "uk_other_area_2021", {"sha256": "9" * 64, "size_bytes": 1}
             ),
-            "geography.assignment.support_pins names a system the register does not.",
+            _binding_fails("support_pins names a system the register does not"),
         ),
         (
             lambda m: _assignment(m).__setitem__("geographic_clone_count", 7),
-            "geography.assignment.geographic_clone_count is not K = 5.",
+            _binding_fails("geographic_clone_count is not K = 5"),
         ),
         (
             lambda m: m.pop("geography"),
-            "geography.assignment.assignment is not 'atomic'.",
+            _GEOGRAPHY_ENTRY
+            + _LOCAL_GEOGRAPHY_LEAD
+            + "the spine sidecar records no geography binding (a spine that "
+            "runs no area draw writes none), and its geographic_clone_count is "
+            "not K = 5.",
         ),
     ],
 )
@@ -751,7 +777,8 @@ def test_preflight_requires_a_release_geography_binding(
     lists, at the doctrine's 5 clones. The pre-flight refuses the legacy law,
     another identity or digest, a pin that is not the register's or a system
     it does not list, another K and a manifest with no binding, naming the
-    field and never its value."""
+    field and never its value, as the failed entry
+    ``uk_local_household_base_geography`` (2.1 · 2)."""
     candidate = _good_candidate(tmp_path)
     path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(path.read_text())
@@ -776,7 +803,7 @@ def test_preflight_holds_the_binding_and_the_run_to_one_clone_count(
     _assignment(manifest)["geographic_clone_count"] = 7
     path.write_text(json.dumps(manifest))
     failures = _load().check_candidate_dir(candidate, today=date(2026, 9, 4))
-    assert "geography.assignment.geographic_clone_count is not K = 5." in failures
+    assert _binding_fails("geographic_clone_count is not K = 5") in failures
     assert any("n_clones=7" in line for line in failures), failures
 
 
@@ -911,14 +938,6 @@ def test_preflight_does_not_infer_tenure_success_from_ladder_uprating(tmp_path):
     assert not any("A15" in failure for failure in failures)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "The build writes and lists its four part files only once task 2.1 · 1's "
-        "stage-end functions are in main (microcosm#2287, Do not merge)."
-    ),
-)
 def test_graph_built_manifest_passes_the_candidate_preflight(
     tmp_path: Path, monkeypatch
 ) -> None:

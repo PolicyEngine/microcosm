@@ -19,6 +19,7 @@ from microcosm.build.check_registry import check_bindings
 from microcosm.build.check_run import open_check_run
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import part_manifest
+from microcosm.build.uk_runtime.local_release_checks import candidate_evidence
 from test_support.microcosm_build.uk_full_build_cli import patch_support_register
 from test_support.microcosm_build.uk_local_candidate import good_candidate_manifest
 
@@ -34,6 +35,13 @@ _ENTRIES = (
     "uk_local_holdout_record",
     "uk_local_census_uprating",
     "uk_local_measure_exclusions_in_force",
+    "uk_local_household_base_geography",
+)
+#: The lead of the household base geography check's refusal of a local-area
+#: release candidate's spine (2.1 · 1's check, at the doctrine's K = 5).
+_LOCAL_GEOGRAPHY_LEAD = (
+    "a local-area release builds only on a spine of K = 5 geographic clones "
+    "whose geography binding is a release's (microcosm#931); "
 )
 _REFIT_L2 = {"lambda": 0.0215748772773509, "anchor": "uniform", "basis": "chi_square"}
 
@@ -64,11 +72,7 @@ def _decide(tmp_path: Path, manifest: dict, *, evaluated_on: date = _EVALUATED_O
         enforcing=False,
     ) as run:
         result = run.run_stage(
-            _STAGE,
-            artifacts={
-                "uk_local_candidate_manifest": manifest,
-                "uk_local_exclusions_evaluated_on": evaluated_on,
-            },
+            _STAGE, artifacts=candidate_evidence(manifest, evaluated_on=evaluated_on)
         )
     return result.outcomes
 
@@ -204,6 +208,18 @@ _FAILURES = {
         "uk_local_census_uprating",
         _setting("census_household_uprating.tenure_cells.total_cells", 2),
         "A17 tenure-cell total_cells does not close over its holds.",
+    ),
+    "geography_assignment": (
+        "uk_local_household_base_geography",
+        _setting("geography.assignment.assignment", "legacy"),
+        _LOCAL_GEOGRAPHY_LEAD
+        + "the spine sidecar's binding fails: assignment is not 'atomic'.",
+    ),
+    "geography_clone_count": (
+        "uk_local_household_base_geography",
+        _setting("geography.assignment.geographic_clone_count", 7),
+        _LOCAL_GEOGRAPHY_LEAD
+        + "the spine sidecar's binding fails: geographic_clone_count is not K = 5.",
     ),
     "exclusion_provenance": (
         "uk_local_measure_exclusions_in_force",

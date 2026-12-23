@@ -1512,7 +1512,10 @@ def test_manifest_digests_do_not_depend_on_condition_values():
             report_path=Path("/dev/null"),
             release_candidate=False,
             registry=check_bindings("uk"),
-            conditions={"uk_national_role": national_role},
+            conditions={
+                "uk_national_role": national_role,
+                "uk_household_base_from_file": national_role,
+            },
         )
         return {
             "gates_manifest_sha256": run.gates_manifest_sha256,

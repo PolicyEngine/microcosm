@@ -1290,14 +1290,6 @@ def test_assembler_refuses_a_national_role_manifest(tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=SystemExit,
-    reason=(
-        "The build writes and lists its four part files only once task 2.1 · 1's "
-        "stage-end functions are in main (microcosm#2287, Do not merge)."
-    ),
-)
 @pytest.mark.parametrize(
     ("sized", "diagnostics"),
     [(False, False), (True, False), (False, True)],

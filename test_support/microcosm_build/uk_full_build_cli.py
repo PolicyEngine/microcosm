@@ -602,6 +602,141 @@ def gate_payload(step, failed=None, release_candidate=False):
     return canonical_json(document)
 
 
+def _stand_in_registry(manifest, lines: dict[str, str]) -> dict:
+    """A stand-in binding for each check ``manifest`` uses, reading no frame
+    and no evidence: it passes each entry, or fails it with its line when
+    ``lines`` names it. Entries that share a check differ in their
+    parameters, so each call finds its entry by them."""
+    from microcosm.build.gate_battery import EvaluatorBinding
+
+    keys: dict[str, set[str]] = {}
+    entries: dict[tuple[str, bytes], str] = {}
+    for entry in manifest.gates:
+        keys.setdefault(entry.gate, set()).update(entry.parameters)
+        entries[(entry.gate, canonical_json(dict(entry.parameters)))] = entry.id
+
+    def decide(name: str):
+        def evaluate(context, parameters):
+            entry_id = entries[(name, canonical_json(dict(parameters)))]
+            if entry_id in lines:
+                return GateResult(
+                    name=entry_id, passed=False, failures=(lines[entry_id],)
+                )
+            return GateResult(name=entry_id, passed=True)
+
+        return evaluate
+
+    return {
+        name: EvaluatorBinding(
+            name=name,
+            evaluator=decide(name),
+            parameter_keys=frozenset(parameters),
+            needs_frame=False,
+        )
+        for name, parameters in keys.items()
+    }
+
+
+def _reduction(sample_fraction: float):
+    from microcosm.build.gate_battery import ReducedBuild
+
+    return None if sample_fraction == 1.0 else ReducedBuild(sample_fraction)
+
+
+def part_stage_payloads(
+    step,
+    failed=None,
+    *,
+    release_candidate=False,
+    sample_fraction=1.0,
+    household_base_from_file=True,
+) -> dict[str, bytes]:
+    """The saved stages a check node of ``step`` returns beside its
+    ``gate_report`` (2.1 · 2): one ``check_results_<part>`` for the part of
+    each stage the step runs, decided by stand-in checks that pass every
+    entry but those ``failed`` names (:func:`failure_lines`), under the
+    settings and conditions every run of the build's part states."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import EvidenceContext, part_manifest
+    from microcosm.build.uk_runtime.full_gates import uk_full_build_part_conditions
+    from microcosm.build.uk_runtime.graph_check_runs import (
+        NODE_RUN_RELEASE_ID,
+        run_stage_in_node,
+    )
+    from microcosm.build.uk_runtime.graph_terminal import full_gate_step_stages
+
+    gates = load_country_spec("uk").gates
+    lines = failure_lines(failed)
+    payloads: dict[str, bytes] = {}
+    for stage in full_gate_step_stages(uk_full_gate_manifest(SELECTION), step):
+        part = stage.split(".", 1)[0]
+        manifest = part_manifest(gates, part)
+        _, payloads[f"check_results_{part}"] = run_stage_in_node(
+            manifest,
+            part,
+            stage,
+            release_id=NODE_RUN_RELEASE_ID,
+            release_candidate=bool(release_candidate),
+            reduced_build=_reduction(sample_fraction),
+            synthetic_smoke=False,
+            conditions=uk_full_build_part_conditions(
+                part, SELECTION, household_base_from_file=household_base_from_file
+            ),
+            evidence=EvidenceContext(),
+            registry=_stand_in_registry(manifest, lines),
+        )
+    return payloads
+
+
+def check_results_outputs(step) -> tuple:
+    """The check node's outputs of its parts' saved stages
+    (:func:`part_stage_payloads`)."""
+    from microcosm.build.uk_runtime.graph_check_runs import CHECK_RESULTS_STAGE_TYPE
+    from microcosm.build.uk_runtime.graph_terminal import full_gate_step_stages
+
+    parts = dict.fromkeys(
+        stage.split(".", 1)[0]
+        for stage in full_gate_step_stages(uk_full_gate_manifest(SELECTION), step)
+    )
+    return tuple(
+        ArtifactOutput(f"check_results_{part}", CHECK_RESULTS_STAGE_TYPE)
+        for part in parts
+    )
+
+
+def save_household_base_stage(args, build, failed=None) -> Path:
+    """Save stage ``calibration.household_base`` where the local-area
+    preparation saves it under ``args.out``, in the settings every run of the
+    build's calibration part states, every entry passed but those ``failed``
+    names: what the real preparation leaves for the driver to carry into the
+    part it finishes after the graph (2.1 · 2)."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import EvidenceContext, part_manifest
+    from microcosm.build.uk_runtime.calibration_run import run_household_base_stage
+    from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
+    from microcosm.build.uk_runtime.full_gates import uk_full_build_part_conditions
+
+    results_path, save_path = cli.local_household_base_paths(
+        Path(args.out),
+        posture=cli.posture_of(args),
+        vintage=str(load_uk_frs_release().vintage),
+    )
+    manifest = part_manifest(load_country_spec("uk").gates, "calibration")
+    run_household_base_stage(
+        EvidenceContext(),
+        release_id=UK_DENSE_RELEASE_ID,
+        results_path=results_path,
+        save_path=save_path,
+        release_candidate=bool(args.release_candidate),
+        reduced_build=_reduction(build.full.config.effective_sample_fraction),
+        conditions=uk_full_build_part_conditions(
+            "calibration", household_base_from_file=True
+        ),
+        registry=_stand_in_registry(manifest, failure_lines(failed)),
+    )
+    return save_path
+
+
 LADDER_TARGET = "ons.census.households@E14000001"
 #: Tests flip ``THIN_BRMA_ROW`` to stage a Scottish BRMA row that rests on
 #: fewer than ten source households; it carries its model figures like any
@@ -905,12 +1040,19 @@ class Evidence(KernelBase):
 
     def run(self, context):
         phase = context.params["phase"]
+        release_candidate = bool(context.params.get("release_candidate"))
         artifacts = {
             "gate_report": gate_payload(
                 phase,
                 context.params.get("failed"),
-                release_candidate=bool(context.params.get("release_candidate")),
-            )
+                release_candidate=release_candidate,
+            ),
+            **part_stage_payloads(
+                phase,
+                context.params.get("failed"),
+                release_candidate=release_candidate,
+                sample_fraction=float(context.params.get("sample_fraction", 1.0)),
+            ),
         }
         if phase == "end":
             artifacts.update(
@@ -1041,8 +1183,11 @@ def run_dense_main(
 
     def prepare(args, *, telemetry=None, attempt=None):
         # The real preparation makes the run's clone count and sampling the
-        # bound spine's before anything records them (microcosm#931).
+        # bound spine's before anything records them (microcosm#931), and
+        # saves the household-base stage it decides before the graph.
         bind_synthetic_spine(args, build)
+        if not args.dry_run:
+            save_household_base_stage(args, build)
         if on_prepare is not None:
             on_prepare(args, telemetry)
         return build
@@ -1102,6 +1247,8 @@ def prepared(
     # synthetic build keeps its node keys; likewise the holdout opt-in.
     posture = {"release_candidate": True} if release_candidate else {}
     rotation = {"rotated_holdout": True} if rotated_holdout else {}
+    # A sampled spine's check runs state its reduction, as the real nodes do.
+    sampling = {} if spine_fraction == 1.0 else {"sample_fraction": spine_fraction}
     frame = _frame()
     fixture = tmp_path / "fixture.txt"
     fixture.write_text("constant source")
@@ -1136,16 +1283,26 @@ def prepared(
             "uk.full.gates.preflight",
             Evidence.ref,
             population=root.id,
-            params={"phase": "preflight", "failed": failed, **posture},
-            artifact_outputs=(ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),),
+            params={"phase": "preflight", "failed": failed, **posture, **sampling},
+            artifact_outputs=(
+                ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),
+                *check_results_outputs("preflight"),
+            ),
         ),
         Node(
             "uk.full.gates.calibrated",
             Evidence.ref,
             population=root.id,
-            params={"phase": "end", "failed": failed, **posture, **rotation},
+            params={
+                "phase": "end",
+                "failed": failed,
+                **posture,
+                **rotation,
+                **sampling,
+            },
             artifact_outputs=(
                 ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),
+                *check_results_outputs("end"),
                 ArtifactOutput("calibration_diagnostics", FULL_DIAGNOSTICS_TYPE),
                 ArtifactOutput("target_diagnostics_csv", FULL_DIAGNOSTICS_CSV_TYPE),
                 ArtifactOutput("area_support_csv", FULL_SUPPORT_CSV_TYPE),

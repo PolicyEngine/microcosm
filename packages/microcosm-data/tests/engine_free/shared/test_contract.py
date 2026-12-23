@@ -7185,7 +7185,7 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         if entry_id.startswith("uk_national_")
         and entry_id != "uk_national_area_basis_exclusion_signed"
     }
-    assert certification["parts"]["calibration_seam"]["statuses"] == {"passed": 13}
+    assert certification["parts"]["calibration_seam"]["statuses"] == {"passed": 14}
 
     certification = _green_uk_certification()
     certification["spec"]["declared_phases"] = [

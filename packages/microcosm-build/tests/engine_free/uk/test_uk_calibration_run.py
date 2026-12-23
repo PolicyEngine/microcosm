@@ -127,12 +127,22 @@ def test_the_household_base_part_file_is_authenticated_against_its_sidecar(
 @pytest.mark.parametrize(
     ("release_candidate", "reduced_build", "conditions"),
     [
-        pytest.param(False, None, {"uk_national_role": True}, id="national"),
-        pytest.param(True, None, {"uk_national_role": False}, id="local-area"),
+        pytest.param(
+            False,
+            None,
+            {"uk_national_role": True, "uk_household_base_from_file": True},
+            id="national",
+        ),
+        pytest.param(
+            True,
+            None,
+            {"uk_national_role": False, "uk_household_base_from_file": True},
+            id="local-area",
+        ),
         pytest.param(
             False,
             {"sample_fraction": 0.5},
-            {"uk_national_role": False},
+            {"uk_national_role": False, "uk_household_base_from_file": False},
             id="local-area-sample",
         ),
     ],
