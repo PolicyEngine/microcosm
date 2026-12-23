@@ -454,6 +454,68 @@ class TestEvidenceAbsence:
         assert lenient["policy_sha256"] != report["policy_sha256"]
         assert lenient["gates_manifest_sha256"] != report["gates_manifest_sha256"]
 
+    def test_a_check_that_raises_evidence_absent_records_evidence_absent(
+        self, tmp_path
+    ):
+        """A check reports missing evidence by raising ``EvidenceAbsent``: the
+        outcome is ``evidence_absent`` with its reason and no result. Every
+        other exception, ``ValueError`` included, still fails the check with
+        ``evaluation_error``."""
+        from microcosm.build.gate_battery import EvidenceAbsent
+
+        def absent(**kwargs) -> GateResult:
+            raise EvidenceAbsent("the two builds share no comparable row")
+
+        def refused(**kwargs) -> GateResult:
+            raise ValueError("a loss cap must be positive and finite")
+
+        manifest = _manifest(
+            [
+                _entry("t_absent", gate="support"),
+                _entry("t_refused", gate="exported_nonzero"),
+            ],
+            ["build.end"],
+        )
+        registry = {
+            "support": FunctionBinding(name="support", gate=absent),
+            "exported_nonzero": FunctionBinding(name="exported_nonzero", gate=refused),
+        }
+        outcomes = {
+            outcome.entry.id: outcome
+            for outcome in evaluate_phase(
+                manifest, "build.end", EvidenceContext(), registry=registry
+            ).outcomes
+        }
+        assert outcomes["t_absent"].status is GateStatus.EVIDENCE_ABSENT
+        assert outcomes["t_absent"].reason == "the two builds share no comparable row"
+        assert outcomes["t_absent"].result is None
+        assert outcomes["t_refused"].status is GateStatus.FAILED
+        assert outcomes["t_refused"].result.details["evaluation_error"] == {
+            "type": "ValueError",
+            "message": "a loss cap must be positive and finite",
+        }
+        # As any missing evidence: it blocks a release candidate, and an
+        # entry declaring evidence_absent_blocks on every run.
+        assert blocking_outcomes([outcomes["t_absent"]], release_candidate=True) == (
+            outcomes["t_absent"],
+        )
+        assert blocking_outcomes([outcomes["t_absent"]], release_candidate=False) == ()
+        strict = replace(
+            outcomes["t_absent"],
+            entry=replace(outcomes["t_absent"].entry, evidence_absent_blocks=True),
+        )
+        assert blocking_outcomes([strict], release_candidate=False) == (strict,)
+
+    def test_evidence_absent_names_its_reason(self):
+        from microcosm.build.gate_battery import EvidenceAbsent
+
+        missing = EvidenceAbsent("no row can be compared")
+        assert missing.reason == "no row can be compared"
+        assert str(missing) == "no row can be compared"
+        assert not isinstance(missing, ValueError)
+        with pytest.raises(ValueError, match="needs a reason"):
+            EvidenceAbsent("")
+
     def test_diagnostic_entries_never_block(self, tmp_path):
         manifest = _manifest(
             [
@@ -1940,6 +2002,68 @@ class TestPartManifest:
         ]
         for digest in ("gates_manifest_sha256", "policy_sha256", "spec_fingerprint"):
             assert len({getattr(run, digest) for run in runs}) == 3, digest
+
+    def test_a_promotion_part_keeps_its_group_and_the_digests_carry_it(self, tmp_path):
+        """A promotion part's manifest keeps its stages' group, and the
+        manifest digest covers the group: the same stages declared in the
+        build group hash differently. A manifest with no promotion stage
+        hashes as before the group existed."""
+        from microcosm.build.gate_battery import part_manifest
+
+        def manifest(group: str | None) -> GatesManifest:
+            stage = {"name": "release_promotion.current_build"}
+            if group is not None:
+                stage["group"] = group
+            return GatesManifest.from_mapping(
+                {
+                    "version": 1,
+                    "country": "xx",
+                    "policy": "test battery",
+                    "stages": [{"name": "release.end"}, stage],
+                    "checks": [
+                        {
+                            "id": "release_end",
+                            "check": "exported_nonzero",
+                            "stage": "release.end",
+                            "criticality": "release_blocking",
+                        },
+                        {
+                            "id": "release_compared",
+                            "check": "exported_nonzero",
+                            "stage": "release_promotion.current_build",
+                            "criticality": "release_blocking",
+                        },
+                    ],
+                }
+            )
+
+        promoted = manifest("promotion")
+        promotion = part_manifest(promoted, "release_promotion")
+        assert promotion.promotion_phases == ("release_promotion.current_build",)
+        assert part_manifest(promoted, "release").promotion_phases == ()
+        assert "promotion_phases" not in _gates_manifest_payload(
+            part_manifest(promoted, "release")
+        )
+        assert _gates_manifest_payload(promotion)["promotion_phases"] == [
+            "release_promotion.current_build"
+        ]
+        built = manifest(None)
+        assert built.promotion_phases == ()
+        assert _gates_manifest_payload(built) == _gates_manifest_payload(
+            manifest("build")
+        )
+        assert "promotion_phases" not in _gates_manifest_payload(built)
+        runs = [
+            GateBatteryRun(
+                gates,
+                release_id="xx-test-build",
+                report_path=tmp_path / f"{index}.json",
+                release_candidate=False,
+                registry={},
+            )
+            for index, gates in enumerate((promoted, built))
+        ]
+        assert runs[0].gates_manifest_sha256 != runs[1].gates_manifest_sha256
 
     def test_an_undeclared_part_is_refused(self):
         from microcosm.build.gate_battery import part_manifest

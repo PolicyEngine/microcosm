@@ -676,7 +676,13 @@ class TestCertificationMirrors:
         # their own part file (2.1 · 1): the national_release part.
         assert data_contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS == frozenset(
             entry.id
-            for part in ("local", "local_diagnostic", "national_release")
+            for part in (
+                "local",
+                "local_diagnostic",
+                "national_release",
+                "national_promotion",
+                "local_promotion",
+            )
             for entry in _uk_part(part).gates
         )
 
@@ -694,6 +700,16 @@ class TestCertificationMirrors:
         assert not {"calibration.household_base", "national_release.final"} & set(
             data_contract._UK_GATE_BATTERY_PHASES
         )
+        # The promotion stages (2.1 · 5) are the check file's last two, and a
+        # full report leaves them out: no build runs them.
+        assert data_contract._UK_CHECK_FILE_STAGES[-2:] == (
+            "national_promotion.current_build",
+            "local_promotion.current_build",
+        )
+        assert not {
+            "national_promotion.current_build",
+            "local_promotion.current_build",
+        } & set(data_contract._UK_GATE_BATTERY_PHASES)
 
     def test_part_digests_mirror_the_live_part_manifests(self) -> None:
         from microcosm.build.uk_runtime.release_certification import (

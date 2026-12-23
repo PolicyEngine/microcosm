@@ -1465,6 +1465,44 @@ def test_the_national_release_part_is_left_out_like_the_local_parts():
     assert "national_release" not in certified_parts
 
 
+def test_the_promotion_parts_are_left_out_like_the_local_parts(
+    green_certification_inputs, monkeypatch
+):
+    """No national part evaluates a promotion entry: they are evaluated at
+    promotion, against the then-current build (2.1 · 5). The record composed
+    from the three national part files certifies and lists both promotion
+    entries among its excluded entries; without that exclusion, the
+    composer refuses each as a certification gap."""
+    promotion_ids = set(uk_part_ids("national_promotion")) | set(
+        uk_part_ids("local_promotion")
+    )
+    assert promotion_ids == {
+        "uk_national_current_build_comparison",
+        "uk_local_current_build_comparison",
+    }
+    assert promotion_ids <= set(
+        release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS
+    )
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert promotion_ids <= set(
+        certification["uk"]["spec"]["certification_excluded_gate_ids"]
+    )
+    for part in ("national_promotion", "local_promotion"):
+        (entry_id,) = uk_part_ids(part)
+        monkeypatch.setattr(
+            release_certification,
+            "UK_CERTIFICATION_EXCLUDED_GATE_IDS",
+            frozenset(
+                release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS - {entry_id}
+            ),
+        )
+        with pytest.raises(
+            UKReleaseCertificationError, match=rf"certification gap.*{entry_id}"
+        ):
+            compose_uk_release_certification(**green_certification_inputs)
+        monkeypatch.undo()
+
+
 def test_manifest_digests_do_not_depend_on_condition_values():
     """The digests of a part whose entries apply under a condition are the
     same whichever value a run states for it: they hash the declarations."""

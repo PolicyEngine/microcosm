@@ -7160,6 +7160,8 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         "national_release.final",
         "local.end",
         "local_diagnostic.end",
+        "national_promotion.current_build",
+        "local_promotion.current_build",
     )
     added = {
         "uk_household_base_spine_checks_passed",
@@ -7198,6 +7200,36 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
     certification["spec"]["declared_entry_count"] -= len(added)
     assert any(
         "declared_entry_count" in line
+        for line in _certification_failures(certification)
+    )
+
+
+def test_a_uk_certification_counts_and_leaves_out_the_promotion_entries() -> None:
+    """The check file's two promotion entries (2.1 · 5) are counted among its
+    entries and, since no national part evaluates them, left out of the
+    certified union: a record that leaves them out of its excluded entries
+    is refused."""
+    promotion = {
+        "uk_national_current_build_comparison": (
+            "uk_current_build_comparison",
+            "national_promotion.current_build",
+        ),
+        "uk_local_current_build_comparison": (
+            "uk_current_build_comparison",
+            "local_promotion.current_build",
+        ),
+    }
+    for entry_id, (check, stage) in promotion.items():
+        assert contract._UK_CHECK_FILE_ENTRY_GATES[entry_id] == (check, stage)
+    assert set(promotion) <= contract._UK_CHECK_FILE_ENTRY_IDS
+    assert set(promotion) <= contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS
+    certification = _green_uk_certification()
+    assert _certification_failures(certification) == []
+    certification["spec"]["certification_excluded_gate_ids"] = sorted(
+        set(certification["spec"]["certification_excluded_gate_ids"]) - set(promotion)
+    )
+    assert any(
+        "certification_excluded_gate_ids" in line
         for line in _certification_failures(certification)
     )
 
