@@ -8,8 +8,10 @@ The check reads both builds' stored per-target rows through its release's
 reader and passes when the build's total loss on the release's declared
 target set is at most ``1 + tolerance`` times the current build's.
 
-These tests give the check a stand-in reader, so they run on rows written
-here; the readers' own tests read build folders.
+Most of these tests give the check a stand-in reader, so they run on rows
+written here. ``TestEachRelease`` gives it build folders written as each
+release stores them, and the check reads them through the release's own
+reader.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from microcosm.build.check_registry import all_check_bindings, check_bindings
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.current_build_comparison import current_build_comparison
 from microcosm.build.gate_battery import (
+    EvidenceAbsent,
     EvidenceContext,
     GateStatus,
     blocking_outcomes,
@@ -32,6 +35,16 @@ from microcosm.build.gate_battery import (
     part_manifest,
 )
 from microcosm.build.stored_target_comparison import StoredBuild, StoredTarget
+from test_support.microcosm_build.stored_build_fixtures import (
+    uk_local_area_rows,
+    uk_national_rows,
+    us_local_area_rows,
+    us_national_rows,
+    write_uk_local_area_build,
+    write_uk_national_build,
+    write_us_local_area_build,
+    write_us_national_build,
+)
 
 #: The release ids each promotion entry names, by check file and part.
 _RELEASES = {
@@ -288,6 +301,65 @@ class TestThroughTheRunner:
         assert outcome.status is GateStatus.PASSED
         assert outcome.result.name == "uk_current_build_comparison"
         assert reader.calls[0][0] == "microcosm-uk-2024-25-dense"
+
+
+#: Each release's writer of a stored build and the rows it stores.
+_STORED_BUILDS = {
+    "microcosm-us-2024-national": (write_us_national_build, us_national_rows),
+    "microcosm-us-2024-local": (write_us_local_area_build, us_local_area_rows),
+    "microcosm-uk-2024-25-national": (write_uk_national_build, uk_national_rows),
+    "microcosm-uk-2024-25-dense": (write_uk_local_area_build, uk_local_area_rows),
+}
+#: The current build's relative error on every row.
+_CURRENT_ERROR = 0.04
+#: Each candidate's relative error on every row, and whether it passes at
+#: the check files' tolerance of 0.02.
+_CANDIDATES = {
+    "better": (0.02, True),
+    "equal": (0.04, True),
+    "a_little_worse": (0.0401, True),
+    "much_worse": (0.08, False),
+}
+
+
+class TestEachRelease:
+    @pytest.mark.parametrize("release", sorted(_STORED_BUILDS))
+    def test_each_release_compares_on_its_own_stored_files(self, tmp_path, release):
+        """The check reads two build folders of the release through its own
+        reader. A build whose total loss is lower, equal or at most 2% higher
+        than the current build's passes, one with a higher loss fails, and a
+        pair that shares no comparable target row leaves the check without
+        evidence."""
+
+        write, rows = _STORED_BUILDS[release]
+        current = write(tmp_path, "current", rows(_CURRENT_ERROR))
+        for case, (error, passes) in _CANDIDATES.items():
+            candidate = write(tmp_path, f"candidate_{case}", rows(error))
+            result = current_build_comparison(
+                candidate_folder=candidate,
+                current_build_folder=current,
+                release=release,
+                tolerance=0.02,
+            )
+            ratio = result.details["loss_ratio"]
+            assert result.passed is passes, (case, ratio, result.failures)
+            assert bool(result.failures) is not passes, case
+            assert result.details["compared_rows"] > 0, case
+            if case == "equal":
+                assert ratio == pytest.approx(1.0)
+            else:
+                assert (ratio < 1.0) is (case == "better"), (case, ratio)
+
+        unrelated = write(
+            tmp_path, "candidate_unrelated", rows(_CURRENT_ERROR, target_scale=2.0)
+        )
+        with pytest.raises(EvidenceAbsent):
+            current_build_comparison(
+                candidate_folder=unrelated,
+                current_build_folder=current,
+                release=release,
+                tolerance=0.02,
+            )
 
 
 class TestTheCheckFiles:
