@@ -647,3 +647,63 @@ def test_a_promoted_report_whose_digests_differ_is_refused(
         )
 
     assert client.release_requests == []
+
+
+# --- Review round 2 ---------------------------------------------------------
+
+
+def test_promoting_the_current_build_again_says_it_is_current(
+    tmp_path, monkeypatch
+) -> None:
+    """The rule stays (task 3.1 · 6 relaxes it); the refusal says what is
+    true: the build is current already."""
+    client = _promote(tmp_path, monkeypatch, current=BUILD)
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+
+    assert f"build {BUILD} is already the current build of {RELEASE}" in str(
+        refusal.value
+    )
+    assert "is now" not in str(refusal.value)
+    assert client.release_requests == []
+
+
+def test_an_upload_of_the_current_build_its_report_keeps_reports_it_current(
+    tmp_path, monkeypatch
+) -> None:
+    """A build made current with --forced-reason, uploaded again: the upload
+    doesn't make it current, and it is current."""
+    release_dir = _publish(tmp_path, monkeypatch, current=BUILD)
+    verify_folder(release_dir, compared_current_build=CURRENT, promotion="failed")
+    client = _client(BUILD)
+
+    outcome = release_publication.publish_release_build(release_dir, client=client)
+
+    (publication,) = client.release_requests
+    assert publication.make_current is False
+    assert outcome.current and outcome.succeeded
+    assert outcome.as_json()["not_current_reason"] is None
+
+
+def test_make_current_refused_while_releases_json_is_unreadable_says_run_again(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    client = _client(BUILD)
+    monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: client)
+
+    def unreadable(_repository):
+        raise ValueError("could not read releases.json (HfHubHTTPError: 503)")
+
+    monkeypatch.setattr(release_publication, "_releases_record", unreadable)
+
+    exit_code = release_publication.main([str(release_dir), "--make-current"])
+
+    error = capsys.readouterr().err
+    assert exit_code == 1
+    assert "Nothing was uploaded" in error
+    assert "run the command again once releases.json can be read" in error
+    assert "microcosm-promote-release-build" not in error
+    assert client.release_requests == []
