@@ -641,6 +641,10 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   the same reason the US mapping lists `weeks_looking_for_work` as unmapped,
   so `decode` cannot fill it from `weeks_unemployed`.
 
+  A mapping's product multiplies usual hours by weeks. It now refuses
+  `weeks_looking_for_work`, because nobody works their usual hours in weeks
+  they spent looking for work.
+
   A donor must carry `LKWEEKS`, `PEMLR` and `HRSWK`, or version 4 refuses it.
   Older US builds do not carry `PEMLR`.
 
