@@ -168,15 +168,16 @@ PART_PINS: dict[str, dict[str, str]] = {
     "national_promotion": {
         # The comparison with the national release's current build and the
         # exact-k frozen-register fit (2.1 · 5); the exact-k entry's notes
-        # name the reader's weighting (review round 1).
+        # name the reader's weighting and the rows it checks (review rounds 1
+        # and 2).
         "gates_manifest_sha256": (
-            "e18ef65fb09168a68051d3eb6b53e210e0d99731f16d5a1264cf9cc25db60214"
+            "b5f111a7c62bd2d2b8810b94407c9e8e67231694b4e6b49abd30771fe6602a23"
         ),
         "policy_sha256": (
             "bac2e165ed9f721a51288dbd2c282f67789691869a40ea164a22f6e43d714e3e"
         ),
         "spec_fingerprint": (
-            "62d8377bcde231ca6d6922592a8076e22b6076859f9e7c1319babf4cb8d5389b"
+            "d51bbfc5ddc74515654f59956a958471dbec7a31e9c361408c3d1a4c7867c228"
         ),
     },
     "local_promotion": {

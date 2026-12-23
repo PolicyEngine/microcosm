@@ -118,7 +118,8 @@ class TestUniqueness:
         assert len(SHARED_CHECK_BINDINGS) == 18
         # 2.1 · 1 binds ten checks: the household-base stage's five and the
         # certifier's five.
-        assert len(UK_CHECK_BINDINGS) == 87
+        # 2.1 · 5 adds uk_current_build_comparison.
+        assert len(UK_CHECK_BINDINGS) == 88
         assert len(US_CHECK_SPECS) == len(check_bindings("us"))
         assert all(name.startswith("us_") for name in US_CHECK_SPECS)
 
