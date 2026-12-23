@@ -1050,6 +1050,16 @@ def test_release_records_top_support_after_every_solver_and_before_dropping_it()
     (drop,) = steps("without_constraint_matrix")
     assert len(solvers) >= 2
     assert max(solvers) < support < drop
+    (record,) = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "_record_top_charity_support"
+    ]
+    assert [ast.unparse(argument) for argument in record.args] == [
+        "itemized_bands",
+        "result",
+    ]
 
 
 def test_comparison_schema_matches_the_live_rule():
