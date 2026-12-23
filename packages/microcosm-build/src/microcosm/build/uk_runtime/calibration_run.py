@@ -278,7 +278,7 @@ def run_household_base_stage(
         save_path: Where the stage's results are saved.
         release_candidate, reduced_build, conditions: The settings every run
             of the build's calibration part states: the national build's
-            ``False``, ``None`` and ``{"uk_national_role": True}``.
+            ``False``, ``None`` and ``graph_national.NATIONAL_CHECK_CONDITIONS``.
         registry: The bindings of the part's checks, for a test that brings
             its own; by default the UK's.
 

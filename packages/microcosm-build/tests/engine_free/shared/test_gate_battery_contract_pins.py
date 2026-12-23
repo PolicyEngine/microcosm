@@ -41,6 +41,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     UK_INPUT_MASS_REFERENCE_REGISTRY,
 )
 from microcosm.data import contract as data_contract
+from test_support.microcosm_build.uk_check_parts import uk_conditions_holding
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -229,8 +230,9 @@ def _green_uk_registry(gates: GatesManifest) -> dict[str, _GreenBinding]:
 def _exact_record_count_gates() -> GatesManifest:
     """The check file as an exact-record-count release's one
     ``terminal_gates.json`` declares it: every stage but
-    ``calibration.household_base`` and ``national_release.final``, which run
-    outside the full build (2.1 · 1), and their entries."""
+    ``calibration.household_base``, ``national_release.final`` and
+    ``local_release.final``, which run outside the full build, and their
+    entries."""
 
     gates = load_country_spec("uk").gates
     return replace(
@@ -248,18 +250,15 @@ def _uk_run(
     tmp_path, gates: GatesManifest | None = None, **overrides
 ) -> GateBatteryRun:
     gates = load_country_spec("uk").gates if gates is None else gates
-    conditions = {
-        entry.applies_when.condition: False
-        for entry in gates.gates
-        if entry.applies_when is not None
-    }
+    conditions = uk_conditions_holding(gates)
     arguments = {
         "release_id": "populace-uk-2023-frs-k535080",
         "report_path": tmp_path / "terminal_gates.json",
         "release_candidate": False,
         "registry": UK_BINDINGS,
-        # The check file's entries apply under this condition; the digests
-        # don't depend on its value (as release_certification._manifest_digests).
+        # The check file's entries apply under these conditions, each stated
+        # true, as a release's report states them; the digests don't depend
+        # on their values (as release_certification._manifest_digests).
         **({"conditions": conditions} if conditions else {}),
         **overrides,
     }
@@ -672,11 +671,17 @@ class TestCertificationMirrors:
         assert not hasattr(data_contract, "_UK_CERTIFICATION_SHARED_GATE_IDS")
         # microcosm#1240: the two report-only high-value homes gates sit
         # outside certification beside the local battery: the local and
-        # local_diagnostic parts. The certifier's own checks are decided in
+        # local_diagnostic parts; so do the local-area candidate's release
+        # checks (local_release). The certifier's own checks are decided in
         # their own part file (2.1 · 1): the national_release part.
         assert data_contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS == frozenset(
             entry.id
-            for part in ("local", "local_diagnostic", "national_release")
+            for part in (
+                "local",
+                "local_diagnostic",
+                "local_release",
+                "national_release",
+            )
             for entry in _uk_part(part).gates
         )
 
