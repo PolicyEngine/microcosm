@@ -1,0 +1,353 @@
+{
+  "version": 1,
+  "country": "us",
+  "policy": "Take-up contract inventory for PolicyEngine-US take-up flags. Each program records the engine facts a test asserts against the installed policyengine-us (entity, default, engine_class) and the curated populace treatment (seed / rate_unsourced / model_simulated / out_of_scope / near_universal) with its administrative rate provenance. The engine facts are derived, not remembered: PolicyEngineUSEngine.take_up_contract() recomputes them from engine metadata and test_us_take_up_contract.py fails when a checked-in engine fact drifts from the pinned engine (same doctrine as the #301 formula-owned guard). populace issue #312.",
+  "asserted_engine": {
+    "package": "policyengine-us",
+    "constraint": ">=2.180.7,<3",
+    "inventory_built_against": "2.180.7",
+    "note": "engine_class, entity, value_type, and default below are asserted against the installed engine by test. inventory_built_against records the version the curated treatments were reviewed against; the pin constraint is the contract the build honors."
+  },
+  "doctrine": {
+    "engine_class": "Derived from engine metadata. model_simulated = policyengine-us computes the flag itself (formula / adds / start-date formula); populace must NOT seed it. data_seeded = a default-True input leaf policyengine-us reads from data; without a dataset value every eligible unit takes up (mechanical 100% participation). dead = no downstream variable reads the flag; seeding it changes no output.",
+    "populace_treatment": "Curated per-program decision. seed = populace assigns the flag from an administrative participation rate with cited provenance. count_calibrated = no administrative participation rate exists, but administrative enrollment counts do: populace anchors the flag on survey-reported coverage and calibrates the fill to those count facts (the native ACA stage pattern), so no rate is ever cited and the model-relative-ratio class stays out of the inventory; the entry's calibration block names the anchor column and target fact families. rate_unsourced = the flag is data_seeded but no administrative rate is traceable to a federal agency publication, so it is left unseeded and stays a #313 parity-gate exemption until the rate is sourced (ideally as a Ledger fact); copying us-data's unsourced value would recreate the fabricated-rate class ledger#77 removed. out_of_scope = handled by another workstream. near_universal = the administrative reality is ~100% take-up, so seeding sub-100% would be the error.",
+    "provenance_rule": "A rate may only drive a seed stage when its exact value is traceable to an administrative source (FNS/CMS/IRS/ACF/ASPE publication) at a stated vintage. Research-institute-only estimates (e.g. NIEER, unadjusted Urban microsimulation outputs) and model-relative ratios (admin numerator over a policyengine eligibility estimate) do not clear the bar and are recorded rate_unsourced. One disclosed exception: under-18 SSI medical qualification uses a published research claiming rate (microcosm#509, option a), recorded in that program's calibration.research_rate_exception; the band's recipients still calibrate to SSA's administrative count.",
+    "enrollment_semantics": "Enrollment take-up flags carry point-in-time (average-month) semantics: anchored on interview-point survey coverage and calibrated to month-tagged administrative enrollment snapshots, never to ever-enrolled-in-year counts (which run ~10M+ higher for Medicaid and would overstate spending against per-full-year-equivalent cost denominators). Precedent: Urban HIPSM targets the CMS point-in-time snapshot 'rather than an annual average' (HIPSM 2020 methodology). Within-year churn is out of scope for take-up stages (longitudinal frame direction, DESIGN.md). populace #332."
+  },
+  "programs": [
+    {
+      "variable": "takes_up_snap_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "spm_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "out_of_scope",
+      "scope_owner": "snap_state_take_up source stage (populace#372); national prior from snap_take_up (populace#243, PR #294)",
+      "rate": {"value": 0.82, "source": "https://www.fns.usda.gov/snap/participation-rates", "agency": "USDA FNS", "status": "sourced_administrative"},
+      "notes": "SNAP take-up is seeded by the snap_take_up source stage (reported-receipt-anchored on raw ASEC SPM_SNAPSUB, national FNS rate fill, gated by snap_take_up_signal), then recalibrated per state by the snap_state_take_up stage to FNS average-monthly household caseloads among eligible non-anchored units (anchored count-calibration, medicaid_take_up pattern, gated by snap_state_take_up) — CPS receipt underreporting is state-dependent, so the national fill alone starves the worst-underreporting states of taker households (populace#372). The sourced national rate remains the prior, so this entry stays out_of_scope for this module's Bernoulli seeding rather than count_calibrated (that treatment forbids a sourced rate); out_of_scope means out of scope for this module's seeding, not unseeded."
+    },
+    {
+      "variable": "takes_up_tanf_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "spm_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "seed",
+      "seed_method": "calibrated_bernoulli",
+      "rate": {
+        "value": 0.219,
+        "period": "2022",
+        "source": "https://aspe.hhs.gov/sites/default/files/documents/0cfb67b2619c9f7ef4fd40b14a5d4da7/24th%20Welfare%20Indicators%20Report%20to%20Congress.pdf",
+        "agency": "HHS ASPE",
+        "citation": "Welfare Indicators and Risk Factors, 24th Report to Congress, Table 10 Indicator 4 (TRIM3 participation rate among eligible families), 21.9% for 2022",
+        "status": "sourced_administrative"
+      },
+      "notes": "tanf formula multiplies summed state TANF benefits by takes_up_tanf_if_eligible, exactly like SNAP. No reported-TANF-receipt column (ASEC PAW_VAL) is threaded through the populace base spine, so the #294 reported-receipt anchor does not apply without base-pool changes (out of scope); TANF therefore uses calibrated Bernoulli at the administrative rate. us-data pinned 0.22 but mislabeled the vintage as 2018; the value is corroborated at 21.9% for 2022 and used with the correct vintage."
+    },
+    {
+      "variable": "takes_up_eitc",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "seed",
+      "seed_method": "calibrated_bernoulli_by_children",
+      "rate": {
+        "values_by_num_children": {"0": 0.65, "1": 0.86, "2": 0.85, "3+": 0.82},
+        "period": "2016",
+        "source": "https://www.taxpayeradvocate.irs.gov/wp-content/uploads/2020/08/JRC20_Volume3.pdf",
+        "agency": "IRS National Taxpayer Advocate",
+        "citation": "National Taxpayer Advocate 2020 Report to Congress, Vol. 3, Figure A.7: EITC Participation Rates by Number of Qualifying Children, TY2016 (0=65%, 1=86%, 2=85%, 3=82%; Total=78%). IRS EITC statistics corroborate the ~78% overall rate.",
+        "status": "sourced_research_irs_published"
+      },
+      "notes": "eitc formula multiplies the computed EITC by takes_up_eitc; five state EITC variables also read the flag. Rate varies by number of qualifying children. us-data pinned 3+=0.85, which does not match the NTA table (82%); the source value 0.82 is used. No survey-reported EITC receipt exists (it is a tax credit), so calibrated Bernoulli keyed on num_children is the correct path."
+    },
+    {
+      "variable": "takes_up_medicaid_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "count_calibrated",
+      "consumed_via": "medicaid_enrolled (adds), gated by is_medicaid_eligible",
+      "calibration": {
+        "anchor": "has_medicaid_health_coverage_at_interview",
+        "targets": ["cms_medicaid_enrollment_by_state"],
+        "fact_family": "cms_medicaid.month2024_12.state_enrollment.*.total_medicaid_enrollment",
+        "semantics": "point_in_time_monthly_snapshot (populace #332)",
+        "anchor_month_note": "The ASEC anchor is interview-point (~Feb-Apr) while the target is the December snapshot: both point-in-time stocks, months deliberately unaligned. With 2024 enrollment declining through the unwinding, spring reporters can exceed a December count; the stage gate's anchor-floor rule treats that as the reachable floor, not a miss."
+      },
+      "rate": {"status": "no_administrative_rate_exists", "us_data_value": "state-specific 0.53-0.99 (rejected: model-relative ratio, MACPAC enrollment over modeled eligibility)"},
+      "scope_owner": "populace#331 (medicaid_take_up stage)",
+      "notes": "Heals the #170 symptom (enrollment == eligibility). No administrative participation rate clears the provenance bar: us-data's state values are an admin count over a model eligibility estimate (ceiling values 0.99 are ratio artifacts) and KFF's cited brief carries no state participation table. The medicaid_take_up stage therefore cites no rate: eligible reporters of has_medicaid_health_coverage_at_interview always take up, and the fill is calibrated to CMS state monthly-snapshot enrollment counts (Ledger facts), the native ACA stage pattern. States where modeled eligible weight falls below the CMS count saturate (all eligibles enrolled) and are recorded as saturated in diagnostics, not treated as landmines - the shortfall is an eligibility-undercount question, out of scope here."
+    },
+    {
+      "variable": "takes_up_chip_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "chip_enrolled (adds), gated by is_chip_eligible",
+      "rate": {"status": "no_standalone_current_rate"},
+      "followup": "Blocked on populace#321: CMS total_chip_enrollment counts M-CHIP + separate CHIP while the model materializes separate CHIP only (20 states zero-support), so count-calibration against the current fact family would calibrate to a concept the model cannot reach. Once the ledger splits M-CHIP from separate-CHIP enrollment, CHIP follows the #331 medicaid_take_up count_calibrated pattern (anchor: has_other_means_tested_health_coverage_at_interview or the CHIP-specific reported column the split settles on).",
+      "notes": "us-data never carried a standalone CHIP rate. The nearest published figures (Medicaid+CHIP combined child participation, MACPAC/InsureKidsNow) are 2017-vintage, combined, and children-only - not a defensible standalone CHIP take-up rate today. Left unseeded pending the #321 concept split; deliberately NOT count_calibrated in the same pass as Medicaid."
+    },
+    {
+      "variable": "takes_up_basic_health_program_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "basic_health_program_enrolled (adds), gated by is_basic_health_program_eligible",
+      "rate": {"status": "no_source"},
+      "followup": "Source a Basic Health Program participation rate (Ledger fact) for the two operating BHP states (MN, NY, OR).",
+      "notes": "No administrative participation rate located; us-data never seeded it. Left unseeded."
+    },
+    {
+      "variable": "takes_up_medicare_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "out_of_scope",
+      "scope_owner": "medicare_take_up_input source stage (measured ASEC MCARE == 1)",
+      "consumed_via": "medicare_enrolled (adds), gated by is_medicare_eligible",
+      "rate": {"status": "not_used_measured_source"},
+      "notes": "The dedicated source stage restores the retired measured mapping MCARE == 1 from every locked ASEC year and copies it with source-identity clones onto the PUF support half. out_of_scope means out of scope for generic Bernoulli seeding, not unseeded."
+    },
+    {
+      "variable": "takes_up_medicare_part_d_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "medicare_part_d_enrolled (adds), gated by medicare_enrolled; it feeds medicare_cost and income_adjusted_part_d_premium_surcharge",
+      "rate": {"status": "no_source"},
+      "followup": "No locked source measures Part D enrollment (the ASEC has no Part D item). CMS publishes Part D enrollment counts, so a count-calibrated stage anchored on Medicare enrollment is the route to seeding it.",
+      "notes": "New after policyengine-us 2.2.1. Left at the engine default (every Medicare enrollee takes up Part D), which keeps the Part D income-related premium charged to every enrollee above the thresholds, as policyengine-us 2.2.1 did."
+    },
+    {
+      "variable": "takes_up_ssi_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "count_calibrated",
+      "consumed_via": "ssi",
+      "calibration": {
+        "anchor": "SSI_VAL",
+        "targets": ["ssa_ssi_federal_payment_recipients_by_age"],
+        "target_table": "ssa_ssi_federal_payment_recipients_by_age",
+        "target_source": "https://www.ssa.gov/policy/docs/statcomps/ssi_monthly/2024-12/table01.html",
+        "target_period": "2024-12",
+        "target_measure": "Total with—Federal payment",
+        "target_role": "ssa_ssi_age_band_recipients",
+        "age_bands": {
+          "under_18": "age < 18",
+          "18_64": "18 <= age < 65",
+          "65_plus": "age >= 65"
+        },
+        "research_rate_exception": {
+          "age_band": "under_18",
+          "authorization": "Max's ruling on microcosm#509, 2026-12-16",
+          "population": "Ages 0–17 in December 2019 Medicaid (T-MSIS TAF). Financial eligibility is assumed. The population differs from the SSA federal-payment universe.",
+          "source": "Levere and Wittenburg, Which Medicaid Recipients Might Be Eligible for SSI?, National Tax Journal 79(2), 2026. https://doi.org/10.1086/739783",
+          "reference_rate": 0.707,
+          "interpretation": "The authors describe their preferred estimate as an upper bound. It counts 1,156,721 recipients among 1,637,235 estimated eligible children after excluding predicted eligibility probabilities below 5%.",
+          "sensitivity_rate": 0.573,
+          "sensitivity_source": "Appendix Table 4 of the 2024 manuscript, no probability exclusion. The 1% and 10% cutoffs give 60.5% and 76.5%. https://hill1286.github.io/michaellevere/Levere%20Wittenburg%20(2024)%20-%20Which%20Medicaid%20Recipients%20Might%20be%20Eligible%20for%20SSI.pdf"
+        },
+        "semantics": "SSA SSI Monthly Statistics December 2024 Table 1 recipients in the Total with—Federal payment row, by age band. The ledger supplies the weight-calibration targets (registry role ssa_ssi_age_band_recipients, populace#469/#470). The take-up stage seeds Bernoulli draws and never count-matches the flags. For under_18, the national child_disability stage requests probe capacity T/r, where T is the registry target and r is research_rate_exception.reference_rate. The first source child to reach or exceed that request sets the cutoff. Realized probe capacity can exceed T/r. With the reference criteria in place, the assignment pass measures eligible capacity C and eligible reporter floor F on current weights, including on retry. It requires F <= T < C and uses (T - F) / (C - F) as the nonreporter prior. Adult bands use the same formula on this frame or a prior attempt's delivered-weight us_ssi_take_up.json basis (populace#507/#508), with zero prior when the floor meets the target and the reporter share as the fallback under saturation."
+      },
+      "rate": {"status": "rejected_scope_mismatch", "retired_value": 0.50, "verified_source_value": {"value": 0.49, "scope": "adults 65+ only", "citation": "Urban Institute Giannarelli et al. 2024 (ATTIS, 2018), 49.0% aged SSI participation"}},
+      "scope_owner": "ssi_take_up source stage (eCPS exported-input coverage)",
+      "notes": "The retired 0.50 rate applied to all ages even though its cited 49% estimate covers only adults 65+. The ssi_take_up stage preserves every direct ASEC SSI_VAL reporter and gives each other source person one seeded Bernoulli draw at the band prior derived from the SSA December 2024 Table 1 targets (populace#469/#470). National under-18 assignment always uses the current assignment pass. Only adult bands can use delivered-weight diagnostics on retry (populace#507/#508). A delivery miss outside the documented tolerance for an enforced adult band (18_64, 65_plus) fails the release and writes the artifact for a single retry. The under-18 gap appears in the release scorecard and stays fenced until child_disability (microcosm#453/#509) demonstrates acceptable delivery on release weights."
+    },
+    {
+      "variable": "takes_up_dc_ptc",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "dc_ptc",
+      "rate": {"status": "model_relative", "us_data_value": 0.32, "detail": "37,133 claims (DC Tax Expenditure Report 2024, TY2021, real admin count) divided by a policyengine DC PTC value estimate - a model-relative ratio, not a published participation rate."},
+      "followup": "Source a DC Schedule H participation rate from an external eligible-population denominator (Ledger fact); the DC report publishes claim counts, not a take-up rate.",
+      "notes": "The numerator (37,133 TY2021 claims) is a genuine DC OTR count but the DC report states no participation rate; 0.32 is admin-numerator over a policyengine model denominator, self-referential. Left unseeded."
+    },
+    {
+      "variable": "takes_up_head_start_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "out_of_scope",
+      "scope_owner": "sipp_head_start source stage (measured SIPP enrollment response)",
+      "consumed_via": "head_start",
+      "rate": {"status": "not_used_measured_source"},
+      "notes": "The sipp_head_start source stage fits a weighted QRF to direct December age-3--5 SIPP EEDHEADST responses and strict reported structural negatives, then predicts once per source-person identity and fans the decision to both support clones. The survey instrument describes a federally sponsored preschool and names Head Start, Even Start, and Fair Start as examples, so the response is documented as a measured Head Start proxy rather than a program-only identifier. The retired NIEER scalar is not reused. ACF cumulative enrollment includes turnover and funded enrollment is capacity; neither aggregate is converted into a participation rate or allocated to people. out_of_scope means out of scope for generic Bernoulli seeding, not unseeded."
+    },
+    {
+      "variable": "takes_up_early_head_start_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "early_head_start",
+      "rate": {"status": "source_unavailable", "retired_value": 0.09, "detail": "The retired NIEER research-chart scalar was not an observed individual-level source and is rejected."},
+      "followup": "Require a locked individual-level source that observes Early Head Start enrollment across infants, toddlers, and pregnant participants before restoring this person flag.",
+      "notes": "SOURCE UNAVAILABILITY WITH EVIDENCE is recorded structurally in ecps_parity_known_gaps.json. The pinned SIPP nursery/preschool item has no reported positives under age 3, its child-care items begin at age 2 and do not distinguish Early Head Start, and it has no pregnancy branch. All locked ASEC and PUF inputs omit an individual enrollment signal. ACF cumulative enrollment includes turnover and funded enrollment is capacity, so allocating either aggregate would synthesize person identities."
+    },
+    {
+      "variable": "takes_up_housing_assistance_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "spm_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "out_of_scope",
+      "scope_owner": "acs_rent source stage (measured/imputed housing-assistance receipt anchor)",
+      "consumed_via": "housing_assistance",
+      "rate": {"status": "not_used_measured_source"},
+      "notes": "The source stage preserves every ASEC SPM_CAPHOUSESUB reporter and sets take-up exactly equal to receipt on both support channels. The retired 0.50 parameter was an ad hoc benchmark adjustment. The archived HUD ETL instead reads household-grain state counts from a live workbook, which cannot identify SPM-unit recipients in the hermetic build; Populace therefore does not allocate extra recipients. out_of_scope means out of scope for generic Bernoulli seeding, not unseeded."
+    },
+    {
+      "variable": "takes_up_wic_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "out_of_scope",
+      "scope_owner": "wic_claim_input source stage (USDA FNS CY2022 category-rate assignment)",
+      "consumed_via": "wic (defined_for takes_up_wic_if_eligible; adds wic_if_takes_up)",
+      "rate": {"status": "sourced_administrative"},
+      "notes": "PolicyEngine-US 1.777.0 renamed would_claim_wic to takes_up_wic_if_eligible and made WIC consume the successor. The existing source stage already assigns the reviewed USDA FNS CY2022 category-specific participation rates, so the runtime output is renamed without inventing a new rate or changing its ownership. out_of_scope means out of scope for the generic Bernoulli seeder, not unseeded."
+    },
+    {
+      "variable": "takes_up_csfp_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "commodity_supplemental_food_program, gated by commodity_supplemental_food_program_eligible",
+      "rate": {"status": "no_source"},
+      "followup": "USDA FNS publishes CSFP participation counts by state, so a count-calibrated stage is the route to seeding it.",
+      "notes": "New after policyengine-us 2.2.1, which paid CSFP to every eligible person. Left at the engine default, which keeps that. The input does not enforce the 7 CFR 247.11 caseload limits."
+    },
+    {
+      "variable": "takes_up_school_meals_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "spm_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "free_school_meals (defined_for), reduced_price_school_meals and school_meal_net_subsidy",
+      "rate": {"status": "no_source"},
+      "followup": "USDA FNS publishes free and reduced-price school meal participation counts, so a count-calibrated stage is the route to seeding it.",
+      "notes": "New after policyengine-us 2.2.1, which gave school meals to every eligible unit's K-12 children. Left at the engine default, which keeps that."
+    },
+    {
+      "variable": "takes_up_aca_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "out_of_scope",
+      "scope_owner": "populace ACA family #70/#74/#75/#76/#168",
+      "rate": {"value": 0.672, "source": "KFF", "status": "owned_by_aca_workstream"},
+      "engine_state_note": "As of pinned 2.2.1 the engine carries NO aca_take_up_seed and no formula on this flag, so by pure engine facts it is data_seeded, not model_simulated. The spec anticipated PE-US #76's model-side take-up migration (aca_take_up_seed); that migration has NOT landed in the pinned engine. Microcosm already carries a native ACA take-up stage in source_stages.json (assign_binary_from_rate + calibrate_binary_assignment anchored on reported Marketplace coverage). This issue does not touch ACA flag-seeding per its scope boundary; the engine-vs-spec discrepancy is flagged for the ACA workstream and #313."
+    },
+    {
+      "variable": "takes_up_unsubsidized_aca_marketplace",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "count_calibrated",
+      "consumed_via": "enrolls_in_aca_marketplace and person_receives_aca",
+      "calibration": {
+        "anchor": "reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+        "targets": ["cms_aca_unsubsidized_consumers_by_state"],
+        "fact_family": "cms_aca.oep2024.state_marketplace.*.unsubsidized_consumers (qhp_consumers - aptc_consumers from pinned cms_aca_oep_2024_fpl_bands.json)",
+        "semantics": "CMS 2024 OEP State-Level Public Use File unsubsidized QHP plan selections (QHP_Cnsmr - APTC_Cnsmr = 1,702,461 nationally across 51 jurisdictions), anchored on ASEC NOW_MRKUN == 1 reporters over is_aca_marketplace_enrollee & ~(aca_ptc_before_filing_gate > 0) and calibrated per state within aca_marketplace_inputs."
+      },
+      "rate": {"status": "no_administrative_rate_exists"},
+      "scope_owner": "aca_marketplace_inputs source stage (policyengine-us 2.180.7 PR A2 unsubsidized Marketplace take-up)",
+      "notes": "Decouples full-price unsubsidized Marketplace enrollment from subsidized PTC take-up so off-domain $0-PTC tax units are not billed full unsubsidized SLCSP in marketplace_net_premium while preserving exact CMS 2024 OEP unsubsidized plan selections (1,702,461). Enforces monotonicity takes_up_aca_if_eligible |= takes_up_unsubsidized_aca_marketplace without perturbing on-domain 2024 APTC recipients."
+    },
+    {
+      "variable": "takes_up_ca_premium_subsidy_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "assigned_ca_premium_subsidy",
+      "rate": {"status": "no_source"},
+      "followup": "Source a California Premium Subsidy participation rate or enrollment-count authority before assigning this flag below the engine default.",
+      "notes": "PolicyEngine-US added this input leaf to gate the assigned California Premium Subsidy. No reviewed Microcosm source supplies its participation, so it remains at the disclosed default rather than receiving an invented rate."
+    },
+    {
+      "variable": "takes_up_co_premium_assistance_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "assigned_co_premium_assistance",
+      "rate": {"status": "no_source"},
+      "followup": "Source a Colorado Premium Assistance participation rate or enrollment-count authority before assigning this flag below the engine default.",
+      "notes": "PolicyEngine-US added this input leaf to gate assigned Colorado Premium Assistance. No reviewed Microcosm source supplies its participation, so it remains at the disclosed default rather than receiving an invented rate."
+    },
+    {
+      "variable": "takes_up_nm_premium_assistance_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "assigned_nm_premium_assistance",
+      "rate": {"status": "no_source"},
+      "followup": "Source a New Mexico Premium Assistance participation rate or enrollment-count authority before assigning this flag below the engine default.",
+      "notes": "PolicyEngine-US added this input leaf to gate assigned New Mexico Premium Assistance. No reviewed Microcosm source supplies its participation, so it remains at the disclosed default rather than receiving an invented rate."
+    },
+    {
+      "variable": "takes_up_nm_puente_health_if_eligible",
+      "engine_class": "model_simulated",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": false,
+      "populace_treatment": "model_simulated",
+      "consumed_via": "assigned_nm_puente_health_premium_assistance",
+      "rate": {"status": "model_simulated_delegates_to_effective_takes_up_aca"},
+      "notes": "PolicyEngine-US 2.180.7 computes takes_up_nm_puente_health_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
+    },
+    {
+      "variable": "takes_up_ri_rimap_if_eligible",
+      "engine_class": "model_simulated",
+      "entity": "tax_unit",
+      "value_type": "bool",
+      "default": false,
+      "populace_treatment": "model_simulated",
+      "consumed_via": "assigned_ri_rimap",
+      "rate": {"status": "model_simulated_delegates_to_effective_takes_up_aca"},
+      "notes": "PolicyEngine-US 2.180.7 computes takes_up_ri_rimap_if_eligible via a formula delegating to effective_takes_up_aca. Microcosm must not seed it."
+    },
+    {
+      "variable": "takes_up_ak_permanent_fund_dividend_if_eligible",
+      "engine_class": "data_seeded",
+      "entity": "person",
+      "value_type": "bool",
+      "default": true,
+      "populace_treatment": "rate_unsourced",
+      "consumed_via": "ak_permanent_fund_dividend and ak_energy_relief, gated by ak_permanent_fund_dividend_eligible",
+      "rate": {"status": "no_source"},
+      "followup": "The Alaska Department of Revenue publishes the number of dividends paid each year, so a count-calibrated stage is the route to seeding it.",
+      "notes": "New after policyengine-us 2.2.1, together with a new eligibility formula (ak_permanent_fund_dividend_eligible). Left at the engine default, so every eligible Alaska resident is paid, which is closest to policyengine-us 2.2.1."
+    }
+  ]
+}
