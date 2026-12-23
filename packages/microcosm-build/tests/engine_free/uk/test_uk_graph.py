@@ -495,7 +495,6 @@ _SPI_COPY_ID_STAGES = frozenset({"spi_support_channel", "spi_income_band_donors"
 #: way.
 _COPY_ID_TABLE_NAME_ONLY_STAGES = frozenset(
     {
-        "aps_occupation",
         "company_cars",
         "etb_services",
         "etb_vat",
@@ -1561,36 +1560,20 @@ _KERNEL_STOPS: dict[tuple[str, str], str] = {
         "it computes through; the spine gates, which rebuild their frame "
         "through _minimal_frame too, name no stage"
     ),
-    ("microcosm.build.check_registry", "check_bindings"): (
-        "hands a run the bindings of its country's checks, by check name. The "
-        "bound spine builds a battery run through it only for the "
-        "checkpoint's gate digests, which read the manifest, and the run "
-        "reads the bindings only to refuse a parameter a binding does not "
-        "declare. The rule follows the kernels that evaluate checks through "
-        "it past it, into the code a UK call runs (_UK_REGISTRY_CALLS; "
-        "microcosm#931 ruling 6): each gate battery phase into what the "
-        "checks it declares compute through (_GATE_BATTERY_KERNELS), and the "
-        "national gates into the UK bindings' whole reach "
+    ("microcosm.build.uk_runtime.battery_bindings", "UK_GATE_REGISTRY"): (
+        "maps each UK gate to its evaluator. The bound spine builds a battery "
+        "run through it only for the checkpoint's gate digests, which read the "
+        "manifest, and the run reads the registry only to refuse a parameter "
+        "its binding does not declare. The rule follows the kernels that "
+        "evaluate gates through it past it (microcosm#931 ruling 6): each gate "
+        "battery phase into what the gates it declares compute through "
+        "(_GATE_BATTERY_KERNELS), and the national gates into its whole reach "
         "(_WHOLE_REGISTRY_KERNELS)"
     ),
 }
-#: The check registry: every kernel's walk stops there (``_KERNEL_STOPS``) but
-#: the walks of the kernels that evaluate checks through it.
-_GATE_REGISTRY = ("microcosm.build.check_registry", "check_bindings")
-#: What a UK call of the check registry runs: its ``country == "uk"`` branch
-#: returns ``_selected(_uk_bindings(), country, checks)``
-#: (test_the_battery_model_reads_the_declared_dispatch checks the shape).
-_UK_REGISTRY_CALLS = (
-    ("microcosm.build.check_registry", "_uk_bindings"),
-    ("microcosm.build.check_registry", "_selected"),
-)
-#: The UK bindings, one per check name: a battery phase follows only the
-#: bindings of the checks it declares (``_registry_bindings``), the national
-#: gates the whole table.
-_UK_BINDINGS_TABLE = (
-    "microcosm.build.uk_runtime.battery_bindings",
-    "UK_CHECK_BINDINGS",
-)
+#: The gate registry: every kernel's walk stops there (``_KERNEL_STOPS``) but
+#: the walks of the kernels that evaluate gates through it.
+_GATE_REGISTRY = ("microcosm.build.uk_runtime.battery_bindings", "UK_GATE_REGISTRY")
 #: The gate batteries' kernels, each with its battery (``_gate_batteries``).
 #: A battery's phases run one kernel's code, whose hash they share, and each
 #: evaluates the gates its manifest declares for it. The rule holds each phase
@@ -1616,14 +1599,15 @@ _WHOLE_REGISTRY_KERNELS: dict[str, str] = {
     "uk.full.national-gates@1": (
         "evaluates one part of the check file, which its node's gate_part "
         "parameter names, so no phase of its can be keyed on another's code; "
-        "it hashes every module the UK bindings compute through "
+        "it hashes "
+        "every module the registry's bindings compute through "
         "(battery_bindings.UK_GATE_REGISTRY_MODULES)"
     ),
 }
-#: The stage-health dispatcher, which runs the one receipt check a stage
-#: receipt check's binding names (``UKStageReceiptBinding.check``), each in its
-#: own ``if check == ...`` branch. A battery phase follows only the branches of
-#: the receipt checks it declares, and what the dispatcher runs outside them
+#: The stage-health dispatcher, which runs the one check its gate entry names
+#: in its ``check`` parameter, each in its own ``if check == ...`` branch. A
+#: battery phase follows only the branches of the checks it declares, and
+#: what the dispatcher runs outside them
 #: (test_the_battery_model_reads_the_declared_dispatch checks the shape).
 _STAGE_HEALTH_DISPATCH = (
     "microcosm.build.uk_runtime.stage_health",
@@ -1649,7 +1633,7 @@ _EVIDENCE_ARTIFACT_TABLES: dict[tuple[str, str], str] = {
 #: (``required_artifacts``), by gate: what it reads, from an entry's
 #: parameters, and why.
 _UNDECLARED_ARTIFACT_READS: dict[str, tuple[Callable, str]] = {
-    "uk_enum_domain": (
+    "enum_domain": (
         lambda parameters: frozenset(
             {f"{tuple(parameters['columns'])[0]}_enum_domain", "rules_engine"}
         ),
@@ -2179,44 +2163,26 @@ def _uk_graph_kernels() -> MappingProxyType:
 
 @functools.cache
 def _registry_bindings() -> MappingProxyType:
-    """Each check the UK bindings bind, to the module and the expression of
-    its binding, read from the literal tuple ``UK_CHECK_BINDINGS``: each
-    binding a call that names its check in a literal ``name``, and the stage
-    receipt checks one starred generator over ``UK_STAGE_RECEIPT_CHECKS``,
-    whose call names each ``uk_stage_<check>``."""
+    """Each gate the UK registry binds, to the module and the expression of
+    its binding, read from the registry's literal mapping as Python builds it:
+    a later key overrides an earlier one, and a ``**`` entry is the mapping it
+    unpacks."""
     import ast
 
-    from microcosm.build.uk_runtime.battery_bindings import UK_STAGE_RECEIPT_CHECKS
+    def entries(module: str, name: str) -> dict[str, tuple[str, object]]:
+        value = _module_definitions(module, _HELPER_SCOPE).definitions[name].value
+        assert isinstance(value, ast.Dict), (module, name)
+        found: dict[str, tuple[str, object]] = {}
+        for key, item in zip(value.keys, value.values, strict=True):
+            if key is None:
+                assert isinstance(item, ast.Name), (module, name)
+                found.update(entries(*_resolve(module, item.id, _HELPER_SCOPE)))
+            else:
+                assert isinstance(key, ast.Constant), (module, name)
+                found[key.value] = (module, item)
+        return found
 
-    module, name = _UK_BINDINGS_TABLE
-    value = _module_definitions(module, _HELPER_SCOPE).definitions[name].value
-    assert isinstance(value, ast.Tuple), _UK_BINDINGS_TABLE
-    found: dict[str, tuple[str, object]] = {}
-    for item in value.elts:
-        if isinstance(item, ast.Starred):
-            generator = item.value
-            assert isinstance(generator, ast.GeneratorExp), ast.unparse(item)
-            (loop,) = generator.generators
-            assert ast.unparse(loop.iter) == "UK_STAGE_RECEIPT_CHECKS"
-            assert isinstance(generator.elt, ast.Call), ast.unparse(item)
-            for check in UK_STAGE_RECEIPT_CHECKS:
-                assert f"uk_stage_{check}" not in found, check
-                found[f"uk_stage_{check}"] = (module, generator.elt)
-            continue
-        assert isinstance(item, ast.Call), ast.unparse(item)
-        (named,) = [keyword.value for keyword in item.keywords if keyword.arg == "name"]
-        assert isinstance(named, ast.Constant), ast.unparse(item)
-        assert named.value not in found, named.value
-        found[named.value] = (module, item)
-    return MappingProxyType(found)
-
-
-@functools.cache
-def _live_bindings() -> Mapping:
-    """The UK bindings as the registry hands them to a UK run."""
-    from microcosm.build.check_registry import check_bindings
-
-    return check_bindings("uk")
+    return MappingProxyType(entries(*_GATE_REGISTRY))
 
 
 def _checked_name(statement) -> str | None:
@@ -2329,7 +2295,9 @@ def _artifacts_read(entry) -> frozenset[str]:
     for its parameters (``required_artifacts``, an absent one of which makes
     it ``evidence_absent``), and those its evaluator reads beyond them
     (``_UNDECLARED_ARTIFACT_READS``)."""
-    read = set(_live_bindings()[entry.gate].required_artifacts(entry.parameters))
+    from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
+
+    read = set(UK_GATE_REGISTRY[entry.gate].required_artifacts(entry.parameters))
     if entry.gate in _UNDECLARED_ARTIFACT_READS:
         read |= _UNDECLARED_ARTIFACT_READS[entry.gate][0](entry.parameters)
     return frozenset(read)
@@ -2346,13 +2314,12 @@ def _battery_phase_walk(
     phase == ...`` taking the branch ``phase`` takes (``_phase_branch``), and
     from the binding of each gate the manifest ``gates`` declares at a stage
     whose step is ``phase`` (``spine.transferred`` and ``national.end`` are
-    the ``transferred`` and ``end`` steps; ``_registry_bindings``), and from
-    the code a UK call of the registry runs (``_UK_REGISTRY_CALLS``) up to
-    the bindings table, the registry's stop aside. An entry the manifest
-    excuses as not applicable, or whose check has no binding, evaluates
-    nothing. The stage-health dispatcher is followed only into the branches
-    of the receipt checks the phase declares (``_STAGE_HEALTH_DISPATCH``),
-    and an evidence-artifact table the
+    the ``transferred`` and ``end`` steps; ``_registry_bindings``), the
+    registry's stop aside. An entry
+    the manifest excuses as not applicable, or whose gate has no binding,
+    evaluates nothing. The stage-health
+    dispatcher is followed only into the branches of the checks the phase
+    declares (``_STAGE_HEALTH_DISPATCH``), and an evidence-artifact table the
     walk meets only into the entries the phase's gates read
     (``_EVIDENCE_ARTIFACT_TABLES``, ``_artifacts_read``). ``engine`` is the
     class the battery's kernel is built with and the artifacts that hand it
@@ -2379,27 +2346,14 @@ def _battery_phase_walk(
     for gate in sorted({entry.gate for entry in entries} & set(bindings)):
         module, value = bindings[gate]
         seeds.extend(
-            (found, (module, f"{_UK_BINDINGS_TABLE[1]}[{gate!r}]"))
+            (found, (module, f"{_GATE_REGISTRY[1]}[{gate!r}]"))
             for found in _named(module, value, _HELPER_SCOPE)
         )
-    for call in _UK_REGISTRY_CALLS:
-        roots.add(call)
-        seeds.extend(
-            (found, call)
-            for found in _named(
-                call[0],
-                _module_definitions(call[0], _HELPER_SCOPE).definitions[call[1]],
-                _HELPER_SCOPE,
-            )
-        )
-    from microcosm.build.uk_runtime.battery_bindings import UKStageReceiptBinding
-
-    live = _live_bindings()
     checks = sorted(
         {
-            binding.check
+            str(entry.parameters["check"])
             for entry in entries
-            if isinstance(binding := live.get(entry.gate), UKStageReceiptBinding)
+            if entry.gate == "stage_health"
         }
     )
     if checks:
@@ -2416,7 +2370,6 @@ def _battery_phase_walk(
     read = frozenset().union(*map(_artifacts_read, entries))
     halts = {
         **_KERNEL_STOPS,
-        _UK_BINDINGS_TABLE: "the declared checks' bindings, seeded above",
         _STAGE_HEALTH_DISPATCH: "the stage-health dispatch",
         **_EVIDENCE_ARTIFACT_TABLES,
     }
@@ -2457,45 +2410,6 @@ def _battery_phase_walk(
         {item: namers for item, namers in met.items() if item in _KERNEL_STOPS},
         core_names,
     )
-
-
-@functools.cache
-def _uk_registry_reach() -> _Walk:
-    """What a UK call of the check registry computes through: the code it
-    runs (``_UK_REGISTRY_CALLS``) and every UK binding's reach."""
-
-    reach = _helper_walk(_UK_REGISTRY_CALLS[0])
-    for call in _UK_REGISTRY_CALLS[1:]:
-        reach = _merged(reach, _helper_walk(call))
-    return reach
-
-
-def _whole_registry_walk(kernel_class: type) -> _KernelWalk:
-    """What a kernel that can evaluate any UK check computes through
-    (``_WHOLE_REGISTRY_KERNELS``; microcosm#931 ruling 6): the kernel rule's
-    walk from what the kernel runs, and past the check registry's stop from
-    the code a UK call of it runs (``_UK_REGISTRY_CALLS``), which names the
-    whole UK bindings table. The registry's branches for the other countries
-    are not followed: a UK run never takes them."""
-
-    roots = {(cls.__module__, cls.__name__) for cls in _kernel_classes(kernel_class)}
-    seeds = [
-        (found, (cls.__module__, f"{cls.__name__}.{name}"))
-        for cls, statement, name in _kernel_body(kernel_class)
-        for found in _named(cls.__module__, statement, _HELPER_SCOPE)
-    ]
-    for call in _UK_REGISTRY_CALLS:
-        roots.add(call)
-        seeds.extend(
-            (found, call)
-            for found in _named(
-                call[0],
-                _module_definitions(call[0], _HELPER_SCOPE).definitions[call[1]],
-                _HELPER_SCOPE,
-            )
-        )
-    walk, met, core_names = _walk(roots, seeds, _HELPER_SCOPE, halts=_KERNEL_STOPS)
-    return _KernelWalk(walk.reach, walk.stops, walk.core, met, core_names)
 
 
 #: The engine each gate battery's kernel is built with, and the evidence
@@ -2614,10 +2528,17 @@ def _kernel_rule_walks() -> MappingProxyType:
             continue
         whole = {ref in _WHOLE_REGISTRY_KERNELS for ref in refs}
         assert len(whole) == 1, kernel_class
-        walk = (
-            _whole_registry_walk(kernel_class)
-            if whole == {True}
-            else _kernel_walk(kernel_class)
+        walk = _kernel_walk(
+            kernel_class,
+            halts=(
+                {
+                    item: why
+                    for item, why in _KERNEL_STOPS.items()
+                    if item != _GATE_REGISTRY
+                }
+                if whole == {True}
+                else None
+            ),
         )
         for ref, kernel in members:
             rule[ref] = {ref: _KeyedWalk(walk, _hashed_modules(kernel))}
@@ -3321,15 +3242,12 @@ def test_the_battery_model_reads_the_declared_dispatch() -> None:
     (``_battery_phase_walk``), and each part of the model holds against the
     code (microcosm#931 ruling 6):
 
-    - a UK call of the check registry runs only its UK branch's calls, and
-      the UK bindings' literal tuple is the table Python builds: the same
-      checks, each binding's evaluator the function its expression names, and
-      each stage receipt check's binding the receipt check its name names;
-    - the stage-health dispatcher runs each receipt check in its own branch,
-      which every receipt check the UK spec declares has, and outside them
-      only fails a receipt for another stage or an unknown check; in the UK
-      bindings' reach and the batteries', only the stage receipt bindings'
-      evaluator names it;
+    - the registry's literal mapping is the registry Python builds: the same
+      gates, each binding's evaluator the function its expression names;
+    - the stage-health dispatcher runs each check in its own branch, which
+      every check the UK spec declares has, and outside them only fails a
+      receipt for another stage or an unknown check; in the registry's reach
+      and the batteries', only the stage-health binding's evaluator names it;
     - every ``if`` on ``phase`` in a battery kernel's code is one the walk
       prunes, or only refuses;
     - an evidence-artifact table's entry the model can skip is a domain an
@@ -3340,34 +3258,14 @@ def test_the_battery_model_reads_the_declared_dispatch() -> None:
 
     from microcosm.build.uk_runtime import battery_bindings
 
-    # The registry's UK branch, and the bindings table.
-    registry = _module_definitions(_GATE_REGISTRY[0], _HELPER_SCOPE).definitions[
-        _GATE_REGISTRY[1]
-    ]
-    uk_branches = [
-        statement
-        for statement in ast.walk(registry)
-        if isinstance(statement, ast.If)
-        and ast.unparse(statement.test) == "country == 'uk'"
-    ]
-    assert [ast.unparse(item) for branch in uk_branches for item in branch.body] == [
-        "return _selected(_uk_bindings(), country, checks)"
-    ]
-    assert {name for _, name in _UK_REGISTRY_CALLS} == {"_uk_bindings", "_selected"}
+    # The registry.
     bindings = _registry_bindings()
-    live = _live_bindings()
-    assert set(bindings) == set(live)
+    assert set(bindings) == set(battery_bindings.UK_GATE_REGISTRY)
     for gate, (module, value) in bindings.items():
-        binding = live[gate]
-        assert isinstance(value, ast.Call), gate
-        if isinstance(binding, battery_bindings.UKStageReceiptBinding):
-            assert _named(module, value.func, _HELPER_SCOPE) == {
-                (battery_bindings.__name__, "UKStageReceiptBinding")
-            }, gate
-            assert gate == f"uk_stage_{binding.check}"
-            continue
+        binding = battery_bindings.UK_GATE_REGISTRY[gate]
         keyword = "evaluator" if hasattr(binding, "evaluator") else "gate"
         function = getattr(binding, keyword)
+        assert isinstance(value, ast.Call), gate
         (named,) = [item.value for item in value.keywords if item.arg == keyword]
         assert _named(module, named, _HELPER_SCOPE) == {
             (function.__module__, function.__name__)
@@ -3375,11 +3273,10 @@ def test_the_battery_model_reads_the_declared_dispatch() -> None:
     # The stage-health dispatch.
     branches, common = _stage_health_dispatch()
     declared = {
-        live[entry.gate].check
+        str(entry.parameters["check"])
         for entry in load_country_spec("uk").gates.gates
-        if isinstance(live.get(entry.gate), battery_bindings.UKStageReceiptBinding)
+        if entry.gate == "stage_health"
     }
-    assert declared
     assert declared <= set(branches), sorted(declared - set(branches))
     for check, body in branches.items():
         assert len(body) == 1 and isinstance(body[0], ast.Return), check
@@ -3396,8 +3293,8 @@ def test_the_battery_model_reads_the_declared_dispatch() -> None:
             and isinstance(body[0].value, ast.Call)
             and ast.unparse(body[0].value.func) == "GateResult"
         ), ast.unparse(statement)
-    # The UK bindings' whole reach, with every battery phase's.
-    merged = _uk_registry_reach()
+    # The registry's whole reach, with every battery phase's.
+    merged = _helper_walk(_GATE_REGISTRY)
     for ref in _GATE_BATTERY_KERNELS:
         for keyed in _kernel_rule_walks()[ref].values():
             merged = _merged(merged, _Walk(keyed.walk.reach, frozenset(), frozenset()))
@@ -3485,7 +3382,7 @@ def test_the_national_gates_key_on_the_gate_registrys_whole_reach() -> None:
     and each such kernel's hash covers it."""
     from microcosm.build.uk_runtime import battery_bindings
 
-    reach = set(_uk_registry_reach().reach)
+    reach = set(_helper_walk(_GATE_REGISTRY).reach)
     listed = set(battery_bindings.UK_GATE_REGISTRY_MODULES)
     assert listed == reach, sorted(listed ^ reach)
     assert len(listed) == len(battery_bindings.UK_GATE_REGISTRY_MODULES)
@@ -3614,12 +3511,11 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
         for sub in ast.walk(plan)
     )
 
-    # The check registry: the bound spine derives its gate digests through
-    # it, in _manifest_digests, which returns the battery run's digests
-    # alone. The gate batteries' runs evaluate through it, and each phase is
-    # followed past it into the checks it declares; the national gates' run
-    # evaluates through it too, and is followed past it into the UK
-    # bindings' whole reach (_whole_registry_walk).
+    # The gate registry: the bound spine derives its gate digests through it,
+    # in _manifest_digests, which returns the battery run's digests alone.
+    # The gate batteries' runs evaluate through it, and each phase is followed
+    # past it into the gates it declares; the national gates' run evaluates
+    # through it too, and they are walked past it to its whole reach.
     registry = _GATE_REGISTRY
     assert namers[registry] == {
         "uk.full.bound_spine@1": frozenset(
@@ -3634,15 +3530,12 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
         "uk.full-gates@1": frozenset(
             {(graph_terminal.__name__, "UKFullGateKernel.run")}
         ),
-        "uk.full.national-gates@1": frozenset(
-            {(graph_national.__name__, "UKNationalGateKernel.run")}
-        ),
     }
     assert set(namers[registry]) - {"uk.full.bound_spine@1"} == set(
         _GATE_BATTERY_KERNELS
-    ) | set(_WHOLE_REGISTRY_KERNELS)
+    )
     for ref in _WHOLE_REGISTRY_KERNELS:
-        assert registry in _kernel_rule_walks()[ref][ref].walk.met, ref
+        assert registry not in _kernel_rule_walks()[ref][ref].walk.met, ref
     assert _kernel_walk(type(kernels["uk.full.national-gates@1"])).met[
         registry
     ] == frozenset({(graph_national.__name__, "UKNationalGateKernel.run")})

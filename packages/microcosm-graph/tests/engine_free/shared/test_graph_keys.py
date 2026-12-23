@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import tracemalloc
 from dataclasses import replace
 from pathlib import Path
 
@@ -133,29 +132,6 @@ def test_source_key_is_path_invariant_and_content_sensitive(tmp_path: Path) -> N
     assert source_content_key("survey", right) == expected
     right.write_bytes(b"different\n")
     assert source_content_key("survey", right) != expected
-
-
-@pytest.mark.parametrize("size", [0, 1, 2**20, 2**20 + 1, 8 * 2**20 + 3])
-def test_a_file_source_is_hashed_in_blocks(tmp_path: Path, size: int) -> None:
-    content = (bytes(range(251)) * (size // 251 + 1))[:size]
-    path = tmp_path / "survey.h5"
-    path.write_bytes(content)
-    tracing = tracemalloc.is_tracing()
-    if not tracing:
-        tracemalloc.start()
-    try:
-        tracemalloc.reset_peak()
-        before = tracemalloc.get_traced_memory()[0]
-        key = source_content_key("survey", path)
-        peak = tracemalloc.get_traced_memory()[1] - before
-    finally:
-        if not tracing:
-            tracemalloc.stop()
-    assert key == sha256_domain(
-        "source",
-        canonical_json(("survey", hashlib.sha256(content).hexdigest(), size)),
-    )
-    assert peak < 4 * 2**20
 
 
 def test_directory_source_identity_ignores_root_path(tmp_path: Path) -> None:

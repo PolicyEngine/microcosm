@@ -49,13 +49,7 @@ from microcosm.build.uk_runtime.frs_release import (
     load_uk_frs_releases,
     uk_frs_anchor_vintage,
 )
-from microcosm.frame import (
-    Frame,
-    MassChange,
-    MassChangeRecord,
-    Weights,
-    copy_for_pandas_writes,
-)
+from microcosm.frame import Frame, MassChange, MassChangeRecord, Weights
 
 __all__ = [
     "FRS_POOL_LABEL",
@@ -235,7 +229,7 @@ def mint_frs_pool_ids(
         return dict(tables)
     minted: dict[str, object] = {}
     for entity, table in tables.items():
-        copy = copy_for_pandas_writes(table)  # type: ignore[arg-type]
+        copy = table.copy()  # type: ignore[attr-defined]
         for column in _ID_COLUMNS.get(entity, ()):
             if column in copy.columns:
                 copy[column] = UK_FRS_POOL_ID_RULE.pooled_ids(
@@ -334,8 +328,7 @@ def raw_dirs_by_vintage(
 
 def mint_frs_frame_ids(frame: Frame, *, pool: UKFRSPool, vintage: str) -> Frame:
     """``frame`` with every id minted at ``vintage``'s ordinal; unchanged for
-    the anchor. Rows keep their order, so the weights and strata still align.
-    Every column but the ids shares ``frame``'s memory."""
+    the anchor. Rows keep their order, so the weights and strata still align."""
 
     if pool.ordinal(vintage) == 0:
         return frame
@@ -344,7 +337,14 @@ def mint_frs_frame_ids(frame: Frame, *, pool: UKFRSPool, vintage: str) -> Frame:
         pool=pool,
         vintage=vintage,
     )
-    return frame.replace_tables(**tables)  # type: ignore[arg-type]
+    return Frame(
+        tables,  # type: ignore[arg-type]
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
 
 
 def frame_frs_years(frame: Frame, pool: UKFRSPool) -> np.ndarray:

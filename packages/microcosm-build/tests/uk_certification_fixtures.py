@@ -59,11 +59,11 @@ def stub_registry():
         parameter_keys.setdefault(entry.gate, set()).update(entry.parameters)
 
     details_by_gate = {
-        "uk_cgt_projection_entrants": {"projection_engine": STUB_PROJECTION_ENGINE},
+        "cgt_projection_entrants": {"projection_engine": STUB_PROJECTION_ENGINE},
         # The release cut's change since the baseline (the review of
         # microcosm#1574): the certification records it from these two gates.
-        "uk_input_mass_parity": {"since_baseline": GREEN_SINCE_BASELINE_MASS},
-        "uk_release_input_coverage": {"since_baseline": GREEN_SINCE_BASELINE_COVERAGE},
+        "input_mass_parity": {"since_baseline": GREEN_SINCE_BASELINE_MASS},
+        "release_input_coverage": {"since_baseline": GREEN_SINCE_BASELINE_COVERAGE},
     }
 
     def passing(name):

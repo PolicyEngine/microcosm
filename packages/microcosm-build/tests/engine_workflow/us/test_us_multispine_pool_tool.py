@@ -465,19 +465,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # them moves it again through the seed protocol; no draw changes.
             # One check file per country (microcosm#2174) moves it again: the
             # package declares us/checks.json, and attested modules name it.
-            # Caching the sparse constraint transpose in microcosm.calibrate.solve moves
-            # it again through its attested bytes; no draw or solve changes.
-            # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again
-            # through the seed protocol: each QRF seed site's rng_version names
-            # the installed scikit-learn.
-            # Multiplying the sparse constraint matrix by a vector in
-            # microcosm.calibrate.solve moves it again through its attested
-            # bytes. No draw changes. Calibrations on macOS arm64 keep their
-            # bytes. On Linux x86_64, where torch multiplies through MKL,
-            # weights move in their last bits and loss histories by at most
-            # 1e-5 of their largest value, which Anthony accepted on
-            # 2026-12-22.
-            "spec_sha256": "884dda73bf63f0c4ea8b9d011e8c0711461522a339a7f6b55530ce2304e1574a",
+            "spec_sha256": 'cba7821fc30c11051d847457676385916ecad4ce59761f2ceb14dda5bf6fe7d7',
         },
     }
 

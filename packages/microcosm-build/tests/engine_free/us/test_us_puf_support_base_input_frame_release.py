@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import gc
 import importlib.util
-import json
 import weakref
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -25,7 +24,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build import outer_stage_runtime
-from microcosm.build.check_run import current_check_run
+from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_gate_shadow import stand_in_gates
@@ -291,9 +290,9 @@ def _column_buffers(frame: Frame) -> list[np.ndarray]:
     return buffers
 
 
-def _check_run_open() -> bool:
+def _battery_armed() -> bool:
     try:
-        current_check_run("base")
+        current_gate_enforcement("base")
     except RuntimeError:
         return False
     return True
@@ -308,9 +307,9 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
 ) -> None:
     """At the checkpoint write, nothing holds the frame the step was given.
 
-    The steps run their real ``_run_outer_stage`` branch, whose stages the
-    base part's check run evaluates (stand-in checks that pass) and saves
-    before the step is recorded; the capital gain distribution split and the post-QRF
+    The steps run their real ``_run_outer_stage`` branch, whose gates the
+    gate battery evaluates (stand-in gates that pass) and saves before the
+    step is recorded; the capital gain distribution split and the post-QRF
     step dispatch also run their real step functions. Garbage collection is off
     while the step runs, so only reference counting can free the input.
     Column arrays the result itself holds and weights the step passes
@@ -361,7 +360,7 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
                     buffer is not None and id(buffer) not in result_buffers
                     for buffer in live_buffers
                 ),
-                "check_run_open": _check_run_open(),
+                "battery_armed": _battery_armed(),
             }
         )
         del live_buffers
@@ -393,17 +392,9 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
         f"{len(input_buffers)} column arrays were alive at the checkpoint write "
         "without being part of the result"
     )
-    assert record["check_run_open"]
-    # The step saved the stages it ran before it was recorded. Here only the
-    # post-QRF step runs its real stages (its WIC and Medicare take-up
-    # checks); a step that runs none saves a file without stages.
-    saved = json.loads(builder._step_check_results_path(args, stage).read_text())
-    (part,) = saved["parts"]
-    assert [row["stage"] for row in part["stages"]] == (
-        ["base.wic_claim_post_clone", "base.medicare_take_up_post_clone"]
-        if stage == "wic_post_clone"
-        else []
-    )
+    assert record["battery_armed"]
+    # The step saved its gate outcomes before it was recorded.
+    assert builder._stage_gate_outcomes_path(args, stage).is_file()
     assert _completed_steps(builder, tmp_path, stage)[-1] == stage
 
 

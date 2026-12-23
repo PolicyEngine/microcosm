@@ -14,10 +14,6 @@ from microcosm.build.gate_battery import (
     gate_phase_report_from_payload,
     gate_phase_report_payload,
 )
-from test_support.microcosm_build.xx_check_bindings import xx_check_bindings
-
-#: The bindings for the made-up country ``xx``.
-_XX_BINDINGS = xx_check_bindings()
 
 
 def _manifest():
@@ -49,7 +45,6 @@ def test_replayed_gate_failure_is_persisted_before_it_blocks(tmp_path):
                 "reference_input_mass_totals": {"income": 100.0},
             }
         ),
-        registry=_XX_BINDINGS,
     )
     payload = gate_phase_report_payload(report, gates=gates)
     restored = gate_phase_report_from_payload(payload, gates=gates)
@@ -58,7 +53,6 @@ def test_replayed_gate_failure_is_persisted_before_it_blocks(tmp_path):
         release_id="replay",
         report_path=tmp_path / "gates.json",
         release_candidate=False,
-        registry=_XX_BINDINGS,
     )
     run.record_phase(restored)
     with pytest.raises(GateBatteryBlockedError):
@@ -70,9 +64,7 @@ def test_replayed_gate_failure_is_persisted_before_it_blocks(tmp_path):
 
 def test_replay_rejects_changed_policy_and_missing_outcomes():
     gates = _manifest()
-    report = evaluate_phase(
-        gates, "build.end", EvidenceContext(), registry=_XX_BINDINGS
-    )
+    report = evaluate_phase(gates, "build.end", EvidenceContext())
     payload = gate_phase_report_payload(report, gates=gates)
     changed = replace(
         gates, gates=(replace(gates.gates[0], parameters={"relative_tolerance": 1.0}),)

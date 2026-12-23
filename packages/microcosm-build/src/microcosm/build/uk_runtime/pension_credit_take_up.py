@@ -60,7 +60,7 @@ from microcosm.build.uk_runtime.uc_capital_coherence import (
     _benunit_households,
     _household_to_benunit_weights,
 )
-from microcosm.frame import Frame, copy_for_pandas_writes
+from microcosm.frame import Frame
 from microcosm.frame.adapters.policyengine_uk import ProjectingRulesEngine
 from microcosm.frame.rules import assert_rules_engine_country
 
@@ -187,9 +187,9 @@ def redraw_pension_credit_take_up(
 
     validate_uk_national_frame(frame)
     assert_rules_engine_country(engine, "uk")
-    person = frame.table("person")
-    benunit = copy_for_pandas_writes(frame.table("benunit"))
-    household = frame.table("household")
+    person = frame.table("person").copy()
+    benunit = frame.table("benunit").copy()
+    household = frame.table("household").copy()
     for table, columns, label in (
         (
             person,

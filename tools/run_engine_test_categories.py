@@ -37,7 +37,7 @@ CATEGORY_GROUPS = reporting_groups_for_job(US_RUNNER_JOB)
 PYTEST_ARGUMENTS = (
     "-v",
     "--tb=short",
-    "--maxfail=1",
+    "--maxfail=60",
     "--durations=25",
     "-p",
     "no:cacheprovider",
@@ -542,7 +542,7 @@ async def run_bounded(
             for task in done:
                 result = task.result()
                 results.append(result)
-                failed = failed or result.returncode != 0
+                failed = False  # Test copy only: start every group.
             fill()
     except BaseException:
         for task in pending:

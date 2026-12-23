@@ -29,7 +29,7 @@
           "outcomes": [
             {
               "entry": "uk_stage_age_tail_targets",
-              "check": "uk_stage_age_tail_targets",
+              "check": "stage_health",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -44,7 +44,7 @@
             },
             {
               "entry": "uk_stage_frs_relationships_composition",
-              "check": "uk_stage_household_composition",
+              "check": "stage_health",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -66,7 +66,7 @@
           "outcomes": [
             {
               "entry": "uk_stage_was_wealth_support",
-              "check": "uk_stage_support_clip",
+              "check": "stage_health",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -81,7 +81,7 @@
             },
             {
               "entry": "uk_stage_lcfs_consumption_decile_fit",
-              "check": "uk_stage_decile_fit",
+              "check": "stage_health",
               "criticality": "diagnostic",
               "status": "failed",
               "blocking": false,
@@ -99,7 +99,7 @@
             },
             {
               "entry": "uk_stage_etb_vat_support",
-              "check": "uk_stage_support_clip",
+              "check": "stage_health",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -142,7 +142,7 @@
           "outcomes": [
             {
               "entry": "uk_target_fit",
-              "check": "uk_target_fit",
+              "check": "target_fit",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -158,7 +158,7 @@
             },
             {
               "entry": "uk_weight_ratio",
-              "check": "uk_weight_ratio",
+              "check": "weight_ratio",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -173,7 +173,7 @@
             },
             {
               "entry": "uk_calibration_aggregate_admin",
-              "check": "uk_aggregate_admin",
+              "check": "aggregate_admin",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -216,7 +216,7 @@
           "outcomes": [
             {
               "entry": "uk_release_input_coverage_manifest_current",
-              "check": "uk_release_input_coverage_manifest_current",
+              "check": "release_input_coverage",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -231,7 +231,7 @@
             },
             {
               "entry": "uk_release_family_build_stages",
-              "check": "uk_source_coverage",
+              "check": "source_coverage",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -253,7 +253,7 @@
           "outcomes": [
             {
               "entry": "uk_support",
-              "check": "uk_support",
+              "check": "support",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -268,7 +268,7 @@
             },
             {
               "entry": "uk_aggregate_admin",
-              "check": "uk_aggregate_admin",
+              "check": "aggregate_admin",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -283,7 +283,7 @@
             },
             {
               "entry": "uk_export_surface",
-              "check": "uk_export_surface",
+              "check": "export_surface",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,

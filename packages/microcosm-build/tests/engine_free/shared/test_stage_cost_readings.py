@@ -1076,10 +1076,9 @@ def _local_plan(
 def _local_pool_events(*, materialize_ends: str = "completed") -> _Events:
     """A local-area release build's ``materialize``: the SSI and Medicaid
     take-up step's four engine runs (the donor households', then the ACS
-    households'), the ACA step's two (tracker task 3.1 · 5), the SNAP
-    take-up step's two, then the matrix chunks, each reporting its plan and,
-    once its pool has closed, its plan and report as progress of the
-    stage."""
+    households'), the SNAP take-up step's two, then the matrix chunks, each
+    reporting its plan and, once its pool has closed, its plan and report as
+    progress of the stage."""
     events = _Events().stage("materialize", "started", 0)
     seconds = 10
     for name, peak_gib in (
@@ -1087,8 +1086,6 @@ def _local_pool_events(*, materialize_ends: str = "completed") -> _Events:
         ("medicaid_eligibility", 4),
         ("december_ssi_amounts", 6),
         ("medicaid_eligibility", 3),
-        ("aca_source_inputs", 2),
-        ("aca_source_inputs", 7),
         ("snap_eligibility", 2),
         ("snap_eligibility", 7),
         ("materialize_chunks", 9),
@@ -1162,7 +1159,6 @@ def test_each_local_area_pool_gives_its_own_reading() -> None:
     for name, band, worker_gib, batch_size in (
         ("december_ssi_amounts", LARGE_BATCHES, 6, 40_000),
         ("medicaid_eligibility", LARGE_BATCHES, 4, 40_000),
-        ("aca_source_inputs", LARGE_BATCHES, 7, 40_000),
         ("snap_eligibility", LARGE_BATCHES, 7, 40_000),
         ("materialize_chunks", SMALL_BATCHES, 9, 2_000),
     ):
@@ -1204,7 +1200,6 @@ def test_a_pool_is_looked_up_among_its_own_run_s_stages() -> None:
     assert set(pools) == {
         "december_ssi_amounts",
         "medicaid_eligibility",
-        "aca_source_inputs",
         "snap_eligibility",
     }
     assert {keyed.key.pipeline for keyed in pools.values()} == {"us_fiscal_refresh"}
@@ -1224,8 +1219,7 @@ def test_a_pool_is_looked_up_among_its_own_run_s_stages() -> None:
 
 def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() -> None:
     """No reading for a plan that ran in the build process, a name that is
-    not a local-area stage's (a national input run's only), or a
-    ``materialize`` that failed."""
+    not a local-area stage's, or a ``materialize`` that failed."""
     events = (
         _Events()
         .stage("materialize", "started", 0)
@@ -1245,8 +1239,8 @@ def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() 
             "progress",
             20,
             pool_records={
-                "other_health_insurance_premiums": {
-                    "plan": _local_plan("other_health_insurance_premiums"),
+                "aca_source_inputs": {
+                    "plan": _local_plan("aca_source_inputs"),
                     "pool": _pool_report(4 * GIB),
                 }
             },

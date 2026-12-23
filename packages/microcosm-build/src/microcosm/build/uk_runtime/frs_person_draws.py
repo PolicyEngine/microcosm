@@ -69,11 +69,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     support_band,
 )
 from microcosm.build.uk_runtime.take_up_contract import UKTakeUpContract
-from microcosm.frame import (
-    Frame,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame
 
 FRS_PERSON_DRAW_OUTPUT_COLUMNS = (
     "would_claim_marriage_allowance",
@@ -164,7 +160,6 @@ def add_frs_person_draws(frame: Frame, *, contract: UKTakeUpContract) -> Frame:
     return add_frs_person_draws_with_receipt(frame, contract=contract)[0]
 
 
-@fragmentation_warnings_silenced()
 def add_frs_person_draws_with_receipt(
     frame: Frame, *, contract: UKTakeUpContract
 ) -> tuple[Frame, Mapping[str, object]]:
@@ -179,7 +174,7 @@ def add_frs_person_draws_with_receipt(
     system = _installed_uk_system()
     _require_tax_free_childcare_routed_share_variable(system)
     schedule = apprentice_relief_schedule(system, period)
-    person = copy_for_pandas_writes(frame.table("person"))
+    person = frame.table("person").copy()
     if APPRENTICE_OUTPUT in person.columns:
         raise ValueError(
             f"{APPRENTICE_OUTPUT!r} is already stored: frs_person_draws is its "
@@ -202,8 +197,8 @@ def add_frs_person_draws_with_receipt(
         person[column] = derived[column].to_numpy()
     result = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit"),
-        household=frame.table("household"),
+        benunit=frame.table("benunit").copy(),
+        household=frame.table("household").copy(),
         time_period=period,
         weight_kind=uk_household_weight_kind(frame),
         household_weights=frame.weights_for("household").values,

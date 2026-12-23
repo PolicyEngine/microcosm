@@ -1,20 +1,14 @@
 """Country-neutral gate bindings for transport countries' gate batteries.
 
 ``gates.battery@1`` (:mod:`~microcosm.build.transport.gate_kernels`) takes its
-binding registry as a constructor argument; :data:`SHARED_CHECK_BINDINGS`
-holds the bindings of the checks the donor-based (transport) countries share
-(Belgium, New Zealand, Armenia and Canada), one
-:class:`~microcosm.build.gate_battery.FunctionBinding` per check below, and
-:func:`microcosm.build.check_registry.check_bindings` hands them to those
-countries by check name. Every check name is unique across countries: the US
-and UK checks carry their country's prefix, so these names stay
-country-neutral. An implemented binding adapts evidence the transport graph
-already produces to a gate comparison. The comparisons stay in
-:mod:`microcosm.build.gates` where one exists; the two weight-concentration
-gates and the calibration-reference coverage check have none there and are
-defined here. This module imports neither the registry nor any US or UK
-module, so a binding's identity (``binding_identity``) follows no import into
-them.
+binding registry as a constructor argument; :data:`TRANSPORT_GATE_REGISTRY`
+is that registry for a donor-based (transport) country. It is
+:data:`~microcosm.build.gate_battery.DEFAULT_REGISTRY` plus one
+:class:`~microcosm.build.gate_battery.FunctionBinding` per gate below. An
+implemented binding adapts evidence the transport graph already produces to
+a gate comparison. The comparisons stay in :mod:`microcosm.build.gates` where one
+exists; the two weight-concentration gates and the calibration-reference
+coverage check have none there and are defined here.
 
 Everything a binding reads arrives one of three ways, because the gate
 kernel offers no spec object and binds no data a module reads from disk:
@@ -69,16 +63,14 @@ requires ``structural_columns`` from ``checks.json``; it reports every roster
 column by its producer class. Missing artifacts resolve to registered
 ``evidence_absent``. Only ``macro_realism`` has no transport binding and
 remains ``not_applicable`` pending national-accounts evidence and reviewed
-bands. ``weights_audit`` reads ``fit_weight_records`` from
-``transport.weights_audit@1``, runs ``weights_audit_gate`` unchanged over its
-fit records, then checks the design-to-calibrated transition, the
-destination-mass change against the required ``maximum_relative_mass_change``
-and the one-vector rule over every declared partition. The US and UK checks
-over ``weights_audit_gate`` are their own (``us_weights_audit``,
-``uk_weights_audit``). ``column_implication``, ``input_mass_parity`` and
-``tail_concentration`` bind the plain comparisons in ``gates.py`` to the
-context artifacts of their names below; no transport country declares them
-today.
+bands. ``weights_audit`` overrides the
+``DEFAULT_REGISTRY`` binding for transport countries only: it reads
+``fit_weight_records`` from ``transport.weights_audit@1``, runs
+``weights_audit_gate`` unchanged over its fit records, then checks the
+design-to-calibrated transition, the destination-mass change against the
+required ``maximum_relative_mass_change`` and the one-vector rule over every
+declared partition. ``DEFAULT_REGISTRY``, ``gates.py`` and the UK registry
+keep their binding.
 
 Every binding is a frozen dataclass over top-level functions, so
 ``gates.battery@1`` can describe it exactly
@@ -103,23 +95,20 @@ import pandas as pd
 
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
+    DEFAULT_REGISTRY,
     EvidenceContext,
     FunctionBinding,
     GateBinding,
-    _json_safe,
 )
 from microcosm.build.gates import (
     FitWeightRecord,
     GateResult,
     TargetCoverageRequirement,
     aggregate_admin_gate,
-    column_implication_gate,
     exported_nonzero_gate,
     formula_owned_export_gate,
-    input_mass_parity_gate,
     nonnegative_columns_gate,
     per_family_fit_gate,
-    tail_concentration_gate,
     target_profile_coverage_gate,
     weights_audit_gate,
 )
@@ -148,8 +137,8 @@ from .weight_quality import aggregate_source_weights
 __all__ = [
     "DIAGNOSTICS",
     "PROBLEM",
-    "SHARED_CHECK_BINDINGS",
     "SURFACE",
+    "TRANSPORT_GATE_REGISTRY",
     "required_gate_parameters",
     "validate_required_gate_parameters",
     "weight_ess_gate",
@@ -1946,191 +1935,136 @@ def _parameters(gate: object) -> frozenset[str]:
     )
 
 
-def _input_mass_evidence(
-    context: EvidenceContext, parameters: Mapping[str, Any]
-) -> object:
-    return {
-        "candidate_totals": _json_safe(
-            context.artifacts["candidate_input_mass_totals"]
+#: The country-neutral bindings, merged over ``DEFAULT_REGISTRY``.
+TRANSPORT_GATE_REGISTRY: Mapping[str, GateBinding] = MappingProxyType(
+    {
+        **DEFAULT_REGISTRY,
+        "per_family_fit": FunctionBinding(
+            name="per_family_fit",
+            gate=_per_family_fit,
+            parameter_keys=_parameters(_per_family_fit),
+            artifact_arguments=MappingProxyType({"diagnostics": DIAGNOSTICS}),
+            evidence=_diagnostics_evidence,
         ),
-        "reference_totals": _json_safe(
-            context.artifacts["reference_input_mass_totals"]
+        "aggregate_admin": FunctionBinding(
+            name="aggregate_admin",
+            gate=_aggregate_admin,
+            parameter_keys=_parameters(_aggregate_admin),
+            artifact_arguments=MappingProxyType(
+                {"surface": SURFACE, "diagnostics": DIAGNOSTICS}
+            ),
+            evidence=_surface_diagnostics_evidence,
+        ),
+        "calibration_reference_coverage": FunctionBinding(
+            name="calibration_reference_coverage",
+            gate=_calibration_reference_coverage,
+            parameter_keys=_parameters(_calibration_reference_coverage),
+            artifact_arguments=MappingProxyType(
+                {"surface": SURFACE, "problem": PROBLEM}
+            ),
+            evidence=_surface_problem_evidence,
+        ),
+        "target_profile_coverage": FunctionBinding(
+            name="target_profile_coverage",
+            gate=_target_profile_coverage,
+            parameter_keys=_parameters(_target_profile_coverage),
+            artifact_arguments=MappingProxyType({"problem": PROBLEM}),
+            evidence=_problem_evidence,
+        ),
+        "nonnegative_columns": FunctionBinding(
+            name="nonnegative_columns",
+            gate=_nonnegative_columns,
+            parameter_keys=_parameters(_nonnegative_columns),
+            frame_argument="frame",
+        ),
+        "exported_nonzero": FunctionBinding(
+            name="exported_nonzero",
+            gate=_exported_nonzero,
+            parameter_keys=_parameters(_exported_nonzero),
+            frame_argument="frame",
+        ),
+        "formula_owned_export": FunctionBinding(
+            name="formula_owned_export",
+            gate=_formula_owned_export,
+            parameter_keys=_parameters(_formula_owned_export),
+            frame_argument="frame",
+        ),
+        "weight_ess": FunctionBinding(
+            name="weight_ess",
+            gate=_weight_ess,
+            parameter_keys=_parameters(_weight_ess),
+            frame_argument="frame",
+        ),
+        "weight_ratio": FunctionBinding(
+            name="weight_ratio",
+            gate=_weight_ratio,
+            parameter_keys=_parameters(_weight_ratio),
+            frame_argument="frame",
+        ),
+        "cell_support": FunctionBinding(
+            name="cell_support",
+            gate=_cell_support,
+            parameter_keys=_parameters(_cell_support),
+            artifact_arguments=MappingProxyType({CELL_DIAGNOSTICS: CELL_DIAGNOSTICS}),
+            evidence=_cell_diagnostics_evidence,
+        ),
+        "cell_support_target": FunctionBinding(
+            name="cell_support_target",
+            gate=_cell_support_target,
+            parameter_keys=_parameters(_cell_support_target),
+            artifact_arguments=MappingProxyType({CELL_DIAGNOSTICS: CELL_DIAGNOSTICS}),
+            evidence=_cell_diagnostics_evidence,
+        ),
+        "weights_audit": FunctionBinding(
+            name="weights_audit",
+            gate=_transport_weights_audit,
+            parameter_keys=_parameters(_transport_weights_audit),
+            artifact_arguments=MappingProxyType(
+                {
+                    FIT_WEIGHT_RECORDS: FIT_WEIGHT_RECORDS,
+                    GRAPH_EVIDENCE: GRAPH_EVIDENCE,
+                }
+            ),
+            frame_argument="frame",
+            evidence=_weights_audit_evidence,
+        ),
+        "support": FunctionBinding(
+            name="support",
+            gate=_support,
+            parameter_keys=_parameters(_support),
+            artifact_arguments=MappingProxyType(
+                {
+                    DONOR_SUPPORT_BOUNDS: DONOR_SUPPORT_BOUNDS,
+                    GRAPH_EVIDENCE: GRAPH_EVIDENCE,
+                }
+            ),
+            frame_argument="frame",
+            evidence=_support_evidence,
+        ),
+        "measurement_prefit": FunctionBinding(
+            name="measurement_prefit",
+            gate=_measurement_prefit,
+            parameter_keys=_parameters(_measurement_prefit),
+            artifact_arguments=MappingProxyType(
+                {PROBLEM: PROBLEM, GRAPH_EVIDENCE: GRAPH_EVIDENCE}
+            ),
+            evidence=_measurement_prefit_evidence,
+        ),
+        "release_input_coverage": FunctionBinding(
+            name="release_input_coverage",
+            gate=_release_input_coverage,
+            parameter_keys=_parameters(_release_input_coverage),
+            artifact_arguments=MappingProxyType(
+                {
+                    DONOR_ARTIFACT_RECEIPT: DONOR_ARTIFACT_RECEIPT,
+                    AXIOM_INPUT_CLOSURE: AXIOM_INPUT_CLOSURE,
+                    GRAPH_EVIDENCE: GRAPH_EVIDENCE,
+                }
+            ),
+            frame_argument="frame",
+            evidence=_release_input_coverage_evidence,
         ),
     }
-
-
-#: The bindings of the checks the four transport countries share, under the
-#: check names their ``checks.json`` entries declare.
-#: :func:`microcosm.build.check_registry.shared_check_bindings` maps them by
-#: name; ``transport/registry.py`` registers the battery kernel with that
-#: mapping of these same objects.
-SHARED_CHECK_BINDINGS: tuple[GateBinding, ...] = (
-    FunctionBinding(
-        name="column_implication",
-        gate=column_implication_gate,
-        parameter_keys=frozenset({"numeric_column", "boolean_column", "threshold"}),
-        artifact_arguments={
-            "numeric_values": "column_implication_numeric_values",
-            "boolean_values": "column_implication_boolean_values",
-        },
-    ),
-    FunctionBinding(
-        name="input_mass_parity",
-        gate=input_mass_parity_gate,
-        parameter_keys=frozenset(
-            {
-                "candidate_name",
-                "reference_name",
-                "relative_tolerance",
-                "minimum_reference_total",
-                "reviewed_exclusions",
-            }
-        ),
-        artifact_arguments={
-            "candidate_totals": "candidate_input_mass_totals",
-            "reference_totals": "reference_input_mass_totals",
-        },
-        evidence=_input_mass_evidence,
-    ),
-    FunctionBinding(
-        name="tail_concentration",
-        gate=tail_concentration_gate,
-        parameter_keys=frozenset(
-            {
-                "top_k",
-                "max_top_share",
-                "min_nonzero_records",
-                "reviewed_exclusions",
-            }
-        ),
-        artifact_arguments={
-            "column_values": "tail_concentration_values",
-            "column_weights": "tail_concentration_weights",
-        },
-    ),
-    FunctionBinding(
-        name="per_family_fit",
-        gate=_per_family_fit,
-        parameter_keys=_parameters(_per_family_fit),
-        artifact_arguments=MappingProxyType({"diagnostics": DIAGNOSTICS}),
-        evidence=_diagnostics_evidence,
-    ),
-    FunctionBinding(
-        name="aggregate_admin",
-        gate=_aggregate_admin,
-        parameter_keys=_parameters(_aggregate_admin),
-        artifact_arguments=MappingProxyType(
-            {"surface": SURFACE, "diagnostics": DIAGNOSTICS}
-        ),
-        evidence=_surface_diagnostics_evidence,
-    ),
-    FunctionBinding(
-        name="calibration_reference_coverage",
-        gate=_calibration_reference_coverage,
-        parameter_keys=_parameters(_calibration_reference_coverage),
-        artifact_arguments=MappingProxyType({"surface": SURFACE, "problem": PROBLEM}),
-        evidence=_surface_problem_evidence,
-    ),
-    FunctionBinding(
-        name="target_profile_coverage",
-        gate=_target_profile_coverage,
-        parameter_keys=_parameters(_target_profile_coverage),
-        artifact_arguments=MappingProxyType({"problem": PROBLEM}),
-        evidence=_problem_evidence,
-    ),
-    FunctionBinding(
-        name="nonnegative_columns",
-        gate=_nonnegative_columns,
-        parameter_keys=_parameters(_nonnegative_columns),
-        frame_argument="frame",
-    ),
-    FunctionBinding(
-        name="exported_nonzero",
-        gate=_exported_nonzero,
-        parameter_keys=_parameters(_exported_nonzero),
-        frame_argument="frame",
-    ),
-    FunctionBinding(
-        name="formula_owned_export",
-        gate=_formula_owned_export,
-        parameter_keys=_parameters(_formula_owned_export),
-        frame_argument="frame",
-    ),
-    FunctionBinding(
-        name="weight_ess",
-        gate=_weight_ess,
-        parameter_keys=_parameters(_weight_ess),
-        frame_argument="frame",
-    ),
-    FunctionBinding(
-        name="weight_ratio",
-        gate=_weight_ratio,
-        parameter_keys=_parameters(_weight_ratio),
-        frame_argument="frame",
-    ),
-    FunctionBinding(
-        name="cell_support",
-        gate=_cell_support,
-        parameter_keys=_parameters(_cell_support),
-        artifact_arguments=MappingProxyType({CELL_DIAGNOSTICS: CELL_DIAGNOSTICS}),
-        evidence=_cell_diagnostics_evidence,
-    ),
-    FunctionBinding(
-        name="cell_support_target",
-        gate=_cell_support_target,
-        parameter_keys=_parameters(_cell_support_target),
-        artifact_arguments=MappingProxyType({CELL_DIAGNOSTICS: CELL_DIAGNOSTICS}),
-        evidence=_cell_diagnostics_evidence,
-    ),
-    FunctionBinding(
-        name="weights_audit",
-        gate=_transport_weights_audit,
-        parameter_keys=_parameters(_transport_weights_audit),
-        artifact_arguments=MappingProxyType(
-            {
-                FIT_WEIGHT_RECORDS: FIT_WEIGHT_RECORDS,
-                GRAPH_EVIDENCE: GRAPH_EVIDENCE,
-            }
-        ),
-        frame_argument="frame",
-        evidence=_weights_audit_evidence,
-    ),
-    FunctionBinding(
-        name="support",
-        gate=_support,
-        parameter_keys=_parameters(_support),
-        artifact_arguments=MappingProxyType(
-            {
-                DONOR_SUPPORT_BOUNDS: DONOR_SUPPORT_BOUNDS,
-                GRAPH_EVIDENCE: GRAPH_EVIDENCE,
-            }
-        ),
-        frame_argument="frame",
-        evidence=_support_evidence,
-    ),
-    FunctionBinding(
-        name="measurement_prefit",
-        gate=_measurement_prefit,
-        parameter_keys=_parameters(_measurement_prefit),
-        artifact_arguments=MappingProxyType(
-            {PROBLEM: PROBLEM, GRAPH_EVIDENCE: GRAPH_EVIDENCE}
-        ),
-        evidence=_measurement_prefit_evidence,
-    ),
-    FunctionBinding(
-        name="release_input_coverage",
-        gate=_release_input_coverage,
-        parameter_keys=_parameters(_release_input_coverage),
-        artifact_arguments=MappingProxyType(
-            {
-                DONOR_ARTIFACT_RECEIPT: DONOR_ARTIFACT_RECEIPT,
-                AXIOM_INPUT_CLOSURE: AXIOM_INPUT_CLOSURE,
-                GRAPH_EVIDENCE: GRAPH_EVIDENCE,
-            }
-        ),
-        frame_argument="frame",
-        evidence=_release_input_coverage_evidence,
-    ),
 )
 
 
@@ -2159,7 +2093,7 @@ def required_gate_parameters(binding: GateBinding) -> frozenset[str]:
 
 def validate_required_gate_parameters(
     gates: GatesManifest,
-    registry: Mapping[str, GateBinding],
+    registry: Mapping[str, GateBinding] = TRANSPORT_GATE_REGISTRY,
 ) -> None:
     """Refuse an applicable entry that omits a parameter its binding requires.
 

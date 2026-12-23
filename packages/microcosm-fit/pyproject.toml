@@ -10,32 +10,14 @@ dependencies = [
     # fail only at import.
     "microcosm-frame>=0.1,<0.2",
     "microcosm-graph>=0.1,<0.2",
-    # 1.10 or later: the lock holds 1.10.0, which computes a weighted fit's
-    # bin edges with one call per column (scikit-learn PR 34248) where 1.9
-    # made one call per edge, at the same edges. The sign classifier
-    # (HistGradientBoostingClassifier) fits with weights, so its fits on
-    # 200,000 rows or fewer bin much faster; above that, both versions bin a
-    # sample of 200,000 rows drawn in proportion to the weights
-    # (microcosm#2239). On the QRF test fixtures 1.10.0 imputes the same
-    # values as 1.9.1. It adds up histograms in another order, so a large
-    # weighted fit's probabilities can move in their last bits, and the
-    # calibration fits in microcosm.fit.qrf, which stop at no convergence
-    # tolerance, magnify such moves: on the real UK donors one sign
-    # classifier's probabilities moved by at most 1.9e-15 (up to 3.9e-6 of
-    # their value below 1e-10), a held-out calibration slope by 1.26e-9 of
-    # its value, and the one probability a build stores not at all. Its
-    # rewritten LogisticRegression objective moves microcosm.fit.categorical's
-    # multinomial probabilities in their last bits: on the test fixtures the
-    # drawn categories are the same and a few receipt values move by less
-    # than 1e-14 of their value. 1.10 deprecates LogisticRegression's C,
-    # which microcosm.fit.categorical and the UK LISA stage pass; 1.14
-    # removes it. 1.9 bins the sign classifier's inputs at new edges
-    # (scikit-learn PR 29641), so 1.8 imputes other values for the same seed
-    # (microcosm#1893).
+    # 1.9 or later: the lock holds 1.9.1, and the recorded QRF output digests
+    # and parity pins hold its values. 1.9 bins the sign classifier's
+    # (HistGradientBoostingClassifier's) inputs at new edges (scikit-learn
+    # PR 29641), so 1.8 imputes other values for the same seed (microcosm#1893).
     # No upper bound: the lock fixes the version, and a lock change fails the
     # tests that compare recorded versions with uv.lock until their values are
     # recorded again.
-    "scikit-learn>=1.10",
+    "scikit-learn>=1.9",
     # 1.5 stores each leaf's training rows without padding them to the longest
     # leaf's (zillow/quantile-forest#201) and requires scikit-learn 1.9.
     # microcosm.fit.qrf uses only its public interface and passes

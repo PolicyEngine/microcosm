@@ -9,6 +9,7 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.spi_support import (
     support_channel_column,

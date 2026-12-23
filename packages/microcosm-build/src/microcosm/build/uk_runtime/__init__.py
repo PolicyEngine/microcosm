@@ -9,7 +9,10 @@ from microcosm.build.uk_runtime.age_tail import (
     disaggregate_uk_age_top_code,
     load_uk_age_tail_band_populations,
 )
-from microcosm.build.uk_runtime.battery_bindings import UKGateBinding
+from microcosm.build.uk_runtime.battery_bindings import (
+    UK_GATE_REGISTRY,
+    UKGateBinding,
+)
 from microcosm.build.uk_runtime.calibration_run import (
     load_bound_spine_checkpoint,
     load_bound_spine_sidecar,
@@ -596,6 +599,7 @@ __all__ = [
     "UKGateBinding",
     "UKRowwiseDoctrineSolve",
     "UK_CGT_ANNUAL_EXEMPT_AMOUNTS",
+    "UK_GATE_REGISTRY",
     "UK_FRAME_METADATA_KEY",
     "UK_LOCAL_CLONE_COUNT",
     "UK_LOCAL_MAX_WEIGHT_RATIO",

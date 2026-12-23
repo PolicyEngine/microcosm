@@ -48,8 +48,7 @@ from types import FunctionType, MappingProxyType, MethodType, ModuleType
 import pytest
 
 import microcosm.build.transport as transport_package
-from microcosm.build import check_registry, graph_atomic_geography
-from microcosm.build.check_registry import shared_check_bindings
+from microcosm.build import graph_atomic_geography
 from microcosm.build.transport import (
     binding_identity,
     evidence_kernels,
@@ -58,6 +57,7 @@ from microcosm.build.transport import (
     registry,
     target_kernels,
 )
+from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 from microcosm.build.transport.gate_kernels import GateBatteryKernel
 from microcosm.build.transport.registry import build_transport_registry
 from microcosm.calibrate import artifacts as calibrate_artifacts
@@ -87,9 +87,6 @@ from test_support.microcosm_build.transport_composed import (
 )
 from test_support.microcosm_build.transport_kernels import transport_kernels
 from test_support.microcosm_build.transport_population import UNIT_RULE
-
-#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
-SHARED_BINDINGS = shared_check_bindings()
 
 #: What catches an edit to the Frame, whose three modules share it.
 _FRAME_REASON = (
@@ -286,11 +283,11 @@ HANDED_CLASSES: dict[str, tuple[tuple[str, str], str]] = {
 #: walk follows from their definitions, and why.
 HANDED_VALUES: dict[str, tuple[tuple[str, str], str]] = {
     "gates.battery@1": (
-        ("microcosm.build.transport.gate_bindings", "SHARED_CHECK_BINDINGS"),
-        "build_transport_registry builds the battery with the shared checks' "
-        "bindings (register_gate_kernel over shared_check_bindings(), which "
-        "maps these by name; checked), which the battery's code never names: "
-        "it evaluates each declared check through its binding",
+        ("microcosm.build.transport.gate_bindings", "TRANSPORT_GATE_REGISTRY"),
+        "build_transport_registry builds the battery with the transport gate "
+        "registry (register_gate_kernel; checked), which the battery's code "
+        "never names: it evaluates each declared gate through the registry's "
+        "binding",
     ),
 }
 
@@ -650,15 +647,11 @@ def test_the_registry_hands_the_kernels_what_the_tables_list(toy_registry) -> No
         if callee == (gate_kernels.__name__, "register_gate_kernel")
     ]
     value = battery.args[1]
-    assert isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
-    assert not value.args and not value.keywords
-    assert _RULE.resolve(registry.__name__, value.func.id) == (
-        check_registry.__name__,
-        "shared_check_bindings",
+    assert isinstance(value, ast.Name)
+    assert (
+        _RULE.resolve(registry.__name__, value.id)
+        == HANDED_VALUES["gates.battery@1"][0]
     )
-    module, name = HANDED_VALUES["gates.battery@1"][0]
-    handed = getattr(importlib.import_module(module), name)
-    assert list(map(id, shared_check_bindings().values())) == list(map(id, handed))
 
 
 def test_the_battery_key_binds_its_bindings_sources(monkeypatch) -> None:
@@ -669,7 +662,7 @@ def test_the_battery_key_binds_its_bindings_sources(monkeypatch) -> None:
     sources, _ = KEYS_BEYOND_SOURCE_HASH["gates.battery@1"]
     beyond = sorted(sources(kernel) - hashed_modules(kernel))
     assert beyond
-    before = GateBatteryKernel(SHARED_BINDINGS).implementation_hash()
+    before = GateBatteryKernel(TRANSPORT_GATE_REGISTRY).implementation_hash()
     describe = binding_identity.describe
 
     def edited(binding, *, path: str = "binding"):
@@ -680,4 +673,4 @@ def test_the_battery_key_binds_its_bindings_sources(monkeypatch) -> None:
         }
 
     monkeypatch.setattr(binding_identity, "describe", edited)
-    assert GateBatteryKernel(SHARED_BINDINGS).implementation_hash() != before
+    assert GateBatteryKernel(TRANSPORT_GATE_REGISTRY).implementation_hash() != before

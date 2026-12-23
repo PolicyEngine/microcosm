@@ -120,7 +120,7 @@ def test_reduced_build_record_is_a_valid_check_results_record(
 ) -> None:
     entry = GateSelectionSpec(
         id="rare_value_share",
-        gate="us_rare_value_share",
+        gate="stage_health",
         phase="terminal",
         criticality="release_blocking",
         size_dependent=SizeDependence(
@@ -132,7 +132,7 @@ def test_reduced_build_record_is_a_valid_check_results_record(
         entry=entry,
         status=GateStatus.FAILED,
         result=GateResult(
-            name="us_rare_value_share",
+            name="stage_health",
             passed=False,
             failures=("The value is positive on no record.",),
             details={"positive_records": 0},

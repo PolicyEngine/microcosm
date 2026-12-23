@@ -306,8 +306,8 @@ A US national build and its certification are two steps (microcosm#1585 item
   build or its staging run, whose files a reopened run would start afresh.
 - **A failed release gate.** A build whose terminal gates fail still writes
   its H5, its calibration weights, its #568 weight evidence and its record,
-  so it can be evaluated, and exits with the check run's message (each
-  blocked entry's id and lines, and the check results' path) followed by
+  so it can be evaluated, and exits with the gate battery's message (each
+  blocked entry's id and lines, and the battery report's path) followed by
   the "Release gates failed" line, once its record is written, with exit
   status 3, so a driver can tell it from
   a refusal or a crash and keep it. Certification at the certified tier
@@ -1200,7 +1200,8 @@ known violations at run time:
 - A reform engine refuses once it has computed a formula that reads the
   baseline branch (`POST_EXPORT_BASELINE_BRANCH_READERS`). These are the
   Medicaid denominator a reform holds at baseline, and the behavioral-response
-  measurements.
+  measurements. It does not refuse the two child care cost formulas
+  (`POST_EXPORT_REPORTED_CHILD_CARE_READERS`), which keep the reported cost.
 - A reform pass refuses a reform that sets the labor-supply or capital-gains
   response parameters off their baseline values. Without a baseline branch,
   those responses score 0. A whole-file engine also scores 0 at the engine's
@@ -1452,9 +1453,9 @@ It differs from a full build in these ways:
   dependence on the household count the code does not settle (the full-file
   value that decides them is not recorded). Every other entry fails a sample
   build as it fails a full one, and so does a declared entry whose gate
-  crashes instead of measuring. The build evaluates every entry, and its
-  check results carry the sampled fraction (`run.reduced_build`) and, on each
-  failure the build went on past, the entry's class and reason (`reduced_build_record`);
+  crashes instead of measuring. The battery evaluates every entry, and its report
+  carries the sampled fraction (`reduced_build`) and, on each failure the
+  build went on past, the entry's class and reason (`reduced_build_record`);
   none joins `terminal_gate_failures`. Two messages the tool writes itself
   follow an entry's declaration: the line that leaves Medicaid unevaluated
   after a failed final SSI take-up check (`us_national_ssi_take_up_final`),
@@ -1480,8 +1481,8 @@ It differs from a full build in these ways:
   A check the dry run could not evaluate, or a QRF tail register it could
   not read, still fails it, as either fails the build. The report's
   `inputs.sample` names the sample. The failures the build let through
-  before the dry run stopped are in its check results, in
-  `<report stem>.check_results.json`. Like a full build's dry run, it adds
+  before the dry run stopped are in its battery report, in
+  `<report stem>.gate_battery/`. Like a full build's dry run, it adds
   `-dry-run` to the telemetry run ID its options give (the release ID, when
   there is one), so that the release that follows has a telemetry run ID of
   its own.
@@ -1500,7 +1501,7 @@ households and source households, the batch size, the state targets it kept
 and dropped (each dropped target with its source-household count), and
 `size_dependent_lines`: the Medicaid and QRF tail register messages the build
 let through, each with the entry it follows and that entry's class and reason.
-The entries' own verdicts are in the check results. A build without the
+The entries' own verdicts are in the gate battery's report. A build without the
 flag writes no `sample` key.
 
 No tier certifies a sample build: `tools/certify_build.py`

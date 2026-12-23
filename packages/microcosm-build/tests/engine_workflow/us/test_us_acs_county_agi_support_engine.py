@@ -325,11 +325,11 @@ def test_a_formula_that_returns_before_reading_passes_on_no_read() -> None:
 def test_the_behavioral_responses_read_nothing_in_a_pass_without_a_reform() -> None:
     """Through the engine's ``get_behavioral_response_measurements`` helper,
     the behavioral responses read ``household_net_income``, and through it
-    the take-up flags R2's stages fill. An engine pass without a reform has no
-    baseline, so the responses return 0 before reading anything and the labor
-    supply elasticity effects are never computed (microcosm#1675). The check's
-    probe runs them as such a pass does, so their reads drop out of the AGI's
-    inputs in R2's year."""
+    the take-up flags R2's stages fill. An engine pass without a reform does
+    not compare with current law, so the responses return 0 before reading
+    anything and the labor supply elasticity effects are never computed
+    (microcosm#1675). The check's probe runs them as such a pass does, so their
+    reads drop out of the AGI's inputs in R2's year."""
 
     from policyengine_core.periods import period as engine_period
     from policyengine_us import CountryTaxBenefitSystem, Simulation
@@ -377,7 +377,12 @@ def test_the_behavioral_responses_read_nothing_in_a_pass_without_a_reform() -> N
             "households": {"household": {**members, "state_code_str": {y: "TX"}}},
         }
     )
+    # The probe's stand-in simulation says what a real one does.
+    stand_in = check._ReadRefusingPopulation().simulation
+    assert simulation.compares_with_current_law is False
+    assert stand_in.compares_with_current_law is False
     assert simulation.baseline is None
+    assert stand_in.baseline is None
     for name in (
         "labor_supply_behavioral_response",
         "capital_gains_behavioral_response",

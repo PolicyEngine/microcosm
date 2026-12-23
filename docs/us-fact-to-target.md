@@ -416,17 +416,15 @@ package `census/acs_s1501_state_2024`).
   state (`experiments/297-cps-educational-attainment-receipt.md`). If it
   grows, rebase the rows onto the bound state population, as the AGI bands
   are.
-- **Class differences.** The CPS and the ACS split some college from
+- **Before they bind.** The CPS and the ACS split some college from
   associate's degrees differently: on the published default the release
   has fewer people with some college and more with an associate's degree
   than S1501 in almost every state, and their sum is off by less than the
   some-college cell alone. Binding the two cells separately would move weight
   to settle a definition. The
   `less_than_9th_grade` cells are also thin in small states. The receipt
-  measures both. The compiler binds the seven published classes separately
-  today. Whether to merge either pair (the two classes below a diploma, or
-  some college with associate's) is still open. Settle it, and record it here,
-  before the first build that uses these targets.
+  measures both; the re-pin review decides whether to bind the seven cells
+  or merged ones.
 - **Opt-in.** Only a build with `--cps-educational-attainment` compiles the
   rows (`compile_us_fiscal_target_registry(attainment_targets=True)`), as only
   a `--scf-education-debt` build compiles the FSA portfolio, whatever the base
@@ -437,10 +435,11 @@ package `census/acs_s1501_state_2024`).
   S1501 record set (`require_complete_us_s1501_attainment_cells`, which takes
   the facts). The family stays off the one-surface target-parity contract,
   like FSA's.
-- **Feed.** The [pinned feed](us-chronicle-feed-repin.md) carries the S1501
-  totals and detail rows for people aged 25 and over in the 50 states and DC.
-  The parity manifest keeps `census_acs.acs1_2024` as an `off_by_default`
-  reviewed exclusion.
+- **Feed.** The pinned feed carries no S1501 facts. When the re-pinned feed
+  adds them, regenerate the parity manifest:
+  `tools/build_us_target_parity_manifest.py` already declares
+  `census_acs.acs1_2024` an `off_by_default` reviewed exclusion, unless another
+  2024 ACS table in the feed compiles by default.
 
 ## 4. Keep the exclusion register honest
 

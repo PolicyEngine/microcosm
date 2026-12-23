@@ -1,13 +1,13 @@
 {
   "version": 1,
   "country": "be",
-  "description": "Axiom rules bindings for Belgium's family-benefit content. Each binding names one rulespec-be module by repository-relative rulespec_path and SHA-256 at the pinned commit, the frame entity it sits on, the period label it runs for, and the variables a graph may request. The eleven modules are ones whose programs the committed input surface compiles on the engine entity Child. No frame entity maps to Child, so each binding sits on the person entity and declares one binding-local view (views_note). The family-benefit graph supplies selectors, stages closure inputs and runs every binding in September 2025. axiom_input_closure.json closes every Child root of these modules.",
+  "description": "Axiom rules bindings for Belgium's family-benefit content. Each binding names one rulespec-be module by repository-relative rulespec_path and SHA-256 at the pinned commit, the frame entity it sits on, the period label it runs for, and the variables a graph may request. The twelve modules are the ones whose programs the committed input surface compiles on the engine entity Child. No frame entity maps to Child, so each binding sits on the person entity and declares one binding-local view (views_note). The family-benefit graph supplies selectors, stages closure inputs and runs every binding in January 2026. axiom_input_closure.json closes every Child root of these modules.",
   "rulespec": {
     "repository": "TheAxiomFoundation/rulespec-be",
     "commit": "632e1da1110ba881c68165e0cd3c2287b5b8ab08",
     "branch": "main",
     "verified_on": "2026-11-16",
-    "verification": "The commit is on origin/main of rulespec-be (git branch -r --contains), and is main's head. The committed input surface was generated at the pin, and each of the eleven bound modules' SHA-256 at the pin equals the surface's.",
+    "verification": "The commit is on origin/main of rulespec-be (git branch -r --contains), and is main's head. The committed input surface was generated at the pin, and each of the twelve bound modules' SHA-256 at the pin equals the surface's.",
     "method_card_row": "BE-MC0"
   },
   "engine": {
@@ -23,13 +23,13 @@
   },
   "entity_names_note": "entity_names names exactly the transport schema's entities, as build_transport_registry requires: person, household and each unit entity that unit_declarations.json declares (transport/registry.py, build_transport_registry; frame/unit_construction.py, MultiUnitRule.entity_schema). person and household are the two frame entities the axiom:be mapping maps. family_benefit_unit is the benefit unit that unit_declarations.json declares for transport.create@2. Its engine name, FamilyBenefitUnit, is one that no rulespec-be module declares at the pin, so no rule output lands on an entity of that name, and the committed files attach no group binding to the unit. The name does not stop a later concepts.encode_groups@1 node from encoding Family's group bindings over this unit's members, since that node names its engine entity and its unit separately (transport/column_kernels.py); whether one does is that node's choice. It is not Child, since the registry refuses a view whose logical entity a frame entity maps to. It is not Family either. At the pin that entity carries the pension-sector withholdings in be/statutes/social_security/non_labour_income_contributions.yaml (article 68 solidarity, article 191 health insurance and Royal Decree No. 33), and the axiom:be mapping holds eight Family bindings, each a sum over a unit's members. This declaration does not compare its unit with the unit those rules assume, so it does not take their name. Who belongs to the unit is a method choice that METHOD-CARD-BE records (decision d1902). The graph selects the declaration in transport.create@2, and activation checks that node's own unit declaration (transport/compose.py, validate_transport_activation).",
   "periods": {
-    "2025-09": {
+    "2026-01": {
       "kind": "calendar_month",
-      "start": "2025-09-01",
-      "end": "2025-09-30"
+      "start": "2026-01-01",
+      "end": "2026-01-31"
     }
   },
-  "period_note": "Every variable these bindings request runs by Month, so the one period label names a month: September 2025, with explicit bounds, because the registry takes no period without them. The kind is calendar_month, the name rulespec-be's own tests give the custom monthly period they run these modules over (for example be-bru/statutes/family_benefits/eligibility.test.yaml). At the surface's engine commit 753ce7d9ac4cfb161f6aa4f281f5a3980e67a57d, the Python extension reads any kind other than month, benefit_week and tax_year as a custom period of that name (python-ext/src/lib.rs:985-992). The last rule version in the eleven modules starts on 2025-09-01, when the Brussels entitlement rules begin, so September 2025 is the first month every binding can answer, and October to December 2025 read the same versions. The policy year, 2025, was decided by the Belgium session on Max's delegation (d4540). Ages are read on 1 January 2025, not in September, and receipt_contract.json's disclosures say whom that affects. A graph that needs an annual amount multiplies the monthly output by twelve in a declared transform. No binding requests the modules' Year rules (such as the annual age supplements, the German-speaking annual supplement and the Flemish participation supplement) or any birth or adoption premium.",
+  "period_note": "Every variable these bindings request runs by Month, so the one period label names a month: January 2026, with explicit bounds, because the registry takes no period without them. The kind is calendar_month, the name rulespec-be's own tests give the custom monthly period they run these modules over (for example be-bru/statutes/family_benefits/eligibility.test.yaml). At the surface's engine commit 753ce7d9ac4cfb161f6aa4f281f5a3980e67a57d, the Python extension reads any kind other than month, benefit_week and tax_year as a custom period of that name (python-ext/src/lib.rs:985-992). No rule version in the twelve modules starts after 2026-01-01, so each month of 2026 reads the same versions. A graph that needs an annual amount multiplies the monthly output by twelve in a declared transform. No binding requests the modules' Year rules (such as the annual age supplements, the German-speaking annual supplement and the Flemish participation supplement) or any birth or adoption premium.",
   "input_surface": {
     "fixture": "packages/microcosm-frame/tests/fixtures/axiom_input_surfaces/be.json",
     "notes": "The committed input surface was generated at rulespec-be 632e1da1110ba881c68165e0cd3c2287b5b8ab08, the pin. root_input_count is the size of each module's canonical input surface, all of it on Child."
@@ -38,9 +38,10 @@
   "selectors": {
     "brussels_family_benefits_child_candidate": "True for a person the Brussels scheme's modules run on as Child: a person domiciled in the Brussels-Capital Region whom the scheme's age and status rules could reach. The modules decide entitlement. The selector keeps other regions' residents out, and the closure's domicile default relies on that. The graph admits ages 0 through 24 at reform amounts (BE-MC10, adopted by Max, 2026-12-07, d3517).",
     "german_speaking_community_family_benefits_child_candidate": "True for a person the German-speaking Community scheme's modules run on as Child: a person domiciled in the German language region whom the scheme's age and status rules could reach. The modules decide entitlement. The selector keeps other regions' residents out, and the closure's domicile default relies on that. The graph admits ages 0 through 24 at reform amounts (BE-MC10, adopted by Max, 2026-12-07, d3517).",
-    "flanders_family_benefits_child_candidate": "True for a person the Flemish scheme's modules run on as Child: a person domiciled in the Dutch language region whom the scheme's age and status rules could reach, other than a child that decree article 210 \u00a71 keeps on the old child benefit. The modules decide entitlement. The selector keeps other regions' residents out, and the closure's domicile default relies on that. Article 210 \u00a71 covers a child born before 1 January 2019 who met the old rules' conditions on 31 December 2018: article 8's conditions still decide that child's entitlement, but article 210 \u00a72 sets the amount from the old rules, and article 13 withholds from that child the base amount that both monthly amounts these bindings request include. The graph treats the article 210 \u00a71 condition as met for the older cohort and excludes it (BE-MC10, adopted by Max, 2026-12-07, d3517). The cut-off is age 6 or over in completed years on 1 January 2025: the Belgium session set that date with the 2025 policy year, on Max's delegation (d4540), and d3517 itself read ages on 1 January 2026.",
-    "wallonia_family_benefits_child_candidate": "True for a person the Walloon scheme's modules run on as Child: a person domiciled in the French language region whom the scheme's age and status rules could reach and who was born on or after 1 January 2020, the reform date from which these modules' rules apply. The modules decide entitlement. The selector keeps other regions' residents out, and the closure's domicile default relies on that. Decree article 120 keeps LGAF articles 40 to 50septies, 52 to 55 and 56ter to 76bis applying to a child born before that date, so that child's base amount and age supplements come from the LGAF, not from the decree's base amount that both monthly amounts these bindings request include; article 121 lets the decree's article 5 prevail for a child who reaches 18 in the reform year. The graph excludes the older cohort and labels the omission (BE-MC10, adopted by Max, 2026-12-07, d3517). The cut-off is age 5 or over in completed years on 1 January 2025: the Belgium session set that date with the 2025 policy year, on Max's delegation (d4540), and d3517 itself read ages on 1 January 2026.",
-    "belgium_lgaf_child_candidate": "True for a person the federal LGAF amount schedule runs on as Child. No bound module imports this schedule. Its one importer at the pin, be/statutes/family_benefits/guaranteed_family_benefits.yaml, describes a pre-2019 guarantee layer, and the committed surface marks that module dense_unsupported. The monthly total this binding requests holds no entitlement test. In 2025 the graph writes false for every person with no Walloon stopgap (BE-MC10, adopted by Max, 2026-12-07, d3517)."
+    "flanders_family_benefits_child_candidate": "True for a person the Flemish scheme's modules run on as Child: a person domiciled in the Dutch language region whom the scheme's age and status rules could reach, other than a child that decree article 210 \u00a71 keeps on the old child benefit. The modules decide entitlement. The selector keeps other regions' residents out, and the closure's domicile default relies on that. Article 210 \u00a71 covers a child born before 1 January 2019 who met the old rules' conditions on 31 December 2018: article 8's conditions still decide that child's entitlement, but article 210 \u00a72 sets the amount from the old rules, and article 13 withholds from that child the base amount that both monthly amounts these bindings request include. The graph treats the article 210 \u00a71 condition as met for the older cohort and excludes it, using age 7 or over in completed years on 1 January 2026 (BE-MC10, adopted by Max, 2026-12-07, d3517).",
+    "wallonia_family_benefits_child_candidate": "True for a person the Walloon scheme's modules run on as Child: a person domiciled in the French language region whom the scheme's age and status rules could reach and who was born on or after 1 January 2020, the reform date from which these modules' rules apply. The modules decide entitlement. The selector keeps other regions' residents out, and the closure's domicile default relies on that. Decree article 120 keeps LGAF articles 40 to 50septies, 52 to 55 and 56ter to 76bis applying to a child born before that date, so that child's base amount and age supplements come from the LGAF, not from the decree's base amount that both monthly amounts these bindings request include; article 121 lets the decree's article 5 prevail for a child who reaches 18 in the reform year. The graph excludes the older cohort and labels the omission, using age 6 or over in completed years on 1 January 2026 (BE-MC10, adopted by Max, 2026-12-07, d3517).",
+    "belgium_lgaf_child_candidate": "True for a person the federal LGAF amount schedule runs on as Child. No bound module imports this schedule, and the routing bridge returns none of its outputs. Its one importer at the pin, be/statutes/family_benefits/guaranteed_family_benefits.yaml, describes a pre-2019 guarantee layer, and the committed surface marks that module dense_unsupported. The monthly total this binding requests holds no entitlement test. In 2026 the graph writes false for every person with no Walloon stopgap (BE-MC10, adopted by Max, 2026-12-07, d3517).",
+    "belgium_family_benefits_child_candidate": "True for a person the regional routing bridge runs on as Child. The bridge picks the scheme from the graph's belgium_family_benefits_region code, and runs over the union of the four regional views. This excludes the Flemish and Walloon older cohorts and keeps Brussels and German-speaking Community candidates at reform amounts (BE-MC10, adopted by Max, 2026-12-07, d3517)."
   },
   "bindings": [
     {
@@ -49,12 +50,7 @@
       "sha256": "6dab96b7260c8a38d06eee900a8e2192d1ec8654a9f11011ba901f7f76cc27fa",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2022-01-01",
-        "last_day": null,
-        "basis": "Every rule version in the module starts on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "amount_component",
       "variables": [
         "brussels_family_benefits_article_7_base_monthly_amount"
@@ -81,12 +77,7 @@
       "sha256": "71ce6d5c5f2a638b0ddc52c766ec8ffd1482725e82e45ba9f67048955bbc5649",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2025-09-01",
-        "last_day": null,
-        "basis": "The entitlement rules start on this day. No earlier version answers them. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "entitlement_and_payable_amount",
       "variables": [
         "brussels_family_benefits_eligible_monthly_amount",
@@ -115,12 +106,7 @@
       "sha256": "1614c71f0a59f27ae5e9b354d9fed4905dc83dde4176647c63061d8909d10bb1",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2022-01-01",
-        "last_day": null,
-        "basis": "The module's one rule and the base amounts it imports start on this day; the supplements it imports start earlier. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "amount_component",
       "variables": [
         "brussels_family_benefits_selected_monthly_amount"
@@ -147,12 +133,7 @@
       "sha256": "c77209b28ce08c572ec14645edb174ca99beab4fdff08c49be0814da0666f14f",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2021-09-01",
-        "last_day": null,
-        "basis": "Every rule version in the module starts on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "amount_component",
       "variables": [
         "brussels_family_benefits_article_9_social_supplement_monthly_amount"
@@ -179,12 +160,7 @@
       "sha256": "d121b02c1a0f4e2b871d1aa70b1b0d252a067b1b972629743bd61dab710385f5",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2025-01-01",
-        "last_day": null,
-        "basis": "The module's last versions, the 2025 annual supplement and the 2025-2027 indexation freeze, start on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "amount_component",
       "variables": [
         "german_speaking_community_family_benefits_selected_monthly_amount"
@@ -211,12 +187,7 @@
       "sha256": "b19ec68c3c94d5c869512e12cd2e620a9bcdd3034ddaf12d2bce04858083d3b5",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2025-01-01",
-        "last_day": null,
-        "basis": "The module's own rules start on 2019-01-01, and the amounts it imports have their last versions from this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "entitlement_and_payable_amount",
       "variables": [
         "german_speaking_community_family_benefits_eligible_monthly_amount",
@@ -245,12 +216,7 @@
       "sha256": "bd8cd97a540cdf83ac71592f86e0c1dcd6edc3d01a169d000cf823a836496f32",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2019-01-01",
-        "last_day": null,
-        "basis": "Every rule version in the module starts on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "amount_component",
       "variables": [
         "flanders_family_benefits_selected_monthly_amount"
@@ -277,12 +243,7 @@
       "sha256": "818ae27ec259e3f0bc7ba10119a356d62341ea6e09fd221dd98bcc2351419d09",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2019-01-01",
-        "last_day": null,
-        "basis": "Every rule version in the module and in the amounts it imports starts on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "entitlement_and_payable_amount",
       "variables": [
         "flanders_family_benefits_eligible_monthly_amount",
@@ -311,12 +272,7 @@
       "sha256": "0b1de350ca08f518f79c97b151e0055ba17a186837eeeeb9b38527d1fbfda2fa",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2020-01-01",
-        "last_day": null,
-        "basis": "Every rule version in the module starts on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "amount_component",
       "variables": [
         "wallonia_family_benefits_selected_monthly_amount"
@@ -343,12 +299,7 @@
       "sha256": "6bcd10fefa6e0ba3a54fbc51cfc8d4f2ed8d182ad81f3e1241b1aa01b7ce3734",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2020-01-01",
-        "last_day": null,
-        "basis": "Every rule version in the module and in the amounts it imports starts on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "entitlement_and_payable_amount",
       "variables": [
         "wallonia_family_benefits_eligible_monthly_amount",
@@ -377,12 +328,7 @@
       "sha256": "fff8a556a84e6017b7fc878b58e5ed5c007974b849e5cdeed858f57e5020e7ce",
       "entity": "person",
       "engine_entity": "Person",
-      "period": "2025-09",
-      "rule_dates": {
-        "first_day": "2014-01-01",
-        "last_day": null,
-        "basis": "The module's latest rule version starts on this day. Nominal reform amounts, not indexed; the rules declare no end date."
-      },
+      "period": "2026-01",
       "role": "superseded_federal_schedule",
       "variables": [
         "belgium_lgaf_selected_monthly_indexed_amount"
@@ -401,7 +347,34 @@
           }
         }
       ],
-      "notes": "The federal amount schedule of the Loi generale relative aux allocations familiales. The one variable requested, the monthly total, holds no entitlement rule or event test, and age only picks its article 44 age supplement (0 below 6), so at the closure's rank default of 1 it pays every row the view admits. The article 44ter annual supplement has age and beneficiary conditions of its own and is outside the binding. The September 2025 graph runs this binding with an all-false selector and accounts for its 18 Child roots in the input closure. The empty view gives the declared outside value to every row, consistent with the decision to omit a Walloon stopgap (BE-MC10, adopted by Max, 2026-12-07, d3517). Keep the output out of downstream inputs and regional totals to avoid double counting. The birth allowance and adoption premium read no birth or adoption event and are never requested."
+      "notes": "The federal amount schedule of the Loi generale relative aux allocations familiales. The one variable requested, the monthly total, holds no entitlement rule or event test, and age only picks its article 44 age supplement (0 below 6), so at the closure's rank default of 1 it pays every row the view admits. The article 44ter annual supplement has age and beneficiary conditions of its own and is outside the binding. The January 2026 graph runs this binding with an all-false selector and accounts for its 18 Child roots in the input closure. The empty view gives the declared outside value to every row, consistent with the decision to omit a Walloon stopgap (BE-MC10, adopted by Max, 2026-12-07, d3517). Keep the output out of downstream inputs and regional totals to avoid double counting. The birth allowance and adoption premium read no birth or adoption event and are never requested."
+    },
+    {
+      "id": "belgium_family_benefits_regional_routing",
+      "rulespec_path": "be/statutes/family_benefits/regional_routing.yaml",
+      "sha256": "408e73587e60d91136f80a71612802cb8c111f7ea5baf5abaeecb772c43c2413",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2026-01",
+      "role": "regional_bridge",
+      "variables": [
+        "belgium_family_benefits_eligibility_gated_monthly_amount"
+      ],
+      "relations_declared": false,
+      "imports_declared": true,
+      "root_input_count": 107,
+      "views": [
+        {
+          "logical_entity": "Child",
+          "selector": {
+            "column": "belgium_family_benefits_child_candidate"
+          },
+          "outside": {
+            "belgium_family_benefits_eligibility_gated_monthly_amount": 0.0
+          }
+        }
+      ],
+      "notes": "The bridge over the four regional schemes: it returns the chosen scheme's eligible monthly amount by belgium_family_benefits_region (0 Flanders, 1 Brussels, 2 Wallonia, 3 German-speaking Community; any other code returns 0). Its ungated output skips the schemes' entitlement gates and is not requested. No graph may add the bridge's output to the four regional amounts."
     }
   ],
   "keying_note": "Each Axiom-bound node is to carry its own binding entry, the rulespec and engine pin blocks, the entity names and its period, plus a digest of exactly those values, never this file's SHA-256. Otherwise an edit to one scheme's binding would re-key every other scheme's nodes. Which graph nodes consume which binding is the composer's business, not this resource's."

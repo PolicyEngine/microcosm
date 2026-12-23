@@ -634,20 +634,18 @@ def test_the_packaged_mapping_gate_reads_the_stages_own_record_on_its_frame(
     result, _ = _run(clones)
     assert _copies(result.frame.table("household")).any()
     gates = json.loads(files("microcosm.build.uk").joinpath("checks.json").read_text())
-    (entry,) = [
-        gate
+    (parameters,) = [
+        gate["parameters"]
         for gate in gates["checks"]
         if gate["id"] == "uk_high_value_copy_area_mapping_integrity"
     ]
-    assert entry["check"] == "uk_stage_atomic_mapping_integrity"
-    parameters = entry["parameters"]
     payloads = toy_conditioned_support_payloads()
 
     def gate(evidence):
         return uk_stage_health_gate(
             evidence=evidence,
             stage=parameters["stage"],
-            check="atomic_mapping_integrity",
+            check=parameters["check"],
             parameters=parameters,
             frame=result.frame,
             geography=uk_spine_geography_binding(
@@ -895,11 +893,11 @@ def _copy_area_gate(frame: Frame):
     from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
 
     gates = json.loads(files("microcosm.build.uk").joinpath("checks.json").read_text())
-    (entry,) = [
-        gate for gate in gates["checks"] if gate["id"] == "uk_copy_area_agreement"
+    (parameters,) = [
+        gate["parameters"]
+        for gate in gates["checks"]
+        if gate["id"] == "uk_copy_area_agreement"
     ]
-    assert entry["check"] == "uk_stage_copy_area_agreement"
-    parameters = entry["parameters"]
     assert parameters["rescaled_by_copy_layer"] == {
         "high_value_support": ["council_tax", "council_tax_rebate"]
     }
@@ -910,7 +908,7 @@ def _copy_area_gate(frame: Frame):
     return uk_stage_health_gate(
         evidence={"stage": parameters["stage"]},
         stage=parameters["stage"],
-        check="copy_area_agreement",
+        check=parameters["check"],
         parameters=parameters,
         frame=frame,
     )

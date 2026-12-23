@@ -24,20 +24,16 @@ Two kinds of comparison:
   wages and, in the shared ACS run, 2 short-term capital gains, 5 private
   pensions and 2 mortgage balances by floating-point rounding alone (at most
   2.5e-15 of the value, none between zero and non-zero), so they were
-  recorded once more. scikit-learn 1.10.0 (microcosm#2239) computes the sign
-  classifier's weighted bin edges with one call per column instead of one
-  per edge; on the same code it gives the same tables as 1.9.1, so only the
-  recorded versions moved. QRF draws are bitwise reproducible only within one
+  recorded once more. QRF draws are bitwise reproducible only within one
   platform (see ``docs/graph-qrf-cross-platform.md``), so the digests are
   kept per operating system and machine. Only macOS arm64 is recorded:
   Linux x86_64 (CI's platform) had digests under scikit-learn 1.8.0, recorded
-  under Docker emulation on Apple silicon, and has none since 1.9.1, so these
+  under Docker emulation on Apple silicon, and has none for 1.9.1, so these
   tests skip there and the in-process comparisons cover it. They are checked
   only where the platform and the versions of the libraries that compute the
-  draws match ``_RECORDED_DEPENDENCIES``; elsewhere they skip. Those
-  versions must be the ones ``uv.lock`` holds, so a lock change that moves
-  one of them fails here until the versions are recorded again, with the
-  digests where the outputs move.
+  draws match the recording (``_RECORDED_DEPENDENCIES``); elsewhere they
+  skip. Those versions must be the ones ``uv.lock`` holds, so a lock change
+  that moves one of them fails here until the digests are recorded again.
 
 A change that is meant to move these outputs records new digests from its
 own code on each recorded platform, says why the outputs move, and updates
@@ -121,16 +117,12 @@ _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict]] = {
 }
 
 
-#: Versions of the libraries that compute the draws, which the digests are
-#: checked under: those ``uv.lock`` holds. The digests were recorded under
-#: scikit-learn 1.9.1 and no longer match the current code on macOS arm64
-#: (microcosm#2210). On the same code 1.10.0 gives the tables that 1.9.1
-#: gives (microcosm#2239).
+#: Versions of the libraries that compute the draws, on the recording.
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.10.0",
+    "scikit-learn": "1.9.1",
     "quantile-forest": "1.5.0",
 }
 

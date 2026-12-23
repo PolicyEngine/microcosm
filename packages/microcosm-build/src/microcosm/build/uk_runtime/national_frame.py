@@ -10,11 +10,11 @@ Frame. Provenance cannot live in the Frame: ``Frame.metadata`` freezes to
 plain values (no ``Path``), ``__slots__`` blocks attributes, and Frame
 operations hard-construct ``Frame(...)`` so a subclass sheds its type.
 
-Mass accounting rule for stages: a table-reshaping stage builds a new Frame
-via :func:`uk_national_frame`, which shares the columns it is given, with an
-explicitly extended ``mass_log``; a weight-only update on unchanged tables
-goes through :meth:`Frame.with_weights`, which enforces the forward-only kind
-transition and appends the record itself.
+Mass accounting rule for stages: a table-reshaping stage hard-constructs a
+new Frame via :func:`uk_national_frame` with an explicitly extended
+``mass_log``; a weight-only update on unchanged tables goes through
+:meth:`Frame.with_weights`, which enforces the forward-only kind transition
+and appends the record itself.
 
 The ``household_weight`` column itself is a materialized export contract,
 not carrier state (``engine_tables`` regenerates it from the typed weights
@@ -39,17 +39,13 @@ from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_colu
 from microcosm.frame import (
     EntitySchema,
     Frame,
-    MassChange,
     MassChangeRecord,
     WeightKind,
     Weights,
-    copy_for_pandas_writes,
     engine_tables,
-    fragmentation_warnings_silenced,
     put_frame_table,
     read_frame_table,
 )
-from microcosm.frame.table_copies import copy_table
 
 __all__ = [
     "UK_BUILD_IDENTIFIER_COLUMNS",
@@ -460,40 +456,18 @@ def load_uk_national_frame(
     """Load a compact UK single-year H5 as a validated Frame plus provenance."""
 
     payload, fingerprint, input_path = _read_uk_national_tables(path)
-    frame = _with_contiguous_tables(
-        uk_national_frame(
-            person=payload["person"],
-            benunit=payload["benunit"],
-            household=payload["household"],
-            time_period=payload["time_period"],
-            weight_kind=payload["household_weight_kind"],
-            mass_log=payload["mass_log"],
-            isa_income_contract=payload["isa_income_contract"],
-            savings_income_projection=payload["savings_income_projection"],
-        )
+    frame = uk_national_frame(
+        person=payload["person"],
+        benunit=payload["benunit"],
+        household=payload["household"],
+        time_period=payload["time_period"],
+        weight_kind=payload["household_weight_kind"],
+        mass_log=payload["mass_log"],
+        isa_income_contract=payload["isa_income_contract"],
+        savings_income_projection=payload["savings_income_projection"],
     )
     validate_uk_national_frame(frame)
     return frame, UKStagingProvenance(source_h5=input_path, fingerprint=fingerprint)
-
-
-def _with_contiguous_tables(frame: Frame) -> Frame:
-    """``frame`` with each table copied once, so each column lies in one piece.
-
-    A UK single-year H5 is stored in PyTables' table format, which gives back
-    a table's rows one after another: the values of one number column lie a
-    whole row apart. NumPy can round a sum of products over such a column
-    differently from one over a contiguous column, so both UK loaders make this
-    one copy, in the block layout ``DataFrame.copy(deep=True)`` gives.
-    """
-
-    return Frame.adopt(
-        {entity: copy_table(frame.table(entity)) for entity in frame.entities},
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
 
 
 def uk_national_frame(
@@ -520,27 +494,11 @@ def uk_national_frame(
     The typed household weights are built from ``household_weights`` when
     supplied, otherwise from a legacy input ``household_weight`` column. The
     stored carrier table never keeps that export column; materialization
-    regenerates it from the typed vector. ``Frame.adopt`` enforces the
+    regenerates it from the typed vector. The Frame constructor enforces the
     structural invariants the shadow carrier never checked: group ids unique
     and sorted ascending, membership equality in both directions, global
     column uniqueness, weight health, and the UK invariant that a benunit's
     members share a household.
-
-    No table is copied: the frame holds DataFrames of its own over the memory
-    of the columns it is given. The caller may go on writing to its DataFrames
-    through pandas, which copies a column before it changes it. A write into
-    the memory itself (``np.copyto``, ``ufunc.at``, an array made writable)
-    would reach the frame, so a step makes those only on arrays it built,
-    before it calls this. As with ``Frame.replace_tables``, the columns are
-    recorded for ``Frame.check_shared_columns`` only once a later operation
-    shares them. Nor does this compare the columns an earlier operation
-    recorded, as the ``Frame`` constructor does: a later check of the new
-    frame compares those it still holds.
-
-    Tables read straight from a UK single-year H5 have number columns that are
-    spread out in memory, which can change the last digit of a sum of products
-    over them. Load such a file with ``load_uk_national_frame`` or
-    ``load_uk_rowwise_dataset``, which copy each table once.
     """
 
     period = "" if time_period is None else str(time_period)
@@ -561,11 +519,7 @@ def uk_national_frame(
         kind=weight_kind,
     )
     _assert_uk_benunit_nesting(person)
-    carrier_household = copy_for_pandas_writes(household)
-    if "household_weight" in carrier_household.columns:
-        # ``del`` leaves the other columns where they are; ``DataFrame.drop``
-        # can copy the columns that share a pandas block with the dropped one.
-        del carrier_household["household_weight"]
+    carrier_household = household.drop(columns=["household_weight"], errors="ignore")
     from microcosm.frame.adapters.policyengine_uk import (
         UK_ISA_INCOME_CONTRACT,
         UK_ISA_INCOME_CONTRACT_ATTR,
@@ -588,12 +542,8 @@ def uk_national_frame(
         rule = uk_savings_income_projection_from(savings_income_projection)
         if rule != UK_SAVINGS_INCOME_PROJECTION:
             metadata[UK_SAVINGS_INCOME_PROJECTION_ATTR] = rule
-    return Frame.adopt(
-        tables={
-            "person": copy_for_pandas_writes(person),
-            "benunit": copy_for_pandas_writes(benunit),
-            "household": carrier_household,
-        },
+    return Frame(
+        tables={"person": person, "benunit": benunit, "household": carrier_household},
         schema=UK_NATIONAL_SCHEMA,
         weights={"household": weights},
         mass_log=mass_log,
@@ -647,14 +597,15 @@ def uk_household_mass_conservation_receipt(
     through untouched, so old and new totals agree and the declared factor is
     1.0. The terminal family gate requires exactly this record under the
     stage's own reason, so a build whose stage moved household mass, or never
-    ran, fails by name (the E8 pattern, now on every source stage). It is the
-    record :meth:`Frame.with_weights` appends for the same weights, made
-    without building a frame."""
+    ran, fails by name (the E8 pattern, now on every source stage)."""
 
-    return frame._checked_weight_change(
-        "household",
-        frame.weights_for("household"),
-        mass=MassChange(factor=1.0, reason=reason),
+    total = float(frame.weights_for("household").total)
+    return MassChangeRecord(
+        entity="household",
+        old_total=total,
+        new_total=total,
+        declared_factor=1.0,
+        reason=reason,
     )
 
 
@@ -1062,14 +1013,13 @@ def uk_release_identifier_tables(
                 build, whole_build[entity], whole_release[entity], label=entity
             )
         )
-        renumbered = copy_for_pandas_writes(table)
+        renumbered = table.copy()
         renumbered[column] = release.astype(table[column].dtype)
-        with fragmentation_warnings_silenced():
-            renumbered.insert(
-                renumbered.columns.get_loc(column) + 1,
-                UK_BUILD_IDENTIFIER_COLUMNS[entity],
-                build,
-            )
+        renumbered.insert(
+            renumbered.columns.get_loc(column) + 1,
+            UK_BUILD_IDENTIFIER_COLUMNS[entity],
+            build,
+        )
         result[entity] = renumbered
     person = result["person"]
     for entity, column in _UK_PERSON_MEMBERSHIP_COLUMNS.items():
@@ -1300,8 +1250,7 @@ def uk_release_export_frame(frame: Frame, *, line: str | None = None) -> Frame:
     ``line`` passes unchanged: a household table with a consumer name and no
     ladder name is not renamed again, since the release cut's gates re-export
     the candidate they load (microcosm#931), and one with both is refused.
-    The columns this frame shares are checked first, because a later check of
-    the new frame can't see those that are dropped or built anew below.
+    The tables are copied below, so shared columns are checked first.
     """
 
     from .geography_ladder import UK_EXPORT_AREA_CODE_COLUMNS, export_area_code_columns

@@ -1,1 +1,0 @@
-A country's own transport graph may now name `takeup.compare@1`, the kernel that compares a population with published totals. Until now only an extension could, as New Zealand's does. No packaged graph changes.

@@ -244,50 +244,6 @@ def test_pooled_frames_keep_shared_sernums_apart_and_in_id_order() -> None:
     assert frame_frs_years(frame, pool).tolist() == [2024] * 4 + [2023] * 4 + [2022] * 4
 
 
-def test_minting_a_years_ids_copies_no_other_column(monkeypatch) -> None:
-    """An older year's frame gets new id columns and shares the rest with the
-    frame it was given, which keeps its own ids."""
-
-    from microcosm.build.uk_runtime.frs_pool import mint_frs_frame_ids
-    from microcosm.frame import Frame
-    from test_support.microcosm_build.frame_contents import (
-        frame_constructor_calls,
-        frame_contents_sha256,
-    )
-
-    pool = uk_frs_pool(_THREE)
-    year_frame = _year_frame([3, 8], 10.0)
-    given = frame_contents_sha256(year_frame)
-    minted_tables = mint_frs_pool_ids(
-        {entity: year_frame.table(entity) for entity in year_frame.entities},
-        pool=pool,
-        vintage="2022_23",
-    )
-    copied = Frame(
-        minted_tables,
-        year_frame.schema,
-        {"household": year_frame.weights_for("household")},
-        year_frame.strata,
-        mass_log=year_frame.mass_log,
-        metadata=year_frame.metadata,
-    )
-    constructor_calls = frame_constructor_calls(monkeypatch)
-
-    minted = mint_frs_frame_ids(year_frame, pool=pool, vintage="2022_23")
-
-    assert constructor_calls == []
-    assert frame_contents_sha256(minted) == frame_contents_sha256(copied)
-    assert frame_contents_sha256(year_frame) == given
-    assert np.shares_memory(
-        minted.table("person")["age"].to_numpy(),
-        year_frame.table("person")["age"].to_numpy(),
-    )
-    for column in ("person_id", "person_household_id", "person_benunit_id"):
-        assert not minted.table("person")[column].equals(
-            year_frame.table("person")[column]
-        ), column
-
-
 def test_by_frs_year_runs_each_year_and_rejoins_the_rows() -> None:
     from microcosm.build.uk_runtime.frs_pool import by_frs_year
 
@@ -600,7 +556,6 @@ def _signal_gate(receipt):
     return _evaluate_stage_health(
         EvidenceContext(artifacts={"stage_evidence": {_LEAVES: receipt}}),
         _SIGNAL_CHECK,
-        "source_signal",
     )
 
 
@@ -697,11 +652,10 @@ def test_no_check_that_reads_the_frame_is_declared_on_a_pooled_stage() -> None:
     # The root and the raw-tab stages, and the two stages the spine build
     # runs once per year at that year's rules (spine_build._frs_year_rules).
     pooled = UK_FRS_RAW_TAB_STAGES | {"frs_disability", "frs_education_grant_split"}
-    # Each stage receipt check is declared as ``uk_stage_<check>``.
     declared = {
-        (str(entry.parameters["stage"]), entry.gate.removeprefix("uk_stage_"))
+        (str(entry.parameters["stage"]), str(entry.parameters["check"]))
         for entry in load_country_spec("uk").gates.gates
-        if entry.gate.startswith("uk_stage_") and entry.parameters["stage"] in pooled
+        if entry.gate == "stage_health" and entry.parameters["stage"] in pooled
     }
 
     assert not {check for _, check in declared} & _STAGE_HEALTH_FRAME_CHECKS

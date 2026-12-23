@@ -122,9 +122,7 @@ class UKSampledSpineRootTransform:
         )
         # Graph populations use row positions as their internal alignment
         # index. Frame sampling preserves source DataFrame indexes by design,
-        # so normalize those indexes at this adapter boundary. ``reset_index``
-        # gives new DataFrames over the sampled columns, which the new frame
-        # takes over without copying them.
+        # so normalize those indexes at this adapter boundary.
         tables = {
             entity: sampled.table(entity).reset_index(drop=True)
             for entity in sampled.entities
@@ -132,7 +130,7 @@ class UKSampledSpineRootTransform:
         tables.update(
             {name: sampled.link(name).reset_index(drop=True) for name in sampled.links}
         )
-        return Frame.adopt(
+        return Frame(
             tables,
             sampled.schema,
             {

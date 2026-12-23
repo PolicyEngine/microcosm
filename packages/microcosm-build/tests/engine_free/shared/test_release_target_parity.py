@@ -437,10 +437,9 @@ def _load_generator():
 
 
 class TestS1501AttainmentAdjudication:
-    """The pinned ACS S1501 cells bind only with --cps-educational-attainment.
-
-    The generator records their exclusion from the default build (microcosm#297).
-    """
+    """microcosm#297: the ACS S1501 attainment cells ride a future feed cut and
+    bind only in a --cps-educational-attainment build, so the generator must
+    already carry their fenced off-by-default exclusion."""
 
     def test_s1501_fact_ids_familize_to_the_adjudicated_family(self) -> None:
         from microcosm.build.us_runtime.release_target_parity import (

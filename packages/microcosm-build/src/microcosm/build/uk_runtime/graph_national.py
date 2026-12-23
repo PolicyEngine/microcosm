@@ -85,7 +85,6 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 
-from ..check_registry import check_bindings
 from . import (
     calibration_run,
     full_measure,
@@ -97,7 +96,7 @@ from . import (
     national_doctrine,
 )
 from . import support_floor as support_floor_rules
-from .battery_bindings import uk_gate_registry_modules
+from .battery_bindings import UK_GATE_REGISTRY, uk_gate_registry_modules
 from .cgt_projection import UK_CGT_PROJECTION_ARTIFACT_KEY
 from .content_identity import uk_frame_content_identity
 from .diagnostics import uk_target_geography_levels
@@ -1311,7 +1310,7 @@ class UKNationalGateKernel(_NationalKernel):
             gates,
             stage,
             EvidenceContext(frame=frame, artifacts=artifacts),
-            registry=check_bindings("uk"),
+            registry=UK_GATE_REGISTRY,
         )
         blocking = report.blocking_outcomes(release_candidate=False)
         report_payload = gate_phase_report_payload(report, gates=gates)
@@ -1596,7 +1595,7 @@ def replay_uk_national_gate_battery(
         # covers the eight entries and must never make a shippability claim;
         # shippability comes only from the release-cut certification.
         release_candidate=False,
-        registry=check_bindings("uk"),
+        registry=UK_GATE_REGISTRY,
         release_evidence={"calibration_diagnostics_sha256": diagnostics_sha256},
     )
     battery.record_phase(report)
@@ -1689,7 +1688,7 @@ def replay_uk_dense_gate_battery(
         release_id=release_id or UK_DENSE_UNBOUND_RELEASE_ID,
         report_path=report_path,
         release_candidate=release_candidate,
-        registry=check_bindings("uk"),
+        registry=UK_GATE_REGISTRY,
     )
     battery.record_phase(GatePhaseReport(stage, projected))
     battery.enforce(stage, mode=BlockingMode.MARKS_ARTIFACT)

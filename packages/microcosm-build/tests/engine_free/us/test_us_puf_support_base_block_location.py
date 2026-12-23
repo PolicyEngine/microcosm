@@ -22,7 +22,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import microcosm.build.us_runtime.block_location as block_location_module
 from microcosm.build.gates import GateResult
 from microcosm.build.outer_stage_runtime import frame_identity
 from microcosm.build.us_runtime.block_location import (
@@ -177,21 +176,21 @@ def _location_args(tmp_path: Path, **overrides) -> SimpleNamespace:
 
 
 def _locate(builder, args: SimpleNamespace, frame):
-    """The block draw, inside a check run of its own, as each run opens.
+    """The block draw, inside a gate battery of its own, as each run arms.
 
-    The draw runs alone, so its check run is a sample build's: the stages
-    before it, which never ran here, do not stop it, while its own failures
-    still do unless the run's allow flag waives them.
+    The draw runs alone, so its battery is a sample build's: the gates before
+    it, which never ran here, do not stop it, while its own failures still
+    do unless the run's allow flag waives them.
     """
 
-    check_run_args = SimpleNamespace(
+    battery_args = SimpleNamespace(
         out=args.out,
         asec_max_households=1,
         block_ladder_artifact=args.block_ladder_artifact,
         location_rule=args.location_rule,
         allow_geography_ladder_gate_failures=args.allow_geography_ladder_gate_failures,
     )
-    with builder._base_check_run(check_run_args):
+    with builder._armed_base_gate_battery(battery_args):
         return builder._block_v1_household_location(args, frame)
 
 
@@ -476,11 +475,7 @@ def test_block_v1_location_gate_failure_aborts_unless_allowed(
         failures=("tract_geoid: 1 row",),
         details={},
     )
-    # The block draw's check calls the gate on its own module, not through a
-    # global of the builder.
-    monkeypatch.setattr(
-        block_location_module, "us_block_location_gate", lambda *_a, **_k: failing
-    )
+    monkeypatch.setattr(builder, "us_block_location_gate", lambda *_a, **_k: failing)
     frame = _located_source_frame()
 
     with pytest.raises(

@@ -17,7 +17,7 @@ from test_support.microcosm_build.us_fiscal_refresh_builder import (
     ssi_prior_final_artifact_payload,
 )
 from test_support.microcosm_build.us_national_gate_battery import (
-    open_national_check_run,
+    armed_national_gate_battery,
 )
 
 
@@ -325,8 +325,8 @@ def test_enforce_ssi_delivery_returns_batch_failures_and_writes_the_basis(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    with open_national_check_run(builder, tmp_path / "out"):
-        failures, delivery = builder._enforce_ssi_take_up_delivery(
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
             diagnostics,
             targets=_SSI_BAND_TARGETS,
             release_dir=release_dir,
@@ -334,8 +334,8 @@ def test_enforce_ssi_delivery_returns_batch_failures_and_writes_the_basis(
         )
 
     assert failures
-    # The returned check's verdict is the manifest receipt for this run.
-    assert not delivery.verdict.passed
+    # The returned gate result is the manifest receipt for this run.
+    assert not gate_result.passed
     assert all(failure.startswith("SSI take-up deliver") for failure in failures)
     assert any("--ssi-take-up-prior-weight-basis" in failure for failure in failures)
     written_path = release_dir / "us_ssi_take_up.json"
@@ -362,8 +362,8 @@ def test_enforce_ssi_delivery_passes_in_tolerance_and_writes_nothing(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    with open_national_check_run(builder, tmp_path / "out"):
-        failures, delivery = builder._enforce_ssi_take_up_delivery(
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
             diagnostics,
             targets=_SSI_BAND_TARGETS,
             release_dir=release_dir,
@@ -371,9 +371,9 @@ def test_enforce_ssi_delivery_passes_in_tolerance_and_writes_nothing(
         )
 
     assert failures == []
-    assert delivery.verdict.passed
+    assert gate_result.passed
     # No fences on this sparse-shaped call: full enforcement documented.
-    assert delivery.verdict.details["adjudication_fenced_band_keys"] == []
+    assert gate_result.details["adjudication_fenced_band_keys"] == []
     assert not (release_dir / "us_ssi_take_up.json").exists()
 
 
@@ -395,8 +395,8 @@ def test_enforce_ssi_delivery_survives_unwritable_retry_artifact(
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
-    with open_national_check_run(builder, tmp_path / "out"):
-        failures, delivery = builder._enforce_ssi_take_up_delivery(
+    with armed_national_gate_battery(builder, tmp_path / "out"):
+        failures, gate_result = builder._enforce_ssi_take_up_delivery(
             diagnostics,
             targets=_SSI_BAND_TARGETS,
             release_dir=release_dir,
@@ -404,7 +404,7 @@ def test_enforce_ssi_delivery_survives_unwritable_retry_artifact(
         )
 
     assert failures
-    assert not delivery.verdict.passed
+    assert not gate_result.passed
     assert failures[0].startswith("SSI take-up delivery failed:")
     assert any("could NOT be written" in failure for failure in failures)
     # json.dumps runs before write_text, so no partial artifact exists.

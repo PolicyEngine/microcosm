@@ -1262,8 +1262,8 @@ def test_holdout_needs_the_state_cd_surface(tmp_path) -> None:
         soi_mode="state",
         cd_holdout_fraction=0.1,
     )
-    # The refusal comes before any check, so the step runs without the check
-    # run it opens for its checks.
+    # The refusal comes before any gate, so the stage runs without the gate
+    # battery it arms for its gates.
     with pytest.raises(SystemExit, match="needs --soi-mode state_cd"):
         module.do_materialize.__wrapped__(args)
     assert module._cd_holdout_fraction(

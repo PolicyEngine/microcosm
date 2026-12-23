@@ -276,6 +276,7 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
         _GUIDELINE_HELPER_FORMULAS,
         _SOCIAL_SECURITY_HELPER_FORMULAS,
         _PARENT_LINK_FORMULAS,
+        _OWN_RECORD_FORMULAS,
         _PACKAGE_DATA_FORMULAS,
     ):
         triaged.update(
@@ -287,11 +288,15 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
             name: {"np.searchsorted("}
             for name in (
                 "aca_required_contribution_percentage",
+                "ak_ui_max_weeks",
                 "ca_premium_subsidy_applicable_percentage",
                 "ct_temporary_premium_assistance_enhanced_contribution_percentage",
                 "md_premium_assistance_target_contribution_percentage",
                 "nm_premium_assistance_target_contribution_percentage",
+                "pa_ui_weekly_benefit_amount",
                 "ri_rimap_applicable_percentage",
+                "wa_rca_immigration_window_eligible",
+                "wi_chip_premium",
             )
         }
     )
@@ -316,7 +321,7 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
             "hud_utility_allowance": {"utility_allowance_schedule()"},
             # A lexical collision: ndarray.reshape matches the converter's
             # module helper named reshape. Actual sums use axis=1 on brackets.
-            "ny_supplemental_tax": {"get_previous_threshold()"},
+            "ny_supplemental_tax_phase_in_fraction": {"get_previous_threshold()"},
             # These cross-person joins are permitted only after the frame
             # precondition proves positive claiming IDs stay in the household;
             # medicaid_non_filer_member_sum and the parent-link helpers resolve
@@ -332,7 +337,9 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
                 "medicaid_non_filer_member_sum()",
             },
             "medicaid_household_size": {"medicaid_household_sum()"},
-            "medicaid_household_pregnancies": {"medicaid_household_sum()"},
+            "medicaid_household_pregnancies": {
+                "expected_children_from_other_members()"
+            },
             "medicaid_claimed_by_parent_in_tax_unit": {
                 "medicaid_known_claim_by_named_parent()",
                 "unlinked_parent()",
@@ -352,7 +359,7 @@ def test_population_aggregate_list_matches_installed_engine_sources() -> None:
         "\n".join(f"{name}:{source_digests[name]}" for name in sorted(triaged)).encode()
     ).hexdigest()
     assert triaged_digest == (
-        "4f632907d4a689e1cdc56c88447431c74b2a4cb795a981d2422081212387dee1"
+        "8476893b72964dcaf278d605538c3a5a89d2aab8ba694807257477c150e5dd59"
     ), triaged_digest
 
 
@@ -377,11 +384,52 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         # The offset dates the July 1 whose SNAP or SSI parameters apply, not a
         # data read.
         "mn_msa_housing_assistance": {".offset(6"},
+        # policyengine-us 2.239.23: the offset dates the rule that applies to a
+        # benefit year or a half-year, not a data read.
+        "az_ui_max_weeks": {".offset(int"},
+        "co_ui_maximum_benefit_amount": {".offset(6"},
+        "co_ui_weekly_benefit_amount": {".offset(6"},
+        "ga_ui_max_weeks": {".offset(6"},
+        "la_ui_max_weeks": {".offset(6"},
+        "la_ui_weekly_payable": {".offset(7"},
+        "nc_ui_max_weeks": {".offset(6"},
+        "nc_ui_monetarily_eligible": {".offset(7"},
+        "tn_ui_max_weeks": {".offset(6"},
+        "va_ui_max_weeks": {".offset(int"},
+        "va_ui_weekly_benefit_amount": {".offset(int"},
         # The twelve months of the year asked.
         "tx_ceap_eligible": {".offset(month_offset"},
-        "mt_liheap_categorical_eligibility": {".offset(month_offset"},
-        "mt_liheap_receives_ssi": {".offset(month_offset"},
+        "mt_liheap_categorical_eligibility": {
+            "application_months()",
+            "heating_season()",
+            "prior_reference_periods()",
+            "receives_tanf()",
+        },
+        "mt_liheap_receives_ssi": {
+            "application_months()",
+            "has_input_for_period()",
+            "prior_reference_periods()",
+        },
         "wi_wheap_categorically_eligible": {".offset(offset"},
+        # Months of the year asked; an offset into the next year dates parameters
+        # only (policyengine-us 2.239.23).
+        "mt_liheap_benefit_income": {
+            "application_months()",
+            "heating_season()",
+            "prior_reference_periods()",
+            "receives_tanf()",
+        },
+        "mt_liheap_eligible": {"application_months()", "heating_season()"},
+        "mt_liheap_income_limit": {"application_months()", "heating_season()"},
+        "mt_liheap_multiplier": {"application_months()", "heating_season()"},
+        "part_d_lis_deemed_in_second_half": {
+            ".offset(6",
+            "dated_ssi_receipt()",
+            "earliest_input_year()",
+            "full_benefit_medicaid_enrolled()",
+            "reported_msp_participation()",
+        },
+        "ri_works_dependent_care_deduction": {"_monthly_estimates()"},
         # The ACA helpers price the selected plan over the months of the year
         # asked and check its premium input at that year; the LTSS unearned
         # income fallback reads January to December of the year holding the
@@ -392,7 +440,12 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
             "has_federal_aca_ptc_subsidy()",
             "has_input_for_period()",
         },
-        "medicaid_ltss_gross_unearned_income": {"get_array(", "get_holder("},
+        "medicaid_ltss_gross_unearned_income": {
+            "annualized_ltss_unearned_source()",
+            "entered_ssi_unearned_income_mask()",
+            "get_holder(",
+            "sources_added_to_entered_ssi_unearned_income()",
+        },
         # Earlier periods only: the prior program year (a negative month
         # offset), the year before, the latest earlier stored year (uprated),
         # and IRMAA's year two years prior or, without one, the earliest
@@ -411,6 +464,13 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
             "get_array(",
             "get_holder(",
         },
+        # Earlier months or years only (policyengine-us 2.239.23).
+        "employment_income_last_year": {"get_array(", "get_holder("},
+        "mn_ccap_copay": {"_prior_months_in_eligibility_period()"},
+        "mo_ccs_copay": {"latest_assigned_fee_tier()"},
+        "wa_birth_to_three_eceap_income_eligible": {"eceap_income_and_basis()"},
+        "wa_eceap_income_eligible": {"eceap_income_and_basis()"},
+        "wa_eceap_risk_factor_eligible": {"eceap_income_and_basis()"},
         # The holder is read only at the period asked.
         "has_tin": {"get_holder(", "get_known_periods(", "get_array("},
         "medicaid_slcsp_relative_cost_index": {"get_array("},
@@ -427,17 +487,59 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         # walks the columns a year already holds. So each check answers as a
         # check of PERIOD alone would.
         "in_ala": {"get_holder(", "has_input_for_period()"},
-        "co_medicaid_ltss_income_trust_invalid": {"_explicit_colorado_county()"},
+        "co_medicaid_ltss_income_trust_invalid": {
+            "_explicit_colorado_county()",
+            "ltss_is_hospital_inpatient_at()",
+        },
         "is_receiving_unemployment_compensation": {"stored_start_month_index()"},
-        # LTSS (policyengine-us 2.180.7): these list a holder's periods and keep
-        # those that start no later than the month asked, cover it, or fall in
-        # the year holding it, or drop cached values; the CSRA and pathway
-        # checks of any period are presence checks, as above. The CSRA
-        # shortcut for a holder with no known period returns -1, the value its
-        # snapshot formula gives.
+        # LTSS (policyengine-us 2.239.23): most of these list a holder's
+        # periods and keep those that start no later than the month asked,
+        # cover it, or fall in the year holding it, or drop cached values; the
+        # CSRA and pathway checks of any period are presence checks, as above.
+        # The CSRA shortcut for a holder with no known period returns -1, the
+        # value its snapshot formula gives. The exception is the Pennsylvania
+        # and Wisconsin medically needy budgets in
+        # is_medicaid_ltss_income_eligible, which read months after the one
+        # asked and so can read the next year. No formula outside long-term
+        # care reads it, and Microcosm's source doesn't name it.
+        "medicaid_ltss_age_explicit_marker": {"get_holder("},
+        "medicaid_ltss_excluded_impairment_related_work_expenses": {
+            "compute_ltss_month_age()"
+        },
+        "medicaid_ltss_impairment_related_work_expenses": {
+            "compute_medicaid_ltss_irwe_exact64()"
+        },
+        "wa_medicaid_ltss_excluded_income": {"ltss_setting_at()"},
         "is_medicaid_ltss_income_eligible": {
+            ".offset(\n                            qm",
+            ".offset(1",
+            ".offset(_ak",
+            ".offset(_mi",
+            ".offset(_q_len",
+            ".offset(_qk",
+            ".offset(_qk6",
+            ".offset(_qk_a",
+            ".offset(_qk_pa",
+            ".offset(_rq_it",
+            ".offset(_sk",
+            ".offset(m_i",
+            ".offset(prev_m",
+            ".offset(rel",
+            "_annual_unearned_total64()",
+            "_b8_eval_reformed_for_non_direct()",
+            "_b8_row_explicit_at()",
             "_compute_individual_income_and_id_non_fsi_cp()",
+            "compute_ltss_month_age()",
+            "compute_medicaid_ltss_gross_earned_effective64()",
+            "entered_ssi_unearned_income_mask()",
+            "get_array(",
             "get_holder(",
+            "get_known_periods(",
+            "ltss_is_hospital_inpatient_at()",
+            "ltss_reported_unearned_income()",
+            "ltss_setting_at()",
+            "receives_ssi_for_period()",
+            "sources_added_to_entered_ssi_unearned_income()",
         },
         "medicaid_ltss_individual_countable_income": {
             "_compute_individual_income_and_id_non_fsi_cp()"
@@ -447,6 +549,7 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
             "_residual_period_match()",
             "get_array(",
             "get_holder(",
+            "ltss_is_hospital_inpatient_at()",
         },
         "medicaid_ltss_csra": {
             "_compute_batch4_csra_exact64()",
@@ -460,17 +563,29 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
             "_apply_precision_residual64()",
             "_compute_batch4_csra_exact64()",
             "_compute_individual_income_and_id_non_fsi_cp()",
+            "_is_variable_abolished()",
             "_probe_exact_formula64()",
             "_residual_period_match()",
             "_resolve_row_carried_pre_1989_flag()",
             "get_array(",
             "get_holder(",
+            "get_known_periods(",
+            "receives_ssi_for_period()",
         },
         "medicaid_ltss_financial_pathway": {
+            ".offset(prev_m",
+            ".offset(qm",
             "_compute_individual_income_and_id_non_fsi_cp()",
+            "compute_ltss_medicare_age()",
+            "compute_ltss_month_age()",
+            "compute_medicaid_ltss_gross_earned_effective64()",
+            "compute_medicaid_ltss_irwe_exact64()",
             "get_holder(",
             "get_known_periods(",
+            "ltss_is_hospital_inpatient_at()",
             "ltss_monthly_age_explicit_mask()",
+            "ltss_setting_at()",
+            "receives_ssi_for_period()",
         },
     }
     for reviewed_class in (
@@ -487,7 +602,7 @@ def test_forward_reads_match_the_reviewed_engine_sources() -> None:
         ).encode()
     ).hexdigest()
     assert reviewed_digest == (
-        "b5442f1935f259075643ef124874dae7f5bf1df757c5694e08cdaef8871209b4"
+        "ff260e71eacc80f87117b5ac75253096157f73e85fa39f2684c77640d927438e"
     ), reviewed_digest
 
 
@@ -503,14 +618,18 @@ def test_core_fills_a_missing_period_only_from_earlier_ones() -> None:
     Re-checked on core 3.43.0 (10 Dec 2026): its changes record parameter
     reads when tracing (the uprating index included), read the abolitions
     parameter untraced, and mark arrays read-only in a read-only simulation;
-    the fill rule is unchanged."""
+    the fill rule is unchanged. Re-checked on core 3.49.37 (22 Dec 2026): its
+    changes add optional calculation counts and dependency recording, read the
+    abolition switch at the source periods of a month or year conversion, keep
+    conversions out of the macro cache, and stop macro-cache writes after a
+    spiral; the fill rule is unchanged."""
     import inspect
 
     from policyengine_core.simulations import Simulation
 
     source = inspect.getsource(Simulation._calculate)
     assert hashlib.sha256(source.encode()).hexdigest() == (
-        "bfe91644ec831eeab7a2836faf8ae6280ed3c3815f42d34d0a2faaf6d3c9ec56"
+        "57075153fe8a7a126115f16f47d8b6489f08f9b265c54c40a7210d3afd430a27"
     )
 
 

@@ -29,7 +29,7 @@
           "outcomes": [
             {
               "entry": "uk_local_geography_ladder_post_calibration",
-              "check": "uk_spine_agreement",
+              "check": "spine_agreement",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -44,7 +44,7 @@
             },
             {
               "entry": "uk_local_target_fit",
-              "check": "uk_target_fit",
+              "check": "target_fit",
               "criticality": "release_blocking",
               "status": "passed",
               "blocking": false,
@@ -60,7 +60,7 @@
             },
             {
               "entry": "uk_local_weight_ess",
-              "check": "uk_weight_ess",
+              "check": "weight_ess",
               "criticality": "release_blocking",
               "status": "failed",
               "blocking": true,
@@ -106,7 +106,7 @@
           "outcomes": [
             {
               "entry": "uk_high_value_homes_benchmarks",
-              "check": "uk_high_value_home_benchmarks",
+              "check": "high_value_home_benchmarks",
               "criticality": "diagnostic",
               "status": "failed",
               "blocking": false,
@@ -123,7 +123,7 @@
             },
             {
               "entry": "uk_high_value_homes_support",
-              "check": "uk_high_value_home_support",
+              "check": "high_value_home_support",
               "criticality": "diagnostic",
               "status": "passed",
               "blocking": false,

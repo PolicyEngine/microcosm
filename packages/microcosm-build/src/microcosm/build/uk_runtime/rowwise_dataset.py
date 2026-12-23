@@ -913,7 +913,6 @@ def load_uk_rowwise_dataset(path: str | Path):
     from microcosm.build.uk_runtime.national_frame import (
         UKStagingProvenance,
         _read_uk_national_tables,
-        _with_contiguous_tables,
         uk_national_frame,
         validate_uk_national_frame,
     )
@@ -927,17 +926,15 @@ def load_uk_rowwise_dataset(path: str | Path):
                 columns={ARTIFACT_CLONE_INDEX_COLUMN: ladder_clone_index_column(entity)}
             )
         tables[entity] = table
-    frame = _with_contiguous_tables(
-        uk_national_frame(
-            person=tables["person"],
-            benunit=tables["benunit"],
-            household=tables["household"],
-            time_period=payload["time_period"],
-            weight_kind=payload["household_weight_kind"],
-            mass_log=payload["mass_log"],
-            isa_income_contract=payload["isa_income_contract"],
-            savings_income_projection=payload["savings_income_projection"],
-        )
+    frame = uk_national_frame(
+        person=tables["person"],
+        benunit=tables["benunit"],
+        household=tables["household"],
+        time_period=payload["time_period"],
+        weight_kind=payload["household_weight_kind"],
+        mass_log=payload["mass_log"],
+        isa_income_contract=payload["isa_income_contract"],
+        savings_income_projection=payload["savings_income_projection"],
     )
     validate_uk_national_frame(frame)
     return frame, UKStagingProvenance(source_h5=input_path, fingerprint=fingerprint)

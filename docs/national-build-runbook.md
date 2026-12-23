@@ -437,30 +437,30 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    the base preflight, then a dry run of the build's checks on that base
    (`tools/dry_run_us_release_gates.py`), and stops with `release.STOPPED`
    before the build. The base's checks are the ones `us/checks.json`
-   declares for its `base` part: a check that blocks stops the base before
-   it writes, and their results are in `base-out/check_results.json`. The
-   dry run grades every data-dependent
+   declares for its `base` part, which the gate battery decides: a check that blocks stops the
+   base before it writes, and the battery's report is in
+   `base-out/gate_battery/`. The dry run grades every data-dependent
    register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
    exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. The
    build's checks before the solve are the ones `us/checks.json` declares for
-   its `national` part up to the stage `national.ecps_parity`: the dry run
-   stops where a build would stop, and records every stage without stopping
-   at it in `release-dry-run.check_results.json`. A check whose stage the build doesn't
+   it, which the gate battery decides: the dry run stops where a build
+   would stop, and its battery records every stage without stopping it, in
+   `release-dry-run.gate_battery/`. A check whose stage the build doesn't
    run is `not_applicable` where `us/checks.json` names the argument that runs
    it: the CPS educational-attainment entry
    (`us_national_cps_educational_attainment`), for one, without
    `--cps-educational-attainment`.
 3. **Read the quick check** (minutes): the dry run's verdict is in
    `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, the base's
-   check results in `base-out/check_results.json`, and the dry run's in
-   `release-dry-run.check_results.json`.
-   Go on when the dry run passed, the base's results are of a finished
-   release candidate that stopped at no stage, and the dry run's results
-   have an outcome for every check of the stages before the solve (none
-   `evidence_absent`); otherwise send the
+   battery report in `base-out/gate_battery/us_base.gate_battery_report.json`,
+   and the dry run's in
+   `release-dry-run.gate_battery/us_national.gate_battery_report.json`.
+   Go on when the dry run passed, the base's report says `shippable`, and
+   the dry run's report records both phases before the solve with every
+   check of theirs evaluated (none `evidence_absent`); otherwise send the
    evidence (below) to the release's owner and wait. A failure an allow flag
-   waived still ships: the base's results record it `failed` with `waived`
-   true and its flags under `run.waivers`, and the base goes on. The
+   waived still ships: the base's report records it `failed` and lists its
+   entry under `waivers`, so `shippable` beside a waiver is expected. The
    driver passes the base no allow flag, so a base it builds lists none. The
    script in [Reading the quick check](#reading-the-quick-check) applies
    these rules.
@@ -502,20 +502,19 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
 
 Run this from the checkout at `COMMIT`. It
 prints `QUICK CHECK CLEAN` or `QUICK CHECK FOUND` with what it found. The base's
-check results must be of a finished release candidate that stopped at no
-stage. A failure an allow flag waived is recorded `failed`, its flags are
-under `run.waivers`, and it still ships, so the script prints each waived
-entry with its status and does not count it as a problem. The dry run's
-results are of a run that stops on purpose before the solve: no check of the
-stages up to `national.ecps_parity`, the last one it reaches, may be without
-an outcome.
+battery report must be shippable and not blocked. A failure an allow flag
+waived is recorded `failed`, listed under the report's `waivers`, and still
+ships, so the script prints each waived entry with its status and does not
+count it as a problem. The dry run's report is of a run that stops on
+purpose: `preflight` and `assembled` among its recorded phases, and no check
+of those two phases without an outcome.
 
 ```bash
-( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - <<'EOF'
-import json
+( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - "$MAIN" "$C" <<'EOF'
+import json, subprocess, sys
 from pathlib import Path
 
-LAST_BEFORE_SOLVE = "national.ecps_parity"
+main, commit = sys.argv[1:]
 problems = []
 
 
@@ -527,35 +526,28 @@ def read(path):
         return {}
 
 
-def part(path, name):
-    found = [part for part in read(path).get("parts", ()) if part["part"] == name]
-    if len(found) != 1:
-        problems.append(f"{path} holds no results of the {name} part")
-        return {"run": {"waivers": {}}, "stages": []}
-    return found[0]
-
-
 accepted = Path("release-dry-run-sup/ACCEPTED")
 verdict = accepted.read_text().split()[0] if accepted.exists() else "not accepted"
 if verdict not in ("returncode=0", "returncode=2"):
     problems.append(f"the dry run of the build's checks: {verdict}")
-
-base = part("base-out/check_results.json", "base")
-if base["stages"] and not (base["finished"] and base["stopped_at"] is None and base["run"]["release_candidate"]):
-    problems.append(f"base checks: not a finished release candidate, or stopped (at {base['stopped_at']})")
-dry = part("release-dry-run.check_results.json", "national")
-names = [stage["stage"] for stage in dry["stages"]]
-if names and LAST_BEFORE_SOLVE not in names:
-    problems.append(f"dry run checks: no stage {LAST_BEFORE_SOLVE}")
-elif names:
-    before_solve = dry["stages"][: names.index(LAST_BEFORE_SOLVE) + 1]
-    unseen = [row["entry"] for stage in before_solve for row in stage["outcomes"] if row["status"] == "evidence_absent"]
-    if unseen:
-        problems.append(f"dry run checks, not evaluated before the solve: {unseen}")
+base = read("base-out/gate_battery/us_base.gate_battery_report.json")
+if base and (base.get("shippable") is not True or base.get("blocked_at_phase") is not None):
+    problems.append(f"base gate battery: not shippable (blocked at {base.get('blocked_at_phase')})")
+waived = base.get("waivers") or {}
+dry = read("release-dry-run.gate_battery/us_national.gate_battery_report.json")
+manifest = "packages/microcosm-build/src/microcosm/build/us/checks.json"
+shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
+stage = {check["id"]: check["stage"] for check in json.loads(shown.stdout)["checks"]}
+before_solve = ("national.preflight", "national.assembled")
+if dry and not set(before_solve) <= set(dry.get("phases_evaluated") or ()):
+    problems.append(f"dry run gate battery phases_evaluated: {dry.get('phases_evaluated')}")
+unseen = [entry for entry, row in (dry.get("gates") or {}).items() if stage.get(entry) in before_solve and row.get("status") == "evidence_absent"]
+if unseen:
+    problems.append(f"dry run gate battery, not evaluated before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")
-statuses = {row["entry"]: row["status"] for stage in base["stages"] for row in stage["outcomes"]}
-for entry, flags in sorted(base["run"]["waivers"].items()):
-    print(f"base checks: {entry} is {statuses.get(entry)}, waived by {' '.join(flags)}")
+for entry, flags in sorted(waived.items()):
+    status = base.get("gates", {}).get(entry, {}).get("status")
+    print(f"base gate battery: {entry} is {status}, waived by {' '.join(flags)}")
 if problems:
     print("QUICK CHECK FOUND:\n- " + "\n- ".join(problems))
     print("Send the evidence and wait for the release's owner before the build.")

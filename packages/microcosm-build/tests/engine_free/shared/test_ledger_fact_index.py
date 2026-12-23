@@ -542,7 +542,6 @@ _COMMITTED_DOCUMENTS = (
     *(
         f"be {name}"
         for name in (
-            "diagnostic_references.json",
             "holdout_references.json",
             "mass_references.json",
             "precal_references.json",

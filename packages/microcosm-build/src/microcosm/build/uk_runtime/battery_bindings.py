@@ -1,28 +1,22 @@
 """UK bindings for the country-agnostic gate battery (microcosm#611).
 
-The UK's checks are declared in ``uk/checks.json``, each under a check name
-that is unique across countries: every UK check name starts with ``uk_``,
-and each stage receipt check is ``uk_stage_<check>``. This module supplies
-the other half of the contract — :data:`UK_CHECK_BINDINGS`, the
-:class:`~microcosm.build.gate_battery.GateBinding` implementations that know
-where each check's evidence lives in an
+The UK's gates are declared in ``uk/checks.json`` under the shared
+country-neutral vocabulary; this module supplies the other half of the
+contract — the :class:`~microcosm.build.gate_battery.GateBinding`
+implementations that know where each gate's evidence lives in an
 :class:`~microcosm.build.gate_battery.EvidenceContext` and how declared
-spec parameters become gate arguments. Callers look them up by name through
-:func:`microcosm.build.check_registry.check_bindings` (``"uk"``), never here.
-The gate *comparisons* stay in
+spec parameters become gate arguments. The gate *comparisons* stay in
 :mod:`microcosm.build.uk_runtime.terminal_gates` and
 :mod:`microcosm.build.uk_runtime.weighted_integrity`, unchanged: a
 binding adapts evidence, it never re-implements a verdict, so the
 migration onto the battery executor is behaviour-preserving by
 construction (the differential test pins it).
 
-Evaluators that mint another result name (such as ``release_input_coverage``
-or ``aggregate_vs_admin``) have their verdicts re-minted under the declared
-check name, because the battery executor fails a gate closed when the
-returned name disagrees with the declared one. Each renamed binding accepts
-its old declared name and its old minted name (``legacy_names``). Any
-*other* unexpected name passes through untouched so that check keeps
-biting.
+Legacy evaluators that mint UK-flavored result names (such as
+``uk_release_input_coverage``) have their verdicts re-minted under the
+declared neutral name, because the battery executor fails a gate closed
+when the returned name disagrees with the declared one. Any *other* unexpected name passes through
+untouched so that check keeps biting.
 
 The evidence surface handed to the legacy gate modules (the three entity
 tables plus period, weight-kind, and mass-log metadata) lives in
@@ -37,7 +31,7 @@ import hashlib
 import importlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime
 from types import MappingProxyType, ModuleType
 from typing import Any
@@ -47,6 +41,7 @@ import pandas as pd
 
 from microcosm.build.country_spec import country_resource, load_country_spec
 from microcosm.build.gate_battery import (
+    DEFAULT_REGISTRY,
     EvaluatorBinding,
     EvidenceContext,
     GateBinding,
@@ -151,11 +146,9 @@ from microcosm.calibrate.registry import TargetSpec
 from microcosm.frame import Frame
 
 __all__ = [
-    "UK_CHECK_BINDINGS",
+    "UK_GATE_REGISTRY",
     "UK_GATE_REGISTRY_MODULES",
-    "UK_STAGE_RECEIPT_CHECKS",
     "UKGateBinding",
-    "UKStageReceiptBinding",
     "uk_gate_registry_modules",
 ]
 
@@ -171,32 +164,26 @@ UKGateBinding = EvaluatorBinding
 # ---------------------------------------------------------------------------
 
 
-def _evaluate_release_input_coverage_manifest_current(
-    context: EvidenceContext, parameters: Mapping[str, Any]
-) -> GateResult:
-    """The preflight's check: the committed coverage manifest is current.
-
-    It reads the engine and the manifest only, so it needs no frame. Its
-    result keeps the name and details the preflight recorded when it was a
-    mode of ``release_input_coverage``, re-minted under its own check name.
-    """
-
-    assert_uk_release_input_coverage_manifest_current(
-        engine=context.artifacts["coverage_engine"],
-        manifest=context.artifacts.get("coverage_manifest"),
-    )
-    return GateResult(
-        name="release_input_coverage",
-        passed=True,
-        details={"check": "manifest_current"},
-    )
-
-
 def _evaluate_release_input_coverage(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
     engine = context.artifacts["coverage_engine"]
     manifest = context.artifacts.get("coverage_manifest")
+    check = parameters.get("check")
+    if check == "manifest_current":
+        assert_uk_release_input_coverage_manifest_current(
+            engine=engine, manifest=manifest
+        )
+        return GateResult(
+            name="release_input_coverage",
+            passed=True,
+            details={"check": "manifest_current"},
+        )
+    if check is not None:
+        raise ValueError(
+            f"unknown release_input_coverage check {check!r}; the declared "
+            "preflight mode is 'manifest_current'."
+        )
     # The release cut supplies the spine frame the stages produced, so the
     # family build-state half reads importance weights and stage receipts
     # where they live; the coverage halves read the frame the release writes.
@@ -228,8 +215,10 @@ def _evaluate_release_input_coverage(
     # (microcosm#1095); the artifact selector marks the gate evidence_absent
     # when no reference surface arrived.
     # The export of the context's line: on the national line the geographic
-    # clone indices leave too (microcosm#931). The line is read raw: the
-    # export refuses one it does not know.
+    # clone indices leave too (microcosm#931). The line is read raw and the
+    # export refuses one it does not know: this binding also runs the
+    # preflight's manifest check, and _release_line would bring
+    # weighted_integrity into that phase's reach.
     return uk_release_input_coverage_gate(
         _uk_gate_surface(
             uk_release_export_frame(
@@ -241,6 +230,20 @@ def _evaluate_release_input_coverage(
         manifest=manifest,
         build_state_frame=build_state,
     )
+
+
+def _coverage_requires_frame(parameters: Mapping[str, Any]) -> bool:
+    return parameters.get("check") != "manifest_current"
+
+
+def _coverage_required_artifacts(parameters: Mapping[str, Any]) -> frozenset[str]:
+    # The preflight check reads the engine and the manifest only; the
+    # evaluation needs the spine build state beside them (microcosm#1115
+    # review): without it the gate is evidence_absent, never a verdict on
+    # the calibrated frame.
+    if parameters.get("check") == "manifest_current":
+        return frozenset({"coverage_engine"})
+    return frozenset({"coverage_engine", "spine_frame", "reference_surface"})
 
 
 def _evaluate_source_coverage(
@@ -302,12 +305,12 @@ _STAGE_HEALTH_FRAME_CHECKS = frozenset(
 _STAGE_HEALTH_BINDING_CHECK = "atomic_mapping_integrity"
 
 
-def _stage_health_requires_frame(check: str) -> bool:
-    return check in _STAGE_HEALTH_FRAME_CHECKS
+def _stage_health_requires_frame(parameters: Mapping[str, Any]) -> bool:
+    return parameters.get("check") in _STAGE_HEALTH_FRAME_CHECKS
 
 
-def _stage_health_required_artifacts(check: str) -> frozenset[str]:
-    if check == _STAGE_HEALTH_BINDING_CHECK:
+def _stage_health_required_artifacts(parameters: Mapping[str, Any]) -> frozenset[str]:
+    if parameters.get("check") == _STAGE_HEALTH_BINDING_CHECK:
         return frozenset(
             {"stage_evidence", SPINE_GEOGRAPHY_ARTIFACT, ATOMIC_AREA_SUPPORTS_ARTIFACT}
         )
@@ -315,7 +318,7 @@ def _stage_health_required_artifacts(check: str) -> frozenset[str]:
 
 
 def _evaluate_stage_health(
-    context: EvidenceContext, parameters: Mapping[str, Any], check: str
+    context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
     stage = str(parameters["stage"])
     evidence_by_stage = context.artifacts["stage_evidence"]
@@ -324,6 +327,7 @@ def _evaluate_stage_health(
     receipt = evidence_by_stage.get(stage)
     if not isinstance(receipt, Mapping):
         raise ValueError(f"stage_evidence has no receipt object for {stage!r}.")
+    check = str(parameters["check"])
     binding = check == _STAGE_HEALTH_BINDING_CHECK
 
     def health(evidence: Mapping[str, object]) -> GateResult:
@@ -332,7 +336,7 @@ def _evaluate_stage_health(
             stage=stage,
             check=check,
             parameters=parameters,
-            frame=context.frame if _stage_health_requires_frame(check) else None,
+            frame=context.frame if _stage_health_requires_frame(parameters) else None,
             geography=(
                 context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None
             ),
@@ -363,332 +367,6 @@ def _stage_health_evidence(
     if not isinstance(evidence_by_stage, Mapping):
         raise TypeError("stage_evidence must map stage names to receipt payloads.")
     return {stage: evidence_by_stage.get(stage)}
-
-
-#: The stage receipt checks: each receipt check that
-#: :func:`~microcosm.build.uk_runtime.stage_health.uk_stage_health_gate`
-#: evaluates is a check of its own, declared in ``uk/checks.json`` as
-#: ``uk_stage_<check>``.
-UK_STAGE_RECEIPT_CHECKS: tuple[str, ...] = (
-    "age_tail_targets",
-    "apprentice_draw",
-    "area_home_values",
-    "atomic_mapping_integrity",
-    "bus_pricing",
-    "bus_support_pricing",
-    "bus_travel_facts",
-    "cgt_asset_type_summary",
-    "cgt_imputation_summary",
-    "cgt_incidence_anchor",
-    "cgt_incidence_mass",
-    "cgt_residential_split",
-    "cgt_support_split",
-    "child_benefit_take_up",
-    "company_cars",
-    "consumption_basis",
-    "copy_area_agreement",
-    "council_tax_reduction_within_bill",
-    "decile_fit",
-    "energy_rake",
-    "excise_quantities",
-    "frs_annual_income_spells",
-    "gambling_participation",
-    "high_value_home_support",
-    "household_composition",
-    "isa_subscriptions",
-    "isa_subscriptions_invariants",
-    "latent_attribute_realization",
-    "legacy_closure_take_up",
-    "occupation_redraw",
-    "pension_credit_take_up",
-    "property_components",
-    "property_purchases",
-    "realization_target",
-    "recomposed_totals",
-    "road_fuel_incidence",
-    "road_fuel_level",
-    "source_signal",
-    "spi_benefit_coherence",
-    "spi_hourly_pay",
-    "spi_income_band_donor_support",
-    "spi_income_spine",
-    "spi_support_channel",
-    "student_loan_plans",
-    "sub_major_draw",
-    "support_clip",
-    "take_up_signal",
-    "uc_take_up",
-    "was_lisa_anchor",
-    "wealth_coherence",
-)
-
-#: The parameters a stage receipt check routes to its receipt's check: the
-#: union every receipt check reads, so each binding accepts every entry the
-#: one ``stage_health`` binding accepted before the checks were named.
-_STAGE_RECEIPT_PARAMETER_KEYS: frozenset[str] = frozenset(
-    {
-        "stage",
-        "columns",
-        "exempt_columns",
-        "max_clipped_low_rows_by_column",
-        "max_clipped_high_rows_by_column",
-        "target",
-        "maximum_abs_realization_deviation",
-        "allow_cap_bound",
-        "stocks",
-        # microcosm#1049 student_loan_plans stage-health check.
-        "maximum_stock_relative_deviation",
-        "maximum_relative_mass_imbalance",
-        "spi_prior_mass_share",
-        # microcosm#1069 c6 spi_support_channel stage-health check.
-        "pension_age_spi_prior_mass_share",
-        # microcosm#1069 c7 pension_credit_take_up stage-health check.
-        "maximum_take_up_deviation",
-        "minimum_entitled_units",
-        # microcosm#1334 uc_take_up stage-health check.
-        "maximum_caseload_deviation",
-        "maximum_reachable_pool_deviation",
-        # frs_annual_income_spells stage-health check.
-        "pay_concept_ratio_bounds",
-        "annual_over_current_earners_bounds",
-        "minimum_observed_pay_share",
-        # microcosm#1095 spi_benefit_coherence stage-health check.
-        "zeroed_columns",
-        "restored_columns",
-        "restored_within_earnings_limit_columns",
-        # microcosm#1063 child_benefit_take_up stage-health check; its
-        # per-age standard errors from María's ruling of 2026-11-10
-        # (microcosm#931).
-        "maximum_claim_rate_deviation",
-        "maximum_age_claim_rate_deviation",
-        "maximum_age_claim_rate_standard_errors",
-        "minimum_age_child_rows",
-        "maximum_opt_out_share_deviation",
-        "minimum_eligible_family_units",
-        # microcosm#1508: the SPI copies' redrawn reports.
-        "maximum_copy_report_rate_deviation",
-        # microcosm#1095 take_up_signal stage-health check (María's
-        # ruling of 2026-10-29: the flags at their drawing stages).
-        "maximum_share_deviation",
-        "under_two_usage_maximum_share_deviation",
-        "outputs",
-        "absolute_tolerance",
-        "household_weight_kind",
-        "minimum_spi_households",
-        # microcosm#1240 high_value_home_support stage-health check.
-        "stratum_lower",
-        "copies",
-        "minimum_identity_rows",
-        "minimum_target_count",
-        "minimum_signal_rows",
-        "structural_zero_columns",
-        "maximum_relative_deviation",
-        # #791 household_composition stage-health check.
-        "max_grid_reciprocity_mismatches",
-        "require_partition_closure",
-        # #725 cgt_asset_type_summary stage-health check.
-        "maximum_solve_relative_error",
-        "support_bounds_resource",
-        "minimum_band_rows",
-        # #970 cgt_incidence_anchor stage-health check.
-        "maximum_relative_composition_error",
-        "maximum_pair_relative_error",
-        "minimum_pair_count",
-        # #1045 cgt_support_split stage-health check: the split rule's
-        # declared constants and the conservation tolerance.
-        "clone_split_factor",
-        "headroom",
-        "maximum_copy_weight",
-        "maximum_relative_mass_deviation",
-        # #1063 cgt_residential_split stage-health check: the
-        # identities' tolerance and the arm-count ceiling.
-        "maximum_identity_relative_error",
-        "maximum_liable_gainers_per_household",
-        # #1063 c9 lcfs support_clip check: the declared donor floor.
-        "donor_floor",
-        # spi_income_band_donor_support check (PolicyEngine/chronicle#280
-        # lane; mass-conserving since #1063): the reserved bands, the
-        # seating rule's constants and the funding floor.
-        "band_lower_bounds",
-        "minimum_donors_per_band",
-        "maximum_donor_weight",
-        "minimum_funding_factor",
-        "maximum_band_taxpayer_deviation",
-        # #890 energy_rake check: NEED shape at the DESNZ level at
-        # prior weights, with the published gas-connected share, and
-        # a converged (not truncated) terminal residual (#1012).
-        "margins",
-        "margins_period_value",
-        "maximum_connected_share_deviation",
-        "convergence_window_sweeps",
-        "maximum_residual_change_over_window",
-        # #1418: the bounds on an ONS-spend level over Energy Trends',
-        # which catch a wrong input row the recomputation shares, and
-        # the QEP payment method the stage must price at.
-        "ons_level_to_energy_trends_ratio",
-        "qep_payment_method",
-        # #930 bus_travel_facts check: NTS0313 incidence and NTS0303
-        # trip rates recomputed from the vendored rows.
-        "trip_rates_period_value",
-        "maximum_user_share_deviation",
-        "maximum_trip_rate_deviation",
-        # #1063 wealth_coherence check: the reviewed excess of owner
-        # households without a main-residence value over the donor's.
-        "maximum_owner_share_without_main_residence_excess",
-        # #1113 road_fuel_level check: the ceiling on the LCFS donor
-        # share of other personal-transport fuels netted off 07.2.2.
-        "maximum_other_fuels_share",
-        # #1359 excise_quantities check: the ceiling on the donor
-        # share whose published total sits beside its diary lines, and
-        # the support band each excise share must rest on.
-        "maximum_parent_residual_share",
-        "required_support_band",
-        # #1359 gambling_participation check: how far a stratum's
-        # topped-up share may sit from its published target, and the
-        # bounds on the scale that anchors the added stakes.
-        "maximum_stratum_shortfall",
-        "amount_scale_bounds",
-        # #1415 isa_subscriptions check: how far a total may sit from
-        # its target, and how far person balances may miss the
-        # household draws they split.
-        "maximum_relative_total_deviation",
-        "maximum_household_sum_error_gbp",
-        # The company_cars check (dashboard #316): how far SPI-channel
-        # pay plus its carved benefits may miss the tape's total.
-        "maximum_pay_identity_error_gbp",
-        # The occupation_redraw check (microcosm#1490): the held-out
-        # log-loss gain over the constant, the calibration slope's
-        # bounds, the occupation-share gaps within pay bands and status
-        # groups, and the blend's allowance over its better learner.
-        "minimum_log_loss_gain",
-        "calibration_slope_bounds",
-        "maximum_pay_band_share_gap",
-        "maximum_status_group_share_gap",
-        "maximum_blend_log_loss_excess",
-        # The sub_major_draw check (microcosm#1490) shares those and adds
-        # the sub-major share gap within regions and the FRS rows' gap
-        # from the APS donors within a major group.
-        "maximum_region_share_gap",
-        "maximum_frame_share_gap",
-        # #1113 road_fuel_incidence check: the ceiling on the draw's
-        # zero share among flagged fuel-car households.
-        "maximum_flagged_zero_share",
-        # #1717 decile_fit check (report-only): the deciles held to the
-        # donor's shape of spending by income, the donor they are held
-        # to (as surveyed, or reweighted to the frame's household mix),
-        # and how far each may move.
-        "deciles",
-        "shape_reference",
-        "maximum_shape_deviation",
-        # #1113 consumption_basis check: the one base year of every
-        # LCFS spend column.
-        "period_type",
-        "period_value",
-        # #1106 property_components check: no receipts below profit,
-        # no landlord banded below their profit, the walk's rounding
-        # within its recorded boundary allowance.
-        "maximum_rows_receipts_below_profit",
-        "maximum_rows_with_profit_above_band",
-        "maximum_band_error_in_boundary_weights",
-        # #1308's three stages, gated with the next policyengine-uk
-        # bump (María's ruling of 2026-10-17): the purchase kinds and
-        # their fit, the home-value ranking, the Move to UC draw.
-        "kinds",
-        "maximum_transactions_relative_deviation",
-        "maximum_value_shortfall_share",
-        "regions",
-        "maximum_sources_at_cap",
-        "knots_basis_year",
-        "rank_basis",
-        "p_basis",
-        "rate_sources",
-        # The apprentice draw (microcosm#1373).
-        "rate_key",
-        "maximum_relative_realization_deviation",
-        "maximum_implied_relief",
-        # uk-data#629 spi_hourly_pay check: the drawn employees' share
-        # below the minimum wage may exceed the FRS rows' by this much.
-        "maximum_share_above_frs",
-        # The spine geography checks (microcosm#931): the area home
-        # values' knots level and, since microcosm#1521, the level of
-        # the cells they read first, beside the ranking check's keys
-        # above; the mapping-integrity check's accepted outcomes, validation
-        # scope and support systems, and the receipt key that holds a
-        # stage's area record where it is not the receipt's top (the
-        # high-value copies' copy_areas); and each copy layer's
-        # columns the copy area check holds to the copy's parent.
-        "knots_level",
-        "cells_level",
-        "accepted_outcomes",
-        "validation_scope",
-        "support_systems",
-        "evidence_record",
-        "columns_by_copy_layer",
-        # The copy area check's two holds on the copies placed again
-        # (microcosm#1815): the council tax columns of a layer's copies
-        # that are their parents' carried to their own authority, and
-        # the knots every England and Wales owner's home is read off.
-        "rescaled_by_copy_layer",
-        "home_values",
-        # The council_tax_reduction_within_bill check (microcosm#931):
-        # the bill, the household and person reduction columns it
-        # holds within the bill, and the regions whose households it
-        # leaves out; its tolerance is absolute_tolerance above.
-        "bill_column",
-        "household_reduction_columns",
-        "person_reduction_columns",
-        "excluded_regions",
-    }
-)
-
-#: The names the coverage evaluators mint, and the check's name before the
-#: preflight's mode became a check of its own.
-_RELEASE_INPUT_COVERAGE_NAMES = frozenset(
-    {"release_input_coverage", "uk_release_input_coverage"}
-)
-
-
-@dataclass(frozen=True)
-class UKStageReceiptBinding:
-    """One stage receipt check (:class:`~microcosm.build.gate_battery.GateBinding`).
-
-    Evaluates ``check`` of
-    :func:`~microcosm.build.uk_runtime.stage_health.uk_stage_health_gate`
-    over the receipt of the entry's ``stage`` parameter, and re-mints the
-    gate's ``stage_health`` result under ``name``. The frame and the
-    evidence artifacts it needs follow ``check``: four checks read the
-    phase's frame, and the area mapping check also reads the spine's
-    geography block. Its evidence digest is the receipt's, as before the
-    checks were named.
-
-    Attributes:
-        name: The declared check name, ``uk_stage_<check>``.
-        check: The receipt check it evaluates.
-        parameter_keys: The parameters it routes.
-    """
-
-    name: str
-    check: str
-    parameter_keys: frozenset[str] = _STAGE_RECEIPT_PARAMETER_KEYS
-
-    def required_artifacts(self, parameters: Mapping[str, Any]) -> frozenset[str]:
-        return _stage_health_required_artifacts(self.check)
-
-    def requires_frame(self, parameters: Mapping[str, Any]) -> bool:
-        return _stage_health_requires_frame(self.check)
-
-    def evaluate(
-        self, context: EvidenceContext, parameters: Mapping[str, Any]
-    ) -> GateResult:
-        result = _evaluate_stage_health(context, parameters, self.check)
-        if result.name == "stage_health":
-            result = replace(result, name=self.name)
-        return result
-
-    def evidence_payload(
-        self, context: EvidenceContext, parameters: Mapping[str, Any]
-    ) -> object | None:
-        return _stage_health_evidence(context, parameters)
 
 
 def _evaluate_nonnegative_columns(
@@ -2498,76 +2176,291 @@ def _ledger_compile_parity_required_artifacts(
 #: supplied reference to the spec-declared pin (the microcosm#327 rule: a
 #: parity gate's reference is a declared input, never implicit module
 #: state).
-UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
-    UKGateBinding(
-        name="uk_high_value_home_benchmarks",
+UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
+    **DEFAULT_REGISTRY,
+    "high_value_home_benchmarks": UKGateBinding(
+        name="high_value_home_benchmarks",
         evaluator=_evaluate_high_value_home_benchmarks,
         parameter_keys=frozenset(
             {"minimum_rank_correlation", "maximum_regional_share_gap"}
         ),
         artifact_keys=frozenset({"uk_high_value_home_evidence"}),
         needs_frame=False,
-        legacy_names=frozenset({"high_value_home_benchmarks"}),
     ),
-    UKGateBinding(
-        name="uk_high_value_home_support",
+    "high_value_home_support": UKGateBinding(
+        name="high_value_home_support",
         evaluator=_evaluate_high_value_home_support,
         parameter_keys=frozenset(
             {"minimum_distinct_sources", "minimum_target_homes", "dominance_share"}
         ),
         artifact_keys=frozenset({"uk_high_value_home_evidence"}),
         needs_frame=False,
-        legacy_names=frozenset({"high_value_home_support"}),
     ),
-    UKGateBinding(
-        name="uk_weights_audit",
+    "weights_audit": UKGateBinding(
+        name="weights_audit",
         evaluator=_evaluate_weights_audit,
         parameter_keys=frozenset({"allowed_unweighted"}),
         artifact_keys=frozenset({"fit_weight_records"}),
         needs_frame=False,
-        legacy_names=frozenset({"weights_audit"}),
     ),
-    UKGateBinding(
-        name="uk_release_input_coverage_manifest_current",
-        evaluator=_evaluate_release_input_coverage_manifest_current,
-        artifact_keys=frozenset({"coverage_engine"}),
-        needs_frame=False,
-        legacy_names=_RELEASE_INPUT_COVERAGE_NAMES,
-    ),
-    # The evaluation needs the spine build state beside the engine
-    # (microcosm#1115 review): without it the check is evidence_absent,
-    # never a verdict on the calibrated frame.
-    UKGateBinding(
-        name="uk_release_input_coverage",
+    "release_input_coverage": UKGateBinding(
+        name="release_input_coverage",
         evaluator=_evaluate_release_input_coverage,
-        artifact_keys=frozenset(
-            {"coverage_engine", "spine_frame", "reference_surface"}
-        ),
-        legacy_names=_RELEASE_INPUT_COVERAGE_NAMES,
+        parameter_keys=frozenset({"check"}),
+        artifact_keys=frozenset({"coverage_engine"}),
+        artifact_selector=_coverage_required_artifacts,
+        frame_predicate=_coverage_requires_frame,
+        legacy_name="uk_release_input_coverage",
     ),
-    UKGateBinding(
-        name="uk_source_coverage",
+    "source_coverage": UKGateBinding(
+        name="source_coverage",
         evaluator=_evaluate_source_coverage,
         artifact_keys=frozenset({"build_stage_names"}),
         needs_frame=False,
         evidence=_stage_names_evidence,
-        legacy_names=frozenset({"source_coverage"}),
     ),
-    UKGateBinding(
-        name="uk_calibration_reference_coverage",
+    "calibration_reference_coverage": UKGateBinding(
+        name="calibration_reference_coverage",
         evaluator=_evaluate_calibration_reference_coverage,
         artifact_keys=frozenset({"national_calibration"}),
         needs_frame=False,
-        legacy_names=frozenset({"calibration_reference_coverage"}),
     ),
-    UKGateBinding(
-        name="uk_nonnegative_columns",
+    "stage_health": UKGateBinding(
+        name="stage_health",
+        evaluator=_evaluate_stage_health,
+        parameter_keys=frozenset(
+            {
+                "stage",
+                "check",
+                "columns",
+                "exempt_columns",
+                "max_clipped_low_rows_by_column",
+                "max_clipped_high_rows_by_column",
+                "target",
+                "maximum_abs_realization_deviation",
+                "allow_cap_bound",
+                "stocks",
+                # microcosm#1049 student_loan_plans stage-health check.
+                "maximum_stock_relative_deviation",
+                "maximum_relative_mass_imbalance",
+                "spi_prior_mass_share",
+                # microcosm#1069 c6 spi_support_channel stage-health check.
+                "pension_age_spi_prior_mass_share",
+                # microcosm#1069 c7 pension_credit_take_up stage-health check.
+                "maximum_take_up_deviation",
+                "minimum_entitled_units",
+                # microcosm#1334 uc_take_up stage-health check.
+                "maximum_caseload_deviation",
+                "maximum_reachable_pool_deviation",
+                # frs_annual_income_spells stage-health check.
+                "pay_concept_ratio_bounds",
+                "annual_over_current_earners_bounds",
+                "minimum_observed_pay_share",
+                # microcosm#1095 spi_benefit_coherence stage-health check.
+                "zeroed_columns",
+                "restored_columns",
+                "restored_within_earnings_limit_columns",
+                # microcosm#1063 child_benefit_take_up stage-health check; its
+                # per-age standard errors from María's ruling of 2026-11-10
+                # (microcosm#931).
+                "maximum_claim_rate_deviation",
+                "maximum_age_claim_rate_deviation",
+                "maximum_age_claim_rate_standard_errors",
+                "minimum_age_child_rows",
+                "maximum_opt_out_share_deviation",
+                "minimum_eligible_family_units",
+                # microcosm#1508: the SPI copies' redrawn reports.
+                "maximum_copy_report_rate_deviation",
+                # microcosm#1095 take_up_signal stage-health check (María's
+                # ruling of 2026-10-29: the flags at their drawing stages).
+                "maximum_share_deviation",
+                "under_two_usage_maximum_share_deviation",
+                "outputs",
+                "absolute_tolerance",
+                "household_weight_kind",
+                "minimum_spi_households",
+                # microcosm#1240 high_value_home_support stage-health check.
+                "stratum_lower",
+                "copies",
+                "minimum_identity_rows",
+                "minimum_target_count",
+                "minimum_signal_rows",
+                "structural_zero_columns",
+                "maximum_relative_deviation",
+                # #791 household_composition stage-health check.
+                "max_grid_reciprocity_mismatches",
+                "require_partition_closure",
+                # #725 cgt_asset_type_summary stage-health check.
+                "maximum_solve_relative_error",
+                "support_bounds_resource",
+                "minimum_band_rows",
+                # #970 cgt_incidence_anchor stage-health check.
+                "maximum_relative_composition_error",
+                "maximum_pair_relative_error",
+                "minimum_pair_count",
+                # #1045 cgt_support_split stage-health check: the split rule's
+                # declared constants and the conservation tolerance.
+                "clone_split_factor",
+                "headroom",
+                "maximum_copy_weight",
+                "maximum_relative_mass_deviation",
+                # #1063 cgt_residential_split stage-health check: the
+                # identities' tolerance and the arm-count ceiling.
+                "maximum_identity_relative_error",
+                "maximum_liable_gainers_per_household",
+                # #1063 c9 lcfs support_clip check: the declared donor floor.
+                "donor_floor",
+                # spi_income_band_donor_support check (PolicyEngine/chronicle#280
+                # lane; mass-conserving since #1063): the reserved bands, the
+                # seating rule's constants and the funding floor.
+                "band_lower_bounds",
+                "minimum_donors_per_band",
+                "maximum_donor_weight",
+                "minimum_funding_factor",
+                "maximum_band_taxpayer_deviation",
+                # #890 energy_rake check: NEED shape at the DESNZ level at
+                # prior weights, with the published gas-connected share, and
+                # a converged (not truncated) terminal residual (#1012).
+                "margins",
+                "margins_period_value",
+                "maximum_connected_share_deviation",
+                "convergence_window_sweeps",
+                "maximum_residual_change_over_window",
+                # #1418: the bounds on an ONS-spend level over Energy Trends',
+                # which catch a wrong input row the recomputation shares, and
+                # the QEP payment method the stage must price at.
+                "ons_level_to_energy_trends_ratio",
+                "qep_payment_method",
+                # #930 bus_travel_facts check: NTS0313 incidence and NTS0303
+                # trip rates recomputed from the vendored rows.
+                "trip_rates_period_value",
+                "maximum_user_share_deviation",
+                "maximum_trip_rate_deviation",
+                # #1063 wealth_coherence check: the reviewed excess of owner
+                # households without a main-residence value over the donor's.
+                "maximum_owner_share_without_main_residence_excess",
+                # #1113 road_fuel_level check: the ceiling on the LCFS donor
+                # share of other personal-transport fuels netted off 07.2.2.
+                "maximum_other_fuels_share",
+                # #1359 excise_quantities check: the ceiling on the donor
+                # share whose published total sits beside its diary lines, and
+                # the support band each excise share must rest on.
+                "maximum_parent_residual_share",
+                "required_support_band",
+                # #1359 gambling_participation check: how far a stratum's
+                # topped-up share may sit from its published target, and the
+                # bounds on the scale that anchors the added stakes.
+                "maximum_stratum_shortfall",
+                "amount_scale_bounds",
+                # #1415 isa_subscriptions check: how far a total may sit from
+                # its target, and how far person balances may miss the
+                # household draws they split.
+                "maximum_relative_total_deviation",
+                "maximum_household_sum_error_gbp",
+                # The company_cars check (dashboard #316): how far SPI-channel
+                # pay plus its carved benefits may miss the tape's total.
+                "maximum_pay_identity_error_gbp",
+                # The occupation_redraw check (microcosm#1490): the held-out
+                # log-loss gain over the constant, the calibration slope's
+                # bounds, the occupation-share gaps within pay bands and status
+                # groups, and the blend's allowance over its better learner.
+                "minimum_log_loss_gain",
+                "calibration_slope_bounds",
+                "maximum_pay_band_share_gap",
+                "maximum_status_group_share_gap",
+                "maximum_blend_log_loss_excess",
+                # The sub_major_draw check (microcosm#1490) shares those and adds
+                # the sub-major share gap within regions and the FRS rows' gap
+                # from the APS donors within a major group.
+                "maximum_region_share_gap",
+                "maximum_frame_share_gap",
+                # #1113 road_fuel_incidence check: the ceiling on the draw's
+                # zero share among flagged fuel-car households.
+                "maximum_flagged_zero_share",
+                # #1717 decile_fit check (report-only): the deciles held to the
+                # donor's shape of spending by income, the donor they are held
+                # to (as surveyed, or reweighted to the frame's household mix),
+                # and how far each may move.
+                "deciles",
+                "shape_reference",
+                "maximum_shape_deviation",
+                # #1113 consumption_basis check: the one base year of every
+                # LCFS spend column.
+                "period_type",
+                "period_value",
+                # #1106 property_components check: no receipts below profit,
+                # no landlord banded below their profit, the walk's rounding
+                # within its recorded boundary allowance.
+                "maximum_rows_receipts_below_profit",
+                "maximum_rows_with_profit_above_band",
+                "maximum_band_error_in_boundary_weights",
+                # #1308's three stages, gated with the next policyengine-uk
+                # bump (María's ruling of 2026-10-17): the purchase kinds and
+                # their fit, the home-value ranking, the Move to UC draw.
+                "kinds",
+                "maximum_transactions_relative_deviation",
+                "maximum_value_shortfall_share",
+                "regions",
+                "maximum_sources_at_cap",
+                "knots_basis_year",
+                "rank_basis",
+                "p_basis",
+                "rate_sources",
+                # The apprentice draw (microcosm#1373).
+                "rate_key",
+                "maximum_relative_realization_deviation",
+                "maximum_implied_relief",
+                # uk-data#629 spi_hourly_pay check: the drawn employees' share
+                # below the minimum wage may exceed the FRS rows' by this much.
+                "maximum_share_above_frs",
+                # The spine geography checks (microcosm#931): the area home
+                # values' knots level and, since microcosm#1521, the level of
+                # the cells they read first, beside the ranking check's keys
+                # above; the mapping-integrity check's accepted outcomes, validation
+                # scope and support systems, and the receipt key that holds a
+                # stage's area record where it is not the receipt's top (the
+                # high-value copies' copy_areas); and each copy layer's
+                # columns the copy area check holds to the copy's parent.
+                "knots_level",
+                "cells_level",
+                "accepted_outcomes",
+                "validation_scope",
+                "support_systems",
+                "evidence_record",
+                "columns_by_copy_layer",
+                # The copy area check's two holds on the copies placed again
+                # (microcosm#1815): the council tax columns of a layer's copies
+                # that are their parents' carried to their own authority, and
+                # the knots every England and Wales owner's home is read off.
+                "rescaled_by_copy_layer",
+                "home_values",
+                # The council_tax_reduction_within_bill check (microcosm#931):
+                # the bill, the household and person reduction columns it
+                # holds within the bill, and the regions whose households it
+                # leaves out; its tolerance is absolute_tolerance above.
+                "bill_column",
+                "household_reduction_columns",
+                "person_reduction_columns",
+                "excluded_regions",
+            }
+        ),
+        artifact_keys=frozenset({"stage_evidence"}),
+        # The area mapping check reads the spine's geography block and the
+        # supports it pins too (microcosm#931).
+        artifact_selector=_stage_health_required_artifacts,
+        needs_frame=False,
+        # The band donors', the copy area, the council-tax and the area
+        # mapping checks read the phase's frame (microcosm#931).
+        frame_predicate=_stage_health_requires_frame,
+        evidence=_stage_health_evidence,
+    ),
+    "nonnegative_columns": UKGateBinding(
+        name="nonnegative_columns",
         evaluator=_evaluate_nonnegative_columns,
         artifact_keys=frozenset({"build_stage_names"}),
-        legacy_names=frozenset({"nonnegative_columns"}),
     ),
-    UKGateBinding(
-        name="uk_column_implication",
+    "column_implication": UKGateBinding(
+        name="column_implication",
         evaluator=_evaluate_column_implication,
         parameter_keys=frozenset(
             {
@@ -2586,10 +2479,9 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
                 "sum_tolerance",
             }
         ),
-        legacy_names=frozenset({"column_implication"}),
     ),
-    UKGateBinding(
-        name="uk_take_up_signal",
+    "take_up_signal": UKGateBinding(
+        name="take_up_signal",
         evaluator=_evaluate_take_up_signal,
         parameter_keys=frozenset(
             {
@@ -2600,71 +2492,63 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
                 "diagnostic_outputs",
             }
         ),
-        legacy_names=frozenset({"take_up_signal"}),
     ),
-    UKGateBinding(
-        name="uk_enum_domain",
+    "enum_domain": UKGateBinding(
+        name="enum_domain",
         evaluator=_evaluate_enum_domain,
         parameter_keys=frozenset({"columns", "partition_column", "domains_by_nation"}),
-        legacy_names=frozenset({"enum_domain"}),
     ),
-    UKGateBinding(
-        name="uk_support",
+    "support": UKGateBinding(
+        name="support",
         evaluator=_evaluate_support,
         parameter_keys=frozenset(
             {"support_bounds_resource", "support_bounds_resources"}
         ),
-        legacy_names=frozenset({"support"}),
     ),
-    UKGateBinding(
-        name="uk_cgt_projection_entrants",
+    "cgt_projection_entrants": UKGateBinding(
+        name="cgt_projection_entrants",
         evaluator=_evaluate_cgt_projection_entrants,
         parameter_keys=_CGT_PROJECTION_PARAMETER_KEYS,
         artifact_keys=frozenset({UK_CGT_PROJECTION_ARTIFACT_KEY}),
         evidence=_cgt_projection_evidence,
-        legacy_names=frozenset({"cgt_projection_entrants"}),
     ),
-    UKGateBinding(
-        name="uk_aggregate_admin",
+    "aggregate_admin": UKGateBinding(
+        name="aggregate_admin",
         evaluator=_evaluate_aggregate_admin,
         parameter_keys=frozenset({"anchors", "default_rtol"}),
         artifact_keys=frozenset({"aggregate_admin"}),
         needs_frame=False,
-        legacy_names=frozenset({"aggregate_admin", "aggregate_vs_admin"}),
+        legacy_name="aggregate_vs_admin",
     ),
-    UKGateBinding(
-        name="uk_degenerate_release_surface",
+    "degenerate_release_surface": UKGateBinding(
+        name="degenerate_release_surface",
         evaluator=_evaluate_degenerate_release_surface,
         parameter_keys=frozenset({"reviewed_exclusions_resource"}),
         artifact_keys=frozenset({"exclusions_evaluated_on"}),
         evidence=_degenerate_exclusions_evidence,
-        legacy_names=frozenset({"degenerate_release_surface"}),
     ),
-    UKGateBinding(
-        name="uk_zero_weight_strata",
+    "zero_weight_strata": UKGateBinding(
+        name="zero_weight_strata",
         evaluator=_evaluate_zero_weight_strata,
         parameter_keys=frozenset({"declarations"}),
-        legacy_names=frozenset({"zero_weight_strata"}),
     ),
-    UKGateBinding(
-        name="uk_weight_ess",
+    "weight_ess": UKGateBinding(
+        name="weight_ess",
         evaluator=_evaluate_weight_ess,
         parameter_keys=frozenset({"minimum_ess_fraction"}),
-        legacy_names=frozenset({"weight_ess"}),
     ),
-    UKGateBinding(
-        name="uk_weight_ratio",
+    "weight_ratio": UKGateBinding(
+        name="weight_ratio",
         evaluator=_evaluate_weight_ratio,
         parameter_keys=frozenset({"maximum_max_to_median_ratio"}),
-        legacy_names=frozenset({"weight_ratio"}),
     ),
-    UKGateBinding(
-        name="uk_spine_agreement",
+    "spine_agreement": UKGateBinding(
+        name="spine_agreement",
         evaluator=_evaluate_geography_ladder,
-        legacy_names=frozenset({"spine_agreement", "uk_geography_ladder"}),
+        legacy_name="uk_geography_ladder",
     ),
-    UKGateBinding(
-        name="uk_area_support",
+    "area_support": UKGateBinding(
+        name="area_support",
         evaluator=_evaluate_area_support,
         parameter_keys=frozenset(
             {
@@ -2678,10 +2562,9 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         ),
         artifact_keys=frozenset({"uk_area_support_summary", "exclusions_evaluated_on"}),
         needs_frame=False,
-        legacy_names=frozenset({"area_support"}),
     ),
-    UKGateBinding(
-        name="uk_per_family_fit",
+    "per_family_fit": UKGateBinding(
+        name="per_family_fit",
         evaluator=_evaluate_per_family_fit,
         parameter_keys=frozenset(
             {
@@ -2694,18 +2577,16 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         ),
         artifact_keys=frozenset({"local_target_diagnostics"}),
         needs_frame=False,
-        legacy_names=frozenset({"per_family_fit"}),
     ),
-    UKGateBinding(
-        name="uk_export_surface",
+    "export_surface": UKGateBinding(
+        name="export_surface",
         evaluator=_evaluate_export_surface,
         parameter_keys=frozenset({"allowed_extra_columns", "reviewed_exclusions"}),
         artifact_keys=frozenset({"parity_evidence", "reference_surface"}),
         needs_frame=False,
-        legacy_names=frozenset({"export_surface"}),
     ),
-    UKGateBinding(
-        name="uk_target_surface",
+    "target_surface": UKGateBinding(
+        name="target_surface",
         evaluator=_evaluate_target_surface,
         parameter_keys=frozenset(
             {
@@ -2719,28 +2600,25 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         artifact_selector=_target_surface_required_artifacts,
         needs_frame=False,
         evidence=_target_surface_evidence,
-        legacy_names=frozenset({"target_surface"}),
     ),
-    UKGateBinding(
-        name="uk_target_fit",
+    "target_fit": UKGateBinding(
+        name="target_fit",
         evaluator=_evaluate_target_fit,
         parameter_keys=frozenset(
             {"max_abs_relative_error", "reviewed_exclusions_resource", "surface"}
         ),
         artifact_selector=_target_fit_required_artifacts,
         needs_frame=False,
-        legacy_names=frozenset({"target_fit"}),
     ),
-    UKGateBinding(
-        name="uk_named_target_fit",
+    "named_target_fit": UKGateBinding(
+        name="named_target_fit",
         evaluator=_evaluate_named_target_fit,
         parameter_keys=frozenset({"targets", "max_abs_relative_error"}),
         artifact_keys=frozenset({"parity_evidence"}),
         needs_frame=False,
-        legacy_names=frozenset({"named_target_fit"}),
     ),
-    UKGateBinding(
-        name="uk_input_mass_parity",
+    "input_mass_parity": UKGateBinding(
+        name="input_mass_parity",
         evaluator=_evaluate_input_mass_parity,
         parameter_keys=frozenset(
             {
@@ -2755,10 +2633,9 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         ),
         artifact_keys=frozenset({"input_mass_reference", "exclusions_evaluated_on"}),
         evidence=_input_mass_reference_evidence,
-        legacy_names=frozenset({"input_mass_parity"}),
     ),
-    UKGateBinding(
-        name="uk_ledger_compile_parity",
+    "ledger_compile_parity": UKGateBinding(
+        name="ledger_compile_parity",
         evaluator=_evaluate_ledger_compile_parity,
         parameter_keys=frozenset(
             {
@@ -2772,19 +2649,13 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         artifact_selector=_ledger_compile_parity_required_artifacts,
         needs_frame=False,
         evidence=_ledger_compile_parity_evidence,
-        legacy_names=frozenset({"ledger_compile_parity"}),
     ),
-    *(
-        UKStageReceiptBinding(name=f"uk_stage_{check}", check=check)
-        for check in UK_STAGE_RECEIPT_CHECKS
-    ),
-)
+}
 
-#: Every first-party module the UK bindings compute through: each binding's
-#: evaluator and hooks, what they call, to a fixed point, this module among
-#: them, and :mod:`microcosm.build.check_registry`, which decides which
-#: bindings a UK run gets. A kernel that evaluates whichever checks its node
-#: names through the registry keys on them all: the national gates, whose node's gate scope
+#: Every first-party module the registry's bindings compute through: each
+#: binding's evaluator and hooks, what they call, to a fixed point, this module
+#: among them. A kernel that evaluates whichever gates its node names through
+#: the registry keys on them all: the national gates, whose node's gate scope
 #: names their gates (microcosm#931 ruling 6). The gate batteries, whose
 #: phases declare their gates, key each phase on its own gates' share of
 #: these instead. test_uk_graph derives the set from the registry and holds
@@ -2794,7 +2665,6 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.atomic_support_conditioning",
     "microcosm.build.bounded_amounts",
     "microcosm.build.cell_pooling",
-    "microcosm.build.check_registry",
     "microcosm.build.chronicle_epoch",
     "microcosm.build.copy_agreement",
     "microcosm.build.declared_registers",

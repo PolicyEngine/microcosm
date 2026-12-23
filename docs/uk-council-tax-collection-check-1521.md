@@ -239,8 +239,8 @@ The following steps remain for build integration.
    checked summary in `supporting["uk_council_tax_collection_evidence"]`; it
    stays in the run directory until workstream 10's pass.
 4. **Register the gate.** Bind `council_tax_collection_gate` in
-   `battery_bindings.UK_CHECK_BINDINGS`, under a check name that starts with
-   `uk_` (artifact `uk_council_tax_collection_evidence`, no frame). Add a `uk/checks.json`
+   `battery_bindings.UK_GATE_REGISTRY` (artifact
+   `uk_council_tax_collection_evidence`, no frame). Add a `uk/checks.json`
    entry with criticality `diagnostic` at the `.end` stage of the part whose
    step computes the evidence. The gate checks
    `maximum_flagged_share` and fails on unmatched authorities or missing

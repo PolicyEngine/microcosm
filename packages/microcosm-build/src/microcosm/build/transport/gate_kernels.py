@@ -717,9 +717,9 @@ class GateBatteryKernel(KernelBase):
     """Evaluate one declared ``checks.json`` phase with a given binding registry.
 
     Args:
-        registry: Check name to binding. Pass the checks the transport
-            countries share
-            (:func:`~microcosm.build.check_registry.shared_check_bindings`).
+        registry: Gate name to binding. Pass the country-neutral bindings
+            merged with :data:`~microcosm.build.gate_battery.DEFAULT_REGISTRY`;
+            ``DEFAULT_REGISTRY`` alone binds only four gates.
     """
 
     ref = _REF

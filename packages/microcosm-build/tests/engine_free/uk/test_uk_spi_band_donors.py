@@ -2482,7 +2482,8 @@ def test_the_gate_reads_the_stages_names_and_tolerances_from_one_definition() ->
     (entry,) = [
         entry
         for entry in load_country_spec("uk").gates.gates
-        if entry.gate == "uk_stage_spi_income_band_donor_support"
+        if entry.gate == "stage_health"
+        and entry.parameters["check"] == "spi_income_band_donor_support"
     ]
     assert spi_band_donors.SPI_INCOME_BAND_FUNDING_MASS_TOLERANCE == max(
         entry.parameters["maximum_relative_mass_deviation"],

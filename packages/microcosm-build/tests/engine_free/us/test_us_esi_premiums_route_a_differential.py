@@ -564,7 +564,9 @@ def test_route_as_tools_call_the_gates_with_the_default_keyword(tool: str) -> No
             for entry in entries
             if entry["id"].startswith("us_base_esi_premiums_")
         ]
-        assert [entry["check"] for entry in esi] == ["us_esi_premiums_signal"] * 2
+        assert [entry["parameters"]["check"] for entry in esi] == [
+            "esi_premiums_signal"
+        ] * 2
     else:
         assert {"us_esi_premiums_signal_gate", "us_esi_premiums_anchor_gate"} <= names
         esi = [
@@ -572,9 +574,9 @@ def test_route_as_tools_call_the_gates_with_the_default_keyword(tool: str) -> No
             for entry in entries
             if entry["id"].startswith("us_national_esi_premiums")
         ]
-        assert sorted(entry["check"] for entry in esi) == [
-            "us_esi_premiums_anchor",
-            *["us_esi_premiums_signal"] * 2,
+        assert sorted(entry["parameters"]["check"] for entry in esi) == [
+            "esi_premiums_anchor",
+            *["esi_premiums_signal"] * 2,
         ]
     assert [entry for entry in esi if _KEYWORD in entry["parameters"]] == []
     assert _keyword_lines(tree) == []

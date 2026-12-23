@@ -139,11 +139,13 @@ class _Read(BaseException):
 
 class _NoReformSimulation:
     """The simulation of an engine pass without a reform, as R2's and this
-    check's are: policyengine-core sets its ``baseline`` only when a reform
-    is applied. Any other attribute is a read.
+    check's are: in policyengine-core 3.49.37 it does not compare with current
+    law, so ``compares_with_current_law`` is False and ``baseline`` is None.
+    Any other attribute is a read.
     """
 
     baseline = None
+    compares_with_current_law = False
 
     def __init__(self, population: "_ReadRefusingPopulation") -> None:
         self._population = population
@@ -196,7 +198,7 @@ def _reads_nothing(variable: Any, period: Any, parameters: Any) -> bool:
     the engine: in policyengine-us 2.145.3, ``charitable_contributions_ald``
     returns 0 in a year whose above-the-line deductions leave it out, and the
     labor supply and capital gains behavioral responses return 0 when the
-    simulation has no baseline. Anything else, an error included, counts as
+    simulation does not compare with current law. Anything else, an error included, counts as
     a read.
     """
 
@@ -706,17 +708,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             del compiled, surface
         # As in R2, assign take-up on the whole frame before the AGI chunks.
         frame, _ = release._with_local_take_up(frame, seed=args.seed)
-        # One context for both take-up steps' engine runs, with no request
-        # to plan a pool: every run computes its batches in this process
-        # (tracker task 3.1 · 5).
-        take_up_engine = release._TakeUpEngineRuns(
-            summary_path=summary_path, hh_chunk=args.hh_chunk
-        )
         frame, _ = release._with_local_ssi_medicaid_take_up(
-            frame, seed=args.seed, targets=ssi_medicaid, engine=take_up_engine
+            frame,
+            seed=args.seed,
+            targets=ssi_medicaid,
+            summary_path=summary_path,
+            hh_chunk=args.hh_chunk,
         )
         frame, _ = release._with_local_aca_take_up(
-            frame, seed=args.seed, targets=aca, engine=take_up_engine
+            frame,
+            seed=args.seed,
+            targets=aca,
+            summary_path=summary_path,
+            hh_chunk=args.hh_chunk,
         )
     households = frame.table("household")
     agi, engine = household_agi(

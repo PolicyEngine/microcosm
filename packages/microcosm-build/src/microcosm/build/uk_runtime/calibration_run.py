@@ -470,22 +470,22 @@ def uk_aggregate_admin_totals(
     same reviewed convention the first armed-run receipts used. Non-household
     entities carry their household's weight through the person linkage.
 
-    The anchors are those of the manifest's entries of the ``uk_aggregate_admin``
-    check: the national part's ``uk_aggregate_admin`` entry and the calibration
-    part's ``uk_calibration_aggregate_admin`` entry declare the same ones.
+    The anchors are those of the manifest's ``aggregate_admin`` entries: the
+    national part's ``uk_aggregate_admin`` and the calibration part's
+    ``uk_calibration_aggregate_admin`` declare the same ones.
 
     Raises:
-        ValueError: If two ``uk_aggregate_admin`` entries' anchors differ.
+        ValueError: If two ``aggregate_admin`` entries' anchors differ.
     """
 
     declared = [
         (entry.id, list(entry.parameters.get("anchors", ())))
         for entry in manifest.gates
-        if entry.gate == "uk_aggregate_admin"
+        if entry.gate == "aggregate_admin"
     ]
     if any(listed != declared[0][1] for _, listed in declared[1:]):
         raise ValueError(
-            "The uk_aggregate_admin entries' anchors differ: "
+            "The aggregate_admin entries' anchors differ: "
             f"{[entry_id for entry_id, _ in declared]}; they must declare the "
             "same anchors."
         )

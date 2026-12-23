@@ -205,9 +205,8 @@ def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:
 def test_the_stages_keyword_plans_the_local_area_build_s_pools() -> None:
     """Tracker task 3.1 · 2: ``stages`` is the mapping the run's stage is
     looked up in, the national input runs by default; the local-area release
-    tool plans its pools with the planner's local-area stages, the ACA
-    step's runs too since tracker task 3.1 · 5. The build process's figure
-    stays its footprint plus 1 GiB for the results."""
+    tool plans its pools with the planner's local-area stages. The
+    build process's figure stays its footprint plus 1 GiB for the results."""
     local_area_stages = pool_planner.LOCAL_AREA_STAGES
     setting = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
     chunks = _plan(
@@ -239,12 +238,8 @@ def test_the_stages_keyword_plans_the_local_area_build_s_pools() -> None:
     )
     with pytest.raises(ValueError, match="'materialize_chunks' is not one of"):
         _plan(run="materialize_chunks")
-    aca = _plan(
-        run="aca_source_inputs", stages=local_area_stages, batches=9, batch=40_000
-    )
-    assert aca.stage is local_area_stages["aca_source_inputs"]
-    assert aca.stage != INPUT_RUN_STAGES["aca_source_inputs"]
-    assert (aca.workers, aca.worker_peak.bytes) == (4, 16 * GIB)
+    with pytest.raises(ValueError, match="'aca_source_inputs' is not one of"):
+        _plan(run="aca_source_inputs", stages=local_area_stages)
 
 
 def test_the_planner_plans_the_build_process_and_its_results() -> None:

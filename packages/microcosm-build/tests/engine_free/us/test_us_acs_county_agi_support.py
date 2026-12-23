@@ -480,17 +480,9 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         calls.append("seed")
         return frame.with_columns("tax_unit", takes_up_eitc=[True] * 6), {}
 
-    engines = []
-
-    def stage(filled, *, targets, seed, engine):
+    def stage(filled, *, targets, summary_path, seed, hh_chunk):
         assert filled.table("tax_unit").takes_up_eitc.all()
-        assert seed == 42
-        # Tracker task 3.1 · 5: one context, with no request to plan a pool,
-        # for both take-up steps' engine runs.
-        assert isinstance(engine, release._TakeUpEngineRuns)
-        assert (engine.summary_path, engine.hh_chunk) == (summary, 2)
-        assert (engine.workers, engine.batch_parent) == (None, None)
-        engines.append(engine)
+        assert (summary_path, seed, hh_chunk) == (summary, 42, 2)
         calls.append(targets)
         return filled, {}
 
@@ -506,7 +498,6 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         return name
 
     release._sha256 = check._release_tool()._sha256
-    release._TakeUpEngineRuns = check._release_tool()._TakeUpEngineRuns
     release.ACA_FAMILY = "aca"
     release.state_admin_surface = lambda path, families: SimpleNamespace(
         compiled_registry=path, ri_substitutions=()
@@ -539,8 +530,6 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     ]
     assert check.main(arguments) == 0
     assert calls == ["seed", "ssi", "aca", "agi"]
-    ssi_medicaid_engine, aca_engine = engines
-    assert aca_engine is ssi_medicaid_engine
     report = json.loads(out.read_text())
     assert report["feed"] == str(feed)
     assert report["feed_sha256"] == hashlib.sha256(b"fixture").hexdigest()

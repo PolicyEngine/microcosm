@@ -1,14 +1,14 @@
-"""Belgium's donor money normalization.
+"""Belgium's proposed donor money normalization (B4b, proposed pending d1902).
 
-The two declarations are generated spec data
-(tools/generate_be_target_references.py). The Belgium session decided every
-choice in them except pay, which waits for Max's answer to d4552.
-test_be_money_decisions.py compares them with the decision records. These checks
-pin the routes against the concept schema and the columns the shared US mapping
-can decode from the donor; tie the feed-selected rate to the donor period, its
-unit, the reviewed fact and the pinned feed (the shared validator checks none of
-these); and keep the applied factor fit for the declared target period. The feed
-audit needs the Chronicle ``be`` consumer artifact: set
+The declaration is generated spec data (tools/generate_be_target_references.py).
+Belgium's family-benefit graph omits money normalization while it stays
+pending. These checks pin its routes against d1902 items 18 to 20, the concept
+schema and the columns the shared US
+mapping can decode from the donor; tie the feed-selected rate to the donor
+period, its unit, the reviewed fact and the pinned feed (the shared validator
+checks none of these); keep every family an interim hold-fixed proposal rather
+than a ruled rule; and keep every applied factor fit for the declared target
+period. The feed audit needs the Chronicle ``be`` consumer artifact: set
 ``BE_CHRONICLE_ARTIFACT``.
 """
 
@@ -38,7 +38,6 @@ from microcosm.build.money_normalization import (
     check_money_factor,
     money_column_rosters,
     money_concept_columns,
-    money_factor_inputs,
     normalize_money_tables,
     normalized_column_families,
     resolve_money_rate,
@@ -62,8 +61,13 @@ _SPEC = paths_for("microcosm-build").package / "src/microcosm/build/be"
 _NZ = paths_for("microcosm-build").package / "src/microcosm/build/nz"
 _NAME = "money_normalization.json"
 _RATE = Fraction(1353, 1250)
-_SESSION = "session_decision_2026-12-22"
-_HELD = "money_normalization_hold_fixed.json"
+# Every identity reason opens with this. Hold-fixed is this declaration's interim
+# proposal, for new d1902 items; d1902 item 20 states no hold-fixed rule.
+_HOLD_FIXED = (
+    "proposed_pending_d1902, interim hold-fixed rule proposed as a new d1902 item: "
+)
+# "item 20's explicit hold-fixed rule" or "d1902 item 20: ... hold-fixed rule".
+_ITEM_20_RULE = re.compile(r"item 20(?:'s|:)[^.]*hold-fixed")
 _NORMALIZED = {
     ("person", "nonfarm_self_employment_income"): "mixed_income",
     ("person", "farm_self_employment_income"): "mixed_income",
@@ -199,16 +203,17 @@ def _entry_violations(entry, declaration):
     return [] if covered == _year(declaration["target_period"]) else ["target_coverage"]
 
 
-def test_routes_follow_choices_18_to_20_the_schema_and_the_donor():
+def test_routes_follow_d1902_items_18_to_20_the_schema_and_the_donor():
     declaration = _declaration()
     assert (declaration["from_currency"], declaration["to_currency"]) == ("USD", "EUR")
     assert declaration["quote"] == "from_per_to"
     assert declaration["rounding"] == {"digits": 2, "mode": "half_even"}
     assert declaration["cents_suffix"] == "_cents"
-    # BE-MC3 converts every money column; choice 18 converts every unmapped one.
+    # BE-MC3 converts every money column; item 18 converts every unmapped one.
+    # Self-employment converts under an interim identity (mixed_income below).
     assert normalized_column_families(declaration) == _NORMALIZED
     rosters = money_column_rosters(declaration)
-    # Choice 18: pay is never converted. A map waits for d4552.
+    # Item 18: wages are mapped, never converted.
     assert {k for k, (route, _) in rosters.items() if route == "quantile_mapped"} == (
         _QUANTILE_MAPPED
     )
@@ -244,6 +249,48 @@ def test_every_normalized_column_is_one_create_can_define():
     }
     assert undecodable - _STAGED == _PENDING
     assert not set(normalized_column_families(_declaration())) & (undecodable - _STAGED)
+
+
+def test_every_family_is_an_interim_hold_fixed_proposal_not_a_ruled_rule():
+    declaration = _declaration()
+    assert declaration["factor_profile"] is None
+    families = declaration["index_family_factors"]
+    assert set(families) == set(_NORMALIZED.values())
+    for family, entry in families.items():
+        reason = entry["reason"]
+        assert entry["identity"] is True, family
+        assert reason.startswith(_HOLD_FIXED), family
+        assert "interim" in reason, family
+        assert "2024 levels in the 2026 policy year" in reason, family
+        # Item 20 names no hold-fixed rule; no reason may attribute one to it.
+        assert not _ITEM_20_RULE.search(reason), family
+    # Self-employment's identity is forced by the shared gap; item 20's
+    # factor replaces it.
+    mixed = families["mixed_income"]["reason"]
+    assert "d1902 item 20 proposes" in mixed
+    assert "replaces it" in mixed
+
+
+def test_every_disclosure_states_proposed_pending_d1902_and_its_item():
+    document = _load(_NAME)
+    texts = [document["description"], document["status"], document["notes"]]
+    texts += [
+        row["reason"]
+        for roster in ("quantile_mapped", "pending")
+        for rows in document[roster].values()
+        for row in rows.values()
+    ]
+    texts += [
+        entry.get("reason", entry.get("disclosure"))
+        for entry in document["index_family_factors"].values()
+    ]
+    for text in texts:
+        assert "proposed_pending_d1902" in text, text
+        assert "new d1902 item" in text or any(
+            f"d1902 item {item}" in text or f"items {item}" in text
+            for item in (18, 19, 20)
+        ), text
+    assert "quantile_surfaces.json" not in (_SPEC / _NAME).read_text()
 
 
 def test_the_rate_is_the_reviewed_eurostat_2024_fact_tied_to_the_donor_and_feed():
@@ -313,7 +360,7 @@ def test_the_rate_has_one_location_in_the_package():
         for path in sorted(_SPEC.rglob("*.json"))
         for where in walk(json.loads(path.read_text(), parse_float=Decimal))
     ]
-    assert found == [(name, ("rate", "expected_decimal")) for name in (_NAME, _HELD)]
+    assert found == [(_NAME, ("rate", "expected_decimal"))]
     # Every file, YAML and text included: the rate once, its inverse nowhere.
     text = {
         str(path.relative_to(_SPEC)): path.read_text(errors="replace")
@@ -324,20 +371,18 @@ def test_the_rate_has_one_location_in_the_package():
         name: len(_RATE_TOKEN.findall(body))
         for name, body in text.items()
         if _RATE_TOKEN.search(body)
-    } == {_NAME: 1, _HELD: 1}
+    } == {_NAME: 1}
     assert not [name for name, body in text.items() if _INVERSE.search(body)]
 
 
-# Choice 18 and this declaration replace the currency-bridge method, and with it
-# the claim that B4 converts every donor input a rules row reads (pay is never
-# converted). Any run of spaces, line breaks, underscores or
+# Item 18 and this declaration replace the currency-bridge method, and with it
+# the claim that B4 converts every donor input a rules row reads (wages are
+# mapped, never converted). Any run of spaces, line breaks, underscores or
 # hyphens may sit between "currency" and "bridge", and any whitespace between
 # the words of the old RULES_REASON wording, because YAML and generated text wrap.
 _RETIRED = (
     re.compile(r"currency[\s_-]+bridge", re.IGNORECASE),
     re.compile(r"euro\s+conversion\s+of\s+the\s+donor\s+inputs", re.IGNORECASE),
-    # Pay has no producer until d4552 is answered, so no text may say a map writes it.
-    re.compile(r"quantile\s+map\s+writes", re.IGNORECASE),
 )
 
 
@@ -361,7 +406,7 @@ def test_money_ages_to_the_bundle_policy_year():
         _declaration()["target_period"]
         == bundle["dataset_run"]["target_period"]
         == generator.POLICY_YEAR
-        == 2025
+        == 2026
     )
 
 
@@ -398,6 +443,14 @@ def _microdata_pins(root):
         for artifact in stage.get("artifacts", ())
         if artifact["kind"] == "public_microdata"
     ]
+
+
+def test_no_factor_is_selected_until_a_shared_operation_admits_one():
+    # Every family is an identity today, so the factor checks below have
+    # nothing to check on the committed document. This fails loudly when a
+    # family binds a factor, so that change also carries its own review.
+    assert _selected_ids(_declaration()) == []
+    assert _factor_violations(_load(_NAME), _load("reference_aging.json")) == []
 
 
 def _bound(factor_id):
@@ -462,11 +515,8 @@ def test_a_factor_labelled_2026_but_measuring_2025_is_caught():
     # check_money_factor reads only the label and accepts it.
     entry = copy.deepcopy(_factor_entry(_RSZ_2024))
     entry["declaration"]["purpose"] = "money_normalization_input"
-    declaration = validate_money_normalization(_bound(_RSZ_2024))
-    # Under its own label the factor measures the declaration's year.
-    assert _entry_violations(entry, declaration) == []
     entry["declaration"]["target_period"] = 2026
-    declaration = {**declaration, "target_period": 2026}
+    declaration = validate_money_normalization(_bound(_RSZ_2024))
     assert check_money_factor(entry, declaration) == (1032192, 6)
     assert _entry_violations(entry, declaration) == ["target_coverage"]
 
@@ -598,110 +648,3 @@ def test_a_changed_donor_year_refuses_generation(artifact):
         pytest.raises(ValueError, match="Reviewed money rate fact changed"),
     ):
         generator.build_reference_documents(artifact)
-
-
-_FPB_WAGES = "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed"
-_NOT_AGED = {"consumer_prices", "rents"}
-
-
-def test_families_age_by_fpb_wages_except_assets_and_rent():
-    declaration = _declaration()
-    assert declaration["factor_profile"] is None
-    families = declaration["index_family_factors"]
-    assert set(families) == set(_NORMALIZED.values())
-    for family, entry in families.items():
-        if family in _NOT_AGED:
-            assert entry["identity"] is True, family
-            assert "stay at 2024 levels in 2025" in entry["reason"], family
-        else:
-            assert entry["factor_id"] == _FPB_WAGES, family
-
-
-def test_the_self_employment_texts_state_growth_and_level_gaps_apart():
-    # FPB net mixed income, 2025 over 2024.
-    mixed = Fraction("1.086046")
-    ratio = _factor_entry(_FPB_WAGES)["operational_factor"]
-    wages = Fraction(ratio["numerator"], ratio["denominator"])
-    growth = [f"{float(100 * (value - 1)):.4f}%" for value in (wages, mixed)]
-    points = f"{float(100 * (mixed - wages)):.4f} percentage points apart"
-    below = f"{float(100 * (1 - wages / mixed)):.2f}% below"
-    closing = f"raising it to that level takes {float(100 * (mixed / wages - 1)):.2f}%"
-    assert growth == ["3.1993%", "8.6046%"]
-    assert points.startswith("5.4053 ")
-    assert (below, closing[-5:]) == ("4.98% below", "5.24%")
-    disclosure = _declaration()["index_family_factors"]["mixed_income"]["disclosure"]
-    (row,) = [
-        row
-        for row in _load("holdout_references.json")["target_references"]
-        if row["name"] == "fpb_net_mixed_income"
-    ]
-    for text in (disclosure, row["metadata"]["parking_reason"], row["notes"]):
-        for part in (
-            *growth,
-            "From an equal 2024 base, the wage-indexed 2025 level",
-            below,
-            "No comparison of real donor totals has established the gap.",
-        ):
-            assert part in text
-    assert points in disclosure and closing in disclosure
-
-
-def test_every_disclosure_states_who_decided_and_which_choice():
-    for name in (_NAME, _HELD):
-        document = _load(name)
-        pay = document["quantile_mapped"]["person"]["employment_income"]["reason"]
-        assert pay.startswith("pending_d4552, choice 18: ")
-        texts = [document["description"], document["status"], document["notes"]]
-        texts += [
-            document["pending"]["household"]["mortgage_principal"]["reason"],
-            *(
-                entry.get("reason", entry.get("disclosure"))
-                for entry in document["index_family_factors"].values()
-            ),
-        ]
-        for text in texts:
-            assert text.startswith(_SESSION), text
-            assert re.search(r"choices? (?:M?\d+)", text), text
-        # Nothing here is Max's ruling, and no retired card is cited.
-        body = (_SPEC / name).read_text()
-        assert "proposed_pending" not in body
-        assert "d1902" not in body and "d3846" not in body
-        assert "adopted_" not in body
-
-
-def test_the_one_selected_factor_is_fit_for_2025():
-    assert set(_selected_ids(_declaration())) == {_FPB_WAGES}
-    assert _factor_violations(_load(_NAME), _load("reference_aging.json")) == []
-    held = _load(_HELD)
-    assert _selected_ids(validate_money_normalization(held)) == []
-
-
-@pytest.mark.parametrize(("name", "aged"), [(_NAME, 1_031_993), (_HELD, 1_000_000)])
-def test_ten_thousand_euros_of_dollars_age_by_their_family(name, aged):
-    # 10,824 dollars is exactly 10,000 euros at the 2024 rate.
-    declaration = validate_money_normalization(_load(name))
-    entries = validate_factor_context(
-        _load("reference_aging.json"), _selected_ids(declaration)
-    )
-    factors = {
-        family: {"identity": True, "reason": "fixture"}
-        if factor_id is None
-        else money_factor_inputs(entries[factor_id], declaration)
-        for family, factor_id in selected_money_factors(declaration, {})[1].items()
-    }
-    tables = {
-        entity: pd.DataFrame(
-            dict.fromkeys(columns, [10_824.0]), index=[0], dtype="float64"
-        )
-        for entity, columns in declaration["columns"].items()
-    }
-    arrays, _ = normalize_money_tables(
-        tables,
-        declaration,
-        rate=Fraction(declaration["rate"]["expected_decimal"]),
-        rate_text=declaration["rate"]["expected_decimal"],
-        factors=factors,
-    )
-    for (entity, column), family in _NORMALIZED.items():
-        cents = 1_000_000 if family in _NOT_AGED else aged
-        assert arrays[entity, f"{column}_cents"].tolist() == [cents], column

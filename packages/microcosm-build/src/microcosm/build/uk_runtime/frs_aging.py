@@ -54,11 +54,7 @@ from microcosm.calibrate.record_aging import (
     age_records,
 )
 from microcosm.calibrate.static_aging import SeriesProjection
-from microcosm.frame import (
-    Frame,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame
 
 __all__ = [
     "FRS_YEAR_AGING_OPERATION_KIND",
@@ -329,7 +325,6 @@ _HOUSEHOLD_LINKS: Mapping[str, str] = MappingProxyType(
 )
 
 
-@fragmentation_warnings_silenced()
 def _lend_household_keys(
     entity: str,
     table: pd.DataFrame,
@@ -365,7 +360,7 @@ def _lend_household_keys(
             "series read, and cannot read them off its household."
         )
     by_household = household.set_index("household_id")[list(lent)]
-    keyed = copy_for_pandas_writes(table)
+    keyed = table.copy()
     for column in lent:
         keyed[column] = by_household[column].reindex(table[link].to_numpy()).to_numpy()
     exempt = declaration.exempt | frozenset(lent)

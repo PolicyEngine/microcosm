@@ -17,7 +17,6 @@ from dataclasses import dataclass
 import pytest
 
 from microcosm.build import load_country_spec
-from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
     GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
@@ -31,10 +30,7 @@ from microcosm.build.gate_battery import (
     GateStatus,
 )
 from microcosm.build.gates import GateResult
-from microcosm.build.uk_runtime.battery_bindings import (
-    UK_STAGE_RECEIPT_CHECKS,
-    UKStageReceiptBinding,
-)
+from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.weighted_integrity import (
     UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
     UK_INPUT_MASS_REFERENCE_REGISTRY,
@@ -43,9 +39,6 @@ from microcosm.data import contract as data_contract
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
-
-#: The UK checks' bindings by check name.
-UK_BINDINGS = check_bindings("uk")
 
 
 def _green_uk_details() -> dict[str, dict[str, object]]:
@@ -230,7 +223,7 @@ def _uk_run(tmp_path, **overrides) -> GateBatteryRun:
         "release_id": "populace-uk-2023-frs-k535080",
         "report_path": tmp_path / "terminal_gates.json",
         "release_candidate": False,
-        "registry": UK_BINDINGS,
+        "registry": UK_GATE_REGISTRY,
         **overrides,
     }
     return GateBatteryRun(load_country_spec("uk").gates, **arguments)
@@ -287,20 +280,19 @@ class TestMirrorConstants:
         # The verifier accepts an evidence_sha256 only under these ids: every
         # entry whose binding has an evidence hook, except uk_target_surface,
         # whose hook attests nothing for its empty parameters. Every
-        # stage receipt entry is among them: each receipt check's binding
-        # (UKStageReceiptBinding) attests its stage's receipt.
+        # stage-health entry is among them: that binding's hook attests its
+        # stage's receipt for every entry.
         spec = load_country_spec("uk")
         entries = {entry.id: entry for entry in spec.gates.gates}
         hooked = {
             entry_id
             for entry_id, entry in entries.items()
-            if isinstance(UK_BINDINGS[entry.gate], UKStageReceiptBinding)
-            or UK_BINDINGS[entry.gate].evidence is not None
+            if UK_GATE_REGISTRY[entry.gate].evidence is not None
         }
         silent = entries["uk_target_surface"]
         assert silent.id in hooked
         assert (
-            UK_BINDINGS[silent.gate].evidence_payload(
+            UK_GATE_REGISTRY[silent.gate].evidence_payload(
                 EvidenceContext(), silent.parameters
             )
             is None
@@ -309,7 +301,7 @@ class TestMirrorConstants:
         assert {
             entry_id
             for entry_id, entry in entries.items()
-            if entry.gate in {f"uk_stage_{check}" for check in UK_STAGE_RECEIPT_CHECKS}
+            if entry.gate == "stage_health"
         } <= data_contract._UK_GATE_BATTERY_EVIDENCE_IDS
 
     def test_outcome_envelope_mirrors_the_producer_construction_invariants(

@@ -174,9 +174,9 @@ def test_constant_derived_domain_counts_are_complete(
         == 'e81a44d2d8a34d2a57d42e458f27311da407718510d1c2e4cecfe154fb1370d3'
     )
 
-    assert len(take_up["programs"]) == 24
+    assert len(take_up["programs"]) == 25
     assert Counter(program["ownership"] for program in take_up["programs"]) == {
-        "engine": 13,
+        "engine": 14,
         "measured": 1,
         "mixed": 1,
         "modeled": 8,
@@ -190,12 +190,12 @@ def test_constant_derived_domain_counts_are_complete(
             take_up_steps.extend(
                 step for segment in program["segments"] for step in segment["pipeline"]
             )
-    assert len(take_up_steps) == 37
+    assert len(take_up_steps) == 38
     assert Counter(step["kind"] for step in take_up_steps) == {
         "assignment": 8,
         "count_calibration": 5,
         "probability_seed": 5,
-        "engine_default": 13,
+        "engine_default": 14,
         "measured_map": 3,
         "imputed_transfer": 2,
         "delivery_gate": 1,
@@ -205,7 +205,7 @@ def test_constant_derived_domain_counts_are_complete(
     ]
     local_steps = [step for step in take_up_steps if "source_operation_ref" not in step]
     assert len(source_backed_steps) == 21
-    assert len(local_steps) == 16
+    assert len(local_steps) == 17
     assert (
         len({step["source_operation_ref"]["stage"] for step in source_backed_steps})
         == 9
@@ -224,14 +224,14 @@ def test_constant_derived_domain_counts_are_complete(
         for step in local_steps
     )
     assert all(step["kernel"].startswith("kernel:") for step in take_up_steps)
-    assert len(battery["metric_registry"]) == 144
+    assert len(battery["metric_registry"]) == 145
     assert len(battery["joint_metric_registry"]) == 1
     assert "metric_counts" not in battery
     assert "declared_surface" not in battery
     assert "completeness" not in battery
     battery_views = derive_battery_registry_views(battery)
     assert battery_views["metric_counts"] == {
-        "boolean_incidence": 56,
+        "boolean_incidence": 57,
         "categorical_tvd": 4,
         "monetary_sign_separated": 84,
     }
@@ -257,8 +257,8 @@ def test_constant_derived_domain_counts_are_complete(
     for knob in ("k", "pi_hi", "seed"):
         assert selection["exact_k"][knob]["required"] is True
         assert selection["exact_k"][knob]["default"] is None
-    assert len(catalogs["columns"]) == 184
-    assert len(resolved_us_spec.columns) == 184
+    assert len(catalogs["columns"]) == 185
+    assert len(resolved_us_spec.columns) == 185
     assert Counter(artifact.kind for artifact in resolved_us_spec.artifacts) == {
         "producer_node": 38,
         "virtual_output": 18,

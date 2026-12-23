@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.check_registry import check_bindings
 from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.frs_brma import FRS_BRMA_OUTPUT_COLUMNS
 from microcosm.build.uk_runtime.frs_household_draws import (
     FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS,
@@ -21,9 +21,6 @@ from microcosm.build.uk_runtime.property_purchases import (
     MAIN_RESIDENCE_RATE_COLUMNS,
     PROPERTY_PURCHASES_OUTPUT_COLUMNS,
 )
-
-#: The UK checks' bindings by check name.
-UK_BINDINGS = check_bindings("uk")
 
 
 class _Contract:
@@ -237,7 +234,7 @@ def test_a_flag_is_diagnostic_at_the_terminal_gate_where_its_stage_gate_is() -> 
     assert at_stages == {
         f"household.{column}" for column in MAIN_RESIDENCE_FLAG_COLUMNS
     }
-    binding = check_bindings("uk")["uk_take_up_signal"]
+    binding = UK_GATE_REGISTRY["take_up_signal"]
     assert set(terminal.parameters) <= binding.parameter_keys
 
     frame = _frame().with_columns("household", property_purchased=False)
@@ -249,7 +246,7 @@ def test_a_flag_is_diagnostic_at_the_terminal_gate_where_its_stage_gate_is() -> 
 
 
 def test_brma_enum_domain_binding_fails_off_domain() -> None:
-    binding = UK_BINDINGS["uk_enum_domain"]
+    binding = UK_GATE_REGISTRY["enum_domain"]
     result = binding.evaluate(
         EvidenceContext(
             frame=_frame(brma_values=("LONDON_A", "OFF_DOMAIN")),
@@ -269,7 +266,7 @@ def test_brma_enum_domain_binding_fails_off_domain() -> None:
 def test_student_loan_enum_domain_binding_resolves_person_column() -> None:
     frame = _frame()
     frame = frame.with_columns("person", student_loan_plan=["NONE"] * 13 + ["PLAN_4"])
-    binding = UK_BINDINGS["uk_enum_domain"]
+    binding = UK_GATE_REGISTRY["enum_domain"]
 
     result = binding.evaluate(
         EvidenceContext(
@@ -295,8 +292,8 @@ def test_student_loan_enum_domain_binding_resolves_person_column() -> None:
 
 
 def test_gate_registry_vocabulary_round_trip() -> None:
-    assert "uk_take_up_signal" in UK_BINDINGS
-    assert "uk_enum_domain" in UK_BINDINGS
+    assert "take_up_signal" in UK_GATE_REGISTRY
+    assert "enum_domain" in UK_GATE_REGISTRY
     assert FRS_BRMA_OUTPUT_COLUMNS == ("brma",)
 
 
@@ -414,8 +411,7 @@ def _stage_gate_parameters(stage: str) -> dict[str, object]:
 
     entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
     entry = entries[_SIGNAL_STAGE_GATES[stage]]
-    # The entry evaluates the take-up signal receipt check.
-    assert entry.gate == "uk_stage_take_up_signal"
+    assert entry.gate == "stage_health"
     # The copy stage and the property purchases run after the assembled
     # boundary (area_brma, in frs_brma's place since microcosm#931).
     assert entry.phase == (
@@ -441,6 +437,7 @@ def test_each_terminal_flag_is_checked_once_at_its_drawing_stage() -> None:
     for stage, rows in by_stage.items():
         parameters = _stage_gate_parameters(stage)
         assert parameters["stage"] == stage
+        assert parameters["check"] == "take_up_signal"
         # The gate's declared flags are the stage's, in the terminal gate's
         # order, so a receipt that drops one fails closed.
         assert list(parameters["outputs"]) == [
@@ -699,6 +696,7 @@ def test_the_copy_stage_checks_the_childcare_flags_it_redraws() -> None:
     assert set(redrawn) <= set(_stage_signal_outputs()["frs_take_up"])
     parameters = _stage_gate_parameters("childcare_copy_take_up")
     assert parameters["stage"] == "childcare_copy_take_up"
+    assert parameters["check"] == "take_up_signal"
     assert list(parameters["outputs"]) == [
         f"{entity}.{output}" for entity, output, _ in redrawn
     ]
@@ -708,8 +706,7 @@ def test_the_copy_stage_checks_the_childcare_flags_it_redraws() -> None:
 
 def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
     """Each stage-time take-up gate is in the spine battery's scope and runs
-    through the binding of its check, ``uk_stage_take_up_signal``, on its
-    stage's receipt."""
+    through the battery's stage_health binding on its stage's receipt."""
     from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
     frame = _frame()
@@ -718,7 +715,7 @@ def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
         stage: {"stage": stage, "take_up_signal": _receipt(frame, stage)}
         for stage in drawing
     }
-    binding = UK_BINDINGS["uk_stage_take_up_signal"]
+    binding = UK_GATE_REGISTRY["stage_health"]
     for stage, gate_id in _SIGNAL_STAGE_GATES.items():
         assert gate_id in uk_part_ids("spine")
         parameters = _stage_gate_parameters(stage)
@@ -726,7 +723,7 @@ def test_the_spine_battery_runs_each_take_up_stage_gate() -> None:
         if stage not in evidence:
             # The copy stage's receipt needs copies: its own test runs it.
             continue
-        result = binding.evaluate(
+        result = binding.evaluator(
             EvidenceContext(artifacts={"stage_evidence": evidence}), parameters
         )
         assert result.passed, (stage, result.failures)

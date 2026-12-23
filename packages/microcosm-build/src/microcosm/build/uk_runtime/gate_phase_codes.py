@@ -226,33 +226,29 @@ def uk_terminal_only_code_hash() -> str:
     to one of these modules re-keys the calibrated gates and what follows
     them, and re-solves too wherever a node upstream of the solve hashes the
     module, as a spine stage, a target or problem kernel, a population kernel
-    or the dense solve itself does for most of them. Ten never re-solve, on
+    or the dense solve itself does for most of them. Nine never re-solve, on
     any line: ``high_value_home_gates``, ``microcosm.diagnostics``' catalogs
     and schema, ``calibrate.hierarchy_labels``, the target loss attribution,
-    ``input_mass_policy``, ``cgt_projection``, ``source_runtime``,
-    ``cut_reference`` and ``reference_surface``. ``uk_runtime.diagnostics``
-    re-solves only the national line, whose problem kernel hashes it.
-    ``calibration_run`` and ``release_certification`` re-solve only on a
-    bound spine, whose kernel hashes both, and eleven that upstream of the
-    solve only the spine's stage and gate nodes hash re-solve only in the
-    in-graph build (``donor_aging``, the shared
-    ``microcosm.build.donor_aging`` and ``donor_aging_declaration``,
-    ``etb_services``, ``etb_vat``, ``frs_take_up``, ``hmrc_capital_gains``,
-    ``household_lineage``, ``source_lineage``, ``take_up_contract``,
-    ``uc_capital_coherence``). That is the terminal branch of the full gate
-    kernel's run, and what the terminal gates compute through beyond the
-    preflight's:
+    ``input_mass_policy``, ``cgt_projection``, ``source_runtime`` and
+    ``cut_reference``. ``uk_runtime.diagnostics`` re-solves only the national
+    line, whose problem kernel hashes it. ``calibration_run`` and
+    ``release_certification`` re-solve only on a bound spine, whose kernel
+    hashes both, and eleven that upstream of the solve only the spine's stage
+    and gate nodes hash re-solve only in the in-graph build
+    (``donor_aging``, the shared ``microcosm.build.donor_aging`` and
+    ``donor_aging_declaration``, ``etb_services``, ``etb_vat``,
+    ``frs_take_up``, ``hmrc_capital_gains``, ``household_lineage``,
+    ``source_lineage``, ``take_up_contract``, ``uc_capital_coherence``).
+    That is the terminal
+    branch of the full gate kernel's run, and what the terminal gates compute
+    through beyond the preflight's:
 
-    - the release input coverage of the frame the release writes, which is a
-      check of its own beside the preflight's of the committed manifest: the
-      frame surface it reads (``national_frame``, with the engine adapter's
-      contracts and ``microcosm.frame.materialize``), the cut's reference
-      surface it requires (``reference_surface``) and the true-source counts
-      it withholds by (``receipt_counts``; microcosm#1095);
     - the high-value homes evidence, on the calibrated pool alone
       (``high_value_home_gates``, with the tenure categories behind its
-      owner mask, ``tenure_constants``, and the disclosure floor it reads
-      from ``receipt_counts``). ``high_value_homes`` itself is in the kernel's
+      owner mask, ``tenure_constants``; the disclosure floor it reads from
+      ``receipt_counts`` is in the kernel's hash, since both phases' coverage
+      gate counts true sources through it, microcosm#1095).
+      ``high_value_homes`` itself is in the kernel's
       hash, since the preflight's target-surface evidence reads its metric
       names, and the target kernels hash it too, so an edit to it re-solves:
       a disclosure fix between two builds that must reuse the solve belongs
@@ -286,15 +282,16 @@ def uk_terminal_only_code_hash() -> str:
     - the terminal gates' evaluators: the input-mass parity on the shared
       rule (``input_mass_policy``, with its receipts' date and staleness
       rules in ``microcosm.build.reviewed_exclusions``, which the target
-      kernels hash too, so an edit there re-solves, and the structural skip
-      it applies, ``input_mass``; microcosm#931, microcosm#2088), the CGT
-      projection fence's conditioning facts (``hmrc_capital_gains``, read
-      through the vendored-fact reader, the chronicle feed and its schema
-      epochs), the take-up signal
+      kernels hash too, so an edit there re-solves; microcosm#2088; the
+      structural skip it applies, ``input_mass``, is in the kernel's hash,
+      since both phases' gates compute through it), the CGT projection
+      fence's conditioning facts
+      (``hmrc_capital_gains``, read through the vendored-fact reader, the
+      chronicle feed and its schema epochs), the take-up signal
       (``frs_take_up``, ``take_up_contract``, ``dfe_spring_term``), the
       column implication's property shares (``uc_capital_coherence``), the
       nonnegative columns (``source_runtime``) and the geography ladder
-      (``geography_ladder``, ``rowwise_geography``).
+      (``rowwise_geography``).
 
     Hashed once per process, as the code was imported: an edit to the files
     while a build runs cannot fail the calibrated gates after the solve.
@@ -308,15 +305,12 @@ def uk_terminal_only_code_hash() -> str:
     import microcosm.calibrate.solve as calibrate_solve
     import microcosm.diagnostics.catalogs as diagnostics_catalogs
     import microcosm.diagnostics.schema as diagnostics_schema
-    import microcosm.frame.materialize as frame_materialize
     from microcosm.frame import table_copies as frame_table_copies
-    from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
     from .. import (
         chronicle_epoch,
         declared_registers,
         donor_aging_declaration,
-        input_mass,
         input_mass_policy,
         reviewed_exclusions,
         source_lineage,
@@ -335,7 +329,6 @@ def uk_terminal_only_code_hash() -> str:
         etb_services,
         etb_vat,
         frs_take_up,
-        geography_ladder,
         graph_population,
         high_value_home_gates,
         hmrc_capital_gains,
@@ -344,9 +337,6 @@ def uk_terminal_only_code_hash() -> str:
         ledger_fact_vendoring,
         local_authority_input,
         local_rowwise,
-        national_frame,
-        receipt_counts,
-        reference_surface,
         release_certification,
         rowwise_geography,
         source_runtime,
@@ -358,11 +348,6 @@ def uk_terminal_only_code_hash() -> str:
     )
 
     return source_hash(
-        national_frame,
-        uk_engine_adapter,
-        frame_materialize,
-        reference_surface,
-        receipt_counts,
         high_value_home_gates,
         diagnostics_catalogs,
         diagnostics_schema,
@@ -378,7 +363,6 @@ def uk_terminal_only_code_hash() -> str:
         frame_table_copies,
         local_rowwise,
         support_floor,
-        geography_ladder,
         rowwise_geography,
         release_certification,
         weighted_integrity,
@@ -386,7 +370,6 @@ def uk_terminal_only_code_hash() -> str:
         source_lineage,
         household_lineage,
         cut_reference,
-        input_mass,
         input_mass_policy,
         reviewed_exclusions,
         calibration_run,

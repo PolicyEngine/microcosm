@@ -771,7 +771,11 @@ _POPULATION_AGGREGATE_MARKER = re.compile(
     r"|cumsum)\((?![^\n]*\baxis\s*=)"
 )
 _WEIGHT_READ = re.compile(r"[\"'](\w+_weight)[\"']")
-_BASELINE_BRANCH_MARKER = re.compile(r"\.baseline\b|get_branch\(\s*[\"']baseline[\"']")
+_BASELINE_BRANCH_MARKER = re.compile(
+    r"\.baseline\b|get_branch\(\s*[\"']baseline[\"']"
+    r"|\bcompares_with_current_law\b|\.current_law\(|\bcurrent_law_simulation\("
+    r"|\bcurrent_law_system\b|\bsupplied_current_law_value\("
+)
 
 
 def _is_variable_class(node: ast.AST) -> bool:
@@ -795,15 +799,14 @@ def _engine_formula_modules() -> list[tuple[str, ast.Module]]:
 
 def _variables_reaching(modules, marker, *, weight_reads: bool = False) -> dict:
     """Variable classes whose source matches ``marker``, directly or through
-    a helper function (in a module that defines no Variable) that does."""
+    a helper function (in any module) that does."""
     helpers: dict[str, str] = {}
     for source, tree in modules:
-        if not any(_is_variable_class(node) for node in ast.walk(tree)):
-            helpers.update(
-                (node.name, ast.get_source_segment(source, node))
-                for node in tree.body
-                if isinstance(node, ast.FunctionDef)
-            )
+        helpers.update(
+            (node.name, ast.get_source_segment(source, node))
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+        )
     reaching = {name for name, body in helpers.items() if marker.search(body)}
     grew = True
     while grew:

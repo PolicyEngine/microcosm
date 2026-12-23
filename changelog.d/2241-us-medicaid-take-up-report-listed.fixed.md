@@ -1,1 +1,0 @@
-List the US Medicaid take-up report, `us_medicaid_take_up.json`, in the release manifest and in the US check set that `release_certification.json` names. Certification already wrote the report, but no release listed it, so it never shipped (#2241). As with the ACA take-up report, a release without the file still validates.

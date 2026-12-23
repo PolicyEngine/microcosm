@@ -12,7 +12,6 @@ release files see the target names a build of that spec compiles.
 
 from __future__ import annotations
 
-import copy
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -31,7 +30,6 @@ from microcosm.build.transport.terminal_kernels import (
 from microcosm.diagnostics import (
     CalibrationDiagnosticsV8,
     catalog_calibration_diagnostics,
-    parse_calibration_diagnostics,
 )
 from microcosm.frame.adapters.axiom import AxiomEntityTableDataset
 from microcosm.graph import (
@@ -221,21 +219,6 @@ def calibration_diagnostics(
     return json.loads(
         catalog_calibration_diagnostics(model).model_dump_json(exclude_defaults=True)
     )
-
-
-def with_calibrated_row(diagnostics: Mapping[str, object], name: str) -> dict:
-    """The same schema 9 diagnostics, had the build also calibrated ``name``."""
-    changed = copy.deepcopy(dict(diagnostics))
-    row = copy.deepcopy(changed["targets"][0])
-    row["name"], row["target_name"] = f"{name}@{row['period']}", name
-    row["hierarchy"]["target"]["id"] = name
-    changed["targets"].append(row)
-    count = len(changed["targets"])
-    changed["target_surface"]["n_targets"] = count
-    changed["target_surface"]["constraint_matrix"].update(rows=count, nnz=count)
-    changed["target_registry"]["n_specs"] = count
-    parse_calibration_diagnostics(changed)
-    return changed
 
 
 def _tables() -> dict[str, pd.DataFrame]:

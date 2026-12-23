@@ -75,8 +75,6 @@ PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `engine-uk`, `integration-uk`, `wheels`, and `installed-emitter` jobs, plus the
 `select-countries` orchestration job and the `ci` job. The same workflow's
 `engine-uk-after-merge` job runs on pushes to `main` only, after merge.
-A second workflow, `.github/workflows/us-chronicle-feed.yml`, rebuilds the US
-facts feed when a pull request changes its pin, scope or build tool.
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
 unless every other job passed, or skipped because `select-countries` succeeded

@@ -300,12 +300,17 @@ such as bounded raking or added margins, plug in the same way.
   `--series-from-engine` names engine totals from `ENGINE_OUTTURNS`, a
   registry by policyengine-us version of which parameter holds which outturn
   over which years, read from that version's parameter files. It lists
-  2.145.3 and 2.180.7, whose three registered files are the same. In both,
-  `calibration.gov.cbo.social_security` holds SSA Table 4.A3 calendar-year
-  payments through 2023, and the SOI Social Security total that uprates the
-  four Social Security columns grows as those payments from 2021 to 2023, so
-  the payments row is targeted for pairs within those years. A registry
-  entry can name the columns its series measures: SOI's wage total measures
+  2.145.3 and 2.180.7, whose three registered files are the same, and
+  2.239.23, whose two SOI files run to tax year 2023 where the earlier ones
+  stop at 2021. In all three, `calibration.gov.cbo.social_security` holds SSA
+  Table 4.A3 calendar-year payments through 2023. In 2.145.3 and 2.180.7 the
+  SOI Social Security total that uprates the four Social Security columns
+  grows as those payments from 2021 to 2023, so the payments row is targeted
+  for pairs within those years. In 2.239.23 that total holds SOI's own values
+  through 2023, which are another series, so the payments row is held out for
+  the same pairs. SOI's wage total is an outturn through 2023 there, so the
+  wage row can be targeted for every pair of tax years the feed carries. A
+  registry entry can name the columns its series measures: SOI's wage total measures
   `employment_income_before_lsr` alone, and SOI's Social Security total the
   four types, though the engine also uprates `social_security` and
   `employment_income` by them. A total that does not drive every named
@@ -550,10 +555,12 @@ Notes:
   1,454,424M for 2024, against 1,471,373M in Table 4.A3. Its 2023 to 2024
   growth is 1.0545 (1,454,424 / 1,379,268), against 1.0668 on the calendar
   year (1,471,373 / 1,379,268): annual growth rates 1.23 percentage points
-  apart (inferred from those two ratios). The SOI Social Security series that uprates the four columns is
-  extended by it. `--series-from-engine` therefore refuses a base before 2024
-  with a target from 2024 on when a frame column follows an engine Social
-  Security total; pass `--series` with calendar-year totals.
+  apart (inferred from those two ratios). From policyengine-us 2.239.23 the
+  file says that its 2024 and 2025 values are CBO's fiscal-year actuals. The
+  SOI Social Security series that uprates the four columns is extended by it.
+  `--series-from-engine` therefore refuses a base before 2024 with a target
+  from 2024 on when a frame column follows an engine Social Security total;
+  pass `--series` with calendar-year totals.
 - 2025 Social Security payments may include retroactive amounts under the
   Social Security Fairness Act
   ([H.R. 82](https://www.congress.gov/bill/118th-congress/house-bill/82),

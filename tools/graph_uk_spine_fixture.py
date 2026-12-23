@@ -30,7 +30,7 @@ import hashlib
 import json
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -248,7 +248,6 @@ from microcosm.build.uk_runtime.was_lisa import UKWASLISAStageTransform
 from microcosm.build.uk_runtime.was_wealth import UKWASWealthStageTransform
 from microcosm.frame import Frame
 from microcosm.frame.adapters.policyengine_uk import PolicyEngineUKEngine
-from microcosm.frame.table_copies import copy_series, copy_table
 from microcosm.graph import graph_to_json
 
 _REPOSITORY = Path(__file__).resolve().parents[1]
@@ -2821,39 +2820,9 @@ def _build_implementations(
     return implementations, root_capture
 
 
-def _given_copied_tables(
-    implementation: Callable[[Frame], Frame],
-) -> Callable[[Frame], Frame]:
-    """``implementation``, run on one copy of each column of its input frame.
-
-    ``uk_national_frame`` shares the columns it is given, so a stage of the
-    legacy plan would otherwise read the block layout the stage before it left.
-    The graph gives each of its stages ``copy_table`` copies
-    (``graph_kernels._minimal_frame``), and NumPy can round a sum of products
-    differently from one layout to another, so the legacy stages get them too.
-    """
-
-    def run_on_copies(frame: Frame) -> Frame:
-        return implementation(
-            Frame.adopt(
-                {entity: copy_table(frame.table(entity)) for entity in frame.entities},
-                frame.schema,
-                {
-                    entity: frame.weights_for(entity)
-                    for entity in frame.weighted_entities
-                },
-                copy_series(frame.strata),
-                mass_log=frame.mass_log,
-                metadata=frame.metadata,
-            )
-        )
-
-    return run_on_copies
-
-
 def _run_legacy_plan(
     stages: Iterable[SourceStageSpec],
-    implementations: Mapping[str, Callable[[Frame], Frame]],
+    implementations: Mapping[str, object],
 ) -> Frame:
     """Run the legacy StagePlan oracle and return its final frame."""
 
@@ -2869,13 +2838,7 @@ def _run_legacy_plan(
         ),
         geography_spine=None,
     )
-    plan = country_stage_plan(
-        fixture_spec,
-        {
-            name: _given_copied_tables(implementation)
-            for name, implementation in implementations.items()
-        },
-    )
+    plan = country_stage_plan(fixture_spec, implementations)
     # Pandas 3 infers its transitional ``str`` dtype for text by default;
     # the legacy spine contract predates that switch and its physical text
     # surface is object. Preserve that legacy side of the comparison; the

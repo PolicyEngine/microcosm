@@ -8,7 +8,7 @@
       "profiles": {
         "central": {
           "deferred": true,
-          "notes": "Declared but not executable: ageing the A.1 stand-in band cuts to 2025 needs a shared operation that scales interval cuts by a declared annual ratio pair, and reference_aging.json holds no profile_input factor for it. The profile is deferred, so the resolver applies no transformation and the A.1 rows keep both prerequisites."
+          "notes": "Declared but not executable: ageing the A.1 stand-in band cuts to 2026 needs a shared operation that scales interval cuts by a declared annual ratio pair, and reference_aging.json holds no profile_input factor for it. The profile is deferred, so the resolver applies no transformation and the A.1 rows keep both prerequisites."
         }
       }
     }

@@ -429,7 +429,7 @@ class GateBatteryShadow:
 
     Args:
         gates: The part's manifest
-            (:func:`~microcosm.build.us_runtime.battery_bindings.us_part_manifest`).
+            (:func:`~microcosm.build.us_runtime.gate_enforcement.us_part_manifest`).
         part: The part's name, written into both files (their ``scope``
             field).
         release_id: The build the report describes.

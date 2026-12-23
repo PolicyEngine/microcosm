@@ -27,12 +27,11 @@ kind any more, and the release contract and the UK reference lookup
 (:mod:`microcosm.build.uk_runtime.cut_reference`) still read it.
 
 Evidence adaptation only, never verdict re-implementation: every gate in
-the release-cut battery runs the UK binding the registry hands a UK run
-(``check_bindings("uk")``), the binding the June runner used; this module
-reconstructs the evidence the retired runner drew from live stage objects
-out of the artifacts the split pipeline persists (the spine build sidecar,
-the seam's diagnostics and build record, the per-run licensed input-mass
-reference).
+the release-cut battery runs the same ``UK_GATE_REGISTRY`` binding the June
+runner used; this module reconstructs the evidence the retired runner drew
+from live stage objects out of the artifacts the split pipeline persists
+(the spine build sidecar, the seam's diagnostics and build record, the
+per-run licensed input-mass reference).
 """
 
 from __future__ import annotations
@@ -47,7 +46,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import GatesManifest, load_country_spec
 from microcosm.build.gate_battery import (
     GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
@@ -58,6 +56,7 @@ from microcosm.build.gate_battery import (
     part_manifest,
 )
 from microcosm.build.gates import FitWeightRecord
+from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.calibration_run import (
     finalize_uk_scoped_gate_report,
     uk_aggregate_admin_totals,
@@ -339,7 +338,7 @@ def run_uk_release_cut_battery(
         release_id=release_id,
         report_path=report_path,
         release_candidate=True,
-        registry=check_bindings("uk") if gate_registry is None else gate_registry,
+        registry=UK_GATE_REGISTRY if gate_registry is None else gate_registry,
         release_evidence={"calibration_diagnostics_sha256": diagnostics_sha256},
     )
     preflight_artifacts: dict[str, Any] = {
@@ -1178,7 +1177,7 @@ def _manifest_digests(manifest: GatesManifest) -> dict[str, str]:
         release_id="uk-certification-digest-derivation",
         report_path=Path(os.devnull),
         release_candidate=False,
-        registry=check_bindings("uk"),
+        registry=UK_GATE_REGISTRY,
     )
     return {
         "gates_manifest_sha256": run.gates_manifest_sha256,

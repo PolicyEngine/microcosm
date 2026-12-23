@@ -1,7 +1,7 @@
 {
   "version": 1,
   "country": "be",
-  "description": "Simulate September 2025 family-benefit receipt for children determined eligible by the regional RuleSpec modules. The Flemish and Walloon flags cover the reform cohorts only.",
+  "description": "Simulate January 2026 family-benefit receipt for children determined eligible by the regional RuleSpec modules. The Flemish and Walloon flags cover the reform cohorts only.",
   "receipts": {
     "seed_column": "take_up_seed",
     "programs": [
@@ -33,8 +33,7 @@
     "exclusion_groups": []
   },
   "disclosures": [
-    "Under BE-MC10 (Max, 2026-12-07, d3517), the Flemish and Walloon receipt flags exclude the older cohorts, because this slice omits the old systems. The flags stay false for Flemish children aged 6 or over and Walloon children aged 5 or over in completed years on 1 January 2025. The Belgium session set that date with the 2025 policy year, on Max's delegation (d4540); d3517 itself read ages on 1 January 2026.",
-    "Ages are read on 1 January 2025 and receipt is for September 2025, so a child who turns 18 or 25 in between is still treated at the younger age. That overstates Brussels and German-speaking receipt for children who turned 18 and have no qualifying status, such as study, and for those who turned 25. In Brussels the gap reaches children still aged 17 on 1 January 2025 who turn 18 later that year and have no qualifying status in September, because article 25 §1 ends the unconditional right on 31 August of the year a child turns 18. A child born on 1 January 2007 is already 18 on 1 January 2025, so the rules already ask for a qualifying status and there is no gap. In the German-speaking Community, article 10 can extend the right by up to 12 months; the graph treats those months as used, so there the overstatement may be smaller.",
+    "Under BE-MC10 (Max, 2026-12-07, d3517), the Flemish and Walloon receipt flags exclude the older cohorts. The flags stay false for Flemish children aged 7 or over and Walloon children aged 6 or over in completed years on 1 January 2026 because this slice omits the old systems.",
     "Flanders 1.0 is inferred from automatic granting; not a measured take-up rate. The Groeipakket decree of 27 April 2018, article 84 (NUMAC 2018040369), provides for granting ex officio where materially possible or on written request. https://www.ejustice.just.fgov.be/eli/decreet/2018/04/27/2018040369/justel",
     "Wallonia 1.0 is inferred from automatic granting; not a measured take-up rate. The decree of 8 February 2018, articles 25(2) and 73 §1 (NUMAC 2018201006), directs the public fund to examine unclaimed cases automatically and provides for granting ex officio or upon written application. https://www.ejustice.just.fgov.be/eli/decret/2018/02/08/2018201006/justel",
     "Brussels 1.0 is proposed for the diagnostic draft and needs a take-up source. The ordinance of 25 April 2019, article 30 §1 (NUMAC 2019012118), says benefits are due on application. https://www.ejustice.just.fgov.be/eli/ordonnance/2019/04/25/2019012118/justel#Art.30",

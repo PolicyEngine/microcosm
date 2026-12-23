@@ -149,9 +149,9 @@ class TestFamilyBuildStateFrame:
     ) -> None:
         """microcosm#1115 review: no spine build state means evidence absent,
         never a verdict read off the calibrated frame's weights."""
-        from microcosm.build.check_registry import check_bindings
         from microcosm.build.gate_battery import EvidenceContext
         from microcosm.build.uk_runtime.battery_bindings import (
+            UK_GATE_REGISTRY,
             _evaluate_release_input_coverage,
         )
 
@@ -165,14 +165,11 @@ class TestFamilyBuildStateFrame:
             _evaluate_release_input_coverage(
                 EvidenceContext(frame=release, artifacts=artifacts), {}
             )
-        # The calibrated frame's check needs the spine build state; the
-        # preflight's check that the manifest is current does not.
-        bindings = check_bindings("uk")
-        binding = bindings["uk_release_input_coverage"]
+        binding = UK_GATE_REGISTRY["release_input_coverage"]
         assert "spine_frame" in binding.required_artifacts({})
-        assert "spine_frame" not in bindings[
-            "uk_release_input_coverage_manifest_current"
-        ].required_artifacts({})
+        assert "spine_frame" not in binding.required_artifacts(
+            {"check": "manifest_current"}
+        )
 
 
 class TestFamilyMassSemantics:

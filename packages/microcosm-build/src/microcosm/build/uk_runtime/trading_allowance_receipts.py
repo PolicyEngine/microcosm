@@ -69,12 +69,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     small_cell_share,
     support_band,
 )
-from microcosm.frame import (
-    Frame,
-    MassChangeRecord,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame, MassChangeRecord
 
 __all__ = [
     "TRADING_ALLOWANCE_CLAIMANT_BANDS",
@@ -333,15 +328,14 @@ class UKTradingAllowanceReceiptsStageTransform:
         return {"evidence": self.last_result.evidence()}
 
 
-@fragmentation_warnings_silenced()
 def store_trading_allowance_claim_status(
     frame: Frame,
 ) -> UKTradingAllowanceReceiptsResult:
     """Store each person's claim status and full-relief flag; nothing else moves."""
 
     validate_uk_national_frame(frame)
-    person = copy_for_pandas_writes(frame.table("person"))
-    household = frame.table("household")
+    person = frame.table("person").copy()
+    household = frame.table("household").copy()
     for column in (
         TRADING_ALLOWANCE_STATUS_OUTPUT,
         TRADING_ALLOWANCE_FULL_RELIEF_OUTPUT,
@@ -429,7 +423,7 @@ def store_trading_allowance_claim_status(
     )
     result = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit"),
+        benunit=frame.table("benunit").copy(),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),

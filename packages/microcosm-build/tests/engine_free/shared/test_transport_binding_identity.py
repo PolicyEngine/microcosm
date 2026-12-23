@@ -471,14 +471,13 @@ def test_the_closure_never_resolves_an_imported_name_by_case(
     """``from microcosm.fit import QRF`` must not resolve to ``qrf.py``."""
 
     import microcosm.build.transport.binding_identity as identity
-    from test_support.microcosm_build.xx_check_bindings import xx_check_bindings
+    from microcosm.build.gate_battery import DEFAULT_REGISTRY
 
     # Python itself ignores case on macOS and Windows when this is set.
     monkeypatch.delenv("PYTHONCASEOK", raising=False)
     monkeypatch.setattr(identity, "_RESOLVED", {})
-    bindings = xx_check_bindings()
-    assert bindings
-    for binding in bindings.values():
+    assert DEFAULT_REGISTRY
+    for binding in DEFAULT_REGISTRY.values():
         _, sources = describe(binding)
         assert type(binding).__module__ in sources
         assert not [name for name in sources if name.split(".")[-1][:1].isupper()]

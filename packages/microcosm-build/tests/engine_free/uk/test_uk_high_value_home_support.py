@@ -760,12 +760,10 @@ def test_evidence_matches_the_gate_and_the_committed_declaration() -> None:
     entry = {entry.id: entry for entry in load_country_spec("uk").gates.gates}[
         "uk_stage_high_value_home_support_mass"
     ]
-    assert entry.gate == "uk_stage_high_value_home_support"
-    check = entry.gate.removeprefix("uk_stage_")
     verdict = uk_stage_health_gate(
         evidence=evidence,
         stage=entry.parameters["stage"],
-        check=check,
+        check=entry.parameters["check"],
         parameters=entry.parameters,
     )
     assert verdict.passed, verdict.failures
@@ -775,7 +773,7 @@ def test_evidence_matches_the_gate_and_the_committed_declaration() -> None:
         return uk_stage_health_gate(
             evidence=changed,
             stage=entry.parameters["stage"],
-            check=check,
+            check=entry.parameters["check"],
             parameters=entry.parameters,
         )
 

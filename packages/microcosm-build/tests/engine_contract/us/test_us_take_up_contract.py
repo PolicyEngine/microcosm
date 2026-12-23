@@ -185,6 +185,64 @@ class TestContractLoads:
         assert "synthesize" in notes
 
 
+class TestPartDLowIncomeSubsidyFlag:
+    """``takes_up_part_d_lis_if_eligible``, new in policyengine-us 2.239.23."""
+
+    VARIABLE = "takes_up_part_d_lis_if_eligible"
+
+    def test_flag_is_an_unsourced_person_input_left_at_the_engine_default(
+        self,
+    ) -> None:
+        program = load_take_up_contract().program_map()[self.VARIABLE]
+
+        assert program.engine_class == "data_seeded"
+        assert program.raw["entity"] == "person"
+        assert program.raw["value_type"] == "bool"
+        assert program.raw["default"] is True
+        assert program.populace_treatment == "rate_unsourced"
+        assert program.rate == {"status": "no_source"}
+        assert program not in seeded_take_up_programs()
+        assert program not in count_calibrated_take_up_programs()
+
+    def test_flag_decides_the_subsidy_only_for_people_who_must_apply(self) -> None:
+        """At the default everyone eligible gets the subsidy. Without the flag,
+        someone who qualifies by income loses it and an SSI recipient, whom
+        Medicare enrolls automatically, keeps it."""
+        from policyengine_us import Simulation
+
+        qualifies_by_income = {"social_security_retirement": {"2026": 15_000}}
+        no_application = {self.VARIABLE: {"2026": False}}
+        people = {
+            "at_the_default": qualifies_by_income,
+            "did_not_apply": {**qualifies_by_income, **no_application},
+            "ssi_recipient": no_application,
+        }
+        simulation = Simulation(
+            situation={
+                "people": {
+                    name: {"age": {"2026": 70}, **inputs}
+                    for name, inputs in people.items()
+                },
+                "households": {
+                    f"household_{name}": {
+                        "members": [name],
+                        "state_code": {"2026": "TX"},
+                    }
+                    for name in people
+                },
+            }
+        )
+
+        def values(variable: str) -> list:
+            return list(simulation.calculate(variable, 2026))
+
+        assert values("medicare_part_d_enrolled") == [True, True, True]
+        assert values("part_d_lis_eligible") == [True, True, True]
+        assert [amount > 0 for amount in values("ssi")] == [False, False, True]
+        assert values("part_d_lis_enrolled") == [True, False, True]
+        assert [amount > 0 for amount in values("part_d_lis")] == [True, False, True]
+
+
 class TestEngineAssertion:
     def test_checked_in_table_matches_installed_engine(self) -> None:
         # The headline guard: the curated table's engine facts equal what the

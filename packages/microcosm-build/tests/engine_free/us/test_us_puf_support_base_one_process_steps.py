@@ -23,9 +23,8 @@ weights, the mass log and the frame metadata, and a floating-point sum of
 each person's numeric values, so a frame passed in memory that differed
 from the one a checkpoint read gives would write different bytes.
 ``capital_gain_distributions`` runs its real code, and the stand-ins
-run each step's ``us/checks.json`` stage through the base part's check run,
-with stand-in check functions that pass, so the saved check results hold
-entries. One test runs
+evaluate each step's ``us/checks.json`` entry through the gate battery, with
+stand-in gates that pass, so the saved outcomes hold entries. One test runs
 the 16 steps in 16 real step processes and in one real child, and compares
 every file they write. The parent-side tests replace ``subprocess.run`` and
 ``subprocess.Popen``; one starts a real child.
@@ -274,13 +273,6 @@ _CHECK_ENTRY_BY_STEP = {
     "education_inputs_post_clone": "us_base_education_inputs",
 }
 
-#: The stage of each entry above: each base stage but ``base.location`` holds
-#: one entry, named for it.
-_CHECK_STAGES = {
-    entry_id: "base." + entry_id.removeprefix("us_base_")
-    for entry_id in _CHECK_ENTRY_BY_STEP.values()
-}
-
 
 class _StandInSteps:
     """Deterministic stand-ins for the step functions that need real inputs.
@@ -301,7 +293,7 @@ class _StandInSteps:
         self.outputs: dict[str, Frame] = {}
         self.fail_at: str | None = None
         self.record = record
-        # The check run decides each step's entry, through its binding,
+        # The gate battery decides each step's entry, through its binding,
         # which calls these stand-ins; they pass.
         stand_in_gates(monkeypatch, "base", builder)
 
@@ -328,10 +320,9 @@ class _StandInSteps:
             self._record_input(stage, frame)
             entry_id = _CHECK_ENTRY_BY_STEP.get(stage)
             if entry_id is not None:
-                # The check run evaluates the entry's own binding on the frame,
-                # at the entry's stage, and the step saves the stage before it
-                # completes.
-                builder._base_check(_CHECK_STAGES[entry_id], frame)
+                # The battery evaluates the entry's own binding on the frame,
+                # and the step saves the outcome before it completes.
+                builder._battery_frame_gate(entry_id, frame)
             read = _read_from_everything(frame, float(len(stage_metadata)))
             result = _with_person_columns(
                 frame,
@@ -472,12 +463,10 @@ def _assert_frames_identical(in_memory: Frame, read_back: Frame) -> None:
     assert frame_identity(in_memory) == frame_identity(read_back)
 
 
-def _check_results_names(builder: ModuleType) -> list[str]:
-    """The check results file each step saves."""
-
+def _outcome_names(builder: ModuleType) -> list[str]:
     checkpoints = SimpleNamespace(checkpoint_dir=Path("checkpoints"))
     return [
-        str(builder._step_check_results_path(checkpoints, stage))
+        str(builder._stage_gate_outcomes_path(checkpoints, stage))
         for stage in _ONE_PROCESS_STEPS
     ]
 
@@ -490,21 +479,14 @@ def _checkpoint_names(builder: ModuleType) -> list[str]:
     ]
 
 
-def _assert_check_results_saved(run_dir: Path, builder: ModuleType) -> None:
-    """Each stand-in step that runs a stage saved it, and each other step
-    saved a file without stages."""
+def _assert_outcomes_saved(run_dir: Path, builder: ModuleType) -> None:
+    """Each stand-in step that evaluates an entry saved its outcome."""
 
-    checkpoints = SimpleNamespace(checkpoint_dir=run_dir / "checkpoints")
-    for stage in _ONE_PROCESS_STEPS:
-        path = builder._step_check_results_path(checkpoints, stage)
-        entry_id = _CHECK_ENTRY_BY_STEP.get(stage)
-        expected = [] if entry_id is None else [(_CHECK_STAGES[entry_id], [entry_id])]
-        (part,) = json.loads(path.read_text())["parts"]
-        assert part["finished"] is False, stage
-        assert [
-            (saved["stage"], [outcome["entry"] for outcome in saved["outcomes"]])
-            for saved in part["stages"]
-        ] == expected, stage
+    for stage, name in zip(_ONE_PROCESS_STEPS, _outcome_names(builder), strict=True):
+        payload = json.loads((run_dir / name).read_text())
+        assert [row["id"] for row in payload["outcomes"]] == (
+            [_CHECK_ENTRY_BY_STEP[stage]] if stage in _CHECK_ENTRY_BY_STEP else []
+        ), stage
 
 
 def test_one_child_hands_each_step_the_frame_its_checkpoint_holds(
@@ -513,7 +495,7 @@ def test_one_child_hands_each_step_the_frame_its_checkpoint_holds(
     # In this process, so the frames can be compared: the 16 steps run once
     # one at a time, each reading its input from disk as a step process
     # does, and once as the one child runs them. Both runs use the same
-    # directory, so the paths in the run context and the saved check results
+    # directory, so the paths in the run context and the saved outcomes
     # are the same.
     monkeypatch.delenv(_REPORT_VARIABLE, raising=False)
     monkeypatch.setattr(builder, "_stage_run_config", lambda _args: {})
@@ -544,11 +526,11 @@ def test_one_child_hands_each_step_the_frame_its_checkpoint_holds(
     files_one_child = _files_and_digests(tmp_path / "run")
 
     pipeline = builder.OUTER_STAGE_PIPELINE
-    assert set(_checkpoint_names(builder)) | set(_check_results_names(builder)) <= set(
+    assert set(_checkpoint_names(builder)) | set(_outcome_names(builder)) <= set(
         files_one_child
     )
     assert f"checkpoints/{OUTER_STAGE_CONTEXT_FILENAME}" in files_one_child
-    _assert_check_results_saved(tmp_path / "run", builder)
+    _assert_outcomes_saved(tmp_path / "run", builder)
     assert files_one_child == files_one_per_step
     assert (
         _completed_steps(builder, checkpoint_dir)
@@ -645,11 +627,11 @@ def test_one_child_writes_the_same_files_as_16_separate_step_processes(
     files_one_child = _files_and_digests(run_dir)
 
     assert telemetry.stages == list(_ONE_PROCESS_STEPS)
-    assert set(_checkpoint_names(builder)) | set(_check_results_names(builder)) <= set(
+    assert set(_checkpoint_names(builder)) | set(_outcome_names(builder)) <= set(
         files_one_child
     )
     assert f"checkpoints/{OUTER_STAGE_CONTEXT_FILENAME}" in files_one_child
-    _assert_check_results_saved(run_dir, builder)
+    _assert_outcomes_saved(run_dir, builder)
     assert files_one_child == files_16_processes
 
 
@@ -669,17 +651,17 @@ def test_the_child_reports_profiles_saves_and_records_each_step_in_order(
         yield
         events.append(("finish profiling", stage_name))
 
-    step_check_run = builder._step_check_run
+    armed_stage_gate_battery = builder._armed_stage_gate_battery
 
     @contextmanager
-    def recording_check_run(step_args, completed):
-        with step_check_run(step_args, completed) as check_run:
+    def recording_gate_battery(step_args, completed):
+        with armed_stage_gate_battery(step_args, completed) as save:
 
-            def recording_save():
-                events.append(("save check results", step_args.stage))
-                return check_run.save()
+            def recording_save() -> None:
+                events.append(("save gate outcomes", step_args.stage))
+                save()
 
-            yield SimpleNamespace(save=recording_save)
+            yield recording_save
 
     load_predecessor = builder.StageRuntime.load_predecessor
     complete = builder.StageRuntime.complete
@@ -698,7 +680,7 @@ def test_the_child_reports_profiles_saves_and_records_each_step_in_order(
         report_step_start(report_fd, stage_name)
 
     monkeypatch.setattr(builder, "profile_stage", recording_profiler)
-    monkeypatch.setattr(builder, "_step_check_run", recording_check_run)
+    monkeypatch.setattr(builder, "_armed_stage_gate_battery", recording_gate_battery)
     monkeypatch.setattr(builder.StageRuntime, "load_predecessor", recording_load)
     monkeypatch.setattr(builder.StageRuntime, "complete", recording_complete)
     monkeypatch.setattr(builder, "_report_step_start", recording_report)
@@ -716,7 +698,7 @@ def test_the_child_reports_profiles_saves_and_records_each_step_in_order(
             # Only the first step reads its predecessor from disk.
             expected.append(("read the previous checkpoint", stage))
         expected += [
-            ("save check results", stage),
+            ("save gate outcomes", stage),
             ("record complete", stage),
             ("finish profiling", stage),
         ]
@@ -771,15 +753,14 @@ def test_a_step_that_fails_leaves_the_earlier_steps_recorded(
         *completed_before,
         *_ONE_PROCESS_STEPS[:3],
     )
-    # A step saves its stages just before it is recorded complete, so the
-    # failing step saved none: a resumed build runs it, and its checks,
-    # again. The three steps before it run no stage, and their files say so.
-    assert not _CHECK_ENTRY_BY_STEP.keys() & set(_ONE_PROCESS_STEPS[:3])
-    saved = builder._step_check_results_path(
-        SimpleNamespace(checkpoint_dir=checkpoint_dir), "wic_post_clone"
+    # A step saves its gate outcomes just before it is recorded complete, so
+    # the failing step saved none: a resumed build runs it, and its gates,
+    # again.
+    saved = builder._stage_gate_outcomes_path(
+        SimpleNamespace(checkpoint_dir=checkpoint_dir), _ONE_PROCESS_STEPS[0]
     ).parent
-    assert sorted(path.stem for path in saved.glob("*.json")) == sorted(
-        _ONE_PROCESS_STEPS[:3]
+    assert sorted(path.name for path in saved.glob("*.outcomes.json")) == sorted(
+        f"{stage}.outcomes.json" for stage in _ONE_PROCESS_STEPS[:3]
     )
 
 
@@ -895,7 +876,7 @@ def test_each_step_frees_the_frame_it_was_handed_before_its_checkpoint_write(
     # The frame a step takes from the step before it is freed before the
     # step writes its own checkpoint, as a frame read from disk is (1.5 · 5).
     # Garbage collection is off while the steps run, so only reference
-    # counting can free it; the check run evaluates each step's entry.
+    # counting can free it; the gate battery evaluates each step's entry.
     monkeypatch.setattr(builder, "_stage_run_config", lambda _args: {})
     monkeypatch.setattr(
         builder, "profile_stage", lambda *_args, **_kwargs: nullcontext()

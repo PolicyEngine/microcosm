@@ -447,8 +447,8 @@ the same place.
 `False` by default. The lane passes `True` everywhere it grades: in the donor
 qualifier's signal gate and in `acs_local_esi_premium_signal_gate` and
 `acs_local_esi_premium_anchor_gate`. The staging build calls the two through
-`acs_local_esi_premium_gates`; finalize runs them one by one, each as its own
-stage of `us/checks.json`, which decides them. The anchor kernel applies the same rule
+`acs_local_esi_premium_gates`; finalize evaluates them one by one, each as its
+entry of the gate battery, which decides them. The anchor kernel applies the same rule
 itself. The donor rows then get the full MEPS-IC recomputation, and the ACS
 rows are compared with them ("What the gates need", under "Gates", has the
 rule and its refusals).
@@ -481,8 +481,8 @@ without refusing it, the failures and every recorded figure agree bit for bit.
   now passes only if both gates do. Each gate is an entry of the `local`
   part of `us/checks.json` (`us_local_esi_premiums_signal`,
   `us_local_esi_premiums_anchor`), bound to the lane's row-kind gates, and the
-  finalize step's check run (microcosm#2172) evaluates it and decides whether
-  it stops finalize.
+  gate battery (microcosm#1585 item 11) evaluates it and decides whether it
+  stops finalize.
 - **Package.** By default, package refuses a report without both verdicts,
   with a verdict bound to other bytes, or with a red verdict, before a
   release directory exists. With `--allow-esi-premium-gaps`, package also
@@ -503,10 +503,10 @@ finalize the flag records a red verdict without failing, and the gate entry
 keeps the failures with `enforced: false`. Package takes a red verdict only as
 that recorded waiver: with the flag it still refuses a red verdict finalize
 enforced. Both ESI entries are declared `waivable` in `us/checks.json`, and
-the release tool maps the flag to them: under it the check run records a red
-verdict its gate measured as `failed`, beside the flag, and the step goes on,
-while a gate that could not run still stops it. Each step process applies the
-flags it runs with, so a package run without the flag stops on
+the release tool maps the flag to them: under it the gate battery records a
+red verdict its gate measured as `failed`, beside the flag, and the stage
+goes on, while a gate that could not run still stops it. Each stage process
+applies the flags it runs with, so a package run without the flag stops on
 the red verdicts finalize recorded, as its own check of the gate report does.
 A release that package ships under the
 waiver still fails the local-area release contract (`microcosm.data.contract`),

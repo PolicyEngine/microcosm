@@ -65,6 +65,7 @@ from microcosm.diagnostics.check_constants import (
 from microcosm.frame import Frame
 
 __all__ = [
+    "ALLOWED_GATE_FUNCTIONS",
     "ALLOWED_GEOGRAPHY_SPINE_METHODS",
     "ALLOWED_COUNTRY_RESOURCE_KINDS",
     "CountrySpec",
@@ -119,6 +120,53 @@ _GENERATED_LOCK_FILENAMES = frozenset(
     {"bundle.lock.json", "engine_abi.lock.json", "plan.lock.json"}
 )
 
+#: Gate functions a gates spec may select — the release-gate vocabulary of
+#: :mod:`microcosm.build.gates`. Incumbent-comparison gates (parity,
+#: export_surface, target_surface) are listed too: a first-party country
+#: selects them against its frozen reference; a greenfield country like
+#: Belgium simply does not select them (there is no incumbent — external
+#: oracles replace self-parity, see microcosm#264).
+ALLOWED_GATE_FUNCTIONS = frozenset(
+    {
+        "aggregate_admin",
+        "area_support",
+        "calibration_reference_coverage",
+        "cell_support",
+        "cell_support_target",
+        "cgt_projection_entrants",
+        "column_implication",
+        "degenerate_release_surface",
+        "enum_domain",
+        "export_surface",
+        "exported_nonzero",
+        "formula_owned_export",
+        "high_value_home_benchmarks",
+        "high_value_home_support",
+        "input_mass_parity",
+        "ledger_compile_parity",
+        "macro_realism",
+        "measurement_prefit",
+        "named_target_fit",
+        "nonconstant_columns",
+        "nonnegative_columns",
+        "parity",
+        "per_family_fit",
+        "release_input_coverage",
+        "source_coverage",
+        "stage_health",
+        "spine_agreement",
+        "support",
+        "tail_concentration",
+        "take_up_signal",
+        "target_fit",
+        "target_profile_coverage",
+        "target_surface",
+        "weight_ess",
+        "weight_ratio",
+        "weights_audit",
+        "zero_weight_strata",
+    }
+)
 
 #: The complete key vocabulary of one ``checks.json`` entry. Entries are
 #: validated closed-world: an unknown key is refused rather than ignored,
@@ -507,11 +555,8 @@ class GateSelectionSpec:
         id: Unique id of this selection (one gate function may be selected
             more than once with different parameters, e.g. an admin gate per
             target family).
-        gate: The entry's ``check``: the check's name, unique across
-            countries. The registry
-            (:func:`microcosm.build.check_registry.check_bindings`) binds
-            each name once, and a name the country does not bind is refused
-            there, or resolves ``evidence_absent`` in the runner.
+        gate: The entry's ``check``: the gate function, from
+            :data:`ALLOWED_GATE_FUNCTIONS`.
         phase: The entry's ``stage``, ``<part>.<step>``, one of the
             country's declared stages. Entries batch within a stage and the
             build fails closed at the stage boundary, so an entry sits where
@@ -651,6 +696,11 @@ class GateSelectionSpec:
         gate = _require_non_empty_string(
             raw.get("check"), field_name="check", context=f"gate {gate_id!r}"
         )
+        if gate not in ALLOWED_GATE_FUNCTIONS:
+            raise ValueError(
+                f"gate {gate_id!r}: unknown gate function {gate!r}; allowed: "
+                f"{sorted(ALLOWED_GATE_FUNCTIONS)}."
+            )
         phase = _require_non_empty_string(
             raw.get("stage"), field_name="stage", context=f"gate {gate_id!r}"
         )

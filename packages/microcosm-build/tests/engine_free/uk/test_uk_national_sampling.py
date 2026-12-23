@@ -15,15 +15,9 @@ from microcosm.build.uk_runtime import national_sampling
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.national_sampling import (
     UK_SAMPLE_RUNG_TOKENS,
-    UKSampledSpineRootTransform,
     sample_uk_spine_root,
 )
 from microcosm.frame import Frame
-from test_support.microcosm_build.frame_contents import (
-    frame_columns_in_other_memory,
-    frame_constructor_calls,
-    frame_contents_sha256,
-)
 
 
 def _root_frame(households: int = 200) -> Frame:
@@ -83,44 +77,6 @@ def test_the_root_sample_is_reproducible_from_its_seed() -> None:
     first, _ = sample_uk_spine_root(_root_frame(), fraction=0.10, seed=7)
     again, _ = sample_uk_spine_root(_root_frame(), fraction=0.10, seed=7)
     pd.testing.assert_frame_equal(first.table("household"), again.table("household"))
-
-
-@pytest.mark.parametrize("fraction", [0.10, 1.0])
-def test_the_sampled_root_is_renumbered_without_copying_its_tables(
-    monkeypatch, fraction: float
-) -> None:
-    """The root stage's adapter gives the sampled rows positions as their
-    index and takes over the tables it sampled: the whole root's columns at
-    f100, and the constructor's own result at both fractions."""
-
-    root = _root_frame()
-    sampled, _ = sample_uk_spine_root(root, fraction=fraction, seed=19)
-    copied = Frame(
-        {
-            entity: sampled.table(entity).reset_index(drop=True)
-            for entity in sampled.entities
-        },
-        sampled.schema,
-        {"household": sampled.weights_for("household")},
-        sampled.strata.reset_index(drop=True),
-        mass_log=sampled.mass_log,
-        metadata=sampled.metadata,
-    )
-    adapter = UKSampledSpineRootTransform(
-        lambda _seed_frame: root, fraction=fraction, seed=19
-    )
-    constructor_calls = frame_constructor_calls(monkeypatch)
-
-    result = adapter(root)
-
-    assert "_sample" not in constructor_calls
-    assert frame_contents_sha256(result) == frame_contents_sha256(copied)
-    for entity in result.entities:
-        assert result.table(entity).index.equals(
-            pd.RangeIndex(len(result.table(entity)))
-        )
-    if fraction == 1.0:
-        assert frame_columns_in_other_memory(result, root) == {}
 
 
 def test_the_dense_family_sampler_is_retired() -> None:

@@ -56,22 +56,19 @@ UK_LOCAL = "microcosm-uk-2024-25-dense"
 
 # Paths into the fixtures. US national: the base part's waived failure, its
 # not_applicable entry and a passed outcome; the sample national part and its
-# failure let through as size dependent. US local: its first stage, decided by
-# its own call; the first of finalize's stages, which local.finalize decides;
-# the failure of a diagnostic entry; and local.finalize, which holds no entry.
-# UK local-area: the dry run's failed stage and its blocking entry.
+# failure let through as size dependent. US local: its stage decided by the
+# last stage. UK local-area: the dry run's failed stage and its blocking entry.
 BASE = ("parts", 0)
 BASE_PASSED = (*BASE, "stages", 0, "outcomes", 0)
-BASE_WAIVED = (*BASE, "stages", 4, "outcomes", 0)
-BASE_NOT_APPLICABLE = (*BASE, "stages", 4, "outcomes", 1)
+BASE_WAIVED = (*BASE, "stages", 2, "outcomes", 0)
+BASE_NOT_APPLICABLE = (*BASE, "stages", 2, "outcomes", 1)
 POOL_PASSED = ("parts", 1, "stages", 0, "outcomes", 0)
 NATIONAL = ("parts", 2)
 NATIONAL_EVIDENCE_ABSENT = (*NATIONAL, "stages", 0, "outcomes", 0)
-NATIONAL_LET_THROUGH = (*NATIONAL, "stages", 2, "outcomes", 0)
+NATIONAL_LET_THROUGH = (*NATIONAL, "stages", 1, "outcomes", 0)
 LOCAL = ("parts", 0)
 LOCAL_FIRST_STAGE = (*LOCAL, "stages", 0)
-LOCAL_WAITING_STAGE = (*LOCAL, "stages", 2)
-LOCAL_DIAGNOSTIC_FAILURE = (*LOCAL, "stages", 4, "outcomes", 0)
+LOCAL_LAST_STAGE = (*LOCAL, "stages", 1)
 DENSE_LOCAL = ("parts", 0)
 DENSE_FAILED_STAGE = (*DENSE_LOCAL, "stages", 0)
 DENSE_BLOCKING = (*DENSE_FAILED_STAGE, "outcomes", 2)
@@ -184,51 +181,36 @@ def _unreached_stage_without_evidence(document: dict) -> None:
 
 
 def _stopped_by_absent_evidence(document: dict) -> None:
-    """A release candidate whose first stage lacks an entry's evidence: its own
-    call stopped the run, and no call reached the stages after it."""
+    """A release candidate whose last stage lacks an entry's evidence."""
 
-    _without_evidence((*LOCAL_FIRST_STAGE, "outcomes", 0), blocking=True)(document)
-    local = document["parts"][0]
-    local["stages"][0]["status"] = "failed"
-    for stage in local["stages"][1:]:
-        stage["status"] = "unreached"
-        stage["decided_at"] = None
-        stage["outcomes"] = [
-            {
-                **_unreached(outcome["entry"], outcome["check"]),
-                "criticality": outcome["criticality"],
-            }
-            for outcome in stage["outcomes"]
-        ]
-    local["stopped_at"] = "local.hours_materialize"
+    _without_evidence((*LOCAL_LAST_STAGE, "outcomes", 0), blocking=True)(document)
+    document["parts"][0]["stages"][1]["status"] = "failed"
+    document["parts"][0]["stopped_at"] = "local.end"
 
 
 def _stopped_by_a_later_call(document: dict) -> None:
-    """A stage that local.finalize's call decides failed: the run stopped at
-    the stage whose call decided it."""
+    """The first stage, decided by the last stage's call, failed: the run
+    stopped at the stage whose call decided it."""
 
-    _fail((*LOCAL_WAITING_STAGE, "outcomes", 0), blocking=True)(document)
-    set_value((*LOCAL_WAITING_STAGE, "status"), "failed")(document)
-    document["parts"][0]["stopped_at"] = "local.finalize"
+    _fail((*LOCAL_FIRST_STAGE, "outcomes", 0), blocking=True)(document)
+    document["parts"][0]["stages"][0]["status"] = "failed"
+    document["parts"][0]["stopped_at"] = "local.end"
 
 
-def _pending_finalize_process(document: dict) -> None:
-    """The file finalize's process would save before its last call: the
-    stages that local.finalize decides are pending, local.finalize hasn't
-    run, and the part isn't finished."""
+def _pending_first_process(document: dict) -> None:
+    """The file the first process saves: its stage is pending, the last
+    stage hasn't run, and the part isn't finished."""
 
     local = document["parts"][0]
-    local["stages"] = local["stages"][:-1]
-    for stage in local["stages"]:
-        if stage["decided_at"] is not None:
-            stage["status"] = "pending"
+    local["stages"] = local["stages"][:1]
+    local["stages"][0]["status"] = "pending"
     local["finished"] = False
 
 
 #: A pending stage whose failure will block once a later call decides it.
 _pending_stage_that_would_block = all_of(
-    _pending_finalize_process,
-    _fail((*LOCAL_WAITING_STAGE, "outcomes", 0), blocking=True),
+    _pending_first_process,
+    _fail((*LOCAL_FIRST_STAGE, "outcomes", 0), blocking=True),
 )
 
 
@@ -249,7 +231,7 @@ def _skipped_base(document: dict) -> None:
 def _unreached_last_stage(document: dict) -> None:
     """The last stage is unreached, though no stage stopped the run."""
 
-    last_stage = document["parts"][0]["stages"][-1]
+    last_stage = document["parts"][0]["stages"][1]
     last_stage["status"] = "unreached"
     last_stage["outcomes"] = [
         _unreached(outcome["entry"], outcome["check"])
@@ -258,10 +240,10 @@ def _unreached_last_stage(document: dict) -> None:
 
 
 def _unreached_last_outcome(document: dict) -> None:
-    """One outcome of a decided stage is unreached, though no stage stopped
-    the run."""
+    """One outcome of the decided last stage is unreached, though no stage
+    stopped the run."""
 
-    outcomes = document["parts"][0]["stages"][4]["outcomes"]
+    outcomes = document["parts"][0]["stages"][1]["outcomes"]
     outcomes[-1] = _unreached(outcomes[-1]["entry"], outcomes[-1]["check"])
 
 
@@ -290,7 +272,7 @@ VALID_VARIANTS = [
         US_LOCAL, _stopped_by_absent_evidence, id="stopped-by-absent-evidence"
     ),
     pytest.param(US_LOCAL, _stopped_by_a_later_call, id="stopped-by-a-later-call"),
-    pytest.param(US_LOCAL, _pending_finalize_process, id="pending-unfinished-part"),
+    pytest.param(US_LOCAL, _pending_first_process, id="pending-unfinished-part"),
     pytest.param(
         US_LOCAL, _pending_stage_that_would_block, id="pending-stage-that-would-block"
     ),
@@ -322,7 +304,7 @@ VALID_VARIANTS = [
     ),
     pytest.param(
         US_LOCAL,
-        set_value((*LOCAL, "stages", 1, "outcomes"), []),
+        set_value((*LOCAL_LAST_STAGE, "outcomes"), []),
         id="stage-without-entries",
     ),
 ]
@@ -495,13 +477,13 @@ def test_models_and_schema_accept_each_valid_form(
                 (*NATIONAL_LET_THROUGH, "reduced_build_record", "classification"),
                 "size_independent",
             ),
-            "$.parts[2].stages[2].outcomes[0].reduced_build_record.classification",
+            "$.parts[2].stages[1].outcomes[0].reduced_build_record.classification",
             id="unknown-size-dependence-class",
         ),
         pytest.param(
             US_NATIONAL,
             delete_value((*NATIONAL_LET_THROUGH, "reduced_build_record", "reason")),
-            "$.parts[2].stages[2].outcomes[0].reduced_build_record",
+            "$.parts[2].stages[1].outcomes[0].reduced_build_record",
             id="record-without-reason",
         ),
         pytest.param(
@@ -615,7 +597,7 @@ def _repeat_part(document: dict) -> None:
 
 
 def _record_on_a_full_part(document: dict) -> None:
-    record = document["parts"][2]["stages"][2]["outcomes"][0]["reduced_build_record"]
+    record = document["parts"][2]["stages"][1]["outcomes"][0]["reduced_build_record"]
     _fail(POOL_PASSED, blocking=False)(document)
     set_value((*POOL_PASSED, "reduced_build_record"), record)(document)
 
@@ -672,15 +654,15 @@ GAP_CASES = [
     pytest.param(
         "unique-names",
         US_LOCAL,
-        set_value((*LOCAL, "stages", 1, "stage"), "local.hours_materialize"),
-        r"stages \['local.hours_materialize'\] are repeated",
+        set_value((*LOCAL_LAST_STAGE, "stage"), "local.assembled"),
+        r"stages \['local.assembled'\] are repeated",
         id="repeated-stage",
     ),
     pytest.param(
         "unique-names",
         US_LOCAL,
         set_value(
-            (*LOCAL_WAITING_STAGE, "outcomes", 0, "entry"), "us_local_hours_materialize"
+            (*LOCAL_LAST_STAGE, "outcomes", 0, "entry"), "us_local_hours_materialize"
         ),
         r"entries \['us_local_hours_materialize'\] are repeated",
         id="repeated-entry",
@@ -733,7 +715,7 @@ GAP_CASES = [
     pytest.param(
         "blocking-outcome",
         US_LOCAL,
-        set_value((*LOCAL_DIAGNOSTIC_FAILURE, "blocking"), True),
+        set_value((*LOCAL_LAST_STAGE, "outcomes", 2, "blocking"), True),
         "only a release_blocking outcome that failed or whose evidence is absent",
         id="diagnostic-outcome-blocks",
     ),
@@ -803,8 +785,7 @@ GAP_CASES = [
         "stage-status",
         US_LOCAL,
         all_of(
-            _pending_finalize_process,
-            set_value((*LOCAL_WAITING_STAGE, "decided_at"), None),
+            _pending_first_process, set_value((*LOCAL_FIRST_STAGE, "decided_at"), None)
         ),
         "a pending stage names the stage that will decide it",
         id="pending-without-decided-at",
@@ -836,14 +817,14 @@ GAP_CASES = [
     pytest.param(
         "stage-status",
         US_LOCAL,
-        set_value((*LOCAL_FIRST_STAGE, "status"), "unreached"),
+        set_value((*LOCAL_LAST_STAGE, "status"), "unreached"),
         "an unreached stage holds only unreached, evidence_absent and",
         id="unreached-stage-with-evaluated-outcomes",
     ),
     pytest.param(
         "finished-part",
         US_LOCAL,
-        set_value((*LOCAL_WAITING_STAGE, "status"), "pending"),
+        set_value((*LOCAL_FIRST_STAGE, "status"), "pending"),
         "a finished part has no pending stage",
         id="finished-part-with-pending-stage",
     ),
@@ -878,7 +859,7 @@ GAP_CASES = [
     pytest.param(
         "skipped-part",
         US_NATIONAL,
-        all_of(_skipped_base, set_value((*BASE, "stopped_at"), "base.location")),
+        all_of(_skipped_base, set_value((*BASE, "stopped_at"), "base.end")),
         "a skipped part ran no check",
         id="skipped-part-that-stopped",
     ),
@@ -886,27 +867,27 @@ GAP_CASES = [
         "unreached-after-stop",
         US_LOCAL,
         _unreached_last_stage,
-        r"\['local.finalize'\] hold unreached entries, but stopped_at is null",
+        r"\['local.end'\] hold unreached entries, but stopped_at is null",
         id="unreached-stage-on-a-run-that-did-not-stop",
     ),
     pytest.param(
         "unreached-after-stop",
         US_LOCAL,
         _unreached_last_outcome,
-        r"\['local.district_ess_collapse'\] hold unreached entries, but stopped_at",
+        r"\['local.end'\] hold unreached entries, but stopped_at is null",
         id="unreached-outcome-on-a-run-that-did-not-stop",
     ),
     pytest.param(
         "release-candidate-outcomes",
         US_LOCAL,
-        _without_evidence((*LOCAL_WAITING_STAGE, "outcomes", 0), blocking=False),
+        _without_evidence((*LOCAL_LAST_STAGE, "outcomes", 0), blocking=False),
         r"\['us_local_puma_ladder'\] neither block a release candidate nor",
         id="absent-evidence-a-release-candidate-ignores",
     ),
     pytest.param(
         "release-candidate-outcomes",
         US_LOCAL,
-        _fail((*LOCAL_WAITING_STAGE, "outcomes", 0), blocking=False),
+        _fail((*LOCAL_LAST_STAGE, "outcomes", 0), blocking=False),
         r"\['us_local_puma_ladder'\] neither block a release candidate nor",
         id="failure-a-release-candidate-ignores",
     ),
@@ -924,16 +905,16 @@ GAP_CASES = [
         "release-candidate-outcomes",
         US_LOCAL,
         all_of(
-            _pending_finalize_process,
-            _without_evidence((*LOCAL_WAITING_STAGE, "outcomes", 0), blocking=False),
+            _pending_first_process,
+            _without_evidence((*LOCAL_FIRST_STAGE, "outcomes", 0), blocking=False),
         ),
-        r"\['us_local_puma_ladder'\] neither block a release candidate nor",
+        r"\['us_local_hours_materialize'\] neither block a release candidate nor",
         id="pending-absent-evidence-a-release-candidate-ignores",
     ),
     pytest.param(
         "stopped-at",
         US_LOCAL,
-        set_value((*LOCAL, "stopped_at"), "local.finalize"),
+        set_value((*LOCAL, "stopped_at"), "local.end"),
         "names neither a failed stage nor the stage whose call decided one",
         id="stop-at-a-passed-stage",
     ),

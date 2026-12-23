@@ -70,12 +70,7 @@ from microcosm.build.uk_runtime.take_up_contract import (
     UKTakeUpContract,
     load_uk_take_up_contract,
 )
-from microcosm.frame import (
-    Frame,
-    MassChangeRecord,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame, MassChangeRecord
 from microcosm.frame.rules import assert_rules_engine_country
 
 __all__ = [
@@ -373,7 +368,6 @@ class UKTVLicenceHoldingResult:
         return {"stage": TV_LICENCE_HOLDING_STAGE_NAME, **dict(self.receipt)}
 
 
-@fragmentation_warnings_silenced()
 def assign_tv_licence_holding(
     frame: Frame,
     *,
@@ -388,7 +382,7 @@ def assign_tv_licence_holding(
     """
 
     validate_uk_national_frame(frame)
-    household = copy_for_pandas_writes(frame.table("household"))
+    household = frame.table("household").copy()
     if UK_TV_LICENCE_HOLDING_PROBABILITY not in household.columns:
         raise ValueError(
             f"The TV licence draw reads {UK_TV_LICENCE_HOLDING_PROBABILITY!r}, "
@@ -438,8 +432,8 @@ def assign_tv_licence_holding(
         reason=TV_LICENCE_HOLDING_MASS_CHANGE_REASON,
     )
     result = uk_national_frame(
-        person=frame.table("person"),
-        benunit=frame.table("benunit"),
+        person=frame.table("person").copy(),
+        benunit=frame.table("benunit").copy(),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),

@@ -37,7 +37,6 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import country_spec
-from microcosm.build.check_registry import check_bindings
 from microcosm.build.uk_runtime import battery_bindings, weighted_integrity
 from microcosm.build.uk_runtime.graph_evidence import UKSpineGateKernel
 from microcosm.build.uk_runtime.graph_targets import (
@@ -459,31 +458,17 @@ def test_every_gate_reading_a_gate_only_register_is_terminal():
         if not more:
             break
         reading |= more
-
-    def computes_through(binding) -> set[str]:
-        """The names a binding computes through: its evaluator and evidence
-        hook, and what its class's evaluate and evidence_payload call (a
-        stage receipt check's binding calls the module's functions there)."""
-
-        hooks = {
-            getattr(function, "__name__", None)
-            for function in (
-                getattr(binding, "evaluator", None),
-                getattr(binding, "evidence", None),
-            )
-            if function is not None
-        }
-        for method in ("evaluate", "evidence_payload"):
-            hooks |= names(getattr(type(binding), method).__code__)
-        return hooks
-
     gates = {
         binding.name
-        for binding in check_bindings("uk").values()
-        if computes_through(binding) & reading
+        for binding in battery_bindings.UK_GATE_REGISTRY.values()
+        for function in (
+            getattr(binding, "evaluator", None),
+            getattr(binding, "evidence", None),
+        )
+        if function is not None and getattr(function, "__name__", None) in reading
     }
     # Positive control: the scan finds the three register-reading gates.
-    assert {"uk_target_fit", "uk_input_mass_parity", "uk_area_support"} <= gates
+    assert {"target_fit", "input_mass_parity", "area_support"} <= gates
     phases = {}
     for entry in country_spec.load_country_spec("uk").gates.gates:
         if entry.gate in gates:

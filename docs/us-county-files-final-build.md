@@ -7,6 +7,11 @@ policyengine-us 2.180.7 (microcosm#1985). The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
 no `--allow-default-donor-column`, and a published donor manifest.
 
+The engine named here is the one this build was planned on. A commit after the
+move to policyengine-us 2.239.23 installs 2.239.23 from `uv.lock`, and its
+reviewed-fill register is reviewed against 2.239.23. To run the build as
+written, use a commit that locks 2.180.7.
+
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).
 

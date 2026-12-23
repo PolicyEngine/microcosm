@@ -1,10 +1,9 @@
 """The view an ACS local take-up step's engine callable runs on.
 
-The SSI and Medicaid step, the ACA step and the SNAP step hand their engine
-callables a boolean mask over the frame's person rows and the columns to set
-(the SNAP step sets none), each a :class:`pandas.Series` indexed by its
-entity's ID, not a frame: the steps build no copy of the rows themselves.
-Whoever holds the frame builds the
+The SSI and Medicaid step and the ACA step hand their engine callables a
+boolean mask over the frame's person rows and the columns to set, each a
+:class:`pandas.Series` indexed by its entity's ID, not a frame: the steps
+build no copy of the rows themselves. Whoever holds the frame builds the
 view the engine runs on with :func:`take_up_engine_view`: the households of
 the masked persons, as :meth:`Frame.select <microcosm.frame.Frame.select>`
 gives them, with each handed column set by ID.

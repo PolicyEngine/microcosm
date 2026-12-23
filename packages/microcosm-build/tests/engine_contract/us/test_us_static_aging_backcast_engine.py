@@ -88,14 +88,14 @@ def test_engine_series_refuse_the_social_security_break(system, monkeypatch) -> 
     }
 
 
-def test_engine_social_security_holds_ssa_payments_before_the_break(
+def test_engine_social_security_holds_soi_benefits_before_the_break(
     system, monkeypatch
 ) -> None:
     """The installed engine is in ENGINE_OUTTURNS, which says its Social
-    Security totals grow as SSA Table 4.A3 calendar-year payments within 2021
-    to 2023. The captured payments corroborate it, so the totals take the
-    payments' series id and stop being projections. From 2024 they keep the
-    engine's id."""
+    Security total holds SOI Table 1.4's own benefits through tax year 2023.
+    The total takes that series' id and stops being a projection. It is not
+    SSA's payments, so a method grown by it does not fit the payments row.
+    From 2024 the total keeps the engine's id."""
     engine_parameters = us._engine_parameters
     monkeypatch.setattr(
         us,
@@ -107,8 +107,10 @@ def test_engine_social_security_holds_ssa_payments_before_the_break(
     named = us.engine_outturn_identities(chosen, us.us_actuals(years), years)
     social_security = {chosen.column_series[c] for c in us.SOCIAL_SECURITY_COLUMNS}
     assert {named.series_ids[name] for name in social_security} == {
-        us.SSA_PAYMENTS_SERIES
+        us.SOI_SOCIAL_SECURITY_SERIES
     }
+    payments = us.us_actuals(years).get("ssa_oasdi_benefit_payments", 2023)
+    assert payments.series == us.SSA_PAYMENTS_SERIES
     assert not social_security & named.projected_inputs
     assert social_security <= chosen.projected_inputs
     assert "policyengine-us " in named.source
@@ -147,20 +149,21 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
     assert value(cbo, after) != 1e6 * payments[after]
 
     # The SOI parameters hold their own Table 1.4 values, one per tax year of
-    # the span, each cited to that year's table. The authored years are the
-    # file's own keys: policyengine-core extends a parameter with uprating
-    # metadata to 2100 at load, so the runtime values_list holds projections
-    # too. policyengine-us's get_parameter_last_year reads the file for the
-    # same reason.
+    # the span, each cited to that year's table. From tax year 2022 the table
+    # labels its wage column "total wages, total" (Form 1040 line 1z). The
+    # authored years are the file's own keys: policyengine-core extends a
+    # parameter with uprating metadata to 2100 at load, so the runtime
+    # values_list holds projections too. policyengine-us's
+    # get_parameter_last_year reads the file for the same reason.
     for path, measure, series in (
         (
             "calibration.gov.irs.soi.social_security",
-            "social security benefits, total",
+            lambda year: "social security benefits, total",
             us.SOI_SOCIAL_SECURITY_SERIES,
         ),
         (
             "calibration.gov.irs.soi.employment_income",
-            "salaries and wages",
+            lambda year: "salaries and wages" if year < 2022 else "total wages, total",
             us.SOI_WAGES_SERIES,
         ),
     ):
@@ -172,7 +175,8 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
         titles = [reference["title"] for reference in parameter.metadata["reference"]]
         for year in explicit:
             assert any(
-                f"Table 1.4, tax year {year}, {measure}" in title for title in titles
+                f"Table 1.4, tax year {year}, {measure(year)}" in title
+                for title in titles
             ), year
 
     # An entry that declares the columns its series measures names engine
@@ -199,15 +203,20 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
         } == dict.fromkeys(entry.columns, entry.parameter), entry
 
     # After its last SOI year, the SOI Social Security total grows by the CBO
-    # parameter, so over the registered span it grows as SSA's payments.
+    # parameter. That year is also the CBO parameter's last year of SSA
+    # payments, so the extension never grows as those payments and the
+    # registry has one entry for this total. Over its last two years SOI's
+    # own total grows otherwise than the payments do.
     soi = "calibration.gov.irs.soi.social_security"
-    (extended,) = [
-        e for e in entries if e.parameter == soi and e.series == us.SSA_PAYMENTS_SERIES
-    ]
+    (own,) = [e for e in entries if e.parameter == soi]
+    assert own.series == us.SOI_SOCIAL_SECURITY_SERIES
     assert get_parameter(system.parameters, soi).metadata["uprating"] == cbo
-    start = extended.first_year
-    for year in range(start + 1, extended.last_year + 1):
-        assert _same_growth(
-            _log_growth(value(soi, start), value(soi, year)),
-            _log_growth(payments[start], payments[year]),
-        ), year
+    assert own.last_year == held.last_year
+    assert not _same_growth(
+        _log_growth(value(soi, 2022), value(soi, 2023)),
+        _log_growth(payments[2022], payments[2023]),
+    )
+    assert _same_growth(
+        _log_growth(value(soi, after - 1), value(soi, after)),
+        _log_growth(value(cbo, after - 1), value(cbo, after)),
+    )

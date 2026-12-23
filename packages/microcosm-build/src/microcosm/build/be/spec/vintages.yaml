@@ -6,8 +6,8 @@ records:
     source: source:be_populace_us_support_contract
     authority: be_support_pool_2024_buildp
   compatible_with:
-  - vintage:be_target_2025
-- id: be_target_2025
+  - vintage:be_target_2026
+- id: be_target_2026
   kind: target_period_ref
   authority_ref:
     kind: dataset_run

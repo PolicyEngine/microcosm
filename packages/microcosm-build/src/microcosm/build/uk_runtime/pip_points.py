@@ -72,12 +72,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     source_household_ids,
     support_band,
 )
-from microcosm.frame import (
-    Frame,
-    MassChangeRecord,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame, MassChangeRecord
 
 __all__ = [
     "PIP_AGE_GROUPS",
@@ -575,7 +570,6 @@ def _recipients_by_country(
     return out
 
 
-@fragmentation_warnings_silenced()
 def store_pip_points(
     frame: Frame,
     *,
@@ -585,8 +579,8 @@ def store_pip_points(
     """Store each person's PIP points; nothing else moves."""
 
     validate_uk_national_frame(frame)
-    person = copy_for_pandas_writes(frame.table("person"))
-    household = frame.table("household")
+    person = frame.table("person").copy()
+    household = frame.table("household").copy()
     for _, _, output in PIP_COMPONENTS:
         if output in person.columns:
             raise ValueError(
@@ -741,7 +735,7 @@ def store_pip_points(
     )
     result = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit"),
+        benunit=frame.table("benunit").copy(),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),

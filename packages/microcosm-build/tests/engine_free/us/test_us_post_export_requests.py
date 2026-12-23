@@ -697,14 +697,20 @@ _RECORDED_OUTPUT_SHA256 = {
     "calibration_diagnostics.build.post_export_scoring": (
         "0d59afba136684711ab1cf6f42a83c0c5a301f34a830c1a8b866abee7dc2f5a5"
     ),
+    # Measured again for policyengine-us 2.239.23: the prior-year
+    # self-employment probe's reason, which its failure message quotes, now
+    # names Oklahoma's EITC as a second reader.
     "reform_coverage_smoke": (
-        "37e0d384b1efe8d100de8832cd56254e60b5d36641b6c14435782d1d392fd939"
+        "a4f7c2dafbe858b39113735487665786fae213069394ed77c53dfef9a7cdac2d"
     ),
     # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
     # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
-    # before), and the stand-in reform's effect is a function of its id.
+    # before), and the stand-in reform's effect is a function of its id. And
+    # for policyengine-us 2.239.23: two state reforms' descriptions, which
+    # their rows carry (Colorado HB1062's baseline and Kansas HB2629's
+    # surviving-spouse amount).
     "reform_validation": (
-        "c725f52630ec1815cbc8d33a1957819b736412bfb96d3288e50cfacbf023ed4d"
+        "ad947b713ef3f0cba95f488e056fea28388d5c6861cd1d31dcac780fc331b1f1"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"

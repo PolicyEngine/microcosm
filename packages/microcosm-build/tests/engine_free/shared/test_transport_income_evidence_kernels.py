@@ -2334,11 +2334,11 @@ def test_the_module_stays_outside_the_batterys_binding_closure() -> None:
     # The registry and the composer import this module, and no battery
     # binding's identity covers it or them, so adding the kernels re-keys no
     # gates.battery@1 node.
-    from microcosm.build.check_registry import shared_check_bindings
     from microcosm.build.transport import binding_identity
+    from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 
     modules = set()
-    for name, binding in shared_check_bindings().items():
+    for name, binding in TRANSPORT_GATE_REGISTRY.items():
         _, digests = binding_identity.describe(binding, path=name)
         modules |= set(digests)
     assert "microcosm.build.transport.evidence_contract" in modules

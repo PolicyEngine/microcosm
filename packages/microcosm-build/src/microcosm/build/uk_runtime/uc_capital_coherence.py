@@ -51,7 +51,7 @@ from microcosm.build.uk_runtime.uc_relationships import (
     benunit_financial_investment_income,
     frs_uc_couple_mask,
 )
-from microcosm.frame import Frame, copy_for_pandas_writes
+from microcosm.frame import Frame
 
 UC_CAPITAL_COHERENCE_STAGE_NAME = "uc_capital_coherence"
 UC_CAPITAL_REDRAW_OUTPUT = "frs_benunit_capital"
@@ -297,9 +297,9 @@ def cohere_uc_capital(
     """Make late SPI UC receipt, FRS capital, and take-up flags coherent."""
 
     validate_uk_national_frame(frame)
-    person = frame.table("person")
-    benunit = copy_for_pandas_writes(frame.table("benunit"))
-    household = frame.table("household")
+    person = frame.table("person").copy()
+    benunit = frame.table("benunit").copy()
+    household = frame.table("household").copy()
     _require_columns(
         person,
         (

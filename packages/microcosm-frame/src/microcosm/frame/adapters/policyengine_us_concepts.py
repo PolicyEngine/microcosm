@@ -34,7 +34,7 @@ __all__ = ["POLICYENGINE_US_CONCEPT_MAPPING"]
 # ---------------------------------------------------------------------------
 #
 # Which PolicyEngine-US inputs each engine-neutral concept feeds
-# (microcosm.frame.concepts), reviewed against policyengine-us 2.180.7. Every
+# (microcosm.frame.concepts), reviewed against policyengine-us 2.239.23. Every
 # target is a pure input (in ``PolicyEngineUSVariableMetadataIndex.variables``),
 # never a formula-owned aggregate: totals such as ``interest_income`` or
 # ``employment_income`` are fed through their input leaves. Notes quote the
@@ -52,6 +52,7 @@ _US_PERSON_TAKE_UP = (
     "medicaid",
     "medicare",
     "medicare_part_d",
+    "part_d_lis",
     "ssi",
     "wic",
 )
@@ -89,7 +90,7 @@ def _us_take_up(program: str, entity: str, engine_input: str) -> InputBinding:
 
 POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
     engine="policyengine-us",
-    engine_version="2.180.7",
+    engine_version="2.239.23",
     entity_correspondence={"person": "person", "household": "household"},
     input_declaration=InputDeclaration.ENGINE_TYPED,
     bindings=(
@@ -658,7 +659,8 @@ POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
             "is_ccdf_asset_eligible, the Massachusetts, Indiana, Iowa and Texas "
             "child-care asset tests ma_ccfa_asset_eligible, "
             "in_ccdf_asset_eligible, ia_cca_asset_eligible and "
-            "tx_ccs_asset_eligible, and Illinois's HBI resource test "
+            "tx_ccs_asset_eligible, Kentucky's child-care eligibility "
+            "ky_ccap_eligible, and Illinois's HBI resource test "
             "il_hbi_resource_eligible) "
             "is a unit stock the engine defines only by its label 'SPM unit "
             "assets', so feeding it would be a modelling choice. No transform "

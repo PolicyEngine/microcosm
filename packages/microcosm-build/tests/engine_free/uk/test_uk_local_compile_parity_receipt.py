@@ -8,12 +8,12 @@ from importlib import resources as importlib_resources
 
 import pytest
 
-from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import PARITY_DIFFERENCE_REASONS
 from microcosm.build.uk_runtime.battery_bindings import (
     _LEDGER_COMPILE_PARITY_UNSUPPORTED_ARTIFACTS,
+    UK_GATE_REGISTRY,
 )
 from microcosm.build.uk_runtime.ledger_targets import (
     load_uk_local_target_reference_membership,
@@ -88,7 +88,7 @@ def _replay(registry: TargetRegistry, **parameters):
             _LEDGER_COMPILE_PARITY_UNSUPPORTED_ARTIFACTS[artifact]: {period: ()},
         }
     )
-    return check_bindings("uk")[entry.gate].evaluate(context, declared)
+    return UK_GATE_REGISTRY[entry.gate].evaluate(context, declared)
 
 
 @pytest.fixture(scope="module")

@@ -231,14 +231,14 @@ def test_both_release_builders_run_stage_and_gate() -> None:
     assert support_builder.index("with_us_medicare_take_up_input(") < (
         support_builder.index("clone_us_frame_for_puf_support(base)")
     )
-    # The base runs the check's two stages (microcosm#1585 item 11), before
-    # and after the support clone, each in the single-process and the
-    # checkpointed pipelines.
-    assert support_builder.count('"base.medicare_take_up_pre_clone"') == 2
-    assert support_builder.count('"base.medicare_take_up_post_clone"') == 2
+    # The base's gate battery runs the gate (microcosm#1585 item 11) at four
+    # sites: before and after the support clone, in the single-process and
+    # the checkpointed pipelines.
+    assert support_builder.count('"us_base_medicare_take_up_pre_clone"') == 2
+    assert support_builder.count('"us_base_medicare_take_up_post_clone"') == 2
     assert "with_us_medicare_take_up_input(" in fiscal_builder
-    # The national release runs its stage at one place.
-    assert fiscal_builder.count('"national.medicare_take_up"') == 1
+    # The national release's gate battery runs it at one site.
+    assert fiscal_builder.count('"us_national_medicare_take_up"') == 1
     assert f'"{_OUTPUT}"' in cache_driver
 
 

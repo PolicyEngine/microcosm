@@ -3,8 +3,8 @@
 The US release tools' pooled work reads a frame's household batches in other
 processes: post-export scoring (tracker task 1.4 · 4), target compilation in
 the shared worker pool (tracker task 2.3 · 1), the national input runs
-(tracker task 2.3 · 2) and, since tracker tasks 3.1 · 4a and 3.1 · 5, the
-local-area release's take-up runs and materialize chunks.
+(tracker task 2.3 · 2) and, since tracker task 3.1 · 4a, the local-area
+release's SSI, Medicaid and SNAP take-up runs and materialize chunks.
 :class:`HouseholdBatchFiles` writes each batch once to its own file, records
 the SHA-256 of the bytes written, and reads a batch back as a new object each
 time it is indexed, refusing a file whose bytes changed or that cannot be

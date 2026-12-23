@@ -101,27 +101,6 @@ def test_rows_in_the_target_year_stay_bit_identical() -> None:
     assert dict(aged.dtypes) == dict(table.dtypes)
 
 
-def test_the_aged_table_shares_the_columns_it_does_not_age() -> None:
-    years = [2022, 2023, 2024]
-    table = _table(years)
-    before = table.copy(deep=True)
-
-    aged, _receipt = age_records(
-        table, years=np.array(years), to_year=2024, declaration=_DECLARATION
-    )
-
-    unaged = [
-        column
-        for column in table.columns
-        if column not in _DECLARATION.column_series
-        and isinstance(table[column].dtype, np.dtype)
-    ]
-    assert unaged == ["person_id", "age", "hours", "is_carer"]
-    for column in unaged:
-        assert np.shares_memory(aged[column].to_numpy(), table[column].to_numpy())
-    pd.testing.assert_frame_equal(table, before, check_exact=True)
-
-
 def test_a_table_wholly_in_the_target_year_comes_back_unchanged() -> None:
     table = _table([2024, 2024])
 

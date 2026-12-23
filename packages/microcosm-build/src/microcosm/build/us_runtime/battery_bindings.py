@@ -21,50 +21,41 @@ to the battery's ``(context, parameters)`` call:
 - the gate's own result name is re-minted under the declared one, as
   :class:`~microcosm.build.gate_battery.EvaluatorBinding` does.
 
-Each US check has a name of its own, ``us_<check>``, unique across
-countries: :data:`US_CHECK_SPECS` holds one :class:`USGateSpec` per name,
-and :func:`microcosm.build.check_registry.check_bindings` (``"us"``) binds
-each with a :class:`USCheckBinding`. A check the tools run in several parts
-is one spec; the local-area part's six checks that call another function,
-or the same function with other arguments, are ``us_local_<check>``.
+Most US gates are declared as ``stage_health`` entries whose ``check``
+parameter names the gate, the UK's pattern for stage-time checks, so that no
+name enters the shared vocabulary (``country_spec.ALLOWED_GATE_FUNCTIONS``)
+before Max's Step 0 answer. One :class:`USCheckBinding` serves every such
+entry, dispatching on ``check``.
 
-A binding calls the gate function the gate's site calls, looked up when it
-runs. A reference is ``"tool:<name>"`` for a name in the build tool's own
-module, where the site looks it up too, so a test that patches the tool's
-global reaches both verdicts (the package never imports ``tools/``: the tool
+A binding calls the gate function the gate's site calls, looked up where the
+site looks it up and when it runs, so a test that patches a tool's global
+reaches both verdicts. A reference is ``"tool:<name>"`` for a name in the
+build tool's own module (the package never imports ``tools/``: the tool
 passes its live ``globals()`` when it builds its registry, which works however
-the tool was loaded). It is ``"<module>:<name>"`` for a package module; where
-the site calls its own imported copy of that function, a test patches both
-names. Each
-lookup makes new bindings and resolves every reference once up front, so a
-misspelt name is refused before a gate runs and no shared registry is
-mutated.
+the tool was loaded), or ``"<module>:<name>"`` for a package module. Each registry call returns a new mapping and resolves every
+reference once up front, so a misspelt name is refused before a gate runs and
+no shared registry is mutated.
 """
 
 from __future__ import annotations
 
 import importlib
 import json
-import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
-from pathlib import Path
 from types import MappingProxyType, ModuleType
 from typing import Any
 
 from microcosm.build.country_spec import GatesManifest, load_gates_manifest
 from microcosm.build.gate_battery import (
+    DEFAULT_REGISTRY,
     EvidenceContext,
-    GateBatteryRun,
     GateBinding,
-    part_manifest,
 )
 from microcosm.build.gates import GateResult
 
 __all__ = [
-    "us_part_digests",
-    "us_part_manifest",
     "FRAME",
     "GATE_RETURN_VALUE",
     "GateReturnValue",
@@ -72,10 +63,11 @@ __all__ = [
     "USCheckBinding",
     "USGateSpec",
     "RETURNS",
-    "US_CHECK_SPECS",
     "declared_value",
     "resolve_reference",
+    "us_check_binding",
     "us_declared_thresholds",
+    "us_entry_thresholds",
 ]
 
 #: The argument source that means "the phase's frame", not an artifact.
@@ -172,9 +164,7 @@ class USGateSpec:
     """How the battery calls one US gate.
 
     Attributes:
-        check: The check's name, as entries declare it: ``us_<check>``, or
-            ``us_local_<check>`` for a local-area check whose spec differs
-            from the other parts'.
+        check: The value of the entry's ``check`` parameter.
         legacy_name: The result name the gate mints today; re-minted under
             the declared gate name.
         gate: Reference to the gate function the site calls.
@@ -229,6 +219,10 @@ class USGateSpec:
         for reference in self.pinned.values():
             _split_reference(reference)
         keys = set(self.parameters) | set(self.pinned)
+        if "check" in keys:
+            raise ValueError(
+                f"{self.check}: 'check' is the dispatch key, not a threshold."
+            )
         if set(self.parameters) & set(self.pinned):
             raise ValueError(
                 f"{self.check}: {sorted(set(self.parameters) & set(self.pinned))} "
@@ -315,81 +309,94 @@ def _source(context: EvidenceContext, source: str) -> object:
 
 
 class USCheckBinding:
-    """The binding of one US check: its spec, by the check's name.
+    """One declared gate name serving many US gates, chosen by ``check``.
 
     Implements :class:`~microcosm.build.gate_battery.GateBinding`. Its
-    ``parameter_keys`` are the thresholds the spec routes or pins, so
-    ``validate_gate_parameters`` refuses an unknown key before a gate runs.
-    An entry that declares fewer keys than its gate pins fails closed when
-    it evaluates.
-
-    Every reference is resolved when the binding is made, so a misspelt
-    name is refused before a gate runs, except a ``tool:`` reference made
-    without a tool: it stays unresolved (so every US binding can be listed
-    without loading a tool), and evaluating the binding raises naming the
-    check. The objects are looked up again each time the check evaluates,
-    so a test that replaces a function on its module or tool reaches it.
+    ``parameter_keys`` is ``check`` plus every threshold any of its gates
+    takes or pins, so ``validate_gate_parameters`` refuses an unknown key
+    before a gate runs. An entry that declares fewer keys than its gate pins,
+    or a key its own gate does not take, fails closed when it evaluates.
 
     Args:
-        spec: The check's spec; its ``check`` is the binding's name.
-        tool: The build tool's namespace (its module, or its live
-            ``globals()``) for ``"tool:"`` references.
+        name: The declared gate name.
+        specs: One per check.
+        tool: The build tool's module, for ``"tool:"`` references.
     """
 
-    def __init__(self, spec: USGateSpec, *, tool: ToolNamespace | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        specs: Sequence[USGateSpec],
+        *,
+        tool: ToolNamespace | None = None,
+    ) -> None:
+        by_check: dict[str, USGateSpec] = {}
+        for spec in specs:
+            if spec.check in by_check:
+                raise ValueError(f"{name}: check {spec.check!r} is declared twice.")
+            by_check[spec.check] = spec
         unresolved = []
-        for reference in spec.references:
-            if tool is None and _split_reference(reference)[0] == _TOOL:
-                continue
-            try:
-                target = resolve_reference(reference, tool=tool)
-            except (AttributeError, ImportError, ValueError) as exc:
-                unresolved.append(f"{reference} ({exc})")
-                continue
-            if reference in spec.callables and not callable(target):
-                unresolved.append(f"{reference} is not callable")
+        for spec in by_check.values():
+            for reference in spec.references:
+                try:
+                    target = resolve_reference(reference, tool=tool)
+                except (AttributeError, ImportError, ValueError) as exc:
+                    unresolved.append(f"{spec.check}: {reference} ({exc})")
+                    continue
+                if reference in spec.callables and not callable(target):
+                    unresolved.append(f"{spec.check}: {reference} is not callable")
         if unresolved:
-            raise ValueError(f"{spec.check}: unresolved references: {unresolved}.")
-        self.name = spec.check
-        self._spec = spec
+            raise ValueError(f"{name}: unresolved references: {unresolved}.")
+        self.name = name
         self._tool = tool
-        self.parameter_keys = spec.parameter_keys
+        self._specs: Mapping[str, USGateSpec] = MappingProxyType(by_check)
+        self.parameter_keys = frozenset(
+            {"check"}.union(*(spec.parameter_keys for spec in specs))
+        )
 
     @property
-    def spec(self) -> USGateSpec:
-        return self._spec
+    def checks(self) -> Mapping[str, USGateSpec]:
+        return self._specs
 
     @property
     def tool(self) -> ToolNamespace | None:
         return self._tool
 
-    def _resolve(self, reference: str) -> object:
-        if self._tool is None and _split_reference(reference)[0] == _TOOL:
+    def _lookup(self, parameters: Mapping[str, Any]) -> USGateSpec | None:
+        check = parameters.get("check")
+        return self._specs.get(check) if isinstance(check, str) else None
+
+    def _spec(self, parameters: Mapping[str, Any]) -> USGateSpec:
+        spec = self._lookup(parameters)
+        if spec is None:
             raise ValueError(
-                f"check {self.name!r} calls {reference!r}, a build tool's "
-                "global, but its binding was made without a tool."
+                f"{self.name}: no US gate is bound to check "
+                f"{parameters.get('check')!r}; bound: {sorted(self._specs)}."
             )
-        return resolve_reference(reference, tool=self._tool)
+        return spec
 
     def required_artifacts(self, parameters: Mapping[str, Any]) -> frozenset[str]:
-        return self._spec.artifact_keys
+        spec = self._lookup(parameters)
+        return spec.artifact_keys if spec is not None else frozenset()
 
     def requires_frame(self, parameters: Mapping[str, Any]) -> bool:
-        return self._spec.needs_frame
+        spec = self._lookup(parameters)
+        return spec.needs_frame if spec is not None else False
 
-    def pinned_values(self) -> dict[str, object]:
-        """Today's value of each threshold the check pins, as JSON data."""
+    def pinned_values(self, check: str) -> dict[str, object]:
+        """Today's value of each threshold ``check`` pins, as JSON data."""
 
+        spec = self._specs[check]
         return {
-            key: declared_value(self._resolve(reference))
-            for key, reference in self._spec.pinned.items()
+            key: declared_value(resolve_reference(reference, tool=self._tool))
+            for key, reference in spec.pinned.items()
         }
 
     def evaluate(
         self, context: EvidenceContext, parameters: Mapping[str, Any]
     ) -> GateResult:
-        spec = self._spec
-        declared = dict(parameters)
+        spec = self._spec(parameters)
+        declared = {key: value for key, value in parameters.items() if key != "check"}
         unknown = sorted(set(declared) - spec.parameter_keys)
         if unknown:
             raise ValueError(
@@ -403,14 +410,14 @@ class USCheckBinding:
                 "not declare."
             )
         for key, reference in spec.pinned.items():
-            today = self._resolve(reference)
+            today = resolve_reference(reference, tool=self._tool)
             if not _same(declared[key], today):
                 raise ValueError(
                     f"check {spec.check!r}: declared {key}={declared_value(declared[key])!r} "
                     f"differs from today's {reference} = {declared_value(today)!r}; "
                     "until the flip the spec must equal today's constant."
                 )
-        gate = self._resolve(spec.gate)
+        gate = resolve_reference(spec.gate, tool=self._tool)
         try:
             value = gate(
                 *(_source(context, source) for source in spec.positional),
@@ -433,7 +440,7 @@ class USCheckBinding:
             spec,
             value,
             failure_lines=(
-                self._resolve(spec.failure_lines)
+                resolve_reference(spec.failure_lines, tool=self._tool)
                 if spec.failure_lines is not None
                 else None
             ),
@@ -518,8 +525,46 @@ def _verdict_of(
     )
 
 
+def us_entry_thresholds(gates: Any, entry_id: str) -> dict[str, object]:
+    """The thresholds one entry of ``gates`` declares, as its gate takes them.
+
+    A stage that records a threshold its entry's gate grades against (a
+    receipt's share band, say) reads it here when the check file is the
+    threshold's only source, so the receipt holds the value the battery
+    hands the gate.
+    """
+
+    entries = [entry for entry in gates.gates if entry.id == entry_id]
+    if len(entries) != 1:
+        raise ValueError(
+            f"the check file declares {len(entries)} entries {entry_id!r}; "
+            "expected one."
+        )
+    return {
+        key: _routed(value)
+        for key, value in entries[0].parameters.items()
+        if key != "check"
+    }
+
+
+def us_check_binding(
+    name: str,
+    specs: Sequence[USGateSpec],
+    *,
+    tool: ToolNamespace | None = None,
+    extra: Mapping[str, GateBinding] | None = None,
+) -> dict[str, GateBinding]:
+    """A fresh registry: the shared bindings, ``extra``, and ``name`` over ``specs``."""
+
+    return {
+        **DEFAULT_REGISTRY,
+        **dict(extra or {}),
+        name: USCheckBinding(name, specs, tool=tool),
+    }
+
+
 # ---------------------------------------------------------------------------
-# The checks, by the tool that runs them
+# The four parts' gates
 # ---------------------------------------------------------------------------
 
 _US = "microcosm.build.us_runtime"
@@ -553,7 +598,7 @@ def _frame_check(
     """
 
     return USGateSpec(
-        check=f"us_{check}",
+        check=check,
         legacy_name=legacy_name,
         gate=f"tool:{gate}",
         positional=(FRAME,),
@@ -829,14 +874,18 @@ def _us_base_specs() -> tuple[USGateSpec, ...]:
             "education_inputs_signal",
         ),
         USGateSpec(
-            check="us_geography_ladder",
+            check="geography_ladder",
             legacy_name="us_geography_ladder",
             gate="tool:us_geography_ladder_gate",
             positional=("household", "household_weights"),
             parameters=_GEOGRAPHY_LADDER_THRESHOLDS,
         ),
-        _block_location(),
-        _weights_audit(),
+        USGateSpec(
+            check="block_location",
+            legacy_name="us_block_location",
+            gate="tool:us_block_location_gate",
+            positional=("household", "location_ladder"),
+        ),
     )
 
 
@@ -847,7 +896,7 @@ _PUMA_LADDER_KEYWORDS = frozenset(
 
 #: The pool and the national release call the same gate for their own period.
 _IMMIGRATION_COMPOSITION = USGateSpec(
-    check="us_immigration_composition",
+    check="immigration_composition",
     legacy_name="immigration_composition",
     gate="tool:us_immigration_composition_gate",
     positional=(FRAME,),
@@ -861,83 +910,41 @@ _IMMIGRATION_COMPOSITION = USGateSpec(
 )
 
 
-def _weights_audit() -> USGateSpec:
-    """The fit weight audit, which the base and pool tools run.
-
-    It calls the shared :func:`~microcosm.build.gates.weights_audit_gate`,
-    the function the shared ``weights_audit`` check calls, over the fits'
-    weight records the tool hands the battery.
-    """
-
-    return USGateSpec(
-        check="us_weights_audit",
-        legacy_name="weights_audit",
-        gate="microcosm.build.gates:weights_audit_gate",
-        arguments={"fit_records": "fit_weight_records"},
-        parameters=frozenset({"allowed_unweighted"}),
-    )
-
-
-def _block_location() -> USGateSpec:
-    """The block draw's check, which the base, pool and local-area tools run.
-
-    It references the function's own module: the local-area tool imports it
-    inside finalize, where no ``tool:`` reference reaches, and each tool's
-    name for it is an import of the module's, so every tool calls the same
-    function object.
-    """
-
-    return USGateSpec(
-        check="us_block_location",
-        legacy_name="us_block_location",
-        gate=f"{_US}.block_location:us_block_location_gate",
-        positional=("household", "location_ladder"),
-    )
-
-
-def _puma_ladder() -> USGateSpec:
-    """The PUMA ladder's check, which the pool and local-area tools run, by
-    its own module as :func:`_block_location` is."""
-
-    return USGateSpec(
-        check="us_puma_ladder",
-        legacy_name="us_puma_ladder",
-        gate=f"{_US}.puma_ladder:us_puma_ladder_gate",
-        positional=("household", "household_weights"),
-        parameters=_PUMA_LADDER_KEYWORDS,
-    )
-
-
-def _hours_worked_signal() -> USGateSpec:
-    """The hours check the pool runtime and the national tool run, by its
-    own module: the pool calls it inside its source preparation, and both
-    names for it are imports of the module's. The local-area part passes it
-    another argument, so its check is ``us_local_hours_worked_signal``."""
-
-    return USGateSpec(
-        check="us_hours_worked_signal",
-        legacy_name="hours_worked_signal",
-        gate=f"{_US}.hours_worked:us_hours_worked_signal_gate",
-        positional=(FRAME,),
-        pinned=_pins("hours_worked", "_WORKED_SHARE_BAND", "_MEAN_WEEKLY_HOURS_BAND"),
-    )
-
-
 def _us_pool_specs() -> tuple[USGateSpec, ...]:
     return (
-        _puma_ladder(),
-        _block_location(),
-        _hours_worked_signal(),
-        _weights_audit(),
         USGateSpec(
-            check="us_stacked_completeness",
+            check="puma_ladder",
+            legacy_name="us_puma_ladder",
+            gate="tool:us_puma_ladder_gate",
+            positional=("household", "household_weights"),
+            parameters=_PUMA_LADDER_KEYWORDS,
+        ),
+        USGateSpec(
+            check="block_location",
+            legacy_name="us_block_location",
+            gate="tool:us_block_location_gate",
+            positional=("household", "location_ladder"),
+        ),
+        USGateSpec(
+            # Evaluated inside the pool runtime's source preparation, not in
+            # the tool, so the binding calls the runtime's own global.
+            check="hours_worked_signal",
+            legacy_name="hours_worked_signal",
+            gate=f"{_US}.multispine_pool:us_hours_worked_signal_gate",
+            positional=(FRAME,),
+            pinned=_pins(
+                "hours_worked", "_WORKED_SHARE_BAND", "_MEAN_WEEKLY_HOURS_BAND"
+            ),
+        ),
+        USGateSpec(
+            check="stacked_completeness",
             legacy_name="us_stacked_completeness",
             gate="tool:stacked_completeness_gate",
             positional=(FRAME,),
             arguments={"tail_manifest": "tail_manifest"},
         ),
         USGateSpec(
-            check="us_by_origin_battery",
+            check="by_origin_battery",
             legacy_name="us_by_origin_battery",
             gate="tool:by_origin_battery",
             positional=(FRAME,),
@@ -970,6 +977,13 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         "us_take_up_signal_gate",
         "take_up",
         ("US_TAKE_UP_SHARE_BAND",),
+    ),
+    (
+        "hours_worked_signal",
+        "hours_worked_signal",
+        "us_hours_worked_signal_gate",
+        "hours_worked",
+        ("_WORKED_SHARE_BAND", "_MEAN_WEEKLY_HOURS_BAND"),
     ),
     (
         "snap_take_up_signal",
@@ -1062,12 +1076,12 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
     return (
         # Preflight: the registers and the target surface, before any stage.
         USGateSpec(
-            check="us_validation_input_coverage",
+            check="validation_input_coverage",
             legacy_name="us_validation_input_coverage",
             gate="tool:us_validation_input_coverage_gate",
         ),
         USGateSpec(
-            check="us_register_consistency",
+            check="register_consistency",
             legacy_name="us_register_consistency",
             gate="tool:us_register_consistency_gate",
             arguments={
@@ -1077,27 +1091,27 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             },
         ),
         USGateSpec(
-            check="us_esi_anchor_feed",
+            check="esi_anchor_feed",
             legacy_name="esi_anchor_feed",
             gate="tool:us_esi_premiums_anchor_feed_mismatches",
             positional=("ledger_facts",),
             returns="failures",
         ),
         USGateSpec(
-            check="us_target_parity",
+            check="target_parity",
             legacy_name="us_release_target_parity",
             gate="tool:us_release_target_parity_gate",
             positional=("target_parity_registry",),
         ),
         USGateSpec(
-            check="us_target_profile_coverage",
+            check="target_profile_coverage",
             legacy_name="target_profile_coverage",
             gate="tool:target_profile_coverage_gate",
             positional=("target_specs", "target_coverage_requirements"),
         ),
         # The staged stages' signal gates.
         USGateSpec(
-            check="us_capital_gains_tail_survives_selection",
+            check="capital_gains_tail_survives_selection",
             legacy_name="capital_gains_tail_survives_selection",
             gate="tool:assert_puf_capital_gains_tail_survives_selection",
             positional=("tail_candidate_frame", FRAME),
@@ -1140,9 +1154,8 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             _frame_check(check, legacy, gate, module, *constants)
             for check, legacy, gate, module, constants in _NATIONAL_FRAME_SIGNALS
         ),
-        _hours_worked_signal(),
         USGateSpec(
-            check="us_base_population_scale",
+            check="base_population_scale",
             legacy_name="base_population_scale",
             gate="tool:_base_population_scale_gate",
             positional=(FRAME,),
@@ -1150,14 +1163,14 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             pinned=_tool_pins("US_BASE_PERSON_POPULATION_MAX_ABS_RELATIVE_ERROR"),
         ),
         USGateSpec(
-            check="us_reported_coverage_vintage_signal",
+            check="reported_coverage_vintage_signal",
             legacy_name="reported_coverage_vintage_signal",
             gate="tool:us_reported_coverage_vintage_signal_gate",
             positional=(FRAME,),
             parameters=frozenset({"us_reported_coverage_vintage_gate_min_rows"}),
         ),
         USGateSpec(
-            check="us_scf_wealth_signal",
+            check="scf_wealth_signal",
             legacy_name="scf_wealth_signal",
             gate="tool:us_scf_wealth_signal_gate",
             positional=(FRAME,),
@@ -1176,7 +1189,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             pinned=_pins("scf_wealth", "_BANK_LOW_TAIL_THRESHOLD"),
         ),
         USGateSpec(
-            check="us_ssi_take_up",
+            check="ssi_take_up",
             legacy_name="ssi_take_up",
             gate="tool:us_ssi_take_up_gate",
             positional=("ssi_take_up_diagnostics",),
@@ -1185,46 +1198,46 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             pinned=_pins("ssi_take_up", "_PRIOR_EPSILON"),
         ),
         USGateSpec(
-            check="us_health_input_signal",
+            check="health_input_signal",
             legacy_name="health_input_signal",
             gate="tool:_health_input_signal_gate",
             positional=(FRAME,),
         ),
         USGateSpec(
-            check="us_medicaid_take_up",
+            check="medicaid_take_up",
             legacy_name="medicaid_take_up",
             gate="tool:us_medicaid_take_up_gate",
             positional=("medicaid_take_up_diagnostics",),
             parameters=frozenset({"tolerance"}),
         ),
         USGateSpec(
-            check="us_snap_state_take_up",
+            check="snap_state_take_up",
             legacy_name="snap_state_take_up",
             gate="tool:us_snap_state_take_up_gate",
             positional=("snap_state_take_up_diagnostics",),
             parameters=frozenset({"tolerance"}),
         ),
         USGateSpec(
-            check="us_degenerate_input_signal",
+            check="degenerate_input_signal",
             legacy_name="degenerate_input_signal",
             gate="tool:_degenerate_input_signal_gate",
             positional=(FRAME, "policyengine_engine"),
         ),
         USGateSpec(
-            check="us_ecps_parity",
+            check="ecps_parity",
             legacy_name="parity",
             gate="tool:_ecps_parity_gate",
             positional=(FRAME,),
         ),
         # After the solve: the terminal batch and the export checks.
         USGateSpec(
-            check="us_exact_k_puf_capital_gains_tail",
+            check="exact_k_puf_capital_gains_tail",
             legacy_name="exact_k_puf_capital_gains_tail",
             gate="tool:_exact_k_puf_tail_support_gate",
             positional=(FRAME, "exact_k_support"),
         ),
         USGateSpec(
-            check="us_ssi_take_up_delivery",
+            check="ssi_take_up_delivery",
             legacy_name="ssi_take_up_delivery",
             gate="tool:us_ssi_take_up_delivery_gate",
             positional=("ssi_take_up_diagnostics",),
@@ -1237,7 +1250,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_exact_k_frozen_register_fit",
+            check="exact_k_frozen_register_fit",
             legacy_name="exact_k_frozen_register_fit",
             gate="tool:_exact_k_frozen_register_fit_gate",
             positional=("calibration_result", "incumbent_diagnostics"),
@@ -1250,7 +1263,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             pinned=_tool_pins("US_FISCAL_TARGET_LOSS_CAP"),
         ),
         USGateSpec(
-            check="us_release_gate_failures",
+            check="release_gate_failures",
             legacy_name="release_gate_failures",
             gate="tool:_release_gate_failures",
             positional=("calibration_result", "target_compilation"),
@@ -1274,7 +1287,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             returns="failures",
         ),
         USGateSpec(
-            check="us_release_zero_support_targets",
+            check="release_zero_support_targets",
             legacy_name="release_zero_support_targets",
             gate="tool:_release_zero_support_target_failures",
             positional=("calibration_result", "target_compilation"),
@@ -1282,7 +1295,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             returns="failures",
         ),
         USGateSpec(
-            check="us_release_critical_target_fit",
+            check="release_critical_target_fit",
             legacy_name="release_critical_target_fit",
             gate="tool:_release_critical_target_fit_failures",
             positional=("calibration_result",),
@@ -1296,7 +1309,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             returns="failures",
         ),
         USGateSpec(
-            check="us_release_soi_table_1_4_national_dollar_fit",
+            check="release_soi_table_1_4_national_dollar_fit",
             legacy_name="release_soi_table_1_4_national_dollar_fit",
             gate="tool:_release_soi_table_1_4_national_dollar_fit_failures",
             positional=("calibration_result",),
@@ -1304,7 +1317,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             returns="failures",
         ),
         USGateSpec(
-            check="us_spm_composition",
+            check="spm_composition",
             legacy_name="spm_composition",
             gate="tool:_spm_composition_gate_failures",
             positional=(FRAME,),
@@ -1312,7 +1325,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             returns="failures_and_details",
         ),
         USGateSpec(
-            check="us_stored_inputs",
+            check="stored_inputs",
             legacy_name="stored_inputs",
             gate="tool:_stored_input_gate_failures",
             positional=(FRAME,),
@@ -1320,13 +1333,13 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             returns="failures_and_details",
         ),
         USGateSpec(
-            check="us_release_input_coverage",
+            check="release_input_coverage",
             legacy_name="us_release_input_coverage",
             gate="tool:us_release_input_coverage_gate",
             positional=(FRAME, "release_engine"),
         ),
         USGateSpec(
-            check="us_esi_premiums_anchor",
+            check="esi_premiums_anchor",
             legacy_name="esi_premiums_anchor",
             gate="tool:us_esi_premiums_anchor_gate",
             positional=(FRAME,),
@@ -1342,7 +1355,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             # The export frame at the release weights, the calibrated target
             # surface (for the PEP age-0 target) and the base frame, whose
             # weights give the starting ESS (microcosm#1888).
-            check="us_infant_support_signal",
+            check="infant_support_signal",
             legacy_name="infant_support_signal",
             gate="tool:us_infant_support_signal_gate",
             positional=(FRAME,),
@@ -1357,7 +1370,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             # The current build of the national line, on the shared rule
             # (microcosm#2088): every value is pinned, so the declared values
             # and the values the gate reads move together.
-            check="us_export_input_mass_parity",
+            check="export_input_mass_parity",
             legacy_name="input_mass_parity",
             gate="tool:_export_input_mass_gate",
             positional=(FRAME, "export_input_mass_reference"),
@@ -1391,7 +1404,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             },
         ),
         USGateSpec(
-            check="us_qrf_tail_concentration",
+            check="qrf_tail_concentration",
             legacy_name="tail_concentration",
             gate="tool:_qrf_tail_concentration_gate",
             positional=(FRAME,),
@@ -1405,7 +1418,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_stored_inputs_written",
+            check="stored_inputs_written",
             legacy_name="stored_inputs_written",
             gate="tool:_written_stored_input_verdict_mismatch",
             positional=("dataset_path", "pre_export_stored_inputs"),
@@ -1429,7 +1442,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
         # Staging-frame checks at materialize and calibrate: the tool's own
         # refusal helpers, whose SystemExit is the failure.
         USGateSpec(
-            check="us_local_hours_staging",
+            check="local_hours_staging",
             legacy_name="local_hours_staging",
             gate="tool:_require_local_hours",
             positional=(FRAME, "staging_summary"),
@@ -1437,7 +1450,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             returns="receipt",
         ),
         USGateSpec(
-            check="us_self_employment_identity",
+            check="self_employment_identity",
             legacy_name="acs_self_employment_identity",
             gate="tool:_require_acs_self_employment_identity",
             positional=(FRAME,),
@@ -1449,7 +1462,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             returns="result",
         ),
         USGateSpec(
-            check="us_ssi_medicaid_take_up_signal",
+            check="ssi_medicaid_take_up_signal",
             legacy_name="acs_local_ssi_medicaid_take_up_signal",
             gate="tool:acs_local_ssi_medicaid_take_up_signal_gate",
             positional=(FRAME,),
@@ -1463,7 +1476,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
         # microcosm#1720: report-only, so the entry is diagnostic and the
         # tool never stops on its verdict.
         USGateSpec(
-            check="us_aca_take_up_signal",
+            check="aca_take_up_signal",
             legacy_name="acs_local_aca_take_up_signal",
             gate="tool:acs_local_aca_take_up_signal_gate",
             positional=(FRAME,),
@@ -1473,7 +1486,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
         ),
         # microcosm#1712 part B: the national SNAP stage on the ACS rows.
         USGateSpec(
-            check="us_local_snap_take_up_signal",
+            check="snap_take_up_signal",
             legacy_name="acs_local_snap_take_up_signal",
             gate="tool:acs_local_snap_take_up_signal_gate",
             positional=(FRAME,),
@@ -1485,17 +1498,28 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
         ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
         USGateSpec(
-            check="us_local_hours_signal",
+            check="local_hours_signal",
             legacy_name="acs_local_hours_signal",
             gate="tool:_local_hours_gate",
             positional=(FRAME, "staging_summary"),
         ),
-        # Imported inside the finalize stage, so not tool globals: the PUMA
-        # ladder, the block location and the hours check below.
-        _puma_ladder(),
-        _block_location(),
         USGateSpec(
-            check="us_local_hours_worked_signal",
+            # Imported inside the finalize stage, so not a tool global; nor
+            # are the hours gate and the block-location gate below.
+            check="puma_ladder",
+            legacy_name="us_puma_ladder",
+            gate=f"{_US}.puma_ladder:us_puma_ladder_gate",
+            positional=("household", "household_weights"),
+            parameters=_PUMA_LADDER_KEYWORDS,
+        ),
+        USGateSpec(
+            check="block_location",
+            legacy_name="us_block_location",
+            gate=f"{_US}.block_location:us_block_location_gate",
+            positional=("household", "location_ladder"),
+        ),
+        USGateSpec(
+            check="hours_worked_signal",
             legacy_name="hours_worked_signal",
             gate=f"{_US}.hours_worked:us_hours_worked_signal_gate",
             positional=(FRAME,),
@@ -1505,7 +1529,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_local_take_up_signal",
+            check="take_up_signal",
             legacy_name="acs_local_take_up_signal",
             gate="tool:acs_local_take_up_signal_gate",
             positional=(FRAME,),
@@ -1527,7 +1551,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             },
         ),
         USGateSpec(
-            check="us_immigration_signal",
+            check="immigration_signal",
             legacy_name="acs_local_immigration_signal",
             gate="tool:acs_local_immigration_signal_gate",
             positional=(FRAME,),
@@ -1536,7 +1560,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             pinned=_IMMIGRATION_COMPOSITION.pinned,
         ),
         USGateSpec(
-            check="us_work_disability_signal",
+            check="work_disability_signal",
             legacy_name="acs_local_work_disability_signal",
             gate="tool:acs_local_work_disability_signal_gate",
             positional=(FRAME,),
@@ -1546,7 +1570,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             },
         ),
         USGateSpec(
-            check="us_income_transfer_signal",
+            check="income_transfer_signal",
             legacy_name="acs_local_income_transfer_signal",
             gate="tool:acs_local_income_transfer_signal_gate",
             positional=(FRAME,),
@@ -1554,7 +1578,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             pinned=_pins("acs_local_income", "ACS_LOCAL_INCOME_REVIEW_BAND"),
         ),
         USGateSpec(
-            check="us_ssi_disability_signal",
+            check="ssi_disability_signal",
             legacy_name="acs_local_ssi_disability_signal",
             gate="tool:acs_local_ssi_disability_signal_gate",
             positional=(FRAME,),
@@ -1564,7 +1588,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_receipt_anchor_signal",
+            check="receipt_anchor_signal",
             legacy_name="acs_local_receipt_anchor_signal",
             gate="tool:acs_local_receipt_anchor_signal_gate",
             positional=(FRAME,),
@@ -1577,7 +1601,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
         # row. Each pins the national entry's constants and the band the ACS
         # rows are compared against.
         USGateSpec(
-            check="us_local_esi_premiums_signal",
+            check="esi_premiums_signal",
             legacy_name="esi_premiums_signal",
             gate="tool:acs_local_esi_premium_signal_gate",
             positional=(FRAME,),
@@ -1589,7 +1613,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_local_esi_premiums_anchor",
+            check="esi_premiums_anchor",
             legacy_name="esi_premiums_anchor",
             gate="tool:acs_local_esi_premium_anchor_gate",
             positional=(FRAME,),
@@ -1605,7 +1629,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
         # microcosm#1023: the split's two thresholds, which the gate reads
         # clause by clause. The relationship codes are the ACS's own.
         USGateSpec(
-            check="us_spm_unit_signal",
+            check="spm_unit_signal",
             legacy_name="acs_local_spm_unit_signal",
             gate="tool:acs_local_spm_unit_signal_gate",
             positional=(FRAME,),
@@ -1617,14 +1641,14 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_reviewed_fill_consumers",
+            check="reviewed_fill_consumers",
             legacy_name="acs_local_reviewed_fill_consumers",
             gate="tool:_reviewed_fill_consumer_gate",
             positional=("fill_manifests",),
             arguments={"document": "fill_register"},
         ),
         USGateSpec(
-            check="us_district_ess_collapse",
+            check="district_ess_collapse",
             legacy_name="district_ess_collapse",
             gate="tool:district_ess_collapse_gate",
             positional=("weight_origin",),
@@ -1641,7 +1665,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
         # Package's two publisher checks return the gate entry the release's
         # gate summary records, so the binding keeps it as the verdict.
         USGateSpec(
-            check="us_local_stored_inputs",
+            check="stored_inputs",
             legacy_name="stored_inputs",
             gate="tool:_require_stored_inputs",
             positional=("calibrated_h5",),
@@ -1649,7 +1673,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             returns="mapping",
         ),
         USGateSpec(
-            check="us_work_experience_inputs",
+            check="work_experience_inputs",
             legacy_name="work_experience_inputs",
             gate="tool:require_us_occupation_and_work_experience_inputs",
             positional=("person",),
@@ -1658,7 +1682,7 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             returns="receipt",
         ),
         USGateSpec(
-            check="us_spm_measurement",
+            check="spm_measurement",
             legacy_name="spm_measurement_composition",
             gate="tool:_require_spm_measurement",
             positional=(FRAME,),
@@ -1668,31 +1692,39 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
-def _check_specs() -> Mapping[str, USGateSpec]:
-    """Every US check's spec by its name, from the checks each tool runs.
+#: Each part of ``us/checks.json`` to the gates its tool's entries name.
+_PART_SPECS: Mapping[str, Callable[[], tuple[USGateSpec, ...]]] = MappingProxyType(
+    {
+        "base": _us_base_specs,
+        "pool": _us_pool_specs,
+        "national": _us_national_specs,
+        "local": _us_local_specs,
+    }
+)
 
-    A check two tools run is one spec, declared with each tool's checks;
-    two different specs under one name are refused, so a check whose spec
-    differs in one part takes a name of its own (``us_local_<check>``).
+
+def us_gate_specs(part: str) -> tuple[USGateSpec, ...]:
+    """The gates a part's ``stage_health`` entries name by ``check``."""
+
+    try:
+        build = _PART_SPECS[part]
+    except KeyError:
+        raise ValueError(
+            f"no US gate specs for part {part!r}; declared: {sorted(_PART_SPECS)}."
+        ) from None
+    return build()
+
+
+def us_gate_registry(part: str, *, tool: ToolNamespace) -> dict[str, GateBinding]:
+    """A fresh registry for one tool's part.
+
+    ``tool`` is the build tool's live ``globals()``, whose names the bindings
+    call, so the gate a site calls is the gate the battery calls. Resolves
+    every reference now: a name the tool does not have is refused before a
+    gate runs.
     """
 
-    specs: dict[str, USGateSpec] = {}
-    for spec in (
-        *_us_base_specs(),
-        *_us_pool_specs(),
-        *_us_national_specs(),
-        *_us_local_specs(),
-    ):
-        if spec.check in specs and specs[spec.check] != spec:
-            raise ValueError(
-                f"US check {spec.check!r} is declared with two different specs."
-            )
-        specs[spec.check] = spec
-    return MappingProxyType(specs)
-
-
-#: Every US check's spec by its name (:func:`check_bindings` binds them).
-US_CHECK_SPECS: Mapping[str, USGateSpec] = _check_specs()
+    return us_check_binding("stage_health", us_gate_specs(part), tool=tool)
 
 
 @cache
@@ -1703,67 +1735,30 @@ def _us_gates() -> GatesManifest:
 
 
 def us_declared_thresholds(entry_id: str) -> dict[str, object]:
-    """An entry's thresholds in ``us/checks.json``, as its check takes them.
+    """An entry's thresholds in ``us/checks.json``, as its gate takes them.
 
-    The battery routes each threshold a check takes as a keyword from the
-    entry's parameter of the same name. A caller outside the battery, such
-    as a stage that records in its receipt a threshold its entry's check
-    grades against, or a test, reads the declared value here, so it holds
-    the value the battery hands the check. A threshold the spec pins to a
-    constant is not among them: the check reads that constant.
+    The battery routes each threshold a gate takes as a keyword from the
+    entry's parameter of the same name, and a gate whose module constant
+    went (microcosm#1585 item 11, PR 3d) has no default left in code. A
+    caller outside the battery, such as a receipt script or a test, calls
+    the gate with these to evaluate it at the declared values. A threshold
+    the binding pins to a constant is not among them: the gate reads it.
 
     Raises:
-        ValueError: No entry has ``entry_id``, or its check has no spec.
+        ValueError: No entry has ``entry_id``, or its ``parameters.check``
+            names no gate of its part.
     """
 
     entry = next((gate for gate in _us_gates().gates if gate.id == entry_id), None)
     if entry is None:
         raise ValueError(f"us/checks.json declares no entry {entry_id!r}.")
-    spec = US_CHECK_SPECS.get(entry.gate)
+    part = entry.phase.partition(".")[0]
+    check = entry.parameters.get("check")
+    spec = next((spec for spec in us_gate_specs(part) if spec.check == check), None)
     if spec is None:
-        raise ValueError(f"{entry_id}: no US check is named {entry.gate!r}.")
+        raise ValueError(f"{entry_id}: check {check!r} names no gate of part {part!r}.")
     return {
         key: _routed(entry.parameters[key])
         for key in sorted(spec.parameters)
         if key in entry.parameters
-    }
-
-
-@cache
-def us_part_manifest(part: str) -> GatesManifest:
-    """One part of ``us/checks.json`` (``base``, ``pool``, ``national`` or
-    ``local``): its stages and entries
-    (:func:`~microcosm.build.gate_battery.part_manifest`).
-
-    Raises:
-        ValueError: If the file declares no such part.
-    """
-
-    return part_manifest(load_gates_manifest("us"), part)
-
-
-def us_part_digests(part: str, registry: Mapping[str, GateBinding]) -> dict[str, str]:
-    """The part's three pinned digests, as its run would attest them.
-
-    The digests do not depend on a run's conditions, so the run states each
-    condition the part's entries apply under as true.
-    """
-
-    gates = us_part_manifest(part)
-    run = GateBatteryRun(
-        gates,
-        release_id="us-gate-part-digest-derivation",
-        report_path=Path(os.devnull),
-        release_candidate=False,
-        registry=registry,
-        conditions={
-            entry.applies_when.condition: True
-            for entry in gates.gates
-            if entry.applies_when is not None
-        },
-    )
-    return {
-        "gates_manifest_sha256": run.gates_manifest_sha256,
-        "policy_sha256": run.policy_sha256,
-        "spec_fingerprint": run.spec_fingerprint,
     }

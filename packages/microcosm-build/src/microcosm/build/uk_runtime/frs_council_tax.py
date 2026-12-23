@@ -38,11 +38,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     rounded_count,
     support_band,
 )
-from microcosm.frame import (
-    Frame,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame
 
 SCOTLAND_GVTREGNO = 12
 NORTHERN_IRELAND_GVTREGNO = 13
@@ -634,7 +630,7 @@ class UKScottishCouncilTaxLevelStageTransform:
         level = (
             self.level if self.level is not None else load_scottish_council_tax_level()
         )
-        household = copy_for_pandas_writes(frame.table("household"))
+        household = frame.table("household").copy()
         levelled, receipt = level_scottish_council_tax(
             household["council_tax"].to_numpy(dtype=float),
             scottish=(household["region"].astype(str) == SCOTLAND_REGION).to_numpy(),
@@ -666,7 +662,6 @@ class UKScottishCouncilTaxLevelStageTransform:
         }
 
 
-@fragmentation_warnings_silenced()
 def add_frs_council_tax(
     frame: Frame,
     raw_dir: str | Path,
@@ -696,7 +691,7 @@ def add_frs_council_tax(
         ),
         vintage_ordinal,
     )
-    household = copy_for_pandas_writes(frame.table("household"))
+    household = frame.table("household").copy()
     bill, provenance = _council_tax_branches(household, household_raw)
     household["council_tax"] = bill.reindex(household["household_id"]).to_numpy(
         dtype=float

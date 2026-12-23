@@ -567,8 +567,8 @@ lists, which do not include these two.
   2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
   2.6 · 5) the target compilation pool and the input runs' pools, each when
   it starts, and (tracker task 3.1 · 2) the ACS local-area release's
-  materialize chunks and its SSI, Medicaid, ACA and SNAP take-up runs, each
-  when it starts.
+  materialize chunks and its SSI, Medicaid and SNAP take-up runs, each when
+  it starts.
 - `--max-cores N`: the most threads any library may use, and the most cores the
   pooled-stage planner plans for (N − 1 workers at most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
   `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
@@ -1676,9 +1676,8 @@ LINEAGE=./modal-runs/$R/compare-lineage.json
     --reference docs/us-modal-stage-route-a-base-local-reference.json \
     --run-context "$CONTEXT" > "$LINEAGE"
   mkdir -p "$RUN/base-out"
-  # -R: copy anything under base-out, the base's check results file
-  # (base-out/check_results.json) included, which the receipt lists with the
-  # rest of base-out.
+  # -R: the base writes its gate battery report in base-out/gate_battery/,
+  # and the receipt lists it with the rest of base-out.
   cp -pR ./modal-runs/$R/state/base-out/* "$RUN/base-out/"
   # The copies, in place, against the receipt (COMPLETED only, nothing extra).
   python3 tools/modal_us_stage_plan.py verify-receipt "$RECEIPT" \

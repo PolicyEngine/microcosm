@@ -55,11 +55,7 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.receipt_counts import rounded_count
-from microcosm.frame import (
-    Frame,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame
 
 __all__ = [
     "CHRONICLE_ONS_HOUSEHOLD_TYPE_VALUE_IDS",
@@ -509,7 +505,6 @@ class UKFRSRelationshipsStageTransform:
         return {"evidence": dict(self.last_result.evidence)}
 
 
-@fragmentation_warnings_silenced()
 def add_frs_relationships(
     frame: Frame,
     raw_dir: str | Path,
@@ -535,8 +530,8 @@ def add_frs_relationships(
         )
         for table in FRS_RELATIONSHIPS_TABLES
     }
-    person = copy_for_pandas_writes(frame.table("person"))
-    household = copy_for_pandas_writes(frame.table("household"))
+    person = frame.table("person").copy()
+    household = frame.table("household").copy()
     weights = frame.weights_for("household").values
     result = derive_frs_relationships(
         person,

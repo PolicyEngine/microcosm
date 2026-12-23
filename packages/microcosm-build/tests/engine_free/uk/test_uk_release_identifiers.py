@@ -9,7 +9,6 @@ keeps the build's beside the new ones.
 
 from __future__ import annotations
 
-import warnings
 from types import SimpleNamespace
 
 import numpy as np
@@ -39,13 +38,6 @@ from microcosm.build.uk_runtime.weight_year import uk_dataset_year_frame
 from microcosm.frame import SharedColumnChangedError, WeightKind
 from microcosm.frame.adapters.engine_identifiers import identifier_columns
 from microcosm.frame.adapters.policyengine_uk import UK_ENGINE_IDENTIFIERS, UK_SCHEMA
-from test_support.microcosm_build.fragmented_tables import (
-    fragmentation_warning_messages,
-    with_fragmented_table,
-)
-from test_support.microcosm_build.frame_contents import (
-    unchanged_columns_in_other_memory,
-)
 from test_support.microcosm_build.uk_graph_terminal import _frame as _ladder_frame
 
 # Two copies of a three-household survey, numbered the way the clone stages
@@ -114,25 +106,6 @@ def test_release_identifiers_are_one_plus_the_rank_of_the_build_identifier() -> 
     assert released["person"]["age"].tolist() == built["person"]["age"].tolist()
     assert built["person"]["person_id"].tolist() == PERSON.tolist()
     assert not uk_identifier_range_failures(released)
-
-
-def test_the_renumbered_tables_share_every_column_that_keeps_its_values() -> None:
-    """Only the identifier columns are built anew. A table of more than 100
-    pandas blocks is renumbered without pandas' fragmentation warning, which a
-    copy that merged its blocks did not give either."""
-
-    fragmented = with_fragmented_table(_frame(), "person")
-    built = {entity: fragmented.table(entity) for entity in fragmented.entities}
-
-    with warnings.catch_warnings(record=True) as recorded:
-        warnings.simplefilter("always")
-        released = uk_release_identifier_tables(built)
-
-    assert fragmentation_warning_messages(recorded) == []
-    for entity, table in built.items():
-        assert unchanged_columns_in_other_memory(released[entity], table) == []
-    assert "fragment_padding_0" in released["person"]
-    assert built["person"]["person_id"].tolist() == PERSON.tolist()
 
 
 def test_the_rank_does_not_depend_on_row_order() -> None:
@@ -387,8 +360,7 @@ def test_the_local_readback_refuses_out_of_range_and_repeated_identifiers(
 
 
 def test_the_release_frame_refuses_a_changed_shared_column() -> None:
-    """The release boundary builds the identifier columns anew, so the frame
-    it returns no longer holds the changed one for a later check to find."""
+    """The release boundary copies its tables, which would hide the change."""
 
     built = _frame()
     shared = built.replace_tables()

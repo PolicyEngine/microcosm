@@ -24,12 +24,7 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.frame import (
-    Frame,
-    MassChangeRecord,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame, MassChangeRecord
 
 PLAN_1_BEFORE = 2012
 PLAN_5_FROM = 2023
@@ -226,7 +221,6 @@ class UKStudentLoansStageTransform:
         return {"evidence": self.last_result.evidence()}
 
 
-@fragmentation_warnings_silenced()
 def assign_student_loan_plans(
     frame: Frame,
     *,
@@ -251,8 +245,8 @@ def assign_student_loan_plans(
     """
 
     validate_uk_national_frame(frame)
-    person = copy_for_pandas_writes(frame.table("person"))
-    household = frame.table("household")
+    person = frame.table("person").copy()
+    household = frame.table("household").copy()
     required = {
         "person_id",
         "person_household_id",
@@ -411,7 +405,7 @@ def assign_student_loan_plans(
     )
     result_frame = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit"),
+        benunit=frame.table("benunit").copy(),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),

@@ -118,7 +118,7 @@ from microcosm.build.uk_runtime.take_up_contract import (
     UKTakeUpContract,
     load_uk_take_up_contract,
 )
-from microcosm.frame import Frame, copy_for_pandas_writes
+from microcosm.frame import Frame
 from microcosm.frame.rules import assert_rules_engine_country
 
 __all__ = [
@@ -641,8 +641,8 @@ def redraw_carers_allowance_take_up(
 
     validate_uk_national_frame(frame)
     assert_rules_engine_country(engine, "uk")
-    person = copy_for_pandas_writes(frame.table("person"))
-    household = frame.table("household")
+    person = frame.table("person").copy()
+    household = frame.table("household").copy()
     for table, columns, label in (
         (
             person,
@@ -789,7 +789,7 @@ def redraw_carers_allowance_take_up(
     person[CARERS_ALLOWANCE_TAKE_UP_OUTPUT] = would_claim
     result = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit"),
+        benunit=frame.table("benunit").copy(),
         household=household,
         time_period=period,
         weight_kind=uk_household_weight_kind(frame),

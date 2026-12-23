@@ -23,11 +23,7 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.frame import (
-    Frame,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame
 from microcosm.frame.rules import assert_rules_engine_country
 
 FRS_LEGACY_PROXY_OUTPUT_COLUMNS = (
@@ -118,7 +114,6 @@ def uk_legacy_jsa_policy(build_period: int | str) -> UKLegacyJSAPolicy:
     )
 
 
-@fragmentation_warnings_silenced()
 def add_frs_legacy_proxies(
     frame: Frame,
     raw_dir: str | Path,
@@ -138,7 +133,7 @@ def add_frs_legacy_proxies(
         ),
         vintage_ordinal,
     )
-    person = copy_for_pandas_writes(frame.table("person"))
+    person = frame.table("person").copy()
     raw = adult.set_index("person_id").reindex(person["person_id"])
     reported = pd.to_numeric(raw["empstati"], errors="coerce").fillna(0).to_numpy() > 0
     derived = derive_frs_legacy_proxies(

@@ -15,9 +15,9 @@ import os
 
 import pytest
 
-from microcosm.build.check_registry import check_bindings, shared_check_bindings
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
+    DEFAULT_REGISTRY,
     EvidenceContext,
     GateOutcome,
     GateStatus,
@@ -25,9 +25,9 @@ from microcosm.build.gate_battery import (
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.battery_bindings import (
     FRAME,
-    US_CHECK_SPECS,
     USCheckBinding,
     USGateSpec,
+    us_check_binding,
 )
 from microcosm.build.us_runtime.gate_shadow import (
     US_GATE_SHADOW_SWITCH,
@@ -58,10 +58,10 @@ def _manifest(gates: list[dict], phases: list[str] | None = None) -> GatesManife
 def _entry(id_: str, check: str, phase: str = "test.assembled", **overrides) -> dict:
     entry = {
         "id": id_,
-        "check": check,
+        "check": "stage_health",
         "stage": phase,
         "criticality": "release_blocking",
-        "parameters": {},
+        "parameters": {"check": check},
     }
     entry.update(overrides)
     return entry
@@ -99,36 +99,31 @@ def _crashing_tool_gate(value, *, cap=1.0):
 TOOL["CRASH"] = _crashing_tool_gate
 
 
-def _specs() -> tuple[USGateSpec, ...]:
-    return (
+def _registry():
+    specs = (
         USGateSpec(
-            check="us_alpha",
+            check="alpha",
             legacy_name="us_alpha_signal",
             gate="tool:ALPHA",
             positional=("alpha_value",),
             parameters=frozenset({"cap"}),
         ),
         USGateSpec(
-            check="us_beta",
+            check="beta",
             legacy_name="us_beta_signal",
             gate="tool:BETA",
             arguments={"value": "beta_value"},
             parameters=frozenset({"cap"}),
         ),
         USGateSpec(
-            check="us_crash",
+            check="crash",
             legacy_name="us_crash_signal",
             gate="tool:CRASH",
             positional=("alpha_value",),
             parameters=frozenset({"cap"}),
         ),
     )
-
-
-def _registry():
-    """One binding per check, by the check's name, as a tool's lookup gives."""
-
-    return {spec.check: USCheckBinding(spec, tool=TOOL) for spec in _specs()}
+    return us_check_binding("stage_health", specs, tool=TOOL)
 
 
 def _shadow(tmp_path, gates, **kwargs) -> GateBatteryShadow:
@@ -147,13 +142,13 @@ def _shadow(tmp_path, gates, **kwargs) -> GateBatteryShadow:
 def _two_phase_gates() -> GatesManifest:
     return _manifest(
         [
-            _entry("us_test_alpha", "us_alpha", parameters={"cap": 1.0}),
-            _entry("us_test_beta", "us_beta", parameters={"cap": 1.0}),
+            _entry("us_test_alpha", "alpha", parameters={"check": "alpha", "cap": 1.0}),
+            _entry("us_test_beta", "beta", parameters={"check": "beta", "cap": 1.0}),
             _entry(
                 "us_test_final",
-                "us_alpha",
+                "alpha",
                 phase="test.end",
-                parameters={"cap": 1.0},
+                parameters={"check": "alpha", "cap": 1.0},
             ),
         ]
     )
@@ -169,7 +164,7 @@ def _outcome(status: GateStatus, *, failures=(), details=None, reason=None):
     result = None
     if status in (GateStatus.PASSED, GateStatus.FAILED):
         result = GateResult(
-            name=entry.gate,
+            name="stage_health",
             passed=status is GateStatus.PASSED,
             failures=tuple(failures),
             details=details or {},
@@ -344,7 +339,7 @@ def test_a_waived_gate_that_fails_in_both_is_a_match(tmp_path) -> None:
 
 def test_a_crash_in_both_is_a_match_and_todays_exception_propagates(tmp_path) -> None:
     gates = _manifest(
-        [_entry("us_test_crash", "us_crash"), _entry("us_test_alpha", "us_alpha")]
+        [_entry("us_test_crash", "crash"), _entry("us_test_alpha", "alpha")]
     )
     shadow = _shadow(tmp_path, gates)
     error = KeyError("missing column 'x'")
@@ -589,10 +584,10 @@ def test_a_deliberate_stop_records_what_ran_and_never_raises(tmp_path) -> None:
 def test_a_stop_inside_a_phase_names_the_last_blocking_entry(tmp_path) -> None:
     gates = _manifest(
         [
-            _entry("us_test_first", "us_alpha"),
-            _entry("us_test_second", "us_beta"),
-            _entry("us_test_third", "us_alpha"),
-            _entry("us_test_final", "us_alpha", phase="test.end"),
+            _entry("us_test_first", "alpha"),
+            _entry("us_test_second", "beta"),
+            _entry("us_test_third", "alpha"),
+            _entry("us_test_final", "alpha", phase="test.end"),
         ]
     )
     shadow = _shadow(tmp_path, gates)
@@ -649,10 +644,10 @@ def test_a_stop_that_no_gate_explains_leaves_its_phase_unrecorded(tmp_path) -> N
 def _stopping_gates() -> GatesManifest:
     return _manifest(
         [
-            _entry("us_test_first", "us_alpha"),
-            _entry("us_test_second", "us_beta"),
-            _entry("us_test_third", "us_alpha"),
-            _entry("us_test_final", "us_alpha", phase="test.end"),
+            _entry("us_test_first", "alpha"),
+            _entry("us_test_second", "beta"),
+            _entry("us_test_third", "alpha"),
+            _entry("us_test_final", "alpha", phase="test.end"),
         ]
     )
 
@@ -776,10 +771,10 @@ def test_the_run_refuses_a_stopped_phase_that_drops_an_entry_it_evaluated(
     # lists the phase the run had already written.
     gates = _manifest(
         [
-            _entry("us_test_alpha", "us_alpha"),
-            _entry("us_test_first", "us_alpha", phase="test.end"),
-            _entry("us_test_second", "us_beta", phase="test.end"),
-            _entry("us_test_third", "us_alpha", phase="test.end"),
+            _entry("us_test_alpha", "alpha"),
+            _entry("us_test_first", "alpha", phase="test.end"),
+            _entry("us_test_second", "beta", phase="test.end"),
+            _entry("us_test_third", "alpha", phase="test.end"),
         ]
     )
     shadow = _shadow(tmp_path, gates)
@@ -948,18 +943,20 @@ def test_failure_line_gates_compare_their_lines(tmp_path) -> None:
     def spm_lines(value, *, cap=1.0):
         return [f"spm: {value} exceeds {cap}."] if value > cap else []
 
-    spec = USGateSpec(
-        check="us_spm",
-        legacy_name="us_spm_composition",
-        gate="tool:spm_lines",
-        positional=("value",),
-        parameters=frozenset({"cap"}),
-        returns="failures",
+    specs = (
+        USGateSpec(
+            check="spm",
+            legacy_name="us_spm_composition",
+            gate="tool:spm_lines",
+            positional=("value",),
+            parameters=frozenset({"cap"}),
+            returns="failures",
+        ),
     )
     gates = _manifest(
-        [_entry("us_test_spm", "us_spm", phase="test.end")], phases=["test.end"]
+        [_entry("us_test_spm", "spm", phase="test.end")], phases=["test.end"]
     )
-    registry = {spec.check: USCheckBinding(spec, tool={"spm_lines": spm_lines})}
+    registry = us_check_binding("stage_health", specs, tool={"spm_lines": spm_lines})
     shadow = _shadow(tmp_path, gates, registry=registry)
     lines = shadow.failures(
         "us_test_spm", lambda: spm_lines(2.0), EvidenceContext(artifacts={"value": 2.0})
@@ -1069,83 +1066,83 @@ def test_shadow_file_names_follow_the_scope() -> None:
 
 
 def test_the_check_binding_routes_evidence_and_thresholds() -> None:
-    registry = _registry()
-    binding = registry["us_alpha"]
-    assert binding.name == "us_alpha"
-    assert binding.parameter_keys == frozenset({"cap"})
-    alpha = {"cap": 0.25}
+    binding = _registry()["stage_health"]
+    assert binding.parameter_keys == frozenset({"check", "cap"})
+    alpha = {"check": "alpha", "cap": 0.25}
     assert binding.required_artifacts(alpha) == frozenset({"alpha_value"})
     assert binding.requires_frame(alpha) is False
     result = binding.evaluate(EvidenceContext(artifacts={"alpha_value": 0.5}), alpha)
     # The declared threshold, not the function's default, decides; the
-    # legacy name is re-minted under the check's name.
-    assert result.name == "us_alpha"
+    # legacy name is re-minted under the declared gate.
+    assert result.name == "stage_health"
     assert result.failures == ("us_alpha_signal: 0.5 exceeds 0.25.",)
-    beta = registry["us_beta"].evaluate(
-        EvidenceContext(artifacts={"beta_value": 0.5}), {}
+    beta = binding.evaluate(
+        EvidenceContext(artifacts={"beta_value": 0.5}), {"check": "beta"}
     )
-    assert beta.passed and beta.name == "us_beta"
+    assert beta.passed and beta.name == "stage_health"
 
 
 def test_the_check_binding_fails_closed() -> None:
-    # A check name no US spec has is refused when the bindings are looked up,
-    # before a check runs.
-    with pytest.raises(ValueError, match=r"binds no check named \['us_gamma'\]"):
-        check_bindings("us", checks={"us_gamma"})
+    binding = _registry()["stage_health"]
+    with pytest.raises(ValueError, match="no US gate is bound"):
+        binding.evaluate(EvidenceContext(), {"check": "gamma"})
+    assert binding.required_artifacts({"check": "gamma"}) == frozenset()
     spec = USGateSpec(
-        check="us_alpha",
+        check="alpha",
         legacy_name="us_alpha_signal",
         gate="tool:ALPHA",
         positional=("alpha_value",),
     )
-    strict = USCheckBinding(spec, tool=TOOL)
+    strict = USCheckBinding("stage_health", (spec,), tool=TOOL)
     with pytest.raises(ValueError, match="does not take parameter"):
-        strict.evaluate(EvidenceContext(artifacts={"alpha_value": 0.5}), {"cap": 1.0})
-    # An entry still carrying the old dispatch parameter names a key no
-    # check takes.
-    with pytest.raises(ValueError, match=r"does not take parameter\(s\) \['check'\]"):
         strict.evaluate(
-            EvidenceContext(artifacts={"alpha_value": 0.5}), {"check": "us_alpha"}
+            EvidenceContext(artifacts={"alpha_value": 0.5}),
+            {"check": "alpha", "cap": 1.0},
         )
     # Another name passes through, so the executor's name check fails it.
     other = USCheckBinding(
-        USGateSpec(
-            check="us_alpha",
-            legacy_name="us_something_else",
-            gate="tool:ALPHA",
-            positional=("alpha_value",),
+        "stage_health",
+        (
+            USGateSpec(
+                check="alpha",
+                legacy_name="us_something_else",
+                gate="tool:ALPHA",
+                positional=("alpha_value",),
+            ),
         ),
         tool=TOOL,
     )
-    result = other.evaluate(EvidenceContext(artifacts={"alpha_value": 0.5}), {})
+    result = other.evaluate(
+        EvidenceContext(artifacts={"alpha_value": 0.5}), {"check": "alpha"}
+    )
     assert result.name == "us_alpha_signal"
 
 
 def test_pinned_thresholds_must_equal_todays_constants() -> None:
     namespace = {"GATE": ALPHA, "_CAP": 1.0}
     spec = USGateSpec(
-        check="us_alpha",
+        check="alpha",
         legacy_name="us_alpha_signal",
         gate="tool:GATE",
         positional=("alpha_value",),
         pinned={"cap": "tool:_CAP"},
     )
-    binding = USCheckBinding(spec, tool=namespace)
-    assert binding.parameter_keys == frozenset({"cap"})
-    assert binding.pinned_values() == {"cap": 1.0}
+    binding = USCheckBinding("stage_health", (spec,), tool=namespace)
+    assert binding.parameter_keys == frozenset({"check", "cap"})
+    assert binding.pinned_values("alpha") == {"cap": 1.0}
     evidence = EvidenceContext(artifacts={"alpha_value": 1.5})
     # The declared value equals today's constant: today's gate decides with it.
-    assert binding.evaluate(evidence, {"cap": 1.0}).failures == (
+    assert binding.evaluate(evidence, {"check": "alpha", "cap": 1.0}).failures == (
         "us_alpha_signal: 1.5 exceeds 1.0.",
     )
     with pytest.raises(ValueError, match="differs from today's"):
-        binding.evaluate(evidence, {"cap": 2.0})
+        binding.evaluate(evidence, {"check": "alpha", "cap": 2.0})
     with pytest.raises(ValueError, match="does not declare"):
-        binding.evaluate(evidence, {})
+        binding.evaluate(evidence, {"check": "alpha"})
     # A later patch of the constant reaches the next evaluation.
     namespace["_CAP"] = 2.0
     with pytest.raises(ValueError, match="differs from today's"):
-        binding.evaluate(evidence, {"cap": 1.0})
+        binding.evaluate(evidence, {"check": "alpha", "cap": 1.0})
 
 
 def test_routed_bands_reach_the_gate_as_tuples() -> None:
@@ -1156,77 +1153,63 @@ def test_routed_bands_reach_the_gate_as_tuples() -> None:
         return GateResult(name="us_band_signal", passed=True)
 
     spec = USGateSpec(
-        check="us_band",
+        check="band",
         legacy_name="us_band_signal",
         gate="tool:gate",
         positional=("value",),
         parameters=frozenset({"bounds"}),
     )
-    binding = USCheckBinding(spec, tool={"gate": gate})
-    binding.evaluate(EvidenceContext(artifacts={"value": 0.5}), {"bounds": [0, 1]})
+    binding = USCheckBinding("stage_health", (spec,), tool={"gate": gate})
+    binding.evaluate(
+        EvidenceContext(artifacts={"value": 0.5}), {"check": "band", "bounds": [0, 1]}
+    )
     assert seen == [(0, 1)]
 
 
 def test_tool_references_are_resolved_up_front() -> None:
     spec = USGateSpec(
-        check="us_tool",
+        check="tool",
         legacy_name="us_tool_signal",
         gate="tool:_tool_gate",
         arguments={"frame": FRAME},
     )
     assert spec.needs_frame and spec.references == ("tool:_tool_gate",)
-    # Without a tool the reference stays unresolved, so every US binding can
-    # be listed without loading a tool; evaluating it names the check.
-    unbound = USCheckBinding(spec)
-    assert unbound.name == "us_tool" and unbound.tool is None
-    with pytest.raises(
-        ValueError,
-        match=(
-            "check 'us_tool' calls 'tool:_tool_gate', a build tool's global, "
-            "but its binding was made without a tool"
-        ),
-    ):
-        unbound.evaluate(EvidenceContext(frame=object()), {})
+    with pytest.raises(ValueError, match="no tool was given"):
+        USCheckBinding("stage_health", (spec,))
     with pytest.raises(ValueError, match="no global '_tool_gate'"):
-        USCheckBinding(spec, tool={"_other": BETA})
+        USCheckBinding("stage_health", (spec,), tool={"_other": BETA})
     with pytest.raises(ValueError, match="is not callable"):
-        USCheckBinding(spec, tool={"_tool_gate": 3})
+        USCheckBinding("stage_health", (spec,), tool={"_tool_gate": 3})
     missing_module = USGateSpec(
-        check="us_tool",
+        check="tool",
         legacy_name="us_tool_signal",
         gate="microcosm.build.no_such_module:gate",
     )
-    # A module reference is resolved with or without a tool.
-    with pytest.raises(ValueError, match="us_tool: unresolved references"):
-        USCheckBinding(missing_module, tool={})
-    with pytest.raises(ValueError, match="us_tool: unresolved references"):
-        USCheckBinding(missing_module)
+    with pytest.raises(ValueError, match="unresolved references"):
+        USCheckBinding("stage_health", (missing_module,), tool={})
     namespace = {
         "_tool_gate": lambda frame: GateResult(name="us_tool_signal", passed=True)
     }
-    binding = USCheckBinding(spec, tool=namespace)
-    assert binding.requires_frame({})
-    assert binding.evaluate(EvidenceContext(frame=object()), {}).passed
+    binding = USCheckBinding("stage_health", (spec,), tool=namespace)
+    assert binding.requires_frame({"check": "tool"})
+    assert binding.evaluate(EvidenceContext(frame=object()), {"check": "tool"}).passed
     # The binding calls what the namespace holds when it runs.
     namespace["_tool_gate"] = lambda frame: GateResult(
         name="us_tool_signal", passed=False, failures=("patched",)
     )
-    assert binding.evaluate(EvidenceContext(frame=object()), {}).failures == (
-        "patched",
-    )
+    assert binding.evaluate(
+        EvidenceContext(frame=object()), {"check": "tool"}
+    ).failures == ("patched",)
 
 
 def test_a_gate_spec_refuses_ambiguous_declarations() -> None:
-    # "check" is no longer a reserved key: a spec may route a threshold of
-    # that name. No US check takes one, so an entry that still carries the
-    # old dispatch parameter is refused as an unknown key.
-    assert USGateSpec(
-        check="us_a", legacy_name="x", gate="tool:A", parameters=frozenset({"check"})
-    ).parameter_keys == frozenset({"check"})
-    assert not any("check" in spec.parameter_keys for spec in US_CHECK_SPECS.values())
+    with pytest.raises(ValueError, match="dispatch key"):
+        USGateSpec(
+            check="a", legacy_name="x", gate="tool:A", parameters=frozenset({"check"})
+        )
     with pytest.raises(ValueError, match="both evidence and thresholds"):
         USGateSpec(
-            check="us_a",
+            check="a",
             legacy_name="x",
             gate="tool:A",
             arguments={"cap": "cap_value"},
@@ -1234,26 +1217,29 @@ def test_a_gate_spec_refuses_ambiguous_declarations() -> None:
         )
     with pytest.raises(ValueError, match="both routed and pinned"):
         USGateSpec(
-            check="us_a",
+            check="a",
             legacy_name="x",
             gate="tool:A",
             parameters=frozenset({"cap"}),
             pinned={"cap": "tool:_CAP"},
         )
     with pytest.raises(ValueError, match="must be 'tool:<name>'"):
-        USGateSpec(check="us_a", legacy_name="x", gate="no_separator")
+        USGateSpec(check="a", legacy_name="x", gate="no_separator")
+    with pytest.raises(ValueError, match="declared twice"):
+        USCheckBinding(
+            "stage_health",
+            (
+                USGateSpec(check="a", legacy_name="x", gate="tool:ALPHA"),
+                USGateSpec(check="a", legacy_name="y", gate="tool:BETA"),
+            ),
+            tool=TOOL,
+        )
 
 
 def test_the_registry_is_fresh_on_every_call() -> None:
-    first = check_bindings("us", checks={"us_pregnancy_signal"})
-    second = check_bindings("us", checks={"us_pregnancy_signal"})
+    first = _registry()
+    second = _registry()
     assert first is not second
-    assert first["us_pregnancy_signal"] is not second["us_pregnancy_signal"]
-    assert first["us_pregnancy_signal"].spec is US_CHECK_SPECS["us_pregnancy_signal"]
-    # Neither the mapping a lookup returns nor the specs it binds can be
-    # changed, and the checks other countries share hold no US check.
-    with pytest.raises(TypeError):
-        first["us_other_signal"] = first["us_pregnancy_signal"]
-    with pytest.raises(TypeError):
-        US_CHECK_SPECS["us_other_signal"] = US_CHECK_SPECS["us_pregnancy_signal"]
-    assert not set(shared_check_bindings()) & set(US_CHECK_SPECS)
+    assert first["stage_health"] is not second["stage_health"]
+    # The shared registry is never mutated.
+    assert "stage_health" not in DEFAULT_REGISTRY

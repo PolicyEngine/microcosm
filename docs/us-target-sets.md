@@ -159,8 +159,8 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,738 | `bea881165cf3` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,458 | `0e77d160e04c` | 6,347 | 6,197 | 6,102 |
+| `national` | `full` | 34,737 | `8dabea77d5cb` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,457 | `961cbfaa6a6c` | 6,347 | 6,197 | 6,102 |
 | `local` | `state` | 4,737 compiled + 487 population = **5,224** | `fb4907bb22e7` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `full` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 33,017 compiled | `5959a2b0411f` | 25,941 | 25,463 | 26,425 |
@@ -457,6 +457,13 @@ and 6,457 to 34,738 and 6,458; no local count moves. Every version in the
 table moves (`f849da149439`, `cd15957e187c`, `bc678c780e81`,
 `dae3ab86fac4`, `d66615e14fb6` and `4a8f12f3a26a` before), `state_county`
 on the pinned county facts.
+
+Then the engine moved to policyengine-us 2.239.23 (22 December 2026), which
+encodes Oregon as an M-CHIP state from 2024. Oregon's CHIP enrollment row
+stops binding, as in the other M-CHIP states. The national counts go from
+34,738 and 6,458 to 34,737 and 6,457, and their versions move
+(`bea881165cf3` and `0e77d160e04c` before). No other target moves, and the
+local modes bind no CHIP row.
 
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a

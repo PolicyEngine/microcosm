@@ -21,11 +21,7 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.frame import (
-    Frame,
-    copy_for_pandas_writes,
-    fragmentation_warnings_silenced,
-)
+from microcosm.frame import Frame
 
 NON_ADVANCED_EDUCATION_LEVELS = (
     "PRE_PRIMARY",
@@ -190,7 +186,6 @@ class UKFRSEducationStageTransform:
         return FRS_EDUCATION_OUTPUT_COLUMNS
 
 
-@fragmentation_warnings_silenced()
 def add_frs_education(
     frame: Frame,
     raw_dir: str | Path,
@@ -235,7 +230,7 @@ def add_frs_education(
         ignore_index=True,
         sort=False,
     )
-    person = copy_for_pandas_writes(frame.table("person"))
+    person = frame.table("person").copy()
     derived = derive_frs_education(person, raw_person)
     for column in FRS_EDUCATION_OUTPUT_COLUMNS:
         person[column] = derived[column].to_numpy()

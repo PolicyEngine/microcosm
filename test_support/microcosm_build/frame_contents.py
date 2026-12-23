@@ -14,8 +14,6 @@ the write times that make two writes of the same data differ in their bytes.
 unchanged but in memory of its own, which a step that builds through
 ``Frame.replace_tables`` does not have. :func:`frame_constructor_calls`
 records each call of the ``Frame`` constructor, which copies every table.
-:func:`number_columns_not_in_one_piece` names the number columns whose values
-lie spread out in memory, between those of other columns.
 
 :func:`with_platform_independent_floats` rounds a fixture's floats so that a
 digest measured on macOS also holds on Linux.
@@ -34,7 +32,6 @@ import pandas as pd
 import pytest
 
 from microcosm.frame import Frame, MassChangeRecord, Weights
-from test_support.microcosm_frame.table_layouts import column_arrays
 
 
 def numpy_columns(table: pd.DataFrame) -> list[str]:
@@ -209,31 +206,6 @@ def frame_columns_in_other_memory(result: Frame, source: Frame) -> dict[str, lis
         if entity in result.entities
     }
     return {entity: columns for entity, columns in found.items() if columns}
-
-
-def number_columns_not_in_one_piece(
-    tables: Mapping[str, pd.DataFrame],
-) -> dict[str, list[str]]:
-    """Per table, the number columns whose values aren't contiguous in memory.
-
-    A table read from PyTables' table format holds its rows one after another,
-    so each number column's values lie a whole row apart. NumPy can round a sum
-    of products over such a column differently from one over a contiguous
-    column, so a loader that returns one can change a later step's last digit.
-    Boolean and nullable number columns count, with a nullable column's mask.
-    Tables whose number columns are all contiguous are left out.
-    """
-
-    found = {
-        name: [
-            str(column_name)
-            for column_name, column in table.items()
-            if pd.api.types.is_numeric_dtype(column.dtype)
-            and not all(array.flags.c_contiguous for array in column_arrays(column))
-        ]
-        for name, table in tables.items()
-    }
-    return {name: columns for name, columns in found.items() if columns}
 
 
 def with_receipts(frame: Frame) -> Frame:

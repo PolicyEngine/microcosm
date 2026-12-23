@@ -1930,15 +1930,11 @@ def _validate_chronicle_hierarchy_labels(
             fact, fact_id=fact_id, reference_name=reference_name
         )
 
-        dimensions = _fact_dimension_values(
+        dimensions = _effective_dimensions(
             fact, fact_id=fact_id, reference_name=reference_name
         )
 
-        for dimension_id, value_id in (
-            (dimension_id, value_id)
-            for dimension_id, value_ids in dimensions.items()
-            for value_id in value_ids
-        ):
+        for dimension_id, value_id in dimensions.items():
             labels = _fact_dimension_labels(fact, dimension_id)
             if len(labels) != 1:
                 raise LedgerHierarchyMetadataError(
@@ -2046,10 +2042,8 @@ def _inherited_dimensions(
     """Return dimensions constant across all facts in deterministic order.
 
     The group-by dimension's value takes its source position as its
-    ``value_rank`` (:func:`_groupby_value_rank`) when it is the row's own name.
-    That position places the row, so a value the facts' ``dimensions`` give
-    under another name has none. Chronicle gives the other dimensions' values
-    none either.
+    ``value_rank`` (:func:`_groupby_value_rank`); Chronicle gives the other
+    dimensions' values none.
     """
 
     common = _common_dimensions(facts, reference_name=reference_name)
@@ -2064,9 +2058,7 @@ def _inherited_dimensions(
                 label=_dimension_label(facts, groupby_id),
                 value_id=value_id,
                 value_label=_dimension_value_label(facts, groupby_id, value_id),
-                value_rank=(
-                    _groupby_value_rank(facts) if value_id == groupby_value_id else None
-                ),
+                value_rank=_groupby_value_rank(facts),
             )
         )
     for dimension_id in sorted(common):
@@ -2105,163 +2097,38 @@ def _groupby_value_rank(facts: tuple[object, ...]) -> int | None:
     return ordinal
 
 
-def _fact_dimension_values(
+def _effective_dimensions(
     fact: object,
     *,
     fact_id: str | None = None,
     reference_name: str | None = None,
-) -> dict[str, tuple[str, ...]]:
-    """Return each dimension's value on one fact, by every name that describes it.
+) -> dict[str, str]:
+    """Return a fact's canonical dimensions merged with its layout group-by."""
 
-    A fact can name its group-by dimension's value twice. ``dimensions`` says
-    what the fact measures ("aged"), and ``layout.groupby_value_id`` names its
-    row in the source table ("hawaii_aged"). Where the fact shows how the two
-    relate (:func:`_row_name_fits_measured_value`), both describe it, and the
-    row's name comes first. Where the name is only the row's own id
-    (:func:`_row_name_is_only_a_row_id`), it says nothing about the value, and
-    only the value in ``dimensions`` counts. Otherwise the two contradict each
-    other, and the fact is refused.
-
-    A Microcosm-derived fact keeps a copy of its source row's layout but can
-    describe another value. If its ``dimensions`` give a value that differs from
-    the row's name, only that value counts, and the two aren't compared.
-    """
-
-    values = {
-        str(key): (_dimension_value_id(value),)
-        for key, value in _dimensions(fact).items()
+    dimensions = {
+        str(key): _dimension_value_id(value) for key, value in _dimensions(fact).items()
     }
     groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
-    row_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
-    if not groupby_id or not row_value_id:
-        return values
-    own = tuple(value for value in values.get(groupby_id, ()) if value != row_value_id)
-    if own and _fact_key(fact).startswith("microcosm.derived_fact."):
-        return values
-    if own and not _row_name_fits_measured_value(
-        fact, groupby_id, row_value_id, own[0]
-    ):
-        if _row_name_is_only_a_row_id(fact, groupby_id):
-            return values
-        resolved_fact_id = (
-            fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
-        )
-        prefix = (
-            f"Ledger target reference {reference_name!r}: " if reference_name else ""
-        )
-        raise LedgerHierarchyMetadataError(
-            f"{prefix}Chronicle fact {resolved_fact_id!r} dimension "
-            f"{groupby_id!r} has conflicting values between dimensions "
-            f"({own[0]!r}) and layout.groupby_value_id ({row_value_id!r})."
-        )
-    values[groupby_id] = (row_value_id, *own)
-    return values
-
-
-#: A dimension whose source rows Chronicle names after another dimension's
-#: value. LIHEAP's national total measures the program, and its row is its
-#: administering entity ("state_programs"). Another dimension that happens to
-#: hold the row's id ("all") explains nothing, so each pair is listed here.
-_ROW_NAMED_AFTER_DIMENSION: Mapping[str, str] = {"program": "administering_entity"}
-
-
-def _row_name_fits_measured_value(
-    fact: object, dimension_id: str, row_value_id: str, measured_value_id: str
-) -> bool:
-    """Whether a fact shows that its source row's name describes what it measures.
-
-    Chronicle names a row differently from the measured value in three ways:
-
-    - the same id in another case, under the same label ("a038rc" for
-      "A038RC");
-    - the fact's area, then the value ("hawaii_aged" for "aged"). The whole
-      country's area is its name or "all_areas", which no smaller area can use;
-    - the id and label of the dimension that ``_ROW_NAMED_AFTER_DIMENSION``
-      pairs with this one ("state_programs" for "liheap").
-
-    A row name that the fact's own ``dimension_value_labels`` list as another
-    value of the dimension never fits, even if its entry there is empty.
-    """
-
-    if _lists_dimension_value(fact, dimension_id, row_value_id):
-        return False
-    row_label = _str_at(fact, "layout", "groupby_value_label").strip()
-    if row_value_id.casefold() == measured_value_id.casefold():
-        return bool(row_label) and _fact_dimension_value_labels(
-            fact, dimension_id, measured_value_id
-        ) == {row_label}
-    area = re.sub(
-        r"[^a-z0-9]+", "_", _str_at(fact, "geography", "name").casefold()
-    ).strip("_")
-    areas = {area} - {"", "all_areas"}
-    if _str_at(fact, "geography", "level") == "country":
-        areas.add("all_areas")
-    if row_value_id in {f"{area}_{measured_value_id}" for area in areas}:
-        return True
-    dimensions = _dimensions(fact)
-    other_id = _ROW_NAMED_AFTER_DIMENSION.get(dimension_id)
-    return (
-        bool(row_label)
-        and other_id in dimensions
-        and _dimension_value_id(dimensions[other_id]) == row_value_id
-        and _fact_dimension_value_labels(fact, other_id, row_value_id) == {row_label}
-    )
-
-
-def _row_name_is_only_a_row_id(fact: object, dimension_id: str) -> bool:
-    """Whether a fact's group-by value is its source row's id and nothing more.
-
-    Chronicle writes a package row's own name ("p58.panel1.row2.category1") to
-    ``layout.groupby_value_id``, whatever the row measures ("0,01 - 124,99"),
-    and to ``layout.source_row_id`` unless the package gives the row another
-    id. The two must be the same text, character for character, and not blank. A
-    name that the fact's own ``dimension_value_labels`` list, with or without
-    the spaces around it, is another value of the dimension instead.
-    """
-
-    row_name = _at(fact, "layout", "groupby_value_id")
-    return (
-        isinstance(row_name, str)
-        and bool(row_name.strip())
-        and row_name == _at(fact, "layout", "source_row_id")
-        and not _lists_dimension_value(fact, dimension_id, row_name)
-        and not _lists_dimension_value(fact, dimension_id, row_name.strip())
-    )
-
-
-def _groupby_value_metadata(fact: object) -> tuple[str, str]:
-    """The group-by value and label a target's metadata gives its readers.
-
-    These are the layout's own, unless the row's name is only an id
-    (:func:`_row_name_is_only_a_row_id`). Readers take a band or a state from
-    them, so they are then the value the fact measures and its label.
-    ``ledger_source_record_id`` still names the row.
-    """
-
-    row_value_id = _str_at(fact, "layout", "groupby_value_id")
-    row_label = _str_at(fact, "layout", "groupby_value_label")
-    groupby_id = _str_at(fact, "layout", "groupby_dimension").strip()
-    measured = _dimensions(fact).get(groupby_id)
-    if (
-        measured is None
-        or _fact_key(fact).startswith("microcosm.derived_fact.")
-        or not _row_name_is_only_a_row_id(fact, groupby_id)
-    ):
-        return row_value_id, row_label
-    value_id = _dimension_value_id(measured)
-    if value_id == row_value_id.strip() or _row_name_fits_measured_value(
-        fact, groupby_id, row_value_id.strip(), value_id
-    ):
-        return row_value_id, row_label
-    label = _nested_mapping_value(fact, "dimension_value_labels", groupby_id, value_id)
-    return value_id, "" if label is None else str(label)
-
-
-def _lists_dimension_value(fact: object, dimension_id: str, value_id: str) -> bool:
-    """Whether a fact's ``dimension_value_labels`` list a value, labelled or not."""
-
-    listed = _mapping_value(fact, "dimension_value_labels", dimension_id)
-    return isinstance(listed, Mapping) and value_id in listed
+    groupby_value_id = _str_at(fact, "layout", "groupby_value_id").strip()
+    if groupby_id and groupby_value_id:
+        existing = dimensions.get(groupby_id, _ABSENT)
+        if existing is not _ABSENT and existing != groupby_value_id:
+            resolved_fact_id = (
+                fact_id or _fact_key(fact) or _source_record_id(fact) or "<unknown>"
+            )
+            prefix = (
+                f"Ledger target reference {reference_name!r}: "
+                if reference_name
+                else ""
+            )
+            raise LedgerHierarchyMetadataError(
+                f"{prefix}Chronicle fact {resolved_fact_id!r} dimension "
+                f"{groupby_id!r} has conflicting values between dimensions "
+                f"({existing!r}) and layout.groupby_value_id "
+                f"({groupby_value_id!r})."
+            )
+        dimensions[groupby_id] = groupby_value_id
+    return dimensions
 
 
 def _common_dimensions(
@@ -2269,27 +2136,17 @@ def _common_dimensions(
     *,
     reference_name: str | None = None,
 ) -> dict[str, str]:
-    """Return the dimensions whose value every fact shares under one name.
-
-    Facts from different rows of one table can still share what they measure:
-    "hawaii_aged" and "ohio_aged" are both "aged". Facts whose rows have one
-    name take it if they share it. Otherwise the dimension takes the shared name
-    that sorts first, so the order of the facts never matters.
-    """
-
     if not facts:
         return {}
     per_fact = [
-        _fact_dimension_values(fact, reference_name=reference_name) for fact in facts
+        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
     ]
-    common: dict[str, str] = {}
-    for dimension_id in per_fact[0]:
-        names = [values.get(dimension_id, ()) for values in per_fact]
-        first_names = {value_ids[0] for value_ids in names if value_ids}
-        shared = set(names[0]).intersection(*names[1:])
-        if shared:
-            common[dimension_id] = min(first_names if len(first_names) == 1 else shared)
-    return common
+    first = per_fact[0]
+    return {
+        key: value_id
+        for key, value_id in first.items()
+        if all(dims.get(key, _ABSENT) == value_id for dims in per_fact[1:])
+    }
 
 
 def _varying_dimension_ids(
@@ -2297,18 +2154,17 @@ def _varying_dimension_ids(
     *,
     reference_name: str | None = None,
 ) -> list[str]:
-    """Return the dimensions some fact has and the facts don't all share."""
-
     if len(facts) < 2:
         return []
-    present = {
+    per_fact = [
+        _effective_dimensions(fact, reference_name=reference_name) for fact in facts
+    ]
+    dimension_ids = sorted({key for dims in per_fact for key in dims})
+    return [
         dimension_id
-        for fact in facts
-        for dimension_id in _fact_dimension_values(fact, reference_name=reference_name)
-    }
-    return sorted(
-        present - set(_common_dimensions(facts, reference_name=reference_name))
-    )
+        for dimension_id in dimension_ids
+        if len({dims.get(dimension_id, _ABSENT) for dims in per_fact}) > 1
+    ]
 
 
 def _constant_text(facts: tuple[object, ...], *path: str) -> str:
@@ -6964,7 +6820,6 @@ def _source_citation(fact: object) -> str:
 
 
 def _ledger_metadata(fact: object, *, fact_key: str) -> dict[str, str]:
-    groupby_value_id, groupby_value_label = _groupby_value_metadata(fact)
     metadata = {
         "ledger_source": "policyengine-ledger-data",
         "ledger_fact_key": fact_key,
@@ -7013,8 +6868,10 @@ def _ledger_metadata(fact: object, *, fact_key: str) -> dict[str, str]:
             fact, "layout", "record_set_spec_id"
         ),
         "ledger_layout_groupby_dimension": _str_at(fact, "layout", "groupby_dimension"),
-        "ledger_layout_groupby_value_id": groupby_value_id,
-        "ledger_layout_groupby_value_label": groupby_value_label,
+        "ledger_layout_groupby_value_id": _str_at(fact, "layout", "groupby_value_id"),
+        "ledger_layout_groupby_value_label": _str_at(
+            fact, "layout", "groupby_value_label"
+        ),
         "ledger_layout_measure_id": _str_at(fact, "layout", "measure_id"),
         "ledger_aggregation_method": _str_at(fact, "aggregation", "method"),
     }

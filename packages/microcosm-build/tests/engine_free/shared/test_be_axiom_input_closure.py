@@ -1,12 +1,11 @@
 """Belgium's input closure, against the committed engine surface.
 
-``build/be/axiom_rules_bindings.json`` binds eleven rulespec-be family-benefit
-modules whose programs run on the engine entity ``Child``, and
-``build/be/axiom_input_closure.json`` decides how each of their 170 ``Child``
+``build/be/axiom_rules_bindings.json`` binds the twelve rulespec-be
+family-benefit modules whose programs run on the engine entity ``Child``, and
+``build/be/axiom_input_closure.json`` decides how each of their 277 ``Child``
 root inputs is fed: a ``person_role`` binding of the ``axiom:be`` concept
-mapping encodes 25, and the other 145 take a default with a reason and a
-citation. The surface's twelfth ``Child`` module, the regional router, stays
-unbound because its rules start in 2026. No frame entity maps to ``Child``, so each binding declares a
+mapping encodes 39, and the other 238 take a default with a reason and a
+citation. No frame entity maps to ``Child``, so each binding declares a
 binding-local view on it (``docs/transport-declared-units.md``).
 
 Belgium's transport skeleton includes export and leaves execution of the
@@ -47,13 +46,10 @@ GATES_PATH = _BE / "checks.json"
 SURFACE_PATH = _FRAME.tests / "fixtures/axiom_input_surfaces/be.json"
 
 LOGICAL_ENTITY = "Child"
-MODULES = 11
-ROOTS = 170
-ENCODED = 25
-DEFAULTED = 145
-#: The one module on Child that no binding names. Its rules start on
-#: 2026-01-01, so it can't run in 2025. The surface and the mapping keep it.
-UNBOUND_MODULE = "be/statutes/family_benefits/regional_routing.yaml"
+MODULES = 12
+ROOTS = 277
+ENCODED = 39
+DEFAULTED = 238
 #: Roots, encoded and defaulted per module, in rulespec_path order.
 PER_MODULE = {
     "be-bru/statutes/family_benefits/basic_amounts.yaml": (3, 2, 1),
@@ -67,6 +63,7 @@ PER_MODULE = {
     "be-wal/statutes/family_benefits/amounts.yaml": (11, 2, 9),
     "be-wal/statutes/family_benefits/eligibility.yaml": (33, 4, 29),
     "be/statutes/family_benefits/lgaf_amounts.yaml": (18, 2, 16),
+    "be/statutes/family_benefits/regional_routing.yaml": (107, 14, 93),
 }
 
 #: Each binding's module, the selector column of its Child view, and the
@@ -161,6 +158,13 @@ BINDINGS = {
             "belgium_lgaf_selected_monthly_indexed_amount": 0.0,
         },
     ),
+    "belgium_family_benefits_regional_routing": (
+        "be/statutes/family_benefits/regional_routing.yaml",
+        "belgium_family_benefits_child_candidate",
+        {
+            "belgium_family_benefits_eligibility_gated_monthly_amount": 0.0,
+        },
+    ),
 }
 
 SURFACE = load_axiom_input_surface(SURFACE_PATH)
@@ -207,7 +211,7 @@ def partition() -> dict:
 
 
 class TestPartition:
-    def test_the_bindings_cover_every_child_module_but_the_router(self) -> None:
+    def test_the_bindings_cover_the_twelve_child_modules(self) -> None:
         rows = _bindings_payload()["bindings"]
         assert len(rows) == MODULES
         assert len({row["id"] for row in rows}) == MODULES
@@ -215,12 +219,12 @@ class TestPartition:
             binding: path for binding, (path, _, _) in BINDINGS.items()
         }
         assert {row["rulespec_path"] for row in rows} == set(PER_MODULE)
-        # The surface holds one other module with a root on Child.
+        # The surface holds no other module with a root on Child.
         assert {
             path
             for path, module in SURFACE.modules.items()
             if LOGICAL_ENTITY in module.inputs
-        } == {*PER_MODULE, UNBOUND_MODULE}
+        } == set(PER_MODULE)
 
     def test_every_root_is_encoded_or_defaulted(self, partition: dict) -> None:
         rows = partition["modules"]
@@ -389,7 +393,7 @@ class TestClosure:
         bound = {
             binding.ref
             for binding in MAPPING.bindings
-            if binding.ref.entity == LOGICAL_ENTITY and binding.module in PER_MODULE
+            if binding.ref.entity == LOGICAL_ENTITY
         }
         assert encoded == bound
         assert len(encoded) == ENCODED
@@ -423,7 +427,7 @@ class TestClosure:
             for name, unit in flags.items()
             for module in (
                 f"{unit}/statutes/family_benefits/eligibility.yaml",
-                UNBOUND_MODULE,
+                "be/statutes/family_benefits/regional_routing.yaml",
             )
         )
         for binding in bindings:
@@ -442,8 +446,8 @@ class TestClosure:
         assert classes == {(name, ClosureClass.ENCODED) for name in flags}
 
     def test_a_name_keeps_one_default_across_modules(self) -> None:
-        # An eligibility module reads its amounts module's roots through its
-        # imports, so one name must not take two values.
+        # The routing module reads the four regional schemes' roots through
+        # its imports, so one name must not take two values.
         closure = InputClosure.from_dict(_closure_payload())
         values: dict[str, set] = {}
         for entry in closure.entries:
@@ -452,6 +456,17 @@ class TestClosure:
                     (type(entry.value).__name__, entry.value)
                 )
         assert {name: found for name, found in values.items() if len(found) > 1} == {}
+
+    def test_the_routing_region_default_routes_no_child(self) -> None:
+        # The bridge returns a scheme's amount for codes 0 to 3 and 0 for any
+        # other code. A default inside 0 to 3 would pay every child the bridge
+        # runs on that one scheme's amount, whatever the child's region.
+        closure = InputClosure.from_dict(_closure_payload())
+        (entry,) = [
+            e for e in closure.entries if e.input == "belgium_family_benefits_region"
+        ]
+        assert entry.closure_class is ClosureClass.DEFAULTED
+        assert type(entry.value) is int and entry.value not in (0, 1, 2, 3)
 
     def test_every_engine_line_citation_is_pinned_at_the_surface_engine(self) -> None:
         # A line citation into axiom-rules-engine names one file version only

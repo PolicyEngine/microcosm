@@ -727,13 +727,13 @@ _UK_GATE_BATTERY_RUN_POLICY_FIELDS = frozenset({"conditions", "waivers"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "1e33c50d17b8e3e9cae4c34e5fa2a10f88ac8e668f0ad034ced2dd1fe932e28e"
+    "1d867f81b7749a3c0bf16236a5a9b4bff7c4d6a67565d2ea964faa5ce5aa5e21"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "cee01b77bc87a709da6fd67949cc24a044b152a0e50bd9cf50bc948a8427d1be"
+    "2cb0046533d6973d566acc6ea058438760ff681418c7aaa294d9aeef271a5d2b"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "58109449b5ee095924ef8f4177309c1f9dcabd6365854ec67570e15b9ddd137a"
+    "2d7e1c592ce64bf59b575b4e6c3ce45acb669e9b259dc2e7919b1f9d01eb04a3"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -770,265 +770,166 @@ _UK_GATE_BATTERY_ENTRY_LEGACY_NAMES = {
 #: relabel an entry's identity.
 _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_release_input_coverage_manifest_current": (
-        "uk_release_input_coverage_manifest_current",
+        "release_input_coverage",
         "national.preflight",
     ),
-    "uk_release_family_build_stages": ("uk_source_coverage", "national.preflight"),
+    "uk_release_family_build_stages": ("source_coverage", "national.preflight"),
     "uk_ledger_compile_parity_incumbent_2025": (
-        "uk_ledger_compile_parity",
+        "ledger_compile_parity",
         "national.preflight",
     ),
-    "uk_stage_was_wealth_support": ("uk_stage_support_clip", "spine.transferred"),
-    "uk_stage_was_lisa_support": ("uk_stage_support_clip", "spine.transferred"),
-    "uk_stage_was_lisa_anchor": ("uk_stage_was_lisa_anchor", "spine.transferred"),
-    "uk_stage_property_components": (
-        "uk_stage_property_components",
-        "spine.transferred",
-    ),
-    "uk_stage_was_wealth_coherence": ("uk_stage_wealth_coherence", "spine.transferred"),
-    "uk_stage_nts_bus_travel_support": ("uk_stage_support_clip", "spine.transferred"),
-    "uk_stage_nts_bus_travel_facts": ("uk_stage_bus_travel_facts", "spine.transferred"),
-    "uk_stage_uc_deduction_attributes": (
-        "uk_stage_latent_attribute_realization",
-        "spine.transferred",
-    ),
-    "uk_stage_lcfs_consumption_support": ("uk_stage_support_clip", "spine.transferred"),
-    "uk_stage_lcfs_consumption_energy_rake": (
-        "uk_stage_energy_rake",
-        "spine.transferred",
-    ),
-    "uk_stage_lcfs_consumption_bus_pricing": (
-        "uk_stage_bus_pricing",
-        "spine.transferred",
-    ),
+    "uk_stage_was_wealth_support": ("stage_health", "spine.transferred"),
+    "uk_stage_was_lisa_support": ("stage_health", "spine.transferred"),
+    "uk_stage_was_lisa_anchor": ("stage_health", "spine.transferred"),
+    "uk_stage_property_components": ("stage_health", "spine.transferred"),
+    "uk_stage_was_wealth_coherence": ("stage_health", "spine.transferred"),
+    "uk_stage_nts_bus_travel_support": ("stage_health", "spine.transferred"),
+    "uk_stage_nts_bus_travel_facts": ("stage_health", "spine.transferred"),
+    "uk_stage_uc_deduction_attributes": ("stage_health", "spine.transferred"),
+    "uk_stage_lcfs_consumption_support": ("stage_health", "spine.transferred"),
+    "uk_stage_lcfs_consumption_energy_rake": ("stage_health", "spine.transferred"),
+    "uk_stage_lcfs_consumption_bus_pricing": ("stage_health", "spine.transferred"),
     "uk_stage_lcfs_consumption_road_fuel_incidence": (
-        "uk_stage_road_fuel_incidence",
+        "stage_health",
         "spine.transferred",
     ),
-    "uk_stage_lcfs_consumption_road_fuel_level": (
-        "uk_stage_road_fuel_level",
-        "spine.transferred",
-    ),
+    "uk_stage_lcfs_consumption_road_fuel_level": ("stage_health", "spine.transferred"),
     "uk_stage_lcfs_consumption_recomposed_totals": (
-        "uk_stage_recomposed_totals",
+        "stage_health",
         "spine.transferred",
     ),
     "uk_stage_lcfs_consumption_excise_quantities": (
-        "uk_stage_excise_quantities",
+        "stage_health",
         "spine.transferred",
     ),
     "uk_stage_lcfs_consumption_gambling_participation": (
-        "uk_stage_gambling_participation",
+        "stage_health",
         "spine.transferred",
     ),
-    "uk_stage_lcfs_consumption_basis": (
-        "uk_stage_consumption_basis",
-        "spine.transferred",
-    ),
-    "uk_stage_lcfs_consumption_decile_fit": (
-        "uk_stage_decile_fit",
-        "spine.transferred",
-    ),
-    "uk_stage_etb_vat_support": ("uk_stage_support_clip", "spine.transferred"),
-    "uk_stage_etb_services_support": ("uk_stage_support_clip", "spine.transferred"),
-    "uk_stage_etb_services_support_pricing": (
-        "uk_stage_bus_support_pricing",
-        "spine.transferred",
-    ),
+    "uk_stage_lcfs_consumption_basis": ("stage_health", "spine.transferred"),
+    "uk_stage_lcfs_consumption_decile_fit": ("stage_health", "spine.transferred"),
+    "uk_stage_etb_vat_support": ("stage_health", "spine.transferred"),
+    "uk_stage_etb_services_support": ("stage_health", "spine.transferred"),
+    "uk_stage_etb_services_support_pricing": ("stage_health", "spine.transferred"),
     "uk_stage_frs_hmrc_spine_leaves_signal": (
-        "uk_stage_source_signal",
+        "stage_health",
         "spine.transferred",
     ),
-    "uk_stage_frs_annual_income_spells": (
-        "uk_stage_frs_annual_income_spells",
-        "spine.transferred",
-    ),
-    "uk_stage_spi_support_channel_mass": (
-        "uk_stage_spi_support_channel",
-        "spine.transferred",
-    ),
+    "uk_stage_frs_annual_income_spells": ("stage_health", "spine.transferred"),
+    "uk_stage_spi_support_channel_mass": ("stage_health", "spine.transferred"),
     "uk_stage_hmrc_spi_income_spine_identity": (
-        "uk_stage_spi_income_spine",
+        "stage_health",
         "spine.transferred",
     ),
-    "uk_stage_hmrc_spi_income_spine_hourly_pay": (
-        "uk_stage_spi_hourly_pay",
-        "spine.transferred",
-    ),
-    "uk_stage_spi_benefit_coherence": (
-        "uk_stage_spi_benefit_coherence",
-        "spine.transferred",
-    ),
-    "uk_stage_uc_take_up": ("uk_stage_uc_take_up", "spine.transferred"),
-    "uk_stage_pension_credit_take_up": (
-        "uk_stage_pension_credit_take_up",
-        "spine.transferred",
-    ),
-    "uk_stage_child_benefit_take_up": (
-        "uk_stage_child_benefit_take_up",
-        "spine.transferred",
-    ),
-    "uk_stage_cgt_incidence_clone_mass": (
-        "uk_stage_cgt_incidence_mass",
-        "spine.transferred",
-    ),
-    "uk_stage_high_value_home_support_mass": (
-        "uk_stage_high_value_home_support",
-        "spine.transferred",
-    ),
-    "uk_stage_cgt_support_split_mass": (
-        "uk_stage_cgt_support_split",
-        "spine.transferred",
-    ),
-    "uk_stage_cgt_residential_split_mass": (
-        "uk_stage_cgt_residential_split",
-        "spine.transferred",
-    ),
-    "uk_stage_spi_income_band_donors_support": (
-        "uk_stage_spi_income_band_donor_support",
-        "spine.transferred",
-    ),
+    "uk_stage_hmrc_spi_income_spine_hourly_pay": ("stage_health", "spine.transferred"),
+    "uk_stage_spi_benefit_coherence": ("stage_health", "spine.transferred"),
+    "uk_stage_uc_take_up": ("stage_health", "spine.transferred"),
+    "uk_stage_pension_credit_take_up": ("stage_health", "spine.transferred"),
+    "uk_stage_child_benefit_take_up": ("stage_health", "spine.transferred"),
+    "uk_stage_cgt_incidence_clone_mass": ("stage_health", "spine.transferred"),
+    "uk_stage_high_value_home_support_mass": ("stage_health", "spine.transferred"),
+    "uk_stage_cgt_support_split_mass": ("stage_health", "spine.transferred"),
+    "uk_stage_cgt_residential_split_mass": ("stage_health", "spine.transferred"),
+    "uk_stage_spi_income_band_donors_support": ("stage_health", "spine.transferred"),
     "uk_stage_hmrc_cgt_gains_spine_summary": (
-        "uk_stage_cgt_imputation_summary",
+        "stage_health",
         "spine.transferred",
     ),
     "uk_stage_hmrc_cgt_asset_type_spine_summary": (
-        "uk_stage_cgt_asset_type_summary",
+        "stage_health",
         "spine.transferred",
     ),
     "uk_stage_cgt_incidence_anchor_composition": (
-        "uk_stage_cgt_incidence_anchor",
+        "stage_health",
         "spine.transferred",
     ),
     "uk_stage_salary_sacrifice_realization": (
-        "uk_stage_realization_target",
+        "stage_health",
         "spine.transferred",
     ),
-    "uk_stage_student_loans_realization": (
-        "uk_stage_student_loan_plans",
-        "spine.transferred",
-    ),
-    "uk_stage_area_home_values_ranking": (
-        "uk_stage_area_home_values",
-        "spine.transferred",
-    ),
-    "uk_stage_property_purchases_fit": (
-        "uk_stage_property_purchases",
-        "spine.transferred",
-    ),
+    "uk_stage_student_loans_realization": ("stage_health", "spine.transferred"),
+    "uk_stage_area_home_values_ranking": ("stage_health", "spine.transferred"),
+    "uk_stage_property_purchases_fit": ("stage_health", "spine.transferred"),
     "uk_stage_uc_legacy_closure_take_up_contract": (
-        "uk_stage_legacy_closure_take_up",
+        "stage_health",
         "spine.transferred",
     ),
-    "uk_stage_frs_person_draws_apprentices": (
-        "uk_stage_apprentice_draw",
-        "spine.transferred",
-    ),
-    "uk_stage_isa_subscriptions_invariants": (
-        "uk_stage_isa_subscriptions_invariants",
-        "spine.transferred",
-    ),
-    "uk_stage_isa_subscriptions": ("uk_stage_isa_subscriptions", "spine.transferred"),
-    "uk_stage_company_cars_invariants": ("uk_stage_company_cars", "spine.transferred"),
-    "uk_stage_spi_employment_shell_fit": (
-        "uk_stage_occupation_redraw",
-        "spine.transferred",
-    ),
-    "uk_stage_aps_occupation_fit": ("uk_stage_sub_major_draw", "spine.transferred"),
+    "uk_stage_frs_person_draws_apprentices": ("stage_health", "spine.transferred"),
+    "uk_stage_isa_subscriptions_invariants": ("stage_health", "spine.transferred"),
+    "uk_stage_isa_subscriptions": ("stage_health", "spine.transferred"),
+    "uk_stage_company_cars_invariants": ("stage_health", "spine.transferred"),
+    "uk_stage_spi_employment_shell_fit": ("stage_health", "spine.transferred"),
+    "uk_stage_aps_occupation_fit": ("stage_health", "spine.transferred"),
     # The spine geography gates (microcosm#931).
-    "uk_atomic_area_mapping_integrity": (
-        "uk_stage_atomic_mapping_integrity",
-        "spine.assembled",
-    ),
-    "uk_spi_copy_area_mapping_integrity": (
-        "uk_stage_atomic_mapping_integrity",
-        "spine.transferred",
-    ),
-    "uk_high_value_copy_area_mapping_integrity": (
-        "uk_stage_atomic_mapping_integrity",
-        "spine.transferred",
-    ),
-    "uk_copy_area_agreement": ("uk_stage_copy_area_agreement", "spine.transferred"),
-    "uk_council_tax_reduction_within_bill": (
-        "uk_stage_council_tax_reduction_within_bill",
-        "spine.transferred",
-    ),
-    "uk_stage_frs_take_up_signal": ("uk_stage_take_up_signal", "spine.assembled"),
-    "uk_stage_frs_person_draws_take_up_signal": (
-        "uk_stage_take_up_signal",
-        "spine.assembled",
-    ),
+    "uk_atomic_area_mapping_integrity": ("stage_health", "spine.assembled"),
+    "uk_spi_copy_area_mapping_integrity": ("stage_health", "spine.transferred"),
+    "uk_high_value_copy_area_mapping_integrity": ("stage_health", "spine.transferred"),
+    "uk_copy_area_agreement": ("stage_health", "spine.transferred"),
+    "uk_council_tax_reduction_within_bill": ("stage_health", "spine.transferred"),
+    "uk_stage_frs_take_up_signal": ("stage_health", "spine.assembled"),
+    "uk_stage_frs_person_draws_take_up_signal": ("stage_health", "spine.assembled"),
     "uk_stage_property_purchases_take_up_signal": (
-        "uk_stage_take_up_signal",
+        "stage_health",
         "spine.transferred",
     ),
-    "uk_stage_childcare_copy_take_up_signal": (
-        "uk_stage_take_up_signal",
-        "spine.transferred",
-    ),
-    "uk_stage_age_tail_targets": ("uk_stage_age_tail_targets", "spine.assembled"),
-    "uk_stage_frs_relationships_composition": (
-        "uk_stage_household_composition",
-        "spine.assembled",
-    ),
+    "uk_stage_childcare_copy_take_up_signal": ("stage_health", "spine.transferred"),
+    "uk_stage_age_tail_targets": ("stage_health", "spine.assembled"),
+    "uk_stage_frs_relationships_composition": ("stage_health", "spine.assembled"),
     "uk_ledger_compile_parity_local_incumbent_2025": (
-        "uk_ledger_compile_parity",
+        "ledger_compile_parity",
         "national.preflight",
     ),
-    "uk_target_surface_local_default_2025": ("uk_target_surface", "national.preflight"),
-    "uk_release_input_coverage": ("uk_release_input_coverage", "national.end"),
-    "uk_degenerate_release_surface": ("uk_degenerate_release_surface", "national.end"),
-    "uk_zero_weight_strata": ("uk_zero_weight_strata", "calibration.end"),
-    "uk_weight_ess": ("uk_weight_ess", "calibration.end"),
-    "uk_weight_ratio": ("uk_weight_ratio", "calibration.end"),
-    "uk_weights_audit": ("uk_weights_audit", "national.end"),
-    "uk_nonnegative_columns": ("uk_nonnegative_columns", "national.end"),
-    "uk_uc_capital_coherence": ("uk_column_implication", "national.end"),
-    "uk_support": ("uk_support", "national.end"),
-    "uk_aggregate_admin": ("uk_aggregate_admin", "national.end"),
-    "uk_calibration_aggregate_admin": ("uk_aggregate_admin", "calibration.end"),
-    "uk_export_surface": ("uk_export_surface", "national.end"),
-    "uk_take_up_signal": ("uk_take_up_signal", "national.end"),
-    "uk_brma_enum_domain": ("uk_enum_domain", "spine.transferred"),
-    "uk_local_authority_enum_domain": ("uk_enum_domain", "spine.transferred"),
-    "uk_geography_ladder": ("uk_spine_agreement", "spine.transferred"),
-    "uk_ons_household_type_enum_domain": ("uk_enum_domain", "spine.assembled"),
-    "uk_capital_gains_asset_type_enum_domain": ("uk_enum_domain", "spine.transferred"),
-    "uk_council_tax_band_domain": ("uk_enum_domain", "spine.transferred"),
-    "uk_uc_deduction_combination_enum_domain": ("uk_enum_domain", "national.end"),
-    "uk_student_loan_plan_enum_domain": ("uk_enum_domain", "national.end"),
-    "uk_soc2020_major_group_enum_domain": ("uk_enum_domain", "national.end"),
-    "uk_soc2020_sub_major_group_enum_domain": ("uk_enum_domain", "national.end"),
-    "uk_council_tax_band_domain_terminal": ("uk_enum_domain", "national.end"),
+    "uk_target_surface_local_default_2025": ("target_surface", "national.preflight"),
+    "uk_release_input_coverage": ("release_input_coverage", "national.end"),
+    "uk_degenerate_release_surface": ("degenerate_release_surface", "national.end"),
+    "uk_zero_weight_strata": ("zero_weight_strata", "calibration.end"),
+    "uk_weight_ess": ("weight_ess", "calibration.end"),
+    "uk_weight_ratio": ("weight_ratio", "calibration.end"),
+    "uk_weights_audit": ("weights_audit", "national.end"),
+    "uk_nonnegative_columns": ("nonnegative_columns", "national.end"),
+    "uk_uc_capital_coherence": ("column_implication", "national.end"),
+    "uk_support": ("support", "national.end"),
+    "uk_aggregate_admin": ("aggregate_admin", "national.end"),
+    "uk_calibration_aggregate_admin": ("aggregate_admin", "calibration.end"),
+    "uk_export_surface": ("export_surface", "national.end"),
+    "uk_take_up_signal": ("take_up_signal", "national.end"),
+    "uk_brma_enum_domain": ("enum_domain", "spine.transferred"),
+    "uk_local_authority_enum_domain": ("enum_domain", "spine.transferred"),
+    "uk_geography_ladder": ("spine_agreement", "spine.transferred"),
+    "uk_ons_household_type_enum_domain": ("enum_domain", "spine.assembled"),
+    "uk_capital_gains_asset_type_enum_domain": ("enum_domain", "spine.transferred"),
+    "uk_council_tax_band_domain": ("enum_domain", "spine.transferred"),
+    "uk_uc_deduction_combination_enum_domain": ("enum_domain", "national.end"),
+    "uk_student_loan_plan_enum_domain": ("enum_domain", "national.end"),
+    "uk_soc2020_major_group_enum_domain": ("enum_domain", "national.end"),
+    "uk_soc2020_sub_major_group_enum_domain": ("enum_domain", "national.end"),
+    "uk_council_tax_band_domain_terminal": ("enum_domain", "national.end"),
     "uk_calibration_reference_coverage": (
-        "uk_calibration_reference_coverage",
+        "calibration_reference_coverage",
         "calibration.end",
     ),
-    "uk_target_surface": ("uk_target_surface", "national.end"),
-    "uk_target_fit": ("uk_target_fit", "calibration.end"),
-    "uk_universal_credit_coverage": ("uk_named_target_fit", "calibration.end"),
+    "uk_target_surface": ("target_surface", "national.end"),
+    "uk_target_fit": ("target_fit", "calibration.end"),
+    "uk_universal_credit_coverage": ("named_target_fit", "calibration.end"),
     "uk_cgt_projection_entrants": (
-        "uk_cgt_projection_entrants",
+        "cgt_projection_entrants",
         "calibration.end",
     ),
-    "uk_input_mass_parity": ("uk_input_mass_parity", "national.end"),
+    "uk_input_mass_parity": ("input_mass_parity", "national.end"),
     "uk_local_geography_ladder_post_calibration": (
-        "uk_spine_agreement",
+        "spine_agreement",
         "local.end",
     ),
-    "uk_local_area_support": ("uk_area_support", "local.end"),
-    "uk_local_target_fit": ("uk_target_fit", "local.end"),
-    "uk_local_per_family_fit": ("uk_per_family_fit", "local.end"),
-    "uk_local_weight_ratio": ("uk_weight_ratio", "local.end"),
-    "uk_local_weight_ess": ("uk_weight_ess", "local.end"),
+    "uk_local_area_support": ("area_support", "local.end"),
+    "uk_local_target_fit": ("target_fit", "local.end"),
+    "uk_local_per_family_fit": ("per_family_fit", "local.end"),
+    "uk_local_weight_ratio": ("weight_ratio", "local.end"),
+    "uk_local_weight_ess": ("weight_ess", "local.end"),
     "uk_high_value_homes_benchmarks": (
-        "uk_high_value_home_benchmarks",
+        "high_value_home_benchmarks",
         "local_diagnostic.end",
     ),
-    "uk_high_value_homes_support": (
-        "uk_high_value_home_support",
-        "local_diagnostic.end",
-    ),
+    "uk_high_value_homes_support": ("high_value_home_support", "local_diagnostic.end"),
 }
 _UK_GATE_BATTERY_ENTRY_IDS = frozenset(_UK_GATE_BATTERY_ENTRY_GATES)
 _UK_GATE_BATTERY_DIAGNOSTIC_IDS = frozenset(
@@ -1200,9 +1101,9 @@ _UK_DENSE_GATE_ENTRY_IDS = frozenset(
 _UK_DENSE_RELEASE_BLOCKING_IDS = _UK_DENSE_GATE_ENTRY_IDS
 _UK_DENSE_GATE_PHASES = ("local.end",)
 _UK_DENSE_GATE_DIGESTS = {
-    "gates_manifest_sha256": "f92883c384888ac954157a1de1f6fa9776a53014700e0089db400ac36ed28bde",
-    "policy_sha256": "3a75b557a7be0bb8d02251776ef1edcd318231144ab0fd969b9350234c6a4998",
-    "spec_fingerprint": "6399eefddc7de341657cb4b5c4822e16a985dd68ae51ffe78f48305829acfa89",
+    "gates_manifest_sha256": "11da8dd93c21c3b55169519d5b54345bea68448cbedc9f740fc56d350240e53d",
+    "policy_sha256": "75ecd727e052fdb5ea6a2b2807de85ff57277d8996856d776b56efba72920a5d",
+    "spec_fingerprint": "e2164f941653998a3e74812a2d01728a3e674bbacc766bb59043c16b09effdff",
 }
 _UK_DENSE_SOURCE_COVERAGE_KEYS = (
     "spine",
@@ -1494,26 +1395,26 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "f9438543decb380bd93ac21b15c475d5cee54281ef2330941201a5ca003c649f"
+            "724b76acbca7acd6115b3b9ec96a8808517bbeb628fc2eea1cace0848eb22c3a"
         ),
         "policy_sha256": (
-            "2243ade119cbc7e20684b1a87499a8f10bc38ab33d2b6f88155322f3559bef36"
+            "662485942b047fa9fb2be1c4e085a2cf176e4f312f9a736ad0a93e977cf2a10d"
         ),
     },
     "calibration_seam": {
         "gates_manifest_sha256": (
-            "b1156287bb30f720012b57dab0755d6ae14ad34348ad36d141c0fb4d57fcc50c"
+            "e27cb9493cdd9bbf5f98fe0fd3d92ac26724aa256d35fb469275f49b0d66ffdb"
         ),
         "policy_sha256": (
-            "909f76c3447fdd82f05f4a7589c46d1bf1753b1f863a888d48f2bf133ebbd360"
+            "a4e62918f093f0facb1d7b6a0d756d0f4e3711d954723a61c6c81e6fcdf752b5"
         ),
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "adf3f498006c2dc47f22365a4e68d9073ab7c917b228339573bdeb75e064c9a0"
+            "77d8bfca5de260e632dd0c8e162e08a6707b37d42a6cff3fa02756862a340c7a"
         ),
         "policy_sha256": (
-            "d89e5c0e5b1bf2b923bf88265c1a126510ef38e9e365fca87d82e7558e6194f8"
+            "580f6d07a2f0f2c5cadb63b6dd071718e6a618c684a9d2a3659650abb6f28e31"
         ),
     },
 }

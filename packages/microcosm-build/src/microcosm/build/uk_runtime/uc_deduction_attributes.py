@@ -33,7 +33,7 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.stage_health import latent_attribute_tolerance
-from microcosm.frame import Frame, copy_for_pandas_writes
+from microcosm.frame import Frame
 
 UC_DEDUCTION_STAGE_NAME = "uc_deduction_attributes"
 UC_DEDUCTION_RESOURCE = "dwp_uc_deduction_distributions.json"
@@ -160,9 +160,9 @@ def assign_uc_deduction_attributes(
 
     validate_uk_national_frame(frame)
     validate_uc_deduction_resource(resource)
-    person = frame.table("person")
-    benunit = copy_for_pandas_writes(frame.table("benunit"))
-    household = frame.table("household")
+    person = frame.table("person").copy()
+    benunit = frame.table("benunit").copy()
+    household = frame.table("household").copy()
     _require_columns(
         person,
         ("person_benunit_id", "person_household_id"),
