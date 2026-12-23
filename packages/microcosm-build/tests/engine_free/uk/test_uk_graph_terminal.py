@@ -447,6 +447,7 @@ def test_full_preflight_persists_real_source_failures_without_matrix_diagnostics
             "spine_stage_names": ("frs_spine",),
             "review_date": "2026-09-10",
             "sample_fraction": 1.0,
+            "household_base_from_file": True,
             "release_candidate": True,
             "preflight_code": uk_preflight_only_code_hash(),
         },
@@ -1234,6 +1235,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
             "engine_identity": "fixture",
             "review_date": "2026-09-10",
             "sample_fraction": 1.0,
+            "household_base_from_file": True,
             "release_candidate": False,
             "spine_stage_names": ("frs_spine",),
             "gate_manifest": canonical_json(
@@ -1279,6 +1281,7 @@ def test_the_final_gate_kernel_writes_one_report_per_end_stage(monkeypatch):
     declared order, and its document holds one report per stage (1.1 · 4)."""
     import json
 
+    from microcosm.build.uk_runtime import full_gates
     from microcosm.build.uk_runtime.graph_terminal import (
         FULL_GATE_REPORT_TYPE,
         decode_full_gate_report,
@@ -1300,6 +1303,29 @@ def test_the_final_gate_kernel_writes_one_report_per_end_stage(monkeypatch):
     reports, enforcement = decode_full_gate_report(document)
     assert [report.phase for report in reports] == list(_END_STAGES)
     assert enforcement == document["enforcement"]
+    # Each stage also runs in a check run of the node's own, saved as the
+    # node's ``check_results_<part>`` (2.1 · 2): unfinished, in the settings
+    # every run of its part states, with the outcomes of its stage report.
+    for report in document["stage_reports"]:
+        part_name = report["phase"].split(".", 1)[0]
+        (saved,) = json.loads(stored.artifacts[f"check_results_{part_name}"])["parts"]
+        assert (saved["part"], saved["finished"]) == (part_name, False)
+        assert saved["run"]["release_candidate"] is False
+        assert saved["run"]["reduced_build"] is None
+        assert saved["run"]["conditions"] == (
+            full_gates.uk_full_build_part_conditions(
+                part_name,
+                document["selection_receipt"],
+                household_base_from_file=True,
+            )
+            or {}
+        )
+        decided = {
+            stage["stage"]: [outcome["entry"] for outcome in stage["outcomes"]]
+            for stage in saved["stages"]
+            if stage["status"] != "pending"
+        }
+        assert decided == {report["phase"]: [row["id"] for row in report["outcomes"]]}
     document["stage_reports"][2]["gates_manifest_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="manifest"):
         decode_full_gate_report(document)

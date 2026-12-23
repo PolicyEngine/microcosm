@@ -3624,9 +3624,10 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
     # alone. The gate batteries' runs evaluate through it, and each phase is
     # followed past it into the checks it declares; the national gates' run
     # evaluates through it too, and is followed past it into the UK
-    # bindings' whole reach (_whole_registry_walk). The spine and national
-    # gates' runs also open the shared check runner's run, which evaluates
-    # through it (check_run.open_check_run); the national gates' whole reach
+    # bindings' whole reach (_whole_registry_walk). The spine, national and
+    # full gates' runs also open the shared check runner's run, which
+    # evaluates through it (check_run.open_check_run; the full gates' since
+    # 2.1 · 2); the national gates' whole reach
     # holds release_certification, whose _manifest_digests names it (2.1 · 1).
     registry = _GATE_REGISTRY
     assert namers[registry] == {
@@ -3640,10 +3641,16 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
             }
         ),
         "uk.full-gates.preflight@1": frozenset(
-            {(graph_terminal.__name__, "UKFullGateKernel.run")}
+            {
+                (graph_terminal.__name__, "UKFullGateKernel.run"),
+                (check_run.__name__, "open_check_run"),
+            }
         ),
         "uk.full-gates@1": frozenset(
-            {(graph_terminal.__name__, "UKFullGateKernel.run")}
+            {
+                (graph_terminal.__name__, "UKFullGateKernel.run"),
+                (check_run.__name__, "open_check_run"),
+            }
         ),
         "uk.full.national-gates@1": frozenset(
             {

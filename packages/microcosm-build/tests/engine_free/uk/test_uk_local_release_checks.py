@@ -262,3 +262,18 @@ def test_an_exclusion_out_of_force_on_the_day_fails(tmp_path: Path) -> None:
     assert failed.result.failures == (
         "measure exclusion 'obr.housing_benefit' expired 2026-10-03.",
     )
+
+
+def test_the_checks_hold_the_doctrines_clone_count() -> None:
+    """The two ``local_release`` entries that name the local-area release's
+    clone count, the doctrine's and the household base's geography
+    (2.1 · 2), name the build's own, so a change to the doctrine's K moves
+    both."""
+    from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
+
+    entries = {
+        entry.id: entry
+        for entry in part_manifest(load_country_spec("uk").gates, "local_release").gates
+    }
+    for entry_id in ("uk_local_doctrine", "uk_local_household_base_geography"):
+        assert entries[entry_id].parameters["clone_count"] == UK_LOCAL_CLONE_COUNT
