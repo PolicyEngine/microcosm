@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.data import release_certification
 from test_support.microcosm_build.route_a_driver import (
     ROUTE_A_TOOLS,
     run_driver_settings,
@@ -419,6 +420,12 @@ def test_a_sample_plan_passes_the_build_s_own_parser(name: str, tmp_path: Path) 
         ({"dense_default_dataset": False}, "exactly one of"),
         ({"l0_target_records": 57_000}, "exactly one of"),
         ({"scf_education_debt": True}, "scf_2025_summary_dta"),
+        # Route A's rule for a sparse build (sparse_cut.sh). The build would
+        # refuse some of these, but only after it has compiled its targets.
+        ({"max_weight_ratio": 1.0}, "max_weight_ratio.*above 1"),
+        ({"max_weight_ratio": -10.0}, "max_weight_ratio.*above 1"),
+        ({"max_weight_ratio": float("nan")}, "max_weight_ratio.*above 1"),
+        ({"max_weight_ratio": float("inf")}, "max_weight_ratio.*above 1"),
     ],
 )
 def test_a_build_plan_must_state_its_settings(
@@ -453,6 +460,35 @@ def test_a_plan_refuses_a_build_id_that_the_build_refuses(
     data = _plan_data(name, options={**DENSE_OPTIONS, "release_id": release_id})
     with pytest.raises(plan_lib.PlanError, match="release_id.*populace-us-"):
         plan_lib.parse_plan(data)
+
+
+@pytest.mark.parametrize("name", RELEASE_TOOLS)
+@pytest.mark.parametrize(
+    ("release_id", "accepted"),
+    [
+        ("populace-us-2024-0a1b2c3-0123456789ab-20261224T100000Z", True),
+        ("populace-us-2024-" + "x" * 102, True),
+        ("populace-us-2024-" + "x" * 103, False),
+        ("populace-us-2024-0a1b2c3-2026-12-24T10:00:00Z", False),
+        ("populace-us-2024-national/test", False),
+        ("populace-us-2024-national test", False),
+        ("populace-us-2024-national\n", False),
+    ],
+)
+def test_a_plan_accepts_the_build_ids_that_certification_accepts(
+    name: str, release_id: str, accepted: bool
+) -> None:
+    # The build doesn't check these. Certification would refuse the finished
+    # build, whose record holds the ID. An evidence release makes it longer.
+    published = _program(BUILD)._evidence_build_id(release_id)
+    pattern = release_certification._BUILD_ID_RE
+    assert bool(pattern.fullmatch(published)) is accepted
+    data = _plan_data(name, options={**DENSE_OPTIONS, "release_id": release_id})
+    if accepted:
+        assert plan_lib.parse_plan(data).options["release_id"] == release_id
+    else:
+        with pytest.raises(plan_lib.PlanError, match="release_id"):
+            plan_lib.parse_plan(data)
 
 
 @pytest.mark.parametrize("missing", SCF_2025_INPUTS)
@@ -996,6 +1032,29 @@ def test_a_build_that_waited_for_another_one_does_not_replace_it(
     assert outcomes == [("receipt", True), ("refused", True)]
 
 
+def test_a_running_attempt_reloads_the_volume_only_under_its_lock(
+    national_runner, tmp_path: Path, monkeypatch
+) -> None:
+    # A reload fails while the attempt's heartbeat has its record open.
+    attempts = []
+    unlocked = []
+    start = national_runner._Attempt.start
+
+    def note_the_attempt(attempt) -> None:
+        attempts.append(attempt)
+        start(attempt)
+
+    def note_an_unlocked_reload() -> None:
+        unlocked.extend(item for item in attempts if not item.lock.locked())
+
+    monkeypatch.setattr(national_runner._Attempt, "start", note_the_attempt)
+    national_runner.runs_volume.reload.side_effect = note_an_unlocked_reload
+    data = _put_inputs(tmp_path, _plan_data(REFERENCE, max_wall_seconds=600))
+    assert national_runner._run_stage(data)["returncode"] == 0
+    assert len(attempts) == 1
+    assert unlocked == []
+
+
 def _check(app, monkeypatch, data: dict) -> dict:
     """``check_stage`` with the image's own probes answered."""
 
@@ -1048,6 +1107,41 @@ def test_the_check_names_the_file_a_missing_stage_would_have_written(
         for path in REFERENCE_FILES
         if any(path in problem for problem in report["problems"])
     ] == list(REFERENCE_FILES)
+
+
+def test_the_check_reports_an_attempt_that_ran_while_the_inputs_were_hashed(
+    national_runner, tmp_path: Path, monkeypatch
+) -> None:
+    data = _put_inputs(tmp_path, _plan_data(BASE_CHECK))
+    plan = plan_lib.parse_plan(data)
+    folder = tmp_path / "runs" / "runs" / RUN_ID / "attempts"
+    folder.mkdir(parents=True)
+
+    def write_record(*, seconds_old: float) -> None:
+        record = plan_lib.attempt_record(
+            plan,
+            "0" * 64,
+            attempt_id="20261224T100000000000Z",
+            started_epoch=time.time() - 3600,
+            last_seen_epoch=time.time() - seconds_old,
+            modal={},
+        )
+        (folder / "running.json").write_text(json.dumps(record))
+
+    check_input = national_runner._check_input
+
+    def hash_for_a_long_time(ref, work):
+        # What the container last read of the record is 400 seconds old now.
+        write_record(seconds_old=400)
+        return check_input(ref, work)
+
+    # The attempt itself is still writing, so a reload brings a new record.
+    national_runner.runs_volume.reload.side_effect = lambda: write_record(seconds_old=0)
+    monkeypatch.setattr(national_runner, "_check_input", hash_for_a_long_time)
+    report = _check(national_runner, monkeypatch, data)
+    assert [item["attempt_id"] for item in report["recent_unfinished_attempts"]] == [
+        "20261224T100000000000Z"
+    ]
 
 
 def _sample_plan(
@@ -1165,6 +1259,8 @@ def test_the_runbook_s_example_plan_is_valid_once_its_inputs_are_filled_in() -> 
     (example,) = re.findall(r"```json\n(.*?)```", _runbook_section(), re.DOTALL)
     data = json.loads(example)
     complete = _plan_data(data["tool"])
+    # A build that Modal stops part-way starts again from nothing.
+    assert data.pop("nonpreemptible", False) is True
     assert data.keys() == complete.keys()
     assert data["inputs"].keys() < complete["inputs"].keys()
     data["source"] = complete["source"]
