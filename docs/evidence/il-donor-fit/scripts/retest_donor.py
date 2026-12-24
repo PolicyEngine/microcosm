@@ -57,13 +57,21 @@ def build(path: Path) -> dict[str, np.ndarray]:
         np.minimum.at(youngest, parent, age[rows])
     head = index.get_indexer(units["family_head_person_id"])
     home = pd.Index(household["household_id"])
+    unit = pd.Index(units["family_id"]).get_indexer(membership)
+    parent_unit = np.full(len(units), -1)
+    for column in ("parent_2_person_id", "parent_1_person_id"):
+        named = concept[column].iloc[head]
+        rows = np.flatnonzero(named.notna().to_numpy())
+        parent = index.get_indexer(named.iloc[rows].to_numpy(np.int64))
+        parent_unit[rows] = unit[parent]
     return {
         "p_employed_now": person["PEMLR"].isin(EMPLOYED_NOW).to_numpy(),
         "p_own_children": own,
         "p_youngest_own_child": youngest,
         "u_head_age": age[head],
         "u_head_female": person["is_female"].to_numpy(bool)[head],
-        "check_p_unit": pd.Index(units["family_id"]).get_indexer(membership),
+        "u_parent_unit": parent_unit,
+        "check_p_unit": unit,
         "check_p_age": person["age"].to_numpy(float),
         "check_u_hh": home.get_indexer(units["family_household_id"]),
     }

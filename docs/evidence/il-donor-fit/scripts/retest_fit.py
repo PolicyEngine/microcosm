@@ -264,7 +264,7 @@ def passes(row: dict, value: float, marks: dict) -> bool:
     return gap <= marks["held_out_other"]["relative"] * row["value"]
 
 
-def one_draw(full: dict, plan: dict, seed: int) -> dict:
+def one_draw(full: dict, plan: dict, seed: int, cache: Path | None = None) -> dict:
     data, thinning = thin(full, plan, seed)
     settings, limits = plan["settings"], plan["thresholds"]
     start = donor.design_weights(
@@ -312,6 +312,8 @@ def one_draw(full: dict, plan: dict, seed: int) -> dict:
     if result.skipped:
         raise SystemExit(f"The calibrator skipped {len(result.skipped)} totals.")
     weights = np.asarray(result.weights, dtype=float)
+    if cache is not None:
+        np.savez(cache / f"retest-weights-{seed}.npz", weights=weights)
     source = data["hh_source"]
     quality = measures.weight_quality(source, weights)
     fits = [
@@ -420,7 +422,7 @@ def main() -> None:
     began = time.monotonic()
     draws = []
     for seed in plan["thinning"]["seeds"]:
-        draws.append(one_draw(full, plan, seed))
+        draws.append(one_draw(full, plan, seed, args.cache))
         gates = {k: v for k, v in draws[-1]["gates"].items()}
         print(seed, json.dumps(gates, default=float), flush=True)
     commit = subprocess.run(
