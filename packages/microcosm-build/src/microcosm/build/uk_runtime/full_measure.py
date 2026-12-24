@@ -235,9 +235,10 @@ def _engine_block_frames(
     node binds (microcosm#931), the frame must hold exactly K geographic
     clones at every block count, one included, and the blocks must be one or
     K; without it (callers outside the build graph) any frame resolves in one
-    block, and K blocks need K realized clone indices. Every check runs before
-    this returns; the K scratch frames are made one at a time, as the caller
-    reaches them (:class:`_EngineBlockFrames`).
+    block, and K blocks need K realized clone indices. These checks run before
+    this returns. The K scratch frames are made one at a time, as the caller
+    reaches them (:class:`_EngineBlockFrames`), and each is checked as a frame
+    when it is made, before any engine loads.
     """
 
     household = frame.table("household")
@@ -347,7 +348,7 @@ def _engine_population_representation(frame, block_frames) -> dict[str, Any]:
             input_sums[formula][str(clone_index)] = float(np.sum(key_values * weights))
         # Everything kept above is a copy. The loop makes the next block's frame
         # when it asks for it, so first drop this block and the arrays that view
-        # its tables.
+        # its tables and weights.
         del block, household, weights, source
     first_source, first_weights = signatures[0]
     identical = all(
