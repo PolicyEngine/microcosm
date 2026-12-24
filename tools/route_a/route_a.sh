@@ -308,9 +308,10 @@ esac
 # congressional_district_distribution_from_ledger_facts; after the vintage
 # crosswalk, 73 weights differ by at most 2.2e-16 relative.
 # Both stages default to this feed, so the donor's anchors and the release's
-# targets come from one feed. Explicit BASE_LEDGER_FACTS and its SHA can
-# retain a different base feed while the release follows its committed pin;
-# the donor then ages from that feed.
+# targets come from one feed. BASE_LEDGER_FACTS and its SHA can name another.
+# Since microcosm#2014 the legacy draw reads only district rows of tax year
+# 2023, so check_commit refuses a legacy base with another digest. A block_v1
+# base may still take a different feed; its donor then ages from that feed.
 BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
@@ -329,7 +330,15 @@ ASEC_2023_SHA=cb57817327799f42b741caed5f9be94d04021c2e6809c1ad7bd0686da5428d88
 ASEC_EDU_2023_SHA=cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09
 ASEC_EDU_2024_SHA=318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b
 ASEC_EDU_2025_SHA=fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93
-CROSSWALK_REL=packages/microcosm-build/src/microcosm/build/us_runtime/data/congressional_district_vintage_crosswalk.csv
+# The packaged crosswalk the base's location arguments pass. The legacy rule
+# draws districts from the facts file's SOI district rows, which are on the
+# 118th Congress's plan since microcosm#2014, and the base refuses a crosswalk
+# of another plan. block_v1 reads no district row, and keeps the 117th plan's.
+if [ "$LOCATION_RULE" = block_v1 ]; then
+  CROSSWALK_REL=packages/microcosm-build/src/microcosm/build/us_runtime/data/congressional_district_vintage_crosswalk.csv
+else
+  CROSSWALK_REL=packages/microcosm-build/src/microcosm/build/us_runtime/data/congressional_district_vintage_crosswalk_118_to_119.csv
+fi
 : "${CROSSWALK_SHA:=c7cb040b1f57ca2ea2adcbfe60cc2b250ca23acbc4b640cd421e766fa54c1aec}"
 FEED_PIN_REL=packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json
 ASEC_PIN_REL=packages/microcosm-build/src/microcosm/build/us_runtime/asec_sources.py
@@ -617,6 +626,12 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
     pinned_feed=$(git -C "$MAIN" show "$full:$FEED_PIN_REL" 2>/dev/null | \
       "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
+  fi
+  # Only where the run may build a base (RUN_STAGES, below); --resolve checks the
+  # commit before it sets CERTIFY_ONLY.
+  if [ "$LOCATION_RULE" = legacy ] && [ "$BASE_LEDGER_FACTS_SHA" != "$FEED_SHA" ] && [ "$MODE" != sample ] \
+    && { [ "${CERTIFY_ONLY:-0}" != 1 ] || [ "$REBUILD" = 1 ]; }; then
+    COMMIT_BLOCKERS+=("BASE_LEDGER_FACTS_SHA $BASE_LEDGER_FACTS_SHA is not FEED_SHA $FEED_SHA: the legacy base draws districts from this file, which must be the feed the commit pins; unset BASE_LEDGER_FACTS and BASE_LEDGER_FACTS_SHA")
   fi
   check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
     "the base compares each CLI pin with this registry's entry for its year when there is one" \

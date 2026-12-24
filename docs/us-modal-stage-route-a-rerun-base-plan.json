@@ -49,8 +49,8 @@
       "sha256": "d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11"
     },
     "base_ledger_facts": {
-      "uri": "volume://cas/sha256/b85437390021777e746f507c5890305496baf5fc7f2c78ba08ddb090f4839801/consumer_facts_us_c5e5bf8.jsonl",
-      "sha256": "b85437390021777e746f507c5890305496baf5fc7f2c78ba08ddb090f4839801"
+      "uri": "volume://cas/sha256/3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e/consumer_facts_us_5437808.jsonl",
+      "sha256": "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e"
     },
     "block_ladder_npz": {
       "uri": "volume://cas/sha256/6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233/us_block_ladder_2020.npz",
