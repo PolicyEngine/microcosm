@@ -659,6 +659,39 @@ def test_a_staged_manifest_the_hub_cannot_confirm_is_warned_about_and_not_used(
     ) in capsys.readouterr().err
 
 
+class OnceUnreachableHub:
+    """A Hub whose first download fails as an unreachable Hub's does."""
+
+    def __init__(self, hub: MultiRepositoryHub):
+        self.hub = hub
+        self.failed = False
+
+    def hf_hub_download(self, **options):
+        if not self.failed:
+            self.failed = True
+            raise ValueError("Force download failed due to the above error.")
+        return self.hub.hf_hub_download(**options)
+
+
+def test_a_staged_manifest_read_that_fails_once_is_read_again(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """One failed read of ``staged/<run ID>/`` (a timeout, a 5xx) is tried
+    again before it reads as ``absent``, as huggingface_hub retries a cached
+    read once."""
+    folder, root = us_national
+    emitter, hub = _emitter(tmp_path)
+    build_folder_staging.stage_build_folder(folder, emitter=emitter, artifact_root=root)
+    flaky = OnceUnreachableHub(hub)
+    monkeypatch.setattr(build_folder_staging, "_hub_api", lambda: flaky)
+    capsys.readouterr()
+
+    state = build_folder_staging.staged_report_state(folder, run_id=RUN_ID)
+
+    assert (state, flaky.failed) == ("same_report", True)
+    assert "warning" not in capsys.readouterr().err
+
+
 def _us_local_build_folder(tmp_path: Path) -> tuple[Path, Path]:
     pytest.importorskip("tables")
     from test_support.microcosm_data.local_annual import local_build_folder
