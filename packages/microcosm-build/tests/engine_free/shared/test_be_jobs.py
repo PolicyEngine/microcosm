@@ -15,6 +15,7 @@ import json
 import textwrap
 from collections import Counter
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 
 import numpy as np
@@ -32,6 +33,7 @@ from microcosm.build.transport.ordered_take_up import cell_rate
 from microcosm.build.transport.registry import register_transport_population_kernels
 from microcosm.build.transport.target_kernels import (
     TARGET_SURFACE_TYPE,
+    decode_target_surface,
     encode_target_surface,
     parse_reference_document,
 )
@@ -50,6 +52,7 @@ from test_support.microcosm_build.be_pay_off import pay_off_documents, serve
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
+from tools import report_be_jobs as report
 
 T17 = (
     paths_for("microcosm-build").tests
@@ -1382,7 +1385,7 @@ def _crowd(per_cell=200, seed=11):
         for _, sex in SEXES:
             for _, _, first, last in [("", "", 0, 14), *AGES]:
                 for person in range(per_cell // 2):
-                    said = CROWD[person % (len(CROWD) if first < 65 else 5)]
+                    said = CROWD[person % (len(CROWD) if first < 65 else 4)]
                     rows.append(
                         {
                             "region_nuts1": region,
@@ -1526,3 +1529,68 @@ def test_both_copies_of_a_person_get_one_number(chosen):
     assert (draws.size() == 2).all() and (draws.nunique() == 1).all()
     assert draws.first().nunique() == len(person) // 2
     assert person["belgian_job_draw"].between(0, 1, inclusive="left").all()
+
+
+def test_the_report_reads_what_the_kernels_write(composed, surface, chosen):
+    """The main run and both controls, with the kernel's own receipt and surface."""
+    person, weights, receipt = chosen
+    nobody = pd.array([None] * len(person), "Int64")
+    more = {
+        "partner_person_id": nobody,
+        "parent_1_person_id": nobody,
+        "parent_2_person_id": nobody,
+        report.SELF_EMPLOYED: 0.0,
+    }
+    controls = {}
+    for run in builder.JOB_RUNS:
+        crowd, same, _ = _crowd()
+        assert (same == weights).all()
+        pool = composed.node("be.jobs.pool")
+        declaration = builder.job_pool_node(run)["params"]["declaration"]
+        crowd, _ = _run(composed.node("be.jobs.flags"), crowd, weights)
+        crowd, _ = _run(
+            replace(pool, params={**pool.params, "declaration": declaration}),
+            crowd,
+            weights,
+        )
+        crowd, _ = _run(composed.node("be.jobs.choose"), crowd, weights, surface)
+        controls[run] = _pay(composed, surface, crowd, weights).assign(**more)
+    homes = sorted(person["person_household_id"])
+    found = report.jobs_report(
+        person.assign(**more),
+        pd.DataFrame(
+            {
+                "household_id": homes,
+                "source_household_id": [
+                    f'[["int","2024"],["int","{home}"]]' for home in homes
+                ],
+            }
+        ),
+        starting=weights,
+        calibrated=weights,
+        rates={
+            spec.name: spec.value
+            for spec in decode_target_surface(surface.payload).registry.specs
+        },
+        receipt=receipt,
+        controls=controls,
+        annual_factor=READ("earnings_bands")["annual_factor"],
+    )
+    # Every run keeps the cells and the numbers, so each cell gets its number.
+    for marks in found["marks"]["A"]["runs"].values():
+        assert marks["verdict"] == "pass" and len(marks["lines"]) == 72
+        assert max(line["distance"] for line in marks["lines"]) <= 1
+    # The controls choose other people, though.
+    jobs = [table["has_belgian_job"].to_numpy() for table in controls.values()]
+    main = person["has_belgian_job"].to_numpy()
+    assert (jobs[0] != main).any() and (jobs[1] != main).any()
+    assert (jobs[0] != jobs[1]).any()
+    # The random control takes people whom the main run bars, whatever their US work.
+    assert (jobs[1] & (person["us_work_class"] == 9).to_numpy()).any()
+    alone = sum(
+        next(row["available"] for row in cell["classes"] if row["class"] == 1)
+        >= cell["wanted"]
+        for cell in receipt["cells"]
+    )
+    assert 0 < alone < 72 and f"In {alone} of 72 cells" in found["first_class"]
+    assert json.loads(json.dumps(found)) == found
