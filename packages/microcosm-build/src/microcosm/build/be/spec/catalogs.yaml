@@ -173,10 +173,10 @@ columns:
     domain: donor_transported_money
     public_stability: internal
   docs:
-    description: Donor wages and salaries. Until Max answers d4552 no node after be.create
-      writes or reads them, and a build holds raw US dollars. A yes would let a transport
-      quantile map write euros of 2025 from RSZ/ONSS's daily-wage classes. FPB gross wages,
-      a diagnostic in diagnostic_references.json, measures it.
+    description: Pay. be.earnings.map writes it after calibration, in euros of 2025, from
+      RSZ/ONSS's daily-wage classes. Before that node the column holds the donor's raw US
+      dollars. FPB gross wages and RSZ pay, two diagnostics in diagnostic_references.json,
+      are compared with it.
 - key: person.nonfarm_self_employment_income
   contract:
     entity: person
@@ -191,5 +191,5 @@ columns:
     description: Donor non-farm self-employment profit in 2025 euros, converted once at the
       2024 rate and aged by FPB gross wages (session choices 20 and M4). be.money.normalize
       writes it. FPB net mixed income, a holdout in holdout_references.json, covers it and
-      farm profit together. The two are added, then compared with FPB, once those nodes
-      exist.
+      farm profit together. be.encode.work adds the two, and
+      be.evidence.work_income_holdouts compares the total with FPB.

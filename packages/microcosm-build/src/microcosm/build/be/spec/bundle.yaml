@@ -14,11 +14,14 @@ status: >-
   calibration and holdout rows with a declared FPB ratio pair roll a 2023 or 2024 fact to 2025
   by it, and pre-calibration rows stay unaged. Each parked row names its reason in
   parking_reason. The 18 Statbel demography cells read by the graph carry method_card_status
-  adopted_d3517 for BE-MC6 (Max, 2026-12-07, d3517). Every parked reference row's
-  method_card_status says who decides it: pending_d4552 (pay) and pending_d4553 (legal
-  pensions and GRAPA) are open with Max, and pending_session_decision is the Belgium
-  session's. The Belgium session decided the donor money choices on 22 December 2026, except
-  pay (d4552) and legal pensions (d4553). The family-benefit receipt contract satisfies
+  adopted_d3517 for BE-MC6 (Max, 2026-12-07, d3517). Max decided pay on 23 December 2026
+  (d4552), so the five RSZ pay rows are active with adopted_d4552, and be.earnings.map reads
+  them after calibration. The Belgium session decided which five rows are compared, and their
+  label names pull request 2338, subject to an independent review of each row. Every parked reference row's method_card_status says what it
+  waits for: pending_d4553 (legal pensions and GRAPA) or pending_session_decision (the Belgium
+  session). Max decided d4553 on 2026-12-23; the step waits for the check against Belgian
+  counts and for its code. The Belgium session decided the donor money choices on 22 December
+  2026, except pay (d4552) and legal pensions (d4553). The family-benefit receipt contract satisfies
   activation preflight, and the method-card tripwire checks that every active calibration
   reference has a ruling.
   CREATE uses populace-us-cps-asec donor profile version 2. It retains rented_public_authority
@@ -33,7 +36,8 @@ status: >-
   (choice 6). Closed profile choices select the school bands for sensitivity runs (choice 7).
   Full-time study never stages with not_enrolled (choice 8).
   The graph declares CREATE, commune geography, calibration, September 2025 family-benefit
-  rules and receipts, terminal gates and export. The weight transition declares
+  rules and receipts, pay, contributions and income tax on work income for 2025, their
+  comparisons, terminal gates and export. The weight transition declares
   'mass: free', inferred from the 0.025 mass-change limit in adopted METHOD-CARD-BE row
   BE-MC11, which presumes that calibrated mass may move. The ordered Adam solver's mass
   parameter matches the weight transition. Belgium copies the ordered Adam engineering
