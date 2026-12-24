@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import microcosm.build.gates as gates_module
 import microcosm.build.us_runtime.acs_transfer as acs_transfer_module
 import microcosm.build.us_runtime.immigration as immigration_module
 import microcosm.build.us_runtime.multispine_pool as multispine_pool_module
@@ -63,6 +64,7 @@ from microcosm.build.us_runtime.take_up_contract import (
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, read_frame_table
 from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
+from test_support.microcosm_build.us_pool_check_run import in_pool_check_run
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -556,7 +558,7 @@ def _red_pool_result(
         channels = person[support_channel_column("person")]
         person["ssi"] = np.where(channels.eq("asec"), 1.0, 100.0)
 
-    result = pool_tool.build_multispine_pool(
+    result = in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
         _source_frame(),
         _source_frame(measured_offset=99.0),
         puf_donor=pd.DataFrame(),
@@ -793,7 +795,7 @@ def _run_checkpoint_fixture(
 
         return apply
 
-    result = pool_tool.build_multispine_pool(
+    result = in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
         _source_frame() if resume is None else None,
         (
             _source_frame(measured_offset=99.0, include_peridnum=False)
@@ -876,7 +878,7 @@ def _run_production_impute_checkpoint_fixture(
 
         return apply
 
-    return pool_tool.build_multispine_pool(
+    return in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
         _source_frame(),
         _source_frame(measured_offset=99.0),
         puf_donor=pd.DataFrame(),
@@ -2191,8 +2193,9 @@ def _install_stacked_entrypoint_stubs(
         passed=True,
         details={"fixture": True},
     )
-    # The tool's own call and its check's call, which reaches the gate on
-    # its module.
+    # The tool's own call, which compares a resumed checkpoint's receipt
+    # with the check's live output, and the location stage's check's call,
+    # which reaches the gate on its module.
     for namespace in (pool_tool, us_puma_ladder_module):
         monkeypatch.setattr(
             namespace,
@@ -2293,10 +2296,11 @@ def _install_stacked_entrypoint_stubs(
         )
 
     monkeypatch.setattr(pool_tool, "gap_fill_stacked_spine", gap_fill)
+    # The weights-audit stage's check calls the audit on its own module.
     monkeypatch.setattr(
-        pool_tool,
+        gates_module,
         "weights_audit_gate",
-        lambda _records: GateResult(name="fixture_weights", passed=True),
+        lambda fit_records: GateResult(name="weights_audit", passed=True),
     )
     monkeypatch.setattr(
         pool_tool,
@@ -2518,7 +2522,9 @@ def _install_stacked_entrypoint_stubs(
     ) -> GateResult:
         order.append("completeness")
         assert tail_manifest == {"fixture": "tail"}
-        return GateResult(name="fixture_completeness", passed=True)
+        if terminal == "completeness_raises":
+            raise ValueError("fixture completeness crash")
+        return GateResult(name="us_stacked_completeness", passed=True)
 
     def battery(
         _frame: Frame,
@@ -2529,25 +2535,32 @@ def _install_stacked_entrypoint_stubs(
         assert tail_manifest == {"fixture": "tail"}
         if terminal == "red":
             return GateResult(
-                name="fixture_battery",
+                name="us_by_origin_battery",
                 passed=False,
                 failures=("fixture terminal failure",),
             )
-        return GateResult(name="fixture_battery", passed=True)
+        return GateResult(name="us_by_origin_battery", passed=True)
 
     monkeypatch.setattr(pool_tool, "stacked_completeness_gate", completeness)
     monkeypatch.setattr(pool_tool, "by_origin_battery", battery)
+    # The end checks' stand-ins mint their checks' own names, as the check run
+    # requires, but no stacked authority receipt or evaluator seal; the
+    # manifest's validation of those is tested with the real checks in
+    # test_us_stacked_spine.py, so the tool's manifest emission here treats
+    # the two names as plain gates, as it treated the stand-ins' earlier
+    # fixture names.
+    monkeypatch.setattr(gates_module, "_STACKED_AUTHORITY_GATE_NAMES", frozenset())
 
     def immigration(_frame: Frame, *, time_period: int) -> GateResult:
         assert time_period == pool_tool.POOL_TIME_PERIOD
         order.append("immigration")
         if terminal == "immigration_red":
             return GateResult(
-                name="fixture_immigration",
+                name="immigration_composition",
                 passed=False,
                 failures=("fixture immigration terminal failure",),
             )
-        return GateResult(name="fixture_immigration", passed=True)
+        return GateResult(name="immigration_composition", passed=True)
 
     monkeypatch.setattr(pool_tool, "us_immigration_composition_gate", immigration)
     real_publish = pool_tool._write_stacked_outputs

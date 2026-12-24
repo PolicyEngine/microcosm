@@ -20,6 +20,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import microcosm.build.us_runtime.block_location as block_location_module
+from microcosm.build.check_run import StageBlockedError
+from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import h5_io
 from microcosm.build.us_runtime.block_location import (
     US_BLOCK_LOCATION_RULE_ID,
@@ -47,6 +50,11 @@ from test_support.microcosm_build.us_block_location import (
 from test_support.microcosm_build.us_multispine_pool_tool import (  # noqa: F401
     _stacked_main_argv,
     pool_tool,
+)
+from test_support.microcosm_build.us_pool_check_run import (
+    in_pool_check_run,
+    open_pool_check_run,
+    pool_check_results_path,
 )
 
 # The packaged 117th -> 119th crosswalk's digest, as its provenance records it
@@ -183,7 +191,11 @@ def _contract(pool_tool: ModuleType, ladder, *, seed: int = 11) -> dict:
 
 
 def _assign(pool_tool: ModuleType, ladder, *, seed: int = 11, frame=None):
-    return pool_tool._assign_stacked_household_block_location(
+    # The draw runs the pool's location stage, so it runs in a block_v1 pool
+    # check run, as the tool opens one before it.
+    return in_pool_check_run(
+        pool_tool._assign_stacked_household_block_location, block_location=True
+    )(
         _stacked_frame() if frame is None else frame,
         ladder=ladder,
         crosswalk=_crosswalk(ladder),
@@ -623,6 +635,49 @@ def test_block_draw_is_deterministic_and_seeded(pool_tool: ModuleType, ladder) -
         for seed in range(12, 20)
     }
     assert len(moved | {first["assigned_household_geography"]["sha256"]}) > 1
+
+
+def test_a_failed_block_location_check_stops_the_draw_at_its_stage(
+    pool_tool: ModuleType,
+    ladder,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The draw's checks run as the pool's ``pool.location`` stage: a failed
+    block check stops the build there, as its ValueError did."""
+
+    failing = GateResult(
+        name="us_block_location", passed=False, failures=("fixture block failure",)
+    )
+    # The check calls the block gate on its own module.
+    monkeypatch.setattr(
+        block_location_module,
+        "us_block_location_gate",
+        lambda *_args, **_kwargs: failing,
+    )
+
+    with (
+        open_pool_check_run(tmp_path, block_location=True),
+        pytest.raises(StageBlockedError) as raised,
+    ):
+        _assign(pool_tool, ladder)
+
+    assert "[us_pool_block_location] fixture block failure" in str(raised.value)
+    (part,) = json.loads(pool_check_results_path(tmp_path).read_text())["parts"]
+    assert part["stopped_at"] == "pool.location"
+    outcomes = {
+        outcome["entry"]: outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+    block = outcomes["us_pool_block_location"]
+    assert (block["status"], block["blocking"], block["failures"]) == (
+        "failed",
+        True,
+        ["fixture block failure"],
+    )
+    # The PUMA ladder check runs on the located households too, and passes.
+    assert outcomes["us_pool_puma_ladder"]["status"] == "passed"
 
 
 def test_asec_rows_without_a_pinned_source_year_fail_closed(

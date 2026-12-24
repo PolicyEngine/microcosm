@@ -23,7 +23,7 @@ import pytest
 from microcosm.build.check_run import CheckRun
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS, us_part_manifest
-from test_support.microcosm_build.us_gate_shadow import stand_in_gates
+from test_support.microcosm_build.us_tool_checks import stand_in_gates
 
 #: The part of us/checks.json the national release runs.
 NATIONAL_PART = "national"

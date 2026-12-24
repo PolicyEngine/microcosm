@@ -3,7 +3,7 @@
 ``us_base_check_outcomes_before_stage_by_stage.json`` holds what the base
 tool's old runner decided for each base entry, in each of several cases, with
 the stand-in check functions of
-``test_support/microcosm_build/us_gate_shadow.py``. These tests run the same
+``test_support/microcosm_build/us_tool_checks.py``. These tests run the same
 cases through the tool's ``run_stage`` places and compare, entry by entry, the
 status, the failure lines, whether the outcome blocks and whether a waiver
 excused it, and whether the run stopped. Moving the checks into one stage per
@@ -30,7 +30,7 @@ from test_support.microcosm_build.us_base_check_places import (
     us_base_entries,
     us_base_part_stages,
 )
-from test_support.microcosm_build.us_gate_shadow import (
+from test_support.microcosm_build.us_tool_checks import (
     load_us_gate_tool,
     stand_in_gates,
 )

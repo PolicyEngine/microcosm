@@ -92,7 +92,8 @@ uv run --no-sync python tools/preflight_uk_local_release_candidate.py --env \
 ```
 
 Fails closed and by name on a missing pin, a digest mismatch, or doctrine
-constants that are not the ruled ones.
+constants that are not the ruled ones (the parameters of the
+`uk_local_doctrine` and `uk_local_size_doctrine` entries in `uk/checks.json`).
 
 ## 2. Run the release candidate
 
@@ -155,7 +156,10 @@ bound spine's; `--n-clones` only asserts it. `--release-candidate` pins
 the doctrine (bound 10, `nation_nested_loss_family_sized_sqrt_count`, 2000
 epochs) and builds only on an unsampled spine of the local recipe (three FRS
 years at 5 clones), built as a release candidate, whose geography binding is
-a release's (microcosm#931, microcosm#1765).
+a release's (microcosm#931, microcosm#1765): entry
+`uk_local_household_base_release_candidate` of stage
+`calibration.household_base` decides it, and the build stops with the
+`calibration` part file written.
 The rotated holdout runs only with `--rotated-holdout` (an opt-in,
 report-only diagnostic; `--skip-holdout` no longer exists, and the national
 role refuses `--rotated-holdout`). The engine may resolve in a single block or
@@ -193,12 +197,13 @@ A run with `--rotated-holdout` also runs the holdout, which repeats the dense
 solve in each of its five folds, and in a sized build the size search and
 refit too. Since microcosm#901 the
 dense role runs through the [full-build graph](uk-full-build-graph.md): the
-candidate directory also holds `candidate.json`, `certification.json`,
+candidate directory also holds `candidate.json`,
 `operations.json` and the `build.json` completion marker, the graph store sits
 at `<candidate-dir>/.graph-store` unless `--graph-store` says otherwise, and
 `--input-h5` must be a spine whose gate manifest matches the branch's gate
-declarations and that is geography-first: the build refuses any other spine
-before it pins an input (microcosm#931).
+declarations and that is geography-first: stage `calibration.household_base`
+stops the build on any other spine before it composes the build's graph, with
+the `calibration` part file written (microcosm#931; 2.1 · 2).
 
 **Every row's figures ship (María's ruling of 2026-10-26).** The build no
 longer withholds the model figures of rows resting on fewer than ten source
@@ -273,9 +278,13 @@ uv run --no-sync python tools/draft_uk_dense_signoff.py --run-dir <build-1> \
   --gate-clock <planned build-2 gate clock> --out <outside-every-git-work-tree>/signoff
 ```
 
-**What the tool checks.** It reads the full gate report, the
-`*.local_gates.json`, `*.targets.csv`, `*.area_support.csv`, the Logbook row
-and the measure exclusions build 1's solve ran under. Those come from
+**What the tool checks.** It reads the full gate report, the `local` part's
+file (the one the candidate manifest lists in `outputs.local_check_results`,
+whose SHA-256 must match, or `*.local.check_results.json` for a build that
+stopped before export), the `*.local_gates.json` (for the Logbook
+attempt it is bound to), `*.targets.csv`, `*.area_support.csv`, the Logbook
+row and the measure exclusions build 1's solve ran under. The local entries'
+outcomes and the development-build test come from the part file. Those come from
 `rowwise_candidate_manifest.json`, or, when build 1's gates stopped it before
 the export, from `uk.full.target_compilation.surface.json`, which every build
 that reached the calibrated gates leaves. It refuses any of these:
@@ -501,7 +510,13 @@ engine-free tests evaluate the committed registers at today's date.
 uv run --no-sync python tools/preflight_uk_local_release_candidate.py --candidate-dir <candidate-dir>
 ```
 
-The pre-flight checks the manifest and the gate report for everything
+The pre-flight decides the `local_release` part of `uk/checks.json` on the
+manifest and writes `<candidate-dir>/local_release.check_results.json`; each
+failure names its entry. It reads the build's part files for `calibration`,
+`national`, `local` and `local_diagnostic`, which the manifest lists with
+their SHA-256 and size (`outputs.<part>_check_results`), and requires each to have
+finished as a release candidate with every stage passed. Between them, the
+pre-flight checks the manifest and the gate report for everything
 the contract will demand: release posture attested, shippable, every
 release-blocking gate passed, an exact engine population (a single block, or
 one block per clone that the build recorded exact), the doctrine values (for a

@@ -489,10 +489,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
-        # The gate battery in shadow beside today's US gates (#1585 item 11):
-        # compares verdicts and writes shadow files; no population treatment.
-        # Remains subject to the all-runtime source-identity scan.
-        "gate_shadow.py",
         "geography_ladder.py",
         "hours_worked.py",
         # Lists the engine columns a household pass reads, from the installed
@@ -549,6 +545,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "operator_boundary.py",  # Raw-stage validator; no population treatment.
         "org_wages.py",
         "parity_reference.py",
+        # The names the pool's records give its check verdicts (#1585 item
+        # 11); no population treatment. Remains subject to the all-runtime
+        # source-identity scan.
+        "pool_checks.py",
         # Reviewed held-out population-structure diagnostic over the written
         # H5; no population treatment.
         "population_structure_holdout.py",
@@ -4305,8 +4305,9 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # Schedule E line-32 and passive supplement (#1239). 83 adds
         # block_location.py and cps_source_geography.py, which the
         # --location-rule block_v1 household location reaches (#696). 86 adds
-        # battery_bindings.py, gate_scopes.py and gate_shadow.py, the gate
-        # battery the pool runs in shadow beside its gates (#1585 item 11);
+        # battery_bindings.py, gate_scopes.py and the module that ran the
+        # shared checks beside the pool's own to compare verdicts (#1585
+        # item 11);
         # battery_bindings.py is reached through check_registry (#2177).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
@@ -4324,6 +4325,10 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # puf_support.py (#2105). 94 adds scf_education_debt.py and
         # sipp_vehicles.py, whose rule names h5_io.py copies onto a written H5,
         # and scf_auto_loans.py, whose reference-person rule the first one uses.
+        # Still 94 when the pool's checks ran one stage at a time too: the
+        # module that compared the pool's verdicts with the shared checks'
+        # went, and pool_checks.py, which gives the stages' results the
+        # record names the pool's receipts use, came.
         assert len(runtime_graph) == 94, (
             f"{tool.name} must reach the pinned 94-module runtime graph; "
             f"reached {len(runtime_graph)}"

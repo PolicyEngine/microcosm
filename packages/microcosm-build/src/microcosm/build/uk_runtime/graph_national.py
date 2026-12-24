@@ -43,7 +43,6 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from microcosm.build.check_run import StageResult
 from microcosm.build.country_spec import load_country_spec
@@ -275,10 +274,11 @@ NATIONAL_READBACK_NODE = "uk.full.national.readback"
 #: which the build runs before its graph.
 NATIONAL_GATE_STAGE = "calibration.end"
 #: The conditions every run of the national build's calibration part states:
-#: the entries that apply to the national build run. Its runs are never a
-#: release candidate and never reduced.
+#: the entries that apply to the national build run, and it reads its
+#: household base from a file. Its runs are never a release candidate and
+#: never reduced.
 NATIONAL_CHECK_CONDITIONS: Mapping[str, bool] = MappingProxyType(
-    {"uk_national_role": True}
+    {"uk_household_base_from_file": True, "uk_national_role": True}
 )
 
 
@@ -911,9 +911,11 @@ def encode_uk_national_problem(
             f"{item.target.key}: {item.reason}" for item in problem.skipped
         )
         raise ValueError("National constraints failed to compile: " + failures)
-    clean = restore(prepared)
-    for entity in frame.entities:
-        pd.testing.assert_frame_equal(clean.table(entity), frame.table(entity))
+    # The restored frame holds the frame's own tables, which share their
+    # columns with the adapter's working tables, and restore refuses a raw
+    # write into any of them. Comparing the tables with the frame's would
+    # compare each column with itself.
+    restore(prepared)
     if len(problem.targets) != len(compiled.specs):
         raise ValueError(
             "UK national calibration matrix did not contain every activated "
@@ -1123,12 +1125,8 @@ def decode_national_result(context: KernelContext, frame: Frame):
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         context.artifacts["result"].payload, frame=initial_frame, problem=problem
@@ -1522,12 +1520,8 @@ def national_result_from_manifest(
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         store.load_bytes(dense["result"]), frame=initial_frame, problem=problem
@@ -1730,9 +1724,9 @@ def replay_uk_dense_gate_battery(
     under :data:`UK_DENSE_UNBOUND_RELEASE_ID`, and it is never shippable.
 
     A target filter that selects no local targets drops the local fit claim:
-    the graph excluded the local fit entries, and recording them as
-    ``not_applicable`` would read as shippable, so no report is written and
-    ``None`` is returned.
+    the graph recorded the local fit entries ``not_applicable`` (their run
+    condition ``uk_local_targets_selected`` is false), which would read as
+    shippable, so no report is written and ``None`` is returned.
     """
 
     from microcosm.build.gate_battery import (
@@ -1741,7 +1735,7 @@ def replay_uk_dense_gate_battery(
         GatePhaseReport,
     )
 
-    from .full_gates import uk_full_gate_scope_receipt
+    from .full_gates import UK_LOCAL_TARGETS_SELECTED, uk_full_gate_scope_receipt
     from .graph_terminal import decode_full_gate_report
 
     stage_reports, _ = decode_full_gate_report(gate_document)
@@ -1771,12 +1765,15 @@ def replay_uk_dense_gate_battery(
         raise ValueError(
             "The graph evaluated a local gate under a different declaration."
         )
+    # The replay runs only when the selection claims local fit, so the local
+    # fit entries apply (full_gates.uk_full_gate_conditions).
     battery = GateBatteryRun(
         gates,
         release_id=release_id or UK_DENSE_UNBOUND_RELEASE_ID,
         report_path=report_path,
         release_candidate=release_candidate,
         registry=check_bindings("uk"),
+        conditions={UK_LOCAL_TARGETS_SELECTED: True},
     )
     battery.record_phase(GatePhaseReport(stage, projected))
     battery.enforce(stage, mode=BlockingMode.MARKS_ARTIFACT)

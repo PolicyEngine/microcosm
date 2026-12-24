@@ -600,6 +600,16 @@ whole base. With `--release-manifest`, it also requires that release to record
 level for a build in a build folder, or in its `build` object for a build that
 keeps only its tag.
 
+**22 December 2026:** the preflight's seven checks are entries of
+`us/checks.json`, in its `release_check_preflight` part, and the preflight
+decides them through a check run that records them without stopping
+(microcosm#1585 item 11). Its exit codes, statuses and report are unchanged.
+With `--json-out`, it also writes the checks' results beside its report, as
+`<report stem>.check_results.json`. The capital-gains own-tail check is graded
+on every run, and is listed in the report on a new-lineage run only, as
+before; with a selection source its failure also fails the selection
+carryover check.
+
 **23 September 2026:** without a selection source the release runs its stages
 on every support copy the base carries, including the capital-gains own-tail
 copy (clone index 2) of each tail household. That copy keeps its source IDs and
