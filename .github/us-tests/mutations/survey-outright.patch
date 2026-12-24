@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: a survey household needs the three ASEC categories
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1768,7 +1768,7 @@
+     # also hold OWNED_OUTRIGHT, so only the other households need the exact set.
+     household_values = summary["survey_household_tenure_values"]
+     spm_values = summary["spm_tenure_values"]
+-    if set(household_values) != _EXPECTED_HOUSEHOLD_TENURE_VALUES:
++    if set(household_values) - {"OWNED_OUTRIGHT"} != _EXPECTED_HOUSEHOLD_TENURE_VALUES:
+         failures.append(
+             "survey household tenure_type does not carry the three locked ASEC "
+             f"categories: {household_values}."

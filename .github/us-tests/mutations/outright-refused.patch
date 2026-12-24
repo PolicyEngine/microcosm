@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: a tax-file copy may own its home outright
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1766,7 +1766,7 @@
+                 )
+     # The ASEC groups every owner under OWNED_WITH_MORTGAGE. A tax-file copy may
+     # also hold OWNED_OUTRIGHT, so only the other households need the exact set.
+-    household_values = summary["survey_household_tenure_values"]
++    household_values = summary["household_tenure_values"]
+     spm_values = summary["spm_tenure_values"]
+     if set(household_values) != _EXPECTED_HOUSEHOLD_TENURE_VALUES:
+         failures.append(
