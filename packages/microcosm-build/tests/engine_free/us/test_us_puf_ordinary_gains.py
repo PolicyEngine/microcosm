@@ -129,6 +129,10 @@ def _households(few_separate: bool = False) -> Frame:
     ).sort_values("unit", kind="stable", ignore_index=True)
     head = people["tax_unit_role_input"].eq("HEAD").to_numpy()
     dependent = people["tax_unit_role_input"].eq("DEPENDENT").to_numpy()
+    # A couple's gains are all the head's, all the spouse's, or shared.
+    of_spouse = np.where(spouse, np.array([0.0, 0.4, 1.0])[ids % 3], 0.0)
+    of_spouse = of_spouse[people["unit"] - 1]
+    share = np.where(head, 1.0 - of_spouse, np.where(dependent, 0.0, of_spouse))
     # The survey holds the tax file's gains below the ceiling and none above.
     below = np.flatnonzero(donor[[SHORT, LONG]].max(axis=1) <= 1.7e6)
     p = donor["weight"].to_numpy()[below]
@@ -151,8 +155,8 @@ def _households(few_separate: bool = False) -> Frame:
             "age": np.where(dependent, 17.0, 48.0),
             WAGES: np.where(dependent, 0.0, r.lognormal(10.5, 0.8, len(people))),
             INTEREST: 20.0,
-            SHORT: np.where(head, drawn[SHORT].to_numpy()[people["unit"] - 1], 0.0),
-            LONG: np.where(head, drawn[LONG].to_numpy()[people["unit"] - 1], 0.0)
+            SHORT: drawn[SHORT].to_numpy()[people["unit"] - 1] * share,
+            LONG: drawn[LONG].to_numpy()[people["unit"] - 1] * share
             + np.where(dependent & (r.random(len(people)) < 0.1), 300.0, 0.0),
             COLLECTIBLES: 0.0,
             DIRECT: 0.0,
@@ -220,6 +224,18 @@ def _transferred(case: str, level: str, separate: float = 0.0):
     )
 
 
+def _leveled(case: str, donor: pd.DataFrame):
+    """The step alone, on the copies of ``case`` beside another tax file."""
+
+    frame, manifest = _transferred(case, OFF)
+    return tail._level_ordinary_copies(
+        frame,
+        donor,
+        copied_ids=np.array([r["donor_source_id"] for r in manifest["records"]]),
+        ceiling=manifest["boundary"]["realized_boundary"],
+    )
+
+
 def _returns(frame: Frame) -> pd.DataFrame:
     """Each tax unit's half, weight and what its head and spouse hold."""
 
@@ -282,7 +298,10 @@ def test_each_sign_has_the_average_and_the_holders_of_the_rest(case, column, sig
     held = copies[sign * copies[column] > 0]
     source = rest[sign * rest[column] > 0]
     leg = "positive" if sign > 0 else "negative"
-    receipt = manifest["ordinary_copies"]["receipts"][column]["legs"][leg]
+    record = manifest["ordinary_copies"]["receipts"][column]
+    receipt = record["legs"][leg]
+    share = source["weight"].sum() / rest["weight"].sum()
+    assert record["donor_rates"][leg] == pytest.approx(share, rel=1e-12)
     if not len(held):
         # Finalization cuts long-term losses off, and nobody loses elsewhere.
         assert receipt["status"] in {"absent", "left_arm_lacks_leg"}
@@ -292,7 +311,6 @@ def test_each_sign_has_the_average_and_the_holders_of_the_rest(case, column, sig
         np.average(source[column], weights=source["weight"]), rel=1e-9
     )
     assert receipt["missing_share"] == 0.0
-    share = source["weight"].sum() / rest["weight"].sum()
     most = share * copies["weight"].sum() + copies["weight"].max()
     assert held["weight"].sum() <= most
 
@@ -337,6 +355,24 @@ def test_finalizations_quantile_bound_is_read_on_the_rest(monkeypatch):
     assert leg["holders_at_cap"] > 1 and leg["missing_share"] == 0.0
 
 
+def test_the_record_says_what_is_missing_where_every_holder_is_at_a_bound(monkeypatch):
+    # A bound far under the average leaves nobody to take what it cuts off.
+    monkeypatch.setattr(
+        tail, "puf_tax_detail_tail_bound_quantiles_identity", lambda: {LONG: 0.3}
+    )
+    frame, section = _leveled("right draws", _donor())
+    returns, rest = _returns(frame), _rest(_transferred("right draws", OFF)[1])
+    held = returns.loc[returns["half"].eq(1) & returns[LONG].gt(0)]
+    source = rest.loc[rest[LONG] > 0]
+    reached = np.average(held[LONG], weights=held["weight"]) / np.average(
+        source[LONG], weights=source["weight"]
+    )
+    leg = section["receipts"][LONG]["legs"]["positive"]
+    assert leg["holders_at_cap"] == len(held)
+    assert 0 < reached < 0.5
+    assert leg["missing_share"] == pytest.approx(1 - reached)
+
+
 def test_a_cap_binds_where_the_average_raises_the_draws():
     _, manifest = _transferred("the average raises the draws", ON)
     leg = manifest["ordinary_copies"]["receipts"][LONG]["legs"]["positive"]
@@ -369,6 +405,26 @@ def test_only_the_ordinary_copies_gains_move(case):
             new.loc[~ordinary, moving], old.loc[~ordinary, moving], check_exact=True
         )
         assert (new.loc[ordinary, moving] != old.loc[ordinary, moving]).any().any()
+
+
+def test_a_couple_keeps_the_split_of_its_gains():
+    before, after = (
+        _transferred("right draws", level)[0].table("person") for level in (OFF, ON)
+    )
+    role = before["tax_unit_role_input"]
+    copies = before[puf.support_clone_index_column("person")].eq(1)
+    copies &= role.ne("DEPENDENT")
+    unit = before.loc[copies, "person_tax_unit_id"]
+    for column in (SHORT, LONG):
+        old, new = before.loc[copies, column], after.loc[copies, column]
+        whole = new.groupby(unit).transform("sum")
+        np.testing.assert_allclose(
+            new * old.groupby(unit).transform("sum"), old * whole, rtol=1e-9
+        )
+    # Some spouses hold all of a couple's long-term gain and some a part of it.
+    spouses = role[copies].eq("SPOUSE") & new.ne(0)
+    assert (spouses & new.eq(whole)).any() and (spouses & new.ne(whole)).any()
+    assert (new[spouses] != old[spouses]).all()
 
 
 def test_off_is_the_transfer_without_the_step(monkeypatch):
@@ -477,17 +533,43 @@ def test_short_term_holders_keep_the_lowest_draws_whatever_the_amount():
     assert draws[held["kept"]].max() < draws[~held["kept"]].min()
 
 
-def test_long_term_holders_with_a_part_of_it_come_first():
-    held = _kept("too many holders", LONG)
-    after = _returns(_transferred("too many holders", ON)[0]).loc[held.index]
-    part = after[COLLECTIBLES].gt(0) | after[SECTION_1250].gt(0)
+@pytest.mark.parametrize("one_part_in", [1, 4])
+def test_long_term_holders_with_a_part_of_it_come_first(one_part_in):
+    # Where few returns in the tax file hold a part, the step takes most parts
+    # off, and a holder that lost its part takes its turn with the others.
+    donor, parts = _donor(), [COLLECTIBLES, SECTION_1250]
+    keeps = np.arange(len(donor)) % one_part_in == 0
+    donor = donor.assign(**{name: donor[name].where(keeps, 0.0) for name in parts})
+    before = _returns(_transferred("too many holders", OFF)[0])
+    held = before.loc[before["half"].eq(1) & before[LONG].gt(0)]
+    after = _returns(_leveled("too many holders", donor)[0]).loc[held.index]
+    held = held.assign(kept=after[LONG] > 0)
+    part = after[parts].gt(0).any(axis=1)
     assert part.any() and held.loc[part, "kept"].all()
     others = held.loc[~part]
+    if one_part_in > 1:
+        lost = others.loc[others[parts].gt(0).any(axis=1), "kept"]
+        assert lost.any() and not lost.all()
     assert 0 < others["kept"].sum() < len(others)
     draws = keyed_tie_uniforms(
         others["source"].to_numpy(), seed=26, salt="puf_ordinary_gains_carriers"
     )
     assert draws[others["kept"]].max() < draws[~others["kept"]].min()
+
+
+def test_a_sign_with_few_returns_gives_no_share_and_no_level():
+    donor = _donor()
+    few = donor[DIRECT].gt(0).cumsum().le(5)
+    frame, section = _leveled(
+        "right draws", donor.assign(**{DIRECT: donor[DIRECT].where(few, 0.0)})
+    )
+    record = section["receipts"][DIRECT]
+    leg = record["legs"]["positive"]
+    assert leg["status"] == "pinned" and leg["withheld"]
+    assert record["donor_rates"]["positive"] is None
+    assert leg["factor"] is leg["arm_over_donor_level_before"] is None
+    returns = _returns(frame)
+    assert returns.loc[returns["half"].eq(1), DIRECT].gt(0).any()
 
 
 _amounts = st.lists(

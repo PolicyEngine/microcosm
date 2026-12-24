@@ -198,6 +198,16 @@ case "$LOCATION_RULE" in
   legacy|block_v1) ;;
   *) echo "LOCATION_RULE must be legacy or block_v1" >&2; exit 64 ;;
 esac
+# The returns whose capital gains the base's ordinary PUF copies stand for
+# (docs/us-puf-donor-aging.md). rest_of_tax_file counts the returns that the
+# capital gains tail copies once; whole_tax_file counts them twice, as bases
+# did before that step. Empty, the default, passes nothing, so the base tool's
+# own default stands and a commit from before the step stays free of a blocker.
+: "${PUF_GAINS_LEVEL:=}"
+case "$PUF_GAINS_LEVEL" in
+  ""|rest_of_tax_file|whole_tax_file) ;;
+  *) echo "PUF_GAINS_LEVEL must be empty, rest_of_tax_file or whole_tax_file" >&2; exit 64 ;;
+esac
 # The release reads these two from its environment. Export a settings-file
 # value so the stages see what --resolve checked.
 [ -z "${MICROCOSM_TELEMETRY_REQUIRED+set}" ] || export MICROCOSM_TELEMETRY_REQUIRED
@@ -276,6 +286,7 @@ BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-s
 # block_v1 passes two more flags. Checking them only then keeps a legacy build
 # of a commit from before #1047 free of a blocker.
 [ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
+[ -n "$PUF_GAINS_LEVEL" ] && BASE_FLAGS="$BASE_FLAGS --puf-gains-level"
 RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --export-input-mass-reference-record --out --release-id --checkpoint-root --seed"
 [ "$ROUTE_A_STAGING" = 0 ] && RELEASE_FLAGS="$RELEASE_FLAGS --no-staging"
 [ "$MODE" = sample ] && RELEASE_FLAGS="$RELEASE_FLAGS --sample-receipt"
@@ -755,6 +766,20 @@ base_location_args() {
       --assign-congressional-districts --congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
       --congressional-district-seed 0 --block-ladder-artifact "$LADDER")
   fi
+}
+
+# Stops the run unless the base it would keep was built with this run's
+# PUF_GAINS_LEVEL: a base's name and commit don't tell the levels apart, so the
+# release would read the other one without a word. A Modal base has no
+# COMMAND.json and was built with the tool's own default.
+refuse_other_gains_level() {
+  local kept=
+  if [ -f "$RUN/base-sup/COMMAND.json" ]; then
+    kept=$("$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; f="--puf-gains-level"; print(a[a.index(f)+1] if f in a else "")' "$RUN/base-sup/COMMAND.json") \
+      || fail "cannot read the base's command in $RUN/base-sup/COMMAND.json"
+  fi
+  [ "$kept" = "$PUF_GAINS_LEVEL" ] \
+    || fail "the base in $RUN was built with PUF_GAINS_LEVEL=${kept:-(empty)}, not ${PUF_GAINS_LEVEL:-(empty)}: build this one in another run root (RUN_ROOT), or restore the setting"
 }
 
 # A new build's ID, in the release tool's default shape:
@@ -1540,10 +1565,11 @@ elif ! stage_done base; then
     --asec-education-source "2023=$EDU/asecpub24csv.zip" --asec-education-source "2024=$EDU/asecpub25csv.zip" \
     --asec-education-source "2025=$EDU/asecpub26csv.zip" \
     --target-year 2024 --seed 0 --n-estimators 32 \
-    "${BASE_LOCATION_ARGS[@]}" \
+    "${BASE_LOCATION_ARGS[@]}" ${PUF_GAINS_LEVEL:+--puf-gains-level "$PUF_GAINS_LEVEL"} \
     --out "$BASE_OUT"
   run_stage base 0
 fi
+if [ "$MODE" != sample ] && [ -z "${BASE_FROM_RUN:-}" ]; then refuse_other_gains_level; fi
 [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
 if [ -n "${BASE_FROM_RUN:-}" ]; then
   # Another run's base is hashed on every start. This run records its digest
