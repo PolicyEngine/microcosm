@@ -25,10 +25,10 @@ from microcosm.build.us_runtime.support_provenance import (
 )
 from microcosm.build.us_runtime.unit_placement import TAX_UNIT_ROLE_COLUMN
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
-from test_support.microcosm_build.us_gate_shadow import load_us_gate_tool
 from test_support.microcosm_build.us_national_gate_battery import (
     open_national_check_run,
 )
+from test_support.microcosm_build.us_tool_checks import load_us_gate_tool
 
 BASE = "us_base_dependent_drawn_income"
 NATIONAL = "us_national_dependent_drawn_income"
