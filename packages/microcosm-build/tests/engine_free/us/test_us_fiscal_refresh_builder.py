@@ -10743,6 +10743,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_with_aca_marketplace_source_outputs",
         fake_with_aca_outputs,
     )
+    monkeypatch.setattr(
+        builder, "_with_aca_2024_unchanged", lambda frame, **_options: (frame, {})
+    )
+    monkeypatch.setattr(
+        builder, "_aca_2024_changes", lambda frame, **_options: pd.DataFrame()
+    )
 
     def fake_health_input_signal_gate(frame):
         calls = captured.setdefault("health_input_gate_calls", 0) + 1
