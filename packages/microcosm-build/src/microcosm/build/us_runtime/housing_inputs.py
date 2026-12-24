@@ -176,6 +176,9 @@ ACS_RENT_PREDICTORS: tuple[str, ...] = (
 )
 _ACS_RENT_TENURE_FILTER = "RENTED"
 _ACS_OWNER_TENURE_FILTER = "OWNED_WITH_MORTGAGE"
+# A tax-file copy of a Census record can also own its home outright. The survey's
+# own answer doesn't tell the two apart.
+_HOMEOWNER_TENURES = frozenset({"OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT"})
 _SPM_HOUSING_ASSISTANCE_TENURE_FILTER = "RENTER"
 _DONOR_WEIGHT_COLUMN = "household_weight"
 _DONOR_ALLOCATION_COLUMN = "rent_is_allocated"
@@ -1387,17 +1390,16 @@ def with_us_housing_inputs(
 ) -> Frame:
     """Materialize source-backed housing and tenure inputs on a US frame.
 
-    A frame that already passes the signal gate returns unchanged. Any other
-    frame gets all six inputs again. ASEC supplies tenure and assistance.
-    Separate ACS models draw rent for renter heads, in 2022 dollars, and property
-    tax for owner heads, in ``time_period`` dollars. Callers gate the result.
+    Every frame gets all six inputs again, even one that passes the signal gate:
+    an amount doesn't say which year's dollars it is in. ASEC supplies tenure and
+    assistance. Separate ACS models draw rent for renter heads, in 2022 dollars,
+    and property tax for owner heads, in ``time_period`` dollars. Callers gate
+    the result.
     """
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US housing inputs require the US schema.")
     us_housing_inputs_stage_spec()
-    if us_housing_inputs_signal_gate(frame).passed:
-        return frame
     growth = _acs_owner_growth(time_period)
     carried = derive_us_housing_inputs(frame)
     heads = _recipient_head_features(carried)
@@ -1487,7 +1489,8 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         else 0.0
     )
     tax_mean = float(weights @ owner_tax) / owner_weight if owner_weight > 0 else 0.0
-    tax_file_owners = household_ids.isin(membership[tax_file & owner]).to_numpy()
+    homeowner = person_tenure.isin(_HOMEOWNER_TENURES).to_numpy()
+    tax_file_owners = household_ids.isin(membership[tax_file & homeowner]).to_numpy()
     tax_file_paying = household_ids.isin(
         membership[tax_file & (taxes > 0.0)]
     ).to_numpy()
@@ -1564,6 +1567,12 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
             np.count_nonzero(survey & ~np.isfinite(taxes))
         ),
         "negative_real_estate_taxes": int(np.count_nonzero(survey & (taxes < 0))),
+        "nonfinite_tax_file_real_estate_taxes": int(
+            np.count_nonzero(tax_file & ~np.isfinite(taxes))
+        ),
+        "negative_tax_file_real_estate_taxes": int(
+            np.count_nonzero(tax_file & (taxes < 0))
+        ),
         "positive_real_estate_taxes_nonhead": int(
             np.count_nonzero(positive_tax & ~head)
         ),
@@ -1679,6 +1688,11 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
         ("positive_rent_nonrenter", "positive rent outside renter households"),
         ("nonfinite_real_estate_taxes", "nonfinite survey real_estate_taxes"),
         ("negative_real_estate_taxes", "negative survey real_estate_taxes"),
+        (
+            "nonfinite_tax_file_real_estate_taxes",
+            "nonfinite tax-file real_estate_taxes",
+        ),
+        ("negative_tax_file_real_estate_taxes", "negative tax-file real_estate_taxes"),
         (
             "positive_real_estate_taxes_nonhead",
             "positive real_estate_taxes on survey non-heads",

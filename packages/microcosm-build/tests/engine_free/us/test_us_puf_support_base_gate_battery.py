@@ -476,18 +476,26 @@ def test_the_reduction_changes_no_outcome_of_the_base_checks(
     assert (reduced_stop is None) is (not failing)
 
 
-def test_the_housing_hint_follows_a_housing_block(tmp_path, monkeypatch, base) -> None:
-    stand_in_gates(monkeypatch, "base", base)
-    args = _args(tmp_path)
-    entry = _ENTRIES["us_base_housing_inputs_pre_clone"]
-    with base._base_check_run(args):
-        _run_stages(base, args, before=entry.phase)
-        stand_in_gates(monkeypatch, "base", base, failing={entry.gate})
-        with pytest.raises(SystemExit) as stopped:
-            base._base_check(entry.phase, object(), hint=base._HOUSING_RESTORATION_HINT)
-    message = str(stopped.value)
-    assert "[us_base_housing_inputs_pre_clone]" in message
-    assert message.endswith("\n" + base._HOUSING_RESTORATION_HINT)
+def test_the_housing_draw_needs_the_acs_donor_whatever_the_base_holds(
+    monkeypatch, base
+) -> None:
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(base, "load_acs_2022_rent_donor", lambda path: f"donor {path}")
+    monkeypatch.setattr(
+        base,
+        "with_us_housing_inputs",
+        lambda frame, *, seed, time_period, acs_rent_donor: (
+            calls.append((frame, seed, time_period, acs_rent_donor)) or "drawn"
+        ),
+    )
+    args = SimpleNamespace(acs_h5=None, seed=7, target_year=2024)
+    with pytest.raises(ValueError, match="need --acs-h5"):
+        base._with_drawn_housing_inputs(args, "a base that already passes")
+    assert calls == []
+    args.acs_h5 = "acs.h5"
+    drawn = base._with_drawn_housing_inputs(args, "a base that already passes")
+    assert drawn == ("drawn", "donor acs.h5")
+    assert calls == [("a base that already passes", 7, 2024, "donor acs.h5")]
 
 
 def test_the_single_process_build_opens_a_check_run_around_its_pipeline(

@@ -1146,7 +1146,8 @@ def test_rent_alone_cannot_skip_property_tax(
     assert restored.table("person").real_estate_taxes.tolist() == (
         [0.0] * 5 + [4_000.0] * 15
     )
-    assert with_us_housing_inputs(restored, **kwargs) is restored
+    again = with_us_housing_inputs(restored, **kwargs)
+    pd.testing.assert_frame_equal(again.table("person"), restored.table("person"))
 
 
 def test_property_tax_gate_counts_only_survey_owner_households() -> None:
@@ -1242,6 +1243,65 @@ def test_property_tax_refuses_a_year_without_census_totals(year: int) -> None:
         with_us_housing_inputs(
             _frame(), seed=0, time_period=year, acs_rent_donor=_donor()
         )
+
+
+@pytest.mark.parametrize("year", [2021, 2023, 2025])
+def test_a_passing_frame_does_not_hide_a_year_without_census_totals(year: int) -> None:
+    passing = with_us_housing_inputs(
+        _frame(), seed=0, time_period=2024, acs_rent_donor=_donor(), n_estimators=3
+    )
+    assert us_housing_inputs_signal_gate(passing).passed
+    with pytest.raises(ValueError, match=rf"\[2022, 2024\], not {year}"):
+        with_us_housing_inputs(
+            passing, seed=0, time_period=year, acs_rent_donor=_donor()
+        )
+
+
+def test_a_passing_frame_in_another_years_dollars_is_drawn_again() -> None:
+    drawn = dict(seed=0, acs_rent_donor=_donor(), n_estimators=3)
+    old = with_us_housing_inputs(_frame(), time_period=2022, **drawn)
+    fresh = with_us_housing_inputs(_frame(), time_period=2024, **drawn)
+    gate = us_housing_inputs_signal_gate
+    assert gate(old).passed and gate(fresh).passed
+    means = [gate(x).details["real_estate_taxes_owner_mean"] for x in (old, fresh)]
+    assert means[1] > means[0] * 1.05
+    moved = with_us_housing_inputs(old, time_period=2024, **drawn)
+    pd.testing.assert_frame_equal(moved.table("person"), fresh.table("person"))
+
+
+@pytest.mark.parametrize("tenure", ["OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT"])
+@pytest.mark.parametrize("amount", [np.nan, np.inf, -np.inf, -1.0])
+def test_property_tax_gate_rejects_unusable_tax_file_amounts(
+    tenure: str, amount: float
+) -> None:
+    frame = _frame_with_members([1] * 20, order_seed=8)
+    people = frame.table("person")
+    heads, ids = people.is_household_head, people.person_household_id
+    cloned = clone_us_frame_for_puf_support(
+        frame.with_columns(
+            "person",
+            pre_subsidy_rent=np.where(heads & ids.le(4), 12_000.0, 0.0),
+            real_estate_taxes=np.where(heads & ids.ge(6), 4_000.0, 0.0),
+        )
+    )
+    person, household = cloned.table("person"), cloned.table("household")
+    puf = person[support_channel_column("person")].eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+    copies = household.household_id.isin(person.person_household_id[puf])
+    owned = household.tenure_type.eq("OWNED_WITH_MORTGAGE")
+    household.loc[copies & owned, "tenure_type"] = tenure
+    sound = cloned.replace_tables(household=household)
+    details = us_housing_inputs_signal_gate(sound).details
+    # Both kinds of owner count: 15 homes, and nobody else pays.
+    assert details["real_estate_taxes_tax_file_owner_share"] == 1.0
+    assert details["positive_real_estate_taxes_tax_file_nonowner_households"] == 0
+    # A renter in the tax-file half, whom the share leaves out.
+    renter = person.index[puf & person.real_estate_taxes.eq(0)][0]
+    person.loc[renter, "real_estate_taxes"] = amount
+    gate = us_housing_inputs_signal_gate(
+        cloned.replace_tables(person=person, household=household)
+    )
+    kind = "negative" if np.isfinite(amount) else "nonfinite"
+    assert f"{kind} tax-file real_estate_taxes: 1." in gate.failures
 
 
 @pytest.mark.parametrize(

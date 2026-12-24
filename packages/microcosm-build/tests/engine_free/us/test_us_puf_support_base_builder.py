@@ -3844,7 +3844,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         assert prior_year_income_calls == [("cps", 7, 2024)]
         assert prior_year_income_gate_frames == []
         assert prior_year_income_reconciliation_frames == []
-        assert housing_gate_frames == ["relationship-inputs", "housing-direct"]
+        assert housing_gate_frames == ["housing-direct"]
     else:
         assert child_support_calls == [
             ("housing-direct", 7, 2024),
@@ -3856,11 +3856,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         ]
         assert prior_year_income_gate_frames == ["prior-year-puf"]
         assert prior_year_income_reconciliation_frames == ["prior-year-puf"]
-        assert housing_gate_frames == [
-            "relationship-inputs",
-            "housing-direct",
-            "prior-year-puf",
-        ]
+        assert housing_gate_frames == ["housing-direct", "prior-year-puf"]
     expected_disability_calls = [("child-support-direct", 7, 2024)]
     if failing_gate not in {"child_support", "wic_claim"}:
         expected_disability_calls.append(("child-support-puf", 7, 2024))

@@ -597,9 +597,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--acs-h5",
         type=Path,
         help=(
-            "SHA-pinned processed ACS 2022 ARRAYS artifact used by the "
-            "housing/rent stage. Required unless --base-h5 already carries "
-            "a green housing-input surface."
+            "SHA-pinned processed ACS 2022 ARRAYS artifact. Required: the "
+            "housing stage draws rent and property tax from it for every base."
         ),
     )
     parser.add_argument("--out", required=True, type=Path)
@@ -1770,11 +1769,28 @@ _GATE_WAIVER_FLAGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("us_base_geography_ladder", "us_base_block_location"),
     ),
 )
-_HOUSING_RESTORATION_HINT = (
-    "The housing inputs were not already green and --acs-h5 was not "
-    "provided; exact pre_subsidy_rent restoration requires the pinned ACS "
-    "2022 donor."
-)
+
+
+def _with_drawn_housing_inputs(
+    args: argparse.Namespace, base: Frame
+) -> tuple[Frame, pd.DataFrame]:
+    """Draw the housing inputs, whatever the base already holds.
+
+    A base that passes the housing check can still carry an earlier year's
+    property tax, because an amount doesn't say which year's dollars it is in.
+    """
+
+    if args.acs_h5 is None:
+        raise ValueError(
+            "The housing inputs need --acs-h5, the pinned ACS 2022 donor. The "
+            "build draws rent and property tax again for every base, because a "
+            "stored amount doesn't say which year's dollars it is in."
+        )
+    donor = load_acs_2022_rent_donor(args.acs_h5)
+    housed = with_us_housing_inputs(
+        base, seed=args.seed, time_period=args.target_year, acs_rent_donor=donor
+    )
+    return housed, donor
 
 
 def _gate_waivers(args: argparse.Namespace) -> dict[str, tuple[str, ...]]:
@@ -1908,26 +1924,23 @@ def _step_check_run(
         yield run
 
 
-def _base_stage(
-    stage: str, evidence: object, *, hint: str | None = None
-) -> StageResult:
+def _base_stage(stage: str, evidence: object) -> StageResult:
     """Run ``stage``'s checks here; the run stops the build when one blocks.
 
     Returns the stage's result, for the build's own records. A stop writes
-    the check results, then exits with the stop's message, followed by
-    ``hint`` when ``stage`` itself blocked.
+    the check results, then exits with the stop's message.
     """
 
     try:
         return run_stage(stage, evidence)
     except StageBlockedError as blocked:
-        raise SystemExit(blocked.message_at(stage, hint)) from blocked
+        raise SystemExit(str(blocked)) from blocked
 
 
-def _base_check(stage: str, evidence: object, *, hint: str | None = None) -> GateResult:
+def _base_check(stage: str, evidence: object) -> GateResult:
     """The verdict of the one entry of ``stage``, run as :func:`_base_stage`."""
 
-    (verdict,) = _base_stage(stage, evidence, hint=hint).verdicts.values()
+    (verdict,) = _base_stage(stage, evidence).verdicts.values()
     return verdict
 
 
@@ -2832,25 +2845,8 @@ def _run_all_steps(
         time_period=args.target_year,
     )
     medicare_take_up_gate = _base_check("base.medicare_take_up_pre_clone", base)
-    acs_rent_donor: pd.DataFrame | None = None
-    housing_hint: str | None = None
-    if not us_housing_inputs_signal_gate(base).passed:
-        # Not a verdict: whether the housing inputs need restoring from the
-        # ACS donor. The check run evaluates the entry once, below, on the
-        # frame the build goes on with.
-        if args.acs_h5 is None:
-            housing_hint = _HOUSING_RESTORATION_HINT
-        else:
-            acs_rent_donor = load_acs_2022_rent_donor(args.acs_h5)
-            base = with_us_housing_inputs(
-                base,
-                seed=args.seed,
-                time_period=args.target_year,
-                acs_rent_donor=acs_rent_donor,
-            )
-    housing_inputs_gate = _base_check(
-        "base.housing_inputs_pre_clone", base, hint=housing_hint
-    )
+    base, acs_rent_donor = _with_drawn_housing_inputs(args, base)
+    housing_inputs_gate = _base_check("base.housing_inputs_pre_clone", base)
     base = with_us_eligibility_inputs(
         base,
         seed=args.seed,
@@ -4118,24 +4114,9 @@ def _pre_clone_enrichment_stage(
     signals["medicare_take_up_input_signal"] = _checked_gate_payload(
         _base_check("base.medicare_take_up_pre_clone", base)
     )
-    acs_rent_donor: pd.DataFrame | None = None
-    housing_hint: str | None = None
-    if not us_housing_inputs_signal_gate(base).passed:
-        # Not a verdict: whether the housing inputs need restoring from the
-        # ACS donor. The check run evaluates the entry once, below, on the
-        # frame the build goes on with.
-        if args.acs_h5 is None:
-            housing_hint = _HOUSING_RESTORATION_HINT
-        else:
-            acs_rent_donor = load_acs_2022_rent_donor(args.acs_h5)
-            base = with_us_housing_inputs(
-                base,
-                seed=args.seed,
-                time_period=args.target_year,
-                acs_rent_donor=acs_rent_donor,
-            )
+    base, acs_rent_donor = _with_drawn_housing_inputs(args, base)
     signals["housing_inputs_signal"] = _checked_gate_payload(
-        _base_check("base.housing_inputs_pre_clone", base, hint=housing_hint)
+        _base_check("base.housing_inputs_pre_clone", base)
     )
     base = with_us_eligibility_inputs(
         base,
