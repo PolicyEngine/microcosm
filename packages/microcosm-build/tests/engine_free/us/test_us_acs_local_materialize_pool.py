@@ -38,9 +38,11 @@ import hashlib
 import importlib.util
 import os
 import re
+import sys
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -187,7 +189,9 @@ def _local_worker(module, files, specs, *, batch: int = 3):
     """A chunk-pool worker, built in this process as the shared loader builds
     it in a worker, with no reviewed null to fill."""
 
-    return module._LocalMaterializeWorker(files, specs, batch, True, None, {})
+    return module._LocalMaterializeWorker(
+        files, specs, batch, True, None, {}, module._installed_engine_version()
+    )
 
 
 def test_a_worker_refuses_a_chunk_file_whose_bytes_changed(tmp_path) -> None:
@@ -250,6 +254,7 @@ def test_a_worker_hands_the_engine_pass_its_chunk_with_the_reviewed_nulls_filled
         True,
         None,
         {"person": {"employment_income": (0.0, float)}},
+        module._installed_engine_version(),
     )
     frame_table = Frame.table
     monkeypatch.setattr(
@@ -556,12 +561,84 @@ def test_the_chunk_workers_are_started_by_the_shared_worker_loader(
     assert sha256 == runs.module._LOCAL_TOOL_SHA256
     assert loader_setup is None
     assert worker_class == "_LocalMaterializeWorker"
-    files, specs, batch, refuse, worker_setup, fills = options["initargs"][5:]
+    files, specs, batch, refuse, worker_setup, fills, engine = options["initargs"][5:]
     assert len(files) == len(_CHUNK_SIZES)
     assert (batch, refuse, worker_setup) == (_BATCH, True, install_stand_ins_in_worker)
     # The reviewed-null fills, which each worker applies to its chunks: none
     # for the fixture frame.
     assert fills == {}
+    assert engine == runs.module._installed_engine_version()
+
+
+@pytest.mark.parametrize("setting", ["serial", "2"])
+def test_a_chunk_worker_made_on_another_engine_computes_nothing(
+    setting, monkeypatch, tmp_path
+) -> None:
+    """A worker compares the policyengine-us version the stage started on with
+    the one installed when the worker is made, in a pool's process or in this
+    one, and refuses another before its first chunk, naming both."""
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    log_directory = tmp_path / "engine-log"
+    log_directory.mkdir()
+    monkeypatch.setenv(CALL_LOG, str(log_directory))
+    installed = runs.module._installed_engine_version()
+    with (
+        runs.prepared(
+            workers=_planning(runs.module, setting),
+            batch_parent=tmp_path / "chunks",
+            worker_setup=install_stand_ins_in_worker,
+            engine_version="0.0.1",
+        ) as chunks,
+        pytest.raises(
+            RuntimeError, match=f"changed from 0.0.1 to {installed} while this"
+        ),
+        chunks,
+    ):
+        chunks.materialize()
+    assert call_log(log_directory) == {}
+
+
+def test_a_worker_in_this_process_refuses_another_engine_this_process_loaded(
+    monkeypatch, tmp_path
+) -> None:
+    """A run without a pool computes with the engine this process loaded
+    before the worker was made, which stays loaded when the first version is
+    installed again."""
+
+    sparse_tests = _load_sparse_cd_tests()
+    module = sparse_tests._load_tool_module()
+    monkeypatch.setitem(
+        sys.modules, "policyengine_us", SimpleNamespace(__version__="0.0.2")
+    )
+    installed = module._installed_engine_version()
+    with pytest.raises(RuntimeError, match=f"changed from {installed} to 0.0.2 while"):
+        _local_worker(module, (), ())
+
+
+def test_a_worker_refuses_a_chunk_computed_on_another_engine(
+    monkeypatch, tmp_path
+) -> None:
+    """A pool's worker is made before its process loads the engine, so one
+    that another version answered is refused after its chunk, though the
+    version the stage started on is the one installed at both checks."""
+
+    sparse_tests = _load_sparse_cd_tests()
+    module = sparse_tests._load_tool_module()
+    fixtures = sparse_tests._load_fixtures()
+    written = HouseholdBatchFiles(
+        tmp_path, iter(_chunks(fixtures)), label="Fixture chunk", writer="fixture"
+    )
+    worker = _local_worker(module, written.files, _layout_specs(sparse_tests, fixtures))
+
+    def loads_another_engine(*_arguments, **_options) -> None:
+        engine = SimpleNamespace(__version__="0.0.2")
+        monkeypatch.setitem(sys.modules, "policyengine_us", engine)
+
+    monkeypatch.setattr(module, "_materialize_chunk", loads_another_engine)
+    installed = module._installed_engine_version()
+    with pytest.raises(RuntimeError, match=f"changed from {installed} to 0.0.2 while"):
+        worker.run(0)
 
 
 def test_a_run_held_for_free_memory_gives_the_serial_target_matrix(

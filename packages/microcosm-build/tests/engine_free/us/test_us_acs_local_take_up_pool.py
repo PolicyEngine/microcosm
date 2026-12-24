@@ -74,8 +74,10 @@ import importlib.util
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -348,6 +350,7 @@ class _TakeUpRuns:
         batch_parent: Path,
         workers=None,
         hh_chunk: int = _HH_CHUNK,
+        engine_version: str | None = None,
         report_pool=None,
     ):
         """The take-up steps' context over the staging H5, with its batch
@@ -361,6 +364,7 @@ class _TakeUpRuns:
             batch_parent=batch_parent,
             workers=workers,
             worker_setup=install_stand_ins_in_worker,
+            engine_version=engine_version,
             report_pool=report_pool,
         )
 
@@ -706,6 +710,66 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
                     batch,
                     column,
                 )
+
+
+@pytest.mark.parametrize("setting", ["serial", "2"])
+def test_a_take_up_worker_made_on_another_engine_computes_nothing(
+    setting, monkeypatch, tmp_path
+) -> None:
+    """A worker compares the policyengine-us version materialize started on
+    with the one installed when the worker is made, in a pool's process or in
+    this one, and refuses another before its first batch, naming both."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    log_directory = tmp_path / "engine-log"
+    log_directory.mkdir()
+    monkeypatch.setenv(CALL_LOG, str(log_directory))
+    installed = runs.module._installed_engine_version()
+    with (
+        runs.engine(
+            batch_parent=tmp_path / "batches",
+            workers=_planning(runs.module, setting),
+            engine_version="0.0.1",
+        ) as engine,
+        pytest.raises(
+            RuntimeError, match=f"changed from 0.0.1 to {installed} while this"
+        ),
+    ):
+        runs.module._with_local_ssi_medicaid_take_up(
+            runs.frame(), seed=5, targets=runs.targets, engine=engine
+        )
+    assert call_log(log_directory) == {}
+
+
+@pytest.mark.parametrize("method", ["run", "compute"])
+def test_a_take_up_worker_refuses_a_batch_computed_on_another_engine(
+    method, monkeypatch
+) -> None:
+    """A pool's worker is made before its process loads the engine, so one
+    that another version answered is refused after its batch, though the
+    version the stage started on is the one installed at both checks. A pool
+    calls ``run``, and a run in this process ``compute``."""
+
+    module = load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    class _LoadsAnotherEngine:
+        def __init__(self, *_arguments, **_options) -> None:
+            pass
+
+        def run(self, _unit) -> None:
+            engine = SimpleNamespace(__version__="0.0.2")
+            monkeypatch.setitem(sys.modules, "policyengine_us", engine)
+
+        compute = run
+
+    monkeypatch.setattr(release, "_InputRunWorker", _LoadsAnotherEngine)
+    installed = module._installed_engine_version()
+    worker = module._StagingBatchWorker(
+        (), "december_ssi_amounts", {}, None, {}, None, installed
+    )
+    with pytest.raises(RuntimeError, match=f"changed from {installed} to 0.0.2 while"):
+        getattr(worker, method)(None)
 
 
 def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(

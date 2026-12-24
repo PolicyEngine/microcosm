@@ -473,7 +473,7 @@ def _run_materialize(
         "_require_local_spm_units",
         "_require_staging_engine",
     ):
-        monkeypatch.setattr(module, check, lambda *_a: None)
+        monkeypatch.setattr(module, check, lambda *_a, **_k: None)
     # microcosm#1720: materialize compiles the feed once for both take-up
     # stages, and the invented feed is not a ledger feed.
     monkeypatch.setattr(

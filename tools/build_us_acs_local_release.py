@@ -3205,6 +3205,7 @@ class _MaterializeChunks:
         workers: _LocalPoolPlanning | None,
         batch_parent: Path,
         worker_setup: Callable[[ModuleType], None] | None,
+        engine_version: str,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         self._frame = frame
@@ -3222,6 +3223,7 @@ class _MaterializeChunks:
         self._workers = workers
         self._batch_parent = Path(batch_parent)
         self._worker_setup = worker_setup
+        self._engine_version = engine_version
         self._report_pool = report_pool
         # A copy: a view would keep the frame's household columns in memory
         # after the frame is dropped.
@@ -3376,6 +3378,7 @@ class _MaterializeChunks:
             self._refuse,
             None,
             self._fills,
+            self._engine_version,
         )
         assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
         for chunk_index in range(len(self._files)):
@@ -3440,6 +3443,7 @@ class _MaterializeChunks:
                 self._refuse,
                 self._worker_setup,
                 self._fills,
+                self._engine_version,
             ),
             describe_unit=lambda _position, chunk_index: (
                 f"materialize chunk {chunk_index + 1}/{n_chunks}"
@@ -3495,7 +3499,10 @@ class _LocalMaterializeWorker:
     or ``None``, is called with the national release tool, whose functions
     the chunks run, before the first chunk. ``fills`` holds, per table, each
     column's fill value and value type as :class:`ReviewedFill` holds them,
-    decided from every chunk's null counts (tracker task 3.1 · 8)."""
+    decided from every chunk's null counts (tracker task 3.1 · 8).
+    ``engine_version`` is the policyengine-us version the stage started on. The
+    worker refuses another when it is made, and again after each chunk, by when
+    this process has loaded the engine (:func:`_require_started_engine`)."""
 
     def __init__(
         self,
@@ -3505,11 +3512,14 @@ class _LocalMaterializeWorker:
         refuse_population_aggregates: bool | None,
         worker_setup: Callable[[ModuleType], None] | None,
         fills: Mapping[str, Mapping[str, tuple[object, type | None]]],
+        engine_version: str,
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
         if worker_setup is not None:
             worker_setup(release_tool)
+        _require_started_engine(engine_version)
+        self._engine_version = engine_version
         self._release_tool = release_tool
         self._chunks = HouseholdBatchFiles.written(
             files,
@@ -3574,6 +3584,7 @@ class _LocalMaterializeWorker:
             refuse_population_aggregates=self._refuse,
             expected_compiled_names=expected_compiled_names,
         )
+        _require_started_engine(self._engine_version)
         del chunk
         gc.collect()
         return dataclasses.replace(
@@ -3599,6 +3610,7 @@ def prepare_materialize_chunks(
     workers: _LocalPoolPlanning | None = None,
     batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    engine_version: str | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> _MaterializeChunks:
     """Divide the frame's households into chunks for the engine pass, to be
@@ -3649,6 +3661,10 @@ def prepare_materialize_chunks(
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first chunk; tests install a
     fake engine with it.
+
+    ``engine_version`` is the policyengine-us version the stage started on, by
+    default the one installed now. A chunk worker that finds another one
+    returns no values (:func:`_require_started_engine`).
 
     With ``workers`` and ``report_pool``, the chunks hand ``report_pool``
     their stage's name (``materialize_chunks``) and ``{"plan": ...}`` once
@@ -3711,6 +3727,9 @@ def prepare_materialize_chunks(
         workers=workers,
         batch_parent=Path(batch_parent),
         worker_setup=worker_setup,
+        engine_version=(
+            _installed_engine_version() if engine_version is None else engine_version
+        ),
         report_pool=report_pool,
     )
 
@@ -4604,12 +4623,15 @@ def _load_calibrated_columns(
     )
 
 
-def _open_calibrated_households(path: Path):
-    """The calibrated H5, opened to be read some households at a time."""
+def _open_calibrated_households(path: Path, *, expected_sha256: str):
+    """The calibrated H5, opened to be read some households at a time.
+
+    A file whose bytes are not ``expected_sha256`` is refused.
+    """
 
     from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
 
-    return LegacyCalibratedUSH5Households(Path(path))
+    return LegacyCalibratedUSH5Households(Path(path), expected_sha256=expected_sha256)
 
 
 def _load_staging_columns(
@@ -5575,7 +5597,10 @@ class _StagingBatchWorker:
     whose bytes differ, as the national input runs' workers do, since its
     per-batch functions compute every take-up value. ``None``, which only a
     run in the build process passes, imports the tool it already holds;
-    every caller names one or the other.
+    every caller names one or the other. ``engine_version`` is the
+    policyengine-us version the stage started on. The worker refuses another
+    when it is made, and again after each batch, by when this process has
+    loaded the engine (:func:`_require_started_engine`).
     """
 
     def __init__(
@@ -5586,6 +5611,7 @@ class _StagingBatchWorker:
         worker_setup: Callable[[ModuleType], None] | None,
         fills: Mapping[str, Mapping[str, tuple[object, object]]],
         national_tool: tuple[str, str, str] | None,
+        engine_version: str,
     ) -> None:
         if national_tool is None:
             import build_us_fiscal_refresh_release as release_tool
@@ -5598,6 +5624,8 @@ class _StagingBatchWorker:
             release_tool = loaded_release_tool(module_name, path, sha256=sha256)
         if worker_setup is not None:
             worker_setup(release_tool)
+        _require_started_engine(engine_version)
+        self._engine_version = engine_version
         self._fills = {
             entity: {
                 column: ReviewedFill(fill_value, value_type)
@@ -5628,13 +5656,17 @@ class _StagingBatchWorker:
         """The batch's values, or the failure that stopped it, as the
         national tool's worker gives them."""
 
-        return self._worker.run(unit)
+        result = self._worker.run(unit)
+        _require_started_engine(self._engine_version)
+        return result
 
     def compute(self, unit: InputRunUnit):
         """The unit's values, computed in this process; what its batch
         raises is raised as it is (``_InputRunWorker.compute``)."""
 
-        return self._worker.compute(unit)
+        values = self._worker.compute(unit)
+        _require_started_engine(self._engine_version)
+        return values
 
 
 class _TakeUpEngineRuns:
@@ -5675,10 +5707,13 @@ class _TakeUpEngineRuns:
     that moment, the set's batches and the largest batch's households.
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first batch; tests install
-    stand-in engines with it. With ``workers`` and ``report_pool``, each run
-    hands ``report_pool`` its stage's name and ``{"plan": ...}`` once it is
-    planned, and, for a pooled plan, its plan and the pool's report
-    (``pool_report_record``) once the pool has closed (tracker task 3.1 · 2).
+    stand-in engines with it. ``engine_version`` is the policyengine-us version
+    the stage started on, by default the one installed now; a run's worker that
+    finds another one returns no values (:func:`_require_started_engine`). With
+    ``workers`` and ``report_pool``, each run hands ``report_pool`` its stage's
+    name and ``{"plan": ...}`` once it is planned, and, for a pooled plan, its
+    plan and the pool's report (``pool_report_record``) once the pool has
+    closed (tracker task 3.1 · 2).
     """
 
     def __init__(
@@ -5692,6 +5727,7 @@ class _TakeUpEngineRuns:
         summary: dict | None = None,
         workers: _LocalPoolPlanning | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
+        engine_version: str | None = None,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         self.staging_h5 = Path(staging_h5)
@@ -5702,6 +5738,9 @@ class _TakeUpEngineRuns:
         self.batch_parent = Path(batch_parent)
         self.workers = workers
         self.worker_setup = worker_setup
+        self.engine_version = (
+            _installed_engine_version() if engine_version is None else engine_version
+        )
         self.report_pool = report_pool
         self._sets: list[_StagingBatchFiles] | None = None
         self._frame_person_ids: np.ndarray | None = None
@@ -6240,7 +6279,13 @@ class _TakeUpFrameRuns:
 
         # The build process's own national tool: nothing to check it against.
         worker = _StagingBatchWorker(
-            staging_set.files.files, run, arguments, None, fills, None
+            staging_set.files.files,
+            run,
+            arguments,
+            None,
+            fills,
+            None,
+            self._engine.engine_version,
         )
         for unit in units:
             values = worker.compute(unit)
@@ -6293,6 +6338,7 @@ class _TakeUpFrameRuns:
                         str(Path(release_tool.__file__).resolve()),
                         release_tool._RELEASE_TOOL_SHA256,
                     ),
+                    engine.engine_version,
                 ),
             ),
         )
@@ -7265,8 +7311,9 @@ def do_materialize(
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
-    _require_staging_engine(staging_summary)
+    # Read once: the staging check, every worker and the run identity use it.
     engine_version = _installed_engine_version()
+    _require_staging_engine(staging_summary, installed=engine_version)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
     # decides, so it can run while the new donor's evidence is reviewed;
@@ -7344,6 +7391,7 @@ def do_materialize(
         workers=materialize_workers,
         batch_parent=args.checkpoint_dir,
         worker_setup=worker_setup,
+        engine_version=engine_version,
         report_pool=report_pool,
     ) as take_up_engine:
         frame, ssi_medicaid = _with_local_ssi_medicaid_take_up(
@@ -7452,6 +7500,7 @@ def do_materialize(
             batch_parent=args.checkpoint_dir,
             report_pool=report_pool,
             worker_setup=worker_setup,
+            engine_version=engine_version,
         ) as chunks:
             frame = chunks.frame_after_chunks(frame)
             # The chunk files are written. Refuse a staging H5 that changed
@@ -7550,14 +7599,10 @@ def do_materialize(
         key: holdout[key]
         for key in ("unit", "salt", "fraction", "held_units", "held_targets")
     }
-    # Each worker process loads the engine from disk when it starts, so one
-    # installed during the run may have answered some of the chunks.
-    if _installed_engine_version() != engine_version:
-        raise SystemExit(
-            f"policyengine-us changed from {engine_version} to "
-            f"{_installed_engine_version()} while materialize ran, so this "
-            "checkpoint may hold answers of both. Re-run --stage materialize."
-        )
+    # The workers checked the engine they ran on. This process loads one too,
+    # for the reviewed-null rules and the county AGI pass, and an engine
+    # replaced after the last chunk shows only here.
+    _require_started_engine(engine_version, refusal=SystemExit)
     (args.checkpoint_dir / "run_identity.json").write_text(
         json.dumps(
             {
@@ -10394,14 +10439,24 @@ def do_qa(args) -> None:
     from microcosm.build.us_runtime.base_pool import spine_column
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
-    # The calibrated file holds the take-up materialize assigned, so qa refuses
-    # it on another engine before the first engine pass. The rest of the
-    # identity is recorded, not re-verified: finalize and package verify it,
-    # and refuse a run that has none.
-    qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
-    if qa_identity:
-        _require_materialize_engine(qa_identity)
-    with _open_calibrated_households(args.out_h5) as households:
+    # The reports name this checkpoint's materialization, so before the file is
+    # opened it has to be the one this checkpoint's calibrate stage wrote, as
+    # finalize and package require. One left from an earlier materialization
+    # holds the take-up that one assigned.
+    identity = _verify_run_identity(args)
+    artifact_sha256 = _sha256(args.out_h5)
+    _require_current_artifact(
+        identity,
+        consumer_export=_load_json(args.checkpoint_dir / "consumer_export.json"),
+        summary=_load_json(args.checkpoint_dir / "calibration_summary.json"),
+        spine_qa=None,
+        out_h5=args.out_h5,
+        out_h5_sha256=artifact_sha256,
+        stage="qa",
+    )
+    with _open_calibrated_households(
+        args.out_h5, expected_sha256=artifact_sha256
+    ) as households:
         # The whole load read these tags before the first engine pass; a file
         # without them is refused at the same point.
         if spine_column("person") not in households.columns("person"):
@@ -10483,8 +10538,7 @@ def do_qa(args) -> None:
             if entry["person_weight"]
             else 0.0
         )
-    run_identity_sha256 = _run_identity_digest(qa_identity) if qa_identity else None
-    artifact_sha256 = _sha256(args.out_h5)
+    run_identity_sha256 = _run_identity_digest(identity)
     # microcosm#1712: the SNAP reports first, so spine_qa.json, written last,
     # records the bytes of each.
     composition = _qa_snap_composition(
@@ -10509,7 +10563,7 @@ def do_qa(args) -> None:
     )
     roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
     roles = json.loads(roles_path.read_text()) if roles_path.exists() else []
-    take_up = qa_identity.get("acs_local_ssi_medicaid_take_up") or {}
+    take_up = identity.get("acs_local_ssi_medicaid_take_up") or {}
     ssa_ssi = ssa_ssi_comparison(
         ssi_totals,
         ssa_rows=[
@@ -13142,6 +13196,33 @@ def _require_staging_engine(
             "inputs its own engine defines, so re-run staging on this engine "
             "(the summary's engine_versions)."
         )
+
+
+def _require_started_engine(
+    started_on: str, *, refusal: type[BaseException] = RuntimeError
+) -> None:
+    """Refuse to go on with another policyengine-us than the one the run
+    started on.
+
+    It compares the installed version and, in a process that has already loaded
+    the engine, the loaded one, which stays what it was when another is
+    installed. Each worker of materialize, and of the county AGI pre-check's
+    take-up runs, calls this when it is made, in a pool's process or in the
+    run's own. A pool's worker loads the engine with its first batch or chunk,
+    so each calls it again after every one, before it hands back the values.
+    Materialize also calls it before it writes the run identity. A pool passes
+    on what a worker raises only if that is an ``Exception``, which
+    ``SystemExit`` is not, so the workers raise ``RuntimeError``.
+    """
+
+    loaded = getattr(sys.modules.get("policyengine_us"), "__version__", started_on)
+    for found in (_installed_engine_version(), loaded):
+        if found != started_on:
+            raise refusal(
+                f"policyengine-us changed from {started_on} to {found} while "
+                "this was running, so its results may hold answers of both. "
+                "Run it again."
+            )
 
 
 def _require_materialize_engine(identity: dict) -> None:

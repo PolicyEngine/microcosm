@@ -1083,8 +1083,12 @@ record one of the four modes, before any release directory exists.
 `run_identity.json` names the policyengine-us version materialize ran on
 (`engine_versions`). Calibrate, qa, finalize and package refuse a checkpoint of
 another version, or one that names none, because its target matrix and take-up
-are that engine's answers. Materialize stops without writing the identity when
-the installed version changed while it ran.
+are that engine's answers. Materialize reads the version it records when it
+starts. Each worker that computes take-up batches or household chunks, in a pool
+or in materialize's own process, compares that version with the one installed
+when the worker is made and again after each batch or chunk, and stops the run
+if they differ. Materialize compares them again before it writes the identity. A
+process that has already loaded the engine also compares the version it loaded.
 
 `state_cd` runs also record:
 
@@ -1108,12 +1112,14 @@ the installed version changed while it ran.
   `spine_qa.json` records the run-identity digest and the sha256 of the bytes
   it loaded, and the sha256 of each SNAP report QA writes beside it
   (`us_snap_caseload_composition_holdout.json` and `us_snap_state_fit.json`,
-  microcosm#1712). Before any release directory exists, finalize and package
-  refuse an H5 whose bytes are not the export's, an export and summary that
-  describe different weights (a recalibration that stopped part way), and QA
-  evidence from another materialization or of other bytes; package also
-  refuses a recorded SNAP report whose bytes changed. The H5's path is not
-  compared; its sha binds the bytes wherever they are reached from.
+  microcosm#1712). QA before it opens the H5, and finalize and package before
+  any release directory exists, refuse an export from another materialization,
+  an H5 whose bytes are not the export's, and an export and summary that
+  describe different weights (a recalibration that stopped part way). Finalize
+  and package also refuse QA evidence from another materialization or of other
+  bytes, and package refuses a recorded SNAP report whose bytes changed. The
+  H5's path is not compared; its sha binds the bytes wherever they are reached
+  from.
 - A new materialize deletes the previous calibration outputs, consumer
   export, spine QA with its SNAP reports, and gate report. A solve deletes
   the previous summary, diagnostics, consumer export, null-fill manifest and

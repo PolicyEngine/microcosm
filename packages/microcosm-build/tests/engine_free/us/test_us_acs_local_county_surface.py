@@ -2004,7 +2004,7 @@ def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
 ) -> None:
     """microcosm#1661: --county-drop-empty-soi-rows is removed.
 
-    Calibrate, finalize and package load the run identity through
+    Calibrate, qa, finalize and package load the run identity through
     _verify_run_identity, which refuses an identity materialized with the
     flag (the County Files proof of concept's) before any other work, instead
     of ignoring the field. Materialize no longer takes the flag.

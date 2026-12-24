@@ -464,9 +464,33 @@ def _snap_qa_frame(*, households, spm_unit_columns, person_spines=None):
     )
 
 
+def _write_qa_receipts(module, args) -> None:
+    """Write what qa binds the calibrated H5 to: the run identity materialize
+    writes, added to one the test wrote, and calibrate's export and summary."""
+
+    checkpoint = args.checkpoint_dir
+    identity = {
+        **module._load_json(checkpoint / "run_identity.json"),
+        "staging_sha256": module._sha256(args.staging_h5),
+        "target_roles_sha256": "roles",
+        "engine_versions": _this_engine(module),
+    }
+    export = {
+        "run_identity_sha256": module._run_identity_digest(identity),
+        "out_h5_sha256": module._sha256(args.out_h5),
+        "weights_sha256": "weights",
+    }
+    for name, receipt in (
+        ("run_identity.json", identity),
+        ("consumer_export.json", export),
+        ("calibration_summary.json", {"weights_sha256": "weights"}),
+    ):
+        (checkpoint / name).write_text(json.dumps(receipt))
+
+
 def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frames=None):
-    """Write ``frame`` as the calibrated H5 and run do_qa on it under a fake
-    engine; return (calls, payload).
+    """Write ``frame`` as the calibrated H5, with its receipts, and run do_qa
+    on it under a fake engine; return (calls, payload).
 
     qa reads the file one household chunk at a time; the whole-frame load
     fails the test. ``engine_frames``, when given, receives each frame the
@@ -534,10 +558,104 @@ def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frame
         "_load_staging_frame",
         lambda *_a, **_k: pytest.fail("qa loaded the whole calibrated frame"),
     )
-    monkeypatch.setattr(module, "_sha256", lambda *_a, **_k: "artifact-sha")
-    args = SimpleNamespace(out_h5=out_h5, hh_chunk=hh_chunk, checkpoint_dir=tmp_path)
+    staging = tmp_path / "staging.h5"
+    staging.write_bytes(b"staging")
+    args = SimpleNamespace(
+        staging_h5=staging, out_h5=out_h5, hh_chunk=hh_chunk, checkpoint_dir=tmp_path
+    )
+    _write_qa_receipts(module, args)
     module.do_qa(args)
     return calls, json.loads((tmp_path / "spine_qa.json").read_text())
+
+
+def _no_run_identity(checkpoint: Path, out_h5: Path) -> str:
+    (checkpoint / "run_identity.json").unlink()
+    return "run --stage materialize first"
+
+
+def _rematerialized(checkpoint: Path, out_h5: Path) -> str:
+    # Materialize removes the calibrate stage's receipts, not the exported H5.
+    path = checkpoint / "run_identity.json"
+    identity = {**json.loads(path.read_text()), "target_roles_sha256": "new"}
+    path.write_text(json.dumps(identity))
+    (checkpoint / "consumer_export.json").unlink()
+    (checkpoint / "calibration_summary.json").unlink()
+    return "re-run --stage calibrate before --stage qa"
+
+
+def _an_earlier_materialization_s_export(checkpoint: Path, out_h5: Path) -> str:
+    path = checkpoint / "run_identity.json"
+    identity = {**json.loads(path.read_text()), "target_roles_sha256": "new"}
+    path.write_text(json.dumps(identity))
+    return "was written for another materialization"
+
+
+def _another_calibrated_file(checkpoint: Path, out_h5: Path) -> str:
+    out_h5.write_bytes(b"earlier")
+    return "is not the calibrated H5 this checkpoint's calibrate stage wrote"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        _no_run_identity,
+        _rematerialized,
+        _an_earlier_materialization_s_export,
+        _another_calibrated_file,
+    ],
+)
+def test_do_qa_opens_only_the_file_this_checkpoint_s_calibrate_stage_wrote(
+    tmp_path, monkeypatch, spoil
+) -> None:
+    """The reports name the checkpoint's materialization, so qa refuses a
+    calibrated H5 its receipts don't bind to it, as finalize and package do."""
+
+    module = _load_tool_module()
+    args = SimpleNamespace(
+        staging_h5=tmp_path / "staging.h5",
+        out_h5=tmp_path / "calibrated.h5",
+        checkpoint_dir=tmp_path,
+    )
+    args.staging_h5.write_bytes(b"staging")
+    args.out_h5.write_bytes(b"calibrated")
+    _write_qa_receipts(module, args)
+    monkeypatch.setattr(
+        module,
+        "_open_calibrated_households",
+        lambda *_a, **_k: pytest.fail("qa opened the file"),
+    )
+    with pytest.raises(SystemExit, match=spoil(tmp_path, args.out_h5)):
+        module.do_qa(args)
+
+
+@requires_pytables
+def test_do_qa_reads_only_the_bytes_it_checked_against_the_receipts(
+    tmp_path, monkeypatch
+) -> None:
+    """A calibrated H5 replaced between qa's check and its read is refused
+    before any engine pass."""
+
+    module = _load_tool_module()
+    require_current = module._require_current_artifact
+
+    def checked_then_replaced(identity, **options) -> None:
+        require_current(identity, **options)
+        with options["out_h5"].open("ab") as file:
+            file.write(b"replaced")
+
+    monkeypatch.setattr(module, "_require_current_artifact", checked_then_replaced)
+    engine_frames: list = []
+    with pytest.raises(ValueError, match="is not the file the caller hashed"):
+        _run_snap_qa(
+            module,
+            _composition_qa_frame(),
+            tmp_path,
+            monkeypatch,
+            hh_chunk=6,
+            engine_frames=engine_frames,
+        )
+    assert engine_frames == []
+    assert not (tmp_path / "spine_qa.json").exists()
 
 
 @requires_pytables
@@ -865,7 +983,8 @@ def test_do_qa_writes_the_snap_composition_for_every_row_and_each_spine(
     assert report["enforced"] is False
     assert report["used_for_calibration"] is False
     assert report["issue"] == "microcosm#1712"
-    assert report["artifact_sha256"] == "artifact-sha"
+    artifact_sha = module._sha256(tmp_path / "calibrated.h5")
+    assert payload["artifact_sha256"] == report["artifact_sha256"] == artifact_sha
     assert payload["snap_reports"][module.QA_SNAP_COMPOSITION_FILENAME] == (
         module._sha256(path)
     )
@@ -900,7 +1019,7 @@ def test_do_qa_writes_the_snap_composition_for_every_row_and_each_spine(
     )
     assert fit["status"] == "available"
     assert fit["composition_status"] == "available"
-    assert fit["artifact_sha256"] == "artifact-sha"
+    assert fit["artifact_sha256"] == artifact_sha
     california, texas = fit["states"]
     assert california["households"]["final_estimate"] == 9.0
     # California receives on units 1 (donor, weight 1, $120) and 4 (ACS,
@@ -1209,12 +1328,7 @@ def test_do_qa_records_ssi_against_ssa_by_state_and_age_band(
         {"age_band": "65_plus", "label": "Ages 65+", "national_target": 8.0},
     ]
     (tmp_path / "run_identity.json").write_text(
-        json.dumps(
-            {
-                "engine_versions": _this_engine(module),
-                "acs_local_ssi_medicaid_take_up": {"ssi": {"bands": bands}},
-            }
-        )
+        json.dumps({"acs_local_ssi_medicaid_take_up": {"ssi": {"bands": bands}}})
     )
 
     calls, payload = _run_snap_qa(module, frame, tmp_path, monkeypatch, hh_chunk=2)
@@ -14096,7 +14210,9 @@ def _run_materialize_for_outputs(
     fraction, workers, county, hh_chunk = (
         _MATERIALIZE_CONFIGURATIONS[configuration] if settings is None else settings
     )
-    module = _load_tool_module()
+    # Not _load_tool_module: a pool worker loads the tool afresh and compares the
+    # engine it finds installed with the one this process does.
+    module = load_tool_module()
     # Loading the tool puts tools/ on the import path.
     import build_us_fiscal_refresh_release as fiscal
 
@@ -14651,6 +14767,82 @@ def test_materialize_fills_nulls_from_the_summary_it_checked(
     )
     assert json.loads(summary_path.read_text())["reviewed_engine_input_nulls"] == []
     assert digests == _MATERIALIZE_OUTPUT_DIGESTS[configuration]
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    ("runs", "worker"),
+    [
+        ("_TakeUpEngineRuns", "_StagingBatchWorker"),
+        ("prepare_materialize_chunks", "_LocalMaterializeWorker"),
+    ],
+)
+def test_materialize_refuses_an_engine_replaced_and_put_back_while_it_ran(
+    runs, worker, materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """Another policyengine-us is installed when the take-up runs, or the
+    chunks, are prepared, and the first one is put back once their first worker
+    is made. The stage finds the same version when it starts and ends, so only
+    a worker told the version of the start can refuse. The staging check is
+    given that version too."""
+
+    installed = ["2.0.0"]
+    staging_checked = []
+
+    def prepare(module) -> None:
+        prepare_runs = getattr(module, runs)
+
+        def replaced_then_prepared(*arguments, **options):
+            installed[0] = "2.0.1"
+            return prepare_runs(*arguments, **options)
+
+        class _PutBackOnceMade(getattr(module, worker)):
+            def __init__(self, *arguments) -> None:
+                try:
+                    super().__init__(*arguments)
+                finally:
+                    installed[0] = "2.0.0"
+
+        monkeypatch.setattr(module, runs, replaced_then_prepared)
+        monkeypatch.setattr(module, worker, _PutBackOnceMade)
+        monkeypatch.setattr(module, "_installed_engine_version", lambda: installed[0])
+        monkeypatch.setattr(
+            module,
+            "_require_staging_engine",
+            lambda _summary, *, installed: staging_checked.append(installed),
+        )
+
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(RuntimeError, match="changed from 2.0.0 to 2.0.1 while"):
+        _run_materialize_for_outputs(
+            monkeypatch, materialize_staging, checkpoint, "f001", prepare=prepare
+        )
+    assert installed == staging_checked == ["2.0.0"]
+    assert not (checkpoint / "run_identity.json").exists()
+
+
+@requires_pytables
+def test_materialize_hands_its_pool_workers_the_engine_it_started_on(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """This process finds one version whenever it looks, and the pool's workers
+    find the one installed here, so the first take-up pool stops the stage."""
+
+    def prepare(module) -> None:
+        monkeypatch.setattr(module, "_installed_engine_version", lambda: "0.0.1")
+
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(
+        RuntimeError, match="A worker failed while starting: .*changed from 0.0.1 to"
+    ):
+        _run_materialize_for_outputs(
+            monkeypatch,
+            materialize_staging,
+            checkpoint,
+            "f001-2-workers",
+            prepare=prepare,
+        )
+    assert not (checkpoint / "run_identity.json").exists()
 
 
 class _StoppedAfterTakeUpError(Exception):
