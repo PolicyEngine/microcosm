@@ -12,8 +12,8 @@ row entitlement. The real Brussels rules give the fixture's unenrolled
 20-year-olds zero entitlement.
 
 The graph test runs one Adam step with fixture solver settings. The first real
-build runs with the engineering settings in ``be/calibration_settings.json``,
-copied from NZ after #1918. Those settings fall outside the method-card rulings.
+build runs with the engineering settings in ``be/calibration_settings.json``.
+Those settings fall outside the method-card rulings.
 """
 
 import gzip

@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "169006dd512be4518bb942d16cd928ba7fa239db67fb2cbd57ee85d92ee1a68c",
+  "fingerprint": "eaa27065c6f684cfb71849e9f48c43ca704b5a2e13e6699a18c0b004fe5bdb31",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -39,7 +39,7 @@
     "axiom_input_closure.json": "d98c53616cb05b30d8076ff252ae5d9bd6f67d609fe96beed08ae6a033d426c0",
     "axiom_rules_bindings.json": "c5e084c8f385901597c8101935848aa8709b7a48d62a5c6c9cd804808ce9e1ed",
     "calibration_bindings.json": "cad9a3f28af3b849606213fb0d7d56d8bdacb2c736326ef7029a113fa6c991e2",
-    "calibration_settings.json": "4560fad18d452d746127c4dca07145dc1d1598666d887c8f2580a8490a52ccda",
+    "calibration_settings.json": "36c8a41aeb0ffb704dcacb11bf1ac53cfb2c91e9308f4cf25aeb77e26df94526",
     "checks.json": "a65e197e887cc5e71998ae580c0851a2385de3fecf501592599fa77144c1717d",
     "chronicle_feed.json": "291d9858510ec80baac4536bf4f821f85966f57f0a72be700889bbfeed0a4f4e",
     "concept_mapping.json": "a9c5cc70ab4310b51e47f7f265307278603eccf40f8f8a20b0783afaab17dea9",
@@ -64,7 +64,7 @@
     "release_contract.json": "ccf3ed4a1e982feef1297a4daa79809e87742052c4b9a253398d7b396a7f18ef",
     "scenarios.json": "084fc6f93df161de06285e58f9c8806db9c32c27da56c90d9ac9a37bdfe47abb",
     "source_stages.json": "7c80c105b9db653feae078faeb15ff10300043db93b791bad35193b604db42b2",
-    "spec/bundle.yaml": "f598bf2e98929cd60db5c0b119078dcc2616768f82b3e6b2c05a8ec710b38891",
+    "spec/bundle.yaml": "dbca782ab04f21ac29bc9e5c5c19b47990384cf42d345968a12c6dbcd319e33c",
     "spec/catalogs.yaml": "94007509bbdd81cf9180e4dd1df41e07b9feabce8b3a906f603bfeb513417e23",
     "spec/geography.yaml": "f72c6f74cbb964c5f0a16e1d8ed3842fe433650aff491b3295042a51246e9690",
     "spec/sources.yaml": "e7f6a19a678d76f88c6661d46cd90c6b42691cdf65827982b56763ce423fe8a9",

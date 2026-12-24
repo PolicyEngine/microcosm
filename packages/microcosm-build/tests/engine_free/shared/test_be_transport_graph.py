@@ -94,7 +94,7 @@ def test_calibration_bindings_match_the_adopted_statbel_cells():
     )
 
 
-def test_solver_settings_copy_nz_after_uniform_design_weights():
+def test_solver_settings_are_the_reviewed_engineering_values():
     settings = _read("calibration_settings")
     assert set(settings) == {
         "version",
@@ -112,7 +112,7 @@ def test_solver_settings_copy_nz_after_uniform_design_weights():
     assert "d3517" in reference_method_card["note"]
     assert {name: settings[name] for name in settings["reasons"]} == {
         "epochs": 3000,
-        "learning_rate": 0.15,
+        "learning_rate": 0.02,
         "mass": "free",
         "max_weight_ratio": 4,
         "weight_anchor": "design",
