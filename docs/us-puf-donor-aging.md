@@ -267,10 +267,12 @@ A return shows property tax only when it itemizes. An owner household matched
 to any other return would end with none, though 95% of owners in the American
 Community Survey pay some (microcosm#2242). After the pin, a copied household
 that owns its home and has no property tax gets back the amounts its people
-held in the survey. The test is on the whole household, so a home where any
-return drew an amount keeps what was drawn. Whatever else the return drew
-doesn't matter. Renters stay at zero, and so does an owner whose survey amount
-is zero. The pin runs first, so these amounts don't move the level it sets.
+held in the survey. Only a filer can hold property tax on a copy, so an amount
+that a dependent held goes to the head of the return that claims them. The test
+is on the whole household, so a home where any return drew an amount keeps what
+was drawn. Whatever else the return drew doesn't matter. Renters stay at zero,
+and so does an owner whose survey amount is zero. The pin runs first, so these
+amounts don't move the level it sets.
 
 The receipt counts the homes filled and the owners still at zero. It withholds
 a group with fewer homes than the donor-aging receipt floor. The primary PUF

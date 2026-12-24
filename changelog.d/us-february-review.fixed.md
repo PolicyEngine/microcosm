@@ -1,0 +1,1 @@
+On US tax-file copies, the survey property tax that a home gets back when no return in it drew any now goes to a filer (microcosm#2242). When the owner is a dependent, such as a disabled adult whose parent in the home claims them, the head of that return holds it. The base build's check on dependents refused such a home before.
