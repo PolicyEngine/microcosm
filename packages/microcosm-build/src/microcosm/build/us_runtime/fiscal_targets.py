@@ -690,6 +690,8 @@ def compile_us_fiscal_target_registry(
         references,
         country="us",
     )
+    if attainment_targets:
+        _require_one_s1501_row_per_merged_class(references, materialized_facts)
     if student_loan_plan is not None:
         # FSA references resolve at their own reference quarter; the plan
         # moves them to the build period at their reconciled values
@@ -5319,6 +5321,60 @@ def _s1501_constraint_class(fact: object) -> str:
     return ",".join(values) if values else "all"
 
 
+def _require_one_s1501_row_per_merged_class(
+    references: Iterable[LedgerTargetReference], facts: Iterable[object]
+) -> None:
+    """Refuse a merged S1501 cell unless each of its classes has one row.
+
+    The compiler's ``sum`` counts the rows it adds, not their classes, so two
+    rows of one class would pass as the pair. Every published row of a merged
+    cell counts here, whatever its period: each class has exactly one, and the
+    rows share one state, one universe (age band) and one source period.
+    """
+
+    merged = [
+        reference
+        for reference in references
+        if reference.family == US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
+        and reference.value_operation == "sum"
+    ]
+    record_sets: dict[str, list[object]] = {
+        reference.ledger_selector["record_set_id"]: [] for reference in merged
+    }
+    for fact in facts:
+        record_set_id = _str_at(fact, "layout", "record_set_id")
+        if record_set_id in record_sets:
+            record_sets[record_set_id].append(fact)
+    for reference in merged:
+        classes = reference.ledger_selector["layout_groupby_value_id"]
+        rows = [
+            fact
+            for fact in record_sets[reference.ledger_selector["record_set_id"]]
+            if _str_at(fact, "layout", "groupby_value_id") in classes
+        ]
+        published = sorted(_str_at(row, "layout", "groupby_value_id") for row in rows)
+        if published != sorted(classes):
+            raise ValueError(
+                f"Merged S1501 cell {reference.name} needs exactly one published "
+                f"row for each of its classes {list(classes)}, not {published}."
+            )
+        shared = {
+            (
+                _geography_id(row),
+                _age_bounds(row),
+                _str_at(row, "period", "type"),
+                str(_period_value(row)),
+            )
+            for row in rows
+        }
+        if len(shared) != 1:
+            raise ValueError(
+                f"Merged S1501 cell {reference.name} has rows that differ in "
+                "state, universe or source period: "
+                f"{sorted(shared)}."
+            )
+
+
 def _acs_attainment_reference_from_fact(
     fact: object,
     *,
@@ -5331,7 +5387,8 @@ def _acs_attainment_reference_from_fact(
     target per state and bound category
     (:data:`US_S1501_BOUND_ATTAINMENT_CATEGORIES`). A category of two classes
     is the sum of its two published rows, built once, on the row of its lowest
-    class; the compile refuses unless it finds exactly those two rows. ACS
+    class; the compile refuses unless it finds exactly those two rows, one of
+    each class (:func:`_require_one_s1501_row_per_merged_class`). ACS
     population margins are raw survey quantities, which the fact-to-target
     doctrine admits (docs/us-fact-to-target.md); no tax-benefit quantity is
     involved. Returns ``None``, by design, for:

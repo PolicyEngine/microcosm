@@ -626,6 +626,48 @@ def test_a_merged_cell_never_binds_half_its_sum(category):
         _compile(_s1501_fact(category=second, value=1, geography_fips="36"))
 
 
+def _dated(fact, value, period_type="calendar_year"):
+    """The fact with another source period in the same record set."""
+
+    return {**fact, "period": {"type": period_type, "value": value}}
+
+
+@pytest.mark.parametrize("category", _MERGED)
+def test_a_merged_cell_refuses_a_doubled_class(category):
+    """Two rows of one class are two members, but not the cell's pair."""
+
+    first, second = _MERGED[category]
+    row = _s1501_fact(category=first, value=5)
+    match = "exactly one published row for each of its classes"
+    # The partner is missing.
+    with pytest.raises(ValueError, match=match):
+        _compile(row, dict(row))
+    # The partner is there, but from another year.
+    partner = _s1501_fact(category=second, value=7)
+    with pytest.raises(ValueError, match=match):
+        _compile(row, dict(row), _dated(partner, 2023))
+
+
+@pytest.mark.parametrize("category", _MERGED)
+def test_a_merged_cell_refuses_rows_from_two_years(category):
+    first, second = _MERGED[category]
+    pair = [
+        _s1501_fact(category=first, value=5),
+        _s1501_fact(category=second, value=7),
+    ]
+    assert [spec.value for spec in _attainment_specs(_compile(*pair))] == [12]
+    # An older row of a class beside the pair, in the same record set.
+    for row in pair:
+        with pytest.raises(ValueError, match="exactly one published row"):
+            _compile(*pair, _dated(row, 2023))
+    # One row for each class, but over two kinds of year.
+    with pytest.raises(ValueError, match="differ in state, universe or source period"):
+        _compile(pair[0], _dated(pair[1], 2024, "fiscal_year"))
+    # One row for each class, one year apart.
+    with pytest.raises(ValueError, match="expected 2 members but resolved 1"):
+        _compile(pair[0], _dated(pair[1], 2023))
+
+
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
