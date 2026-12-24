@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from microcosm.build import stage_cost_model
-from microcosm.build.pool_planner import LOCAL_AREA_STAGES
 from microcosm.build.stage_cost_model import (
     LARGE_BATCHES,
     RUNS_KEPT,
@@ -183,20 +182,16 @@ LOCAL_AREA_STEPS = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
 def test_the_packaged_model_holds_each_local_area_release_step() -> None:
-    """Tracker task 4.1 · 2: each step of the local-area release build has a
-    reading from a full-size run whose steps report the main process and one
-    worker at one moment, and each of ``materialize``'s pools has the memory
-    of a worker at the batch sizes builds use."""
+    """Tracker task 3.1 · 2: the five local-area release runs of 4 and 5
+    December 2026, saved from the collector, measure each step of the
+    local-area release build. They sent heartbeats only, so no reading has
+    the main process and one worker at one moment."""
     model = load_stage_cost_model()
     for stage in LOCAL_AREA_STEPS:
         entry = _found(model, "us_acs_local_release", stage, run_kind="build")
         assert entry.measured, stage
         assert entry.unmeasured is None
-        one_worker = _figure(entry, "one_worker_peak")
-        assert (one_worker.measure, one_worker.source) == (
-            "footprint",
-            "stage_end_figures",
-        ), stage
+        assert entry.figure("one_worker_peak") is None
     materialize = _figure(
         _found(model, "us_acs_local_release", "materialize", run_kind="build"),
         "tree_peak",
@@ -206,18 +201,6 @@ def test_the_packaged_model_holds_each_local_area_release_step() -> None:
         "footprint",
         "heartbeat_readings",
     )
-    for stage in LOCAL_AREA_STAGES.values():
-        pool = _found(
-            model,
-            stage.pipeline,
-            stage.name,
-            run_kind=stage.run_kind,
-            maximum_batch_size=20_000,
-        )
-        assert pool.pooled, stage.name
-        assert pool.key.batch_band == LARGE_BATCHES
-        worker = _figure(pool, "worker_peak")
-        assert (worker.measure, worker.source) == ("footprint", "pool_report")
 
 
 def test_the_model_is_at_schema_3_and_a_schema_2_file_is_refused() -> None:
