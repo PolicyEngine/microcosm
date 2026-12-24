@@ -517,7 +517,7 @@ compile reads the source plan from the crosswalk, and `state_cd` uses that
 mapping as is and records the crosswalk's sha256. The file of tax year 2022
 was on the 117th plan, and the compile mapped it with the 117th→119th
 crosswalk, which #1043 builds from the block plan registry (#1041); the
-location draw still names that one. The mapping assumes returns spread with
+stacked multispine pool and Route A's `block_v1` base still use that one. The mapping assumes returns spread with
 population inside each intersection of the two plans. A household column on
 the file's plan (`congressional_district_geoid__118th_congress`, which the
 location v1 block draw writes when that plan of the registry is attached to
@@ -1020,7 +1020,7 @@ supported: each would remove the other's).
   and W, one worker's planned peak, for the largest batch's households. Until
   a build measures the stage, W is 6 GiB for batches of 2,000 or fewer
   households and 16 GiB above. The 16 GiB is a planning figure, not a
-  measurement: no run has measured one worker at the default 40,000
+  measurement: no run has reported a worker's peak at the default 20,000
   households. A pooled batch that needs more than its worker's cap stops the
   stage after its second attempt; a run in the materialize process has no
   cap. The room is the budget less the materialize process's

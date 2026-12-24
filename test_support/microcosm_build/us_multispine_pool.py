@@ -1160,6 +1160,26 @@ def _assembled_cloned_with_partial_take_up() -> Frame:
     return clone_us_frame_for_puf_support(assembled)
 
 
+def assembled_with_implausible_hours() -> Frame:
+    """Assembled ASEC and ACS spines whose ASEC people all work long weeks,
+    so the pool's hours-worked check fails on the preparation's output: its
+    worked share is 1.0 and its mean weekly hours 67.5, both outside the
+    check's plausibility bands."""
+
+    asec = _real_pre_clone_source_frame()
+    person = asec.table("person")
+    person["weekly_hours_worked_before_lsr"] = [60.0, 65.0, 70.0, 75.0]
+    person["hours_worked_last_week"] = [55.0, 60.0, 65.0, 70.0]
+    person["weeks_worked"] = [40.0, 44.0, 48.0, 52.0]
+    return assemble_spines(
+        {
+            "asec": asec.replace_tables(person=person),
+            "acs": _source_frame(offset=100.0),
+        },
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+
+
 def pool_hours_worked_check(frame: Frame) -> GateResult:
     """The pool tool's hours-worked stage, which the tool passes to
     ``prepare_multispine_source_inputs_for_clone``."""

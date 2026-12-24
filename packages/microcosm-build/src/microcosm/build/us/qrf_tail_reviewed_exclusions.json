@@ -1,0 +1,5 @@
+{
+  "schema_version": 3,
+  "description": "Reviewed exceptions to the US national tool's QRF tail-concentration check (us_national_qrf_tail_concentration in us/checks.json), scoped per base dataset: each key is the SHA-256 of the base dataset (the pool or base H5) the receipts were measured on, the value the national build records as base_dataset_sha256. A receipt lets one sparse QRF-imputed column stay concentrated at base weights, and only in builds on that base, so a new base leaves it unread until it is measured again. Each entry is a complete approval receipt (the schema of microcosm#610). The check fails expired and premature receipts, and a receipt for a column that is not concentrated or not checked. The list replaced the per-run file the national tool took before 2.1 · 4, and starts empty.",
+  "references": {}
+}

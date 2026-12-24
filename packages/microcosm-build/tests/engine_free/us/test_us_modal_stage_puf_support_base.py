@@ -713,7 +713,7 @@ def test_an_option_that_maps_to_an_owned_flag_is_refused(monkeypatch, flag) -> N
     # A registry mistake: an allowlisted option for a flag the builder sets
     # would pass it twice, and one for a withheld flag would open an escape
     # hatch (--base-h5, --allow-geography-ladder-gate-failures, ...). The
-    # plan is refused, and so is the argv, for every one of the 29 flags.
+    # plan is refused, and so is the argv, for every one of the 30 flags.
     rogue = dataclasses.replace(BASE, options={"x": plan_lib.OptionFlag(flag, str)})
     monkeypatch.setitem(plan_lib.TOOLS, BASE.name, rogue)
     with pytest.raises(plan_lib.PlanError, match=f"runner-owned flag {flag}"):
@@ -762,7 +762,7 @@ def test_an_abbreviation_of_a_withheld_flag_is_refused(monkeypatch, flag) -> Non
 
 
 def _owned_flag_parser():
-    """An argparse parser with the base's 29 owned flags, as the tool's own
+    """An argparse parser with the base's 30 owned flags, as the tool's own
     (4b57d15a2 ``_parse_args``: ``argparse.ArgumentParser()``, so
     ``allow_abbrev`` is on). Each flag takes an optional value, so a bool
     flag and a valued one both parse."""
@@ -840,19 +840,19 @@ def test_the_owned_flags_are_exactly_the_tool_s_flags() -> None:
         plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
         & plan_lib.PUF_SUPPORT_BASE_BUILDER_FLAGS
     )
-    assert len(_OWNED) == 29
+    assert len(_OWNED) == 30
     assert BASE.owned_flags == _OWNED
     assert plan_lib.TOOLS[BASE.name].owned_flags == _OWNED
     assert _tool_flags(BASE_TOOL.read_text()) == _OWNED
 
 
 def test_the_owned_flags_are_the_pinned_tool_s_flags(pinned_source: str) -> None:
-    # The location flags (#696) arrived after the pinned commit, and the
-    # plan withholds them.
-    location = plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS
-    assert location <= plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
-    assert not _tool_flags(pinned_source) & location
-    assert _tool_flags(pinned_source) | location == _OWNED == BASE.owned_flags
+    # The location flags (#696) and --checks arrived after the pinned commit,
+    # and the plan withholds them.
+    later = plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS | {"--checks"}
+    assert later <= plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
+    assert not _tool_flags(pinned_source) & later
+    assert _tool_flags(pinned_source) | later == _OWNED == BASE.owned_flags
 
 
 def test_a_staged_input_whose_bytes_differ_is_refused() -> None:
@@ -1324,6 +1324,35 @@ def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
         app._run_stage(base_plan_data())
     # Refused before an attempt was recorded: nothing charged, nothing staged.
     assert not (tmp_path / "runs").exists()
+
+
+def test_the_clone_is_unverified_when_its_commit_pins_another_facts_file(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The check and the run both read _git_state, so each refuses such a plan
+    # before it stages an input.
+    path = ROOT / "docs" / "us-modal-stage-route-a-rerun-base-plan.json"
+    data = json.loads(path.read_text())
+    data["source"]["commit"] = _committed_plan().commit
+    plan = plan_lib.parse_plan(data)
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (tmp_path / crosswalk).parent.mkdir(parents=True)
+    shutil.copy(ROOT / crosswalk, tmp_path / crosswalk)
+    (pinned,) = plan.tool.tree_pins
+    (tmp_path / pinned.path).parent.mkdir(parents=True)
+    monkeypatch.setattr(plan_lib, "IMAGE_REPO_ROOT", str(tmp_path))
+    monkeypatch.setattr(app, "_git", lambda *_parts: "")
+    monkeypatch.setattr(app, "_verify_branch", lambda _plan: {"branch_verified": True})
+
+    planned = plan.inputs["base_ledger_facts"].sha256
+    for digest, verified in ((planned, True), ("a" * 64, False)):
+        (tmp_path / pinned.path).write_text(json.dumps({pinned.key: digest}))
+        state = app._git_state(plan)
+        rows = {row["name"]: row.get("problem") for row in state["tree_files"]}
+        assert set(rows) == {"cd_vintage_crosswalk", "base_ledger_facts"}
+        assert rows["cd_vintage_crosswalk"] is None
+        assert (rows["base_ledger_facts"] is None) is verified
+        assert state["tree_files_verified"] is verified
 
 
 def test_run_stage_refuses_a_small_disk_before_staging(

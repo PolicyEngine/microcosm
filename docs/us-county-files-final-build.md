@@ -214,9 +214,10 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   premium with the raw ASEC coverage fields and CPS record id on every donor
   row (microcosm#454). A refusal there means the donor lacks one. Stop and
   send the log.
-- Never pass `--allow-esi-premium-gaps`, to R1 or R2: it records red ESI
-  gates instead of failing, for diagnostic runs only, and a release built
-  with it cannot be published as the County Files.
+- Never pass `--allow-esi-premium-gaps` to R1, or `--checks report` or
+  `--checks skip` to R2: each records red ESI checks, or none, instead of
+  failing, for diagnostic runs only, and a release built with one cannot be
+  published as the County Files.
 - R1 writes nothing until it ends and can't resume. Its log shows progress
   only through 9 near-discrete notes on this donor: 3 with 14 distinct values,
   3 with 13, then 3 with 16 near the end of the fits.

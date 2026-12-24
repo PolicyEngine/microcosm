@@ -113,7 +113,7 @@ def evidence(tmp_path, monkeypatch, helper, request):
     config.update(_location_config(request.param, digests["block_ladder_npz"]))
     config["puf_h5_sha256"] = digests["puf_2024_h5"]
     config["puf_source_year_csv_sha256"] = digests["puf_2015_csv"]
-    crosswalk = tmp_path / "congressional_district_vintage_crosswalk.csv"
+    crosswalk = tmp_path / Path(tool.tree_files["cd_vintage_crosswalk"].path).name
     crosswalk.write_text("synthetic crosswalk\n")
     config["congressional_district_vintage_crosswalk"] = str(crosswalk)
     monkeypatch.setitem(

@@ -34,6 +34,8 @@ import pytest
 
 import microcosm.calibrate.geography_constants as geography_constants_module
 from microcosm.build.transport import (
+    flagged_quantile_kernels,
+    ordered_take_up,
     population_kernels,
     quantile_kernels,
     takeup_kernels,
@@ -50,8 +52,8 @@ from test_support.microcosm_build.transport_kernels import transport_kernels
 
 #: Every kernel whose implementation hash includes ``_COMPILE_MODULES``, with
 #: the module whose ``source_hash`` it calls. The first five compile
-#: references with ``compile_target_surface``; the two quantile maps decode
-#: the surface an upstream compile stored.
+#: references with ``compile_target_surface``; the three quantile maps and the
+#: ordered take-up decode the surface an upstream compile stored.
 KERNELS_HASHING_THE_COMPILE_MODULES = (
     (target_kernels.TARGETS_COMPILE, target_kernels),
     (target_kernels.TAKEUP_COMPARE, target_kernels),
@@ -60,6 +62,8 @@ KERNELS_HASHING_THE_COMPILE_MODULES = (
     (population_kernels.TRANSPORT_CREATE_DECLARED, population_kernels),
     (population_kernels.TRANSPORT_QUANTILE_MAP, population_kernels),
     (quantile_kernels.TRANSPORT_QUANTILE_MAP_V2, quantile_kernels),
+    (flagged_quantile_kernels.TRANSPORT_QUANTILE_MAP_V3, flagged_quantile_kernels),
+    (ordered_take_up.TAKEUP_ASSIGN_ORDERED, ordered_take_up),
 )
 _KERNEL_IDS = [kernel.ref for kernel, _ in KERNELS_HASHING_THE_COMPILE_MODULES]
 

@@ -69,7 +69,7 @@ def _decide(tmp_path: Path, manifest: dict, *, evaluated_on: date = _EVALUATED_O
         results_path=tmp_path / "local_release.check_results.json",
         release_candidate=True,
         registry=check_bindings("uk"),
-        enforcing=False,
+        mode="report",
     ) as run:
         result = run.run_stage(
             _STAGE, artifacts=candidate_evidence(manifest, evaluated_on=evaluated_on)

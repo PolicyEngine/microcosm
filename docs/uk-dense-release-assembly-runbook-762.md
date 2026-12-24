@@ -192,7 +192,9 @@ size-search probes about as long, and the build peaked at 24.7 GiB (the
 2026-10-11 100,000-household candidate). At K=15 the pool is 60 % of that size,
 and the rowwise tool measured about 3.5 hours and 10 GB for an unsized build.
 The pooled spine at K=5 holds about a fifth more FRS household rows than
-K=15 on one FRS year (microcosm#1765); its first build measures its own figures.
+K=15 on one FRS year (microcosm#1765). The spine of 9 December 2026 (commit
+`f86cbdca4`) peaked at 52.2 GiB, its steps took 134 minutes in all, and its H5
+is 6.6 GB.
 A run with `--rotated-holdout` also runs the holdout, which repeats the dense
 solve in each of its five folds, and in a sized build the size search and
 refit too. Since microcosm#901 the
