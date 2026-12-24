@@ -40,8 +40,11 @@ each_stage = pytest.mark.parametrize(
 )
 
 
-def _drop_last_predictor(stage: str, path: Path) -> None:
-    """Rewrite the stage file at ``path`` with one predictor fewer for a stage."""
+def _drop_last_predictor(stage: str, path: Path) -> tuple[list[str], list[str]]:
+    """Rewrite the stage file at ``path`` with one predictor fewer for a stage.
+
+    Returns the stage's list before and after.
+    """
 
     manifest = json.loads(path.read_text(encoding="utf-8"))
     (operation,) = (
@@ -51,8 +54,10 @@ def _drop_last_predictor(stage: str, path: Path) -> None:
         for operation in row["operations"]
         if "predictors" in operation
     )
-    operation["predictors"].pop()
+    listed = operation["predictors"]
+    operation["predictors"] = listed[:-1]
     path.write_text(json.dumps(manifest), encoding="utf-8")
+    return listed, listed[:-1]
 
 
 def _load_tool(name: str) -> ModuleType:
@@ -127,12 +132,13 @@ def test_a_changed_list_moves_the_stacked_checkpoint_identity(
     changed = tmp_path / "us"
     changed.mkdir()
     shutil.copyfile(_STAGE_FILE, changed / "source_stages.json")
-    _drop_last_predictor(stage, changed / "source_stages.json")
+    listed, shorter = _drop_last_predictor(stage, changed / "source_stages.json")
     for reader in (stacked_spine, module):
         monkeypatch.setattr(reader, "files", lambda _package: changed)
 
     after = identity()
-    assert held(after) == held(before)[:-1]
+    assert held(before) == listed
+    assert held(after) == shorter
     assert pool_tool._pool_checkpoint_identity_sha256(
         after
     ) != pool_tool._pool_checkpoint_identity_sha256(before)

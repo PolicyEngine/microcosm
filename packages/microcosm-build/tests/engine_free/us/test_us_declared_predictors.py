@@ -315,3 +315,20 @@ def test_a_leftover_column_changes_no_output(stage: Stage, half: str) -> None:
     pd.testing.assert_frame_equal(
         result.drop(columns=leftover, errors="ignore"), clean, check_exact=True
     )
+
+
+@each_stage
+@pytest.mark.parametrize("half", ["asec", "both"])
+def test_a_column_label_that_is_not_text_changes_no_output(
+    stage: Stage, half: str
+) -> None:
+    frame = stage.expanded() if half == "both" else stage.frame()
+    person = frame.table("person")
+    person[0] = 1.0
+
+    clean = stage.run(frame, seed=SEED, time_period=2024).table("person")
+    result = stage.run(
+        frame.replace_tables(person=person), seed=SEED, time_period=2024
+    ).table("person")
+
+    pd.testing.assert_frame_equal(result.drop(columns=0), clean, check_exact=True)

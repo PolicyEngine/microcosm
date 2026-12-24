@@ -77,6 +77,15 @@ class UnsupportedSourceOperationError(SourceRuntimeError):
     """Raised when a manifest operation has no injected runtime handler."""
 
 
+def _names_under(columns: Collection[str], prefix: str) -> list[str]:
+    """The columns that start with ``prefix``. A table may hold labels that
+    aren't text, and those never do."""
+
+    return [
+        name for name in columns if isinstance(name, str) and name.startswith(prefix)
+    ]
+
+
 def clear_predictor_columns(table: pd.DataFrame, prefix: str) -> None:
     """Drop, in place, the columns ``table`` already holds under ``prefix``.
 
@@ -85,7 +94,7 @@ def clear_predictor_columns(table: pd.DataFrame, prefix: str) -> None:
     column left in the stage's input for one the stage built.
     """
 
-    for column in [name for name in table.columns if name.startswith(prefix)]:
+    for column in _names_under(table.columns, prefix):
         del table[column]
 
 
@@ -101,7 +110,8 @@ def declared_predictors(
     stage table's columns, where the stage has written each predictor it can
     build, and nothing else, under ``prefix`` and the predictor's name. A list
     that is empty, repeats a name or names a predictor with no such column stops
-    the build.
+    the build. Code that runs a stage's operation without the stage supplies
+    these columns itself, and they count as built.
     """
 
     declared = operation.parameters.get("predictors")
@@ -123,9 +133,7 @@ def declared_predictors(
     unknown = [name for name in declared if prefix + name not in columns]
     if unknown:
         buildable = [
-            column.removeprefix(prefix)
-            for column in columns
-            if column.startswith(prefix)
+            name.removeprefix(prefix) for name in _names_under(columns, prefix)
         ]
         raise SourceRuntimeError(
             f"Source operation {operation.kind!r} lists predictor(s) {unknown} that "
