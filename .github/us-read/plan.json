@@ -1,0 +1,4 @@
+{
+ "pa": {"file": "s1", "fips": 53, "blocks": 4, "years": [2028], "names": ["none", "wa"], "wanted": ["wa_income_tax", "income_tax"]},
+ "pb": {"file": "n1", "blocks": 6, "years": [2026], "names": ["none", "t3", "r7"], "wanted": ["income_tax"]}
+}
