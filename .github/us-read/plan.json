@@ -1,0 +1,92 @@
+{
+ "pt0": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 1,
+  "share": 0.01,
+  "runs": [
+   [
+    "01100",
+    2026,
+    "none"
+   ],
+   [
+    "00000",
+    2026,
+    "none"
+   ],
+   [
+    "h11r1",
+    2026,
+    "none"
+   ],
+   [
+    "c11m1",
+    2026,
+    "none"
+   ],
+   [
+    "0p0r0",
+    2026,
+    "none"
+   ],
+   [
+    "f11r1",
+    2026,
+    "none"
+   ],
+   [
+    "f11r1",
+    2026,
+    "r3"
+   ],
+   [
+    "h11r1",
+    2024,
+    "r1"
+   ]
+  ]
+ },
+ "pt1": {
+  "file": "S",
+  "sha": "6496cc43",
+  "blocks": 1,
+  "share": 0.01,
+  "runs": [
+   [
+    "plain",
+    2026,
+    "none"
+   ],
+   [
+    "plain",
+    2026,
+    "r2"
+   ]
+  ]
+ },
+ "pt2": {
+  "file": "N",
+  "sha": "23f749c8",
+  "blocks": 1,
+  "share": 0.01,
+  "runs": [
+   [
+    "01100",
+    2026,
+    "none"
+   ],
+   [
+    "h11r0",
+    2026,
+    "none"
+   ],
+   [
+    "h11m0",
+    2024,
+    "none"
+   ]
+  ]
+ }
+}
