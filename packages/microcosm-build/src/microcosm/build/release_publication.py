@@ -290,6 +290,14 @@ _CHANGE_ADVICE: dict[tuple[str, str], str] = {
         "release; check the names, which are its folder releases/<release>/"
         "<build>/."
     ),
+    ("promote", "CURRENT_BUILD_CHANGED"): (
+        "Another build became the release's current build after this command "
+        "read releases.json, so the emitter changed nothing. If this build "
+        "should still become current, verify the build again against the "
+        "build now current (microcosm-verify-release-build), then promote it; "
+        "for a forced promotion, or a release whose builds are not verified, "
+        "run the command again."
+    ),
     ("promote", "BUILD_NOT_LISTED"): (
         "The repository's releases.json does not list this build: it has not "
         "been published, or its publication has not landed yet. Publish it "
@@ -587,6 +595,12 @@ class ReleasePublication:
         if self.wanted_current and not self.current:
             current = self.receipt.get("current")
             note = self.receipt.get("message")
+            if self.not_current_reason is not None:
+                return (
+                    f"Build {self.build} of {self.release} is published but is not "
+                    f"current: {self.not_current_reason}."
+                    + (f" {note}" if note else "")
+                )
             return (
                 f"Build {self.build} is published but is not current: the "
                 f"release's current build is {current}." + (f" {note}" if note else "")
@@ -1364,6 +1378,23 @@ def _forced_promotion_command(repository: str, release: str, build: str) -> str:
     )
 
 
+def _changed_before_commit(
+    *, repository: str, release: str, build: str, read: str | None, now: str | None
+) -> str:
+    """Why an upload asked to make its build current left another build
+    current: that build became current after the command read
+    ``releases.json`` and before the emitter's commit."""
+    now_text = now if now is not None else "no build"
+    read_text = read if read is not None else "no current build"
+    return (
+        f"{now_text} became the current build of {release} after this command "
+        f"read releases.json ({read_text}) and before the emitter's commit, so "
+        "the emitter left it current; verify the build again against it, then "
+        f"make it current with microcosm-promote-release-build {repository} "
+        f"{release} {build}"
+    )
+
+
 def _keeping_advice(verification: VerifiedBuild, command: str) -> str:
     """What makes current a build its report keeps from becoming current:
     ``command`` (a forced promotion), unless no reason passes the report."""
@@ -1715,11 +1746,18 @@ def _check_promotion(
 
 
 def publication_request(
-    prepared: BuildFolderRelease, *, make_current: bool
+    prepared: BuildFolderRelease,
+    *,
+    make_current: bool,
+    expected_current_build: str | None = None,
 ) -> PublishRelease:
     """The ``publish_release`` request for a checked build.
 
-    It names the build for the collector (:func:`collector_provenance`).
+    It names the build for the collector (:func:`collector_provenance`), and
+    ``expected_current_build``: the release's current build as the command
+    read it just before the hand-over (None when it has none, or when the
+    upload doesn't make its build current and read none). The emitter makes
+    the build current only while ``releases.json`` still names that build.
     """
     return PublishRelease(
         repository=prepared.repository,
@@ -1727,6 +1765,7 @@ def publication_request(
         build=prepared.build,
         release_role=prepared.release_role,
         make_current=make_current,
+        expected_current_build=expected_current_build,
         files=[
             ReleaseFile(
                 name=item.name,
@@ -1790,7 +1829,12 @@ def publish_release_build(
     ``SimulationRefusedError`` for a build it refuses. Once the publication has
     landed, it waits at most ``collector_wait_seconds`` for the collector to
     accept the build's submissions, and compares the hashes the Hub reports
-    for the build's files with the files handed over.
+    for the build's files with the files handed over. A publication that
+    makes its build current names the current build read just before the
+    hand-over (``PublishRelease.expected_current_build``); when another build
+    became current before the emitter's commit, the emitter publishes the
+    build without making it current, and a verified build's outcome names
+    that build and says to verify it again (``not_current_reason``).
     """
     _refuse_recertification(release_dir)
     if client is None:
@@ -1863,12 +1907,28 @@ def publish_release_build(
         not_current_reason = decision.not_current_reason
         wanted = decision.make_current
     outcome = _hand_over(
-        publication_request(prepared, make_current=wanted),
+        publication_request(
+            prepared, make_current=wanted, expected_current_build=previous
+        ),
         client=client,
         wait_seconds=wait_seconds,
         wanted_current=wanted,
         collector_wait_seconds=collector_wait_seconds,
     )
+    if (
+        verification is not None
+        and wanted
+        and outcome.published
+        and not outcome.current
+        and outcome.receipt.get("current") != previous
+    ):
+        not_current_reason = _changed_before_commit(
+            repository=prepared.repository,
+            release=prepared.release,
+            build=prepared.build,
+            read=previous,
+            now=outcome.receipt.get("current"),
+        )
     outcome = replace(
         outcome,
         simulation=simulation,
@@ -1964,7 +2024,11 @@ def promote_build(
     characters, is sent with the promotion; it passes a build without a
     report, a promotion group that failed or was skipped, a waived outcome
     and a changed current build, never a build group that failed or was
-    skipped or a comparison with a pinned build.
+    skipped or a comparison with a pinned build. Every promotion names the
+    current build read just before the hand-over
+    (``PromoteBuild.expected_current_build``); the emitter refuses it with
+    ``CURRENT_BUILD_CHANGED`` when another build became current before its
+    commit.
     """
     from microcosm.data import compatibility_recertification
 
@@ -1975,7 +2039,13 @@ def promote_build(
     if not publishes_to_build_folder(release):
         raise ValueError(not_a_build_folder_release_reason(release))
     request = _described(
-        PromoteBuild(repository=repository, release=release, build=build)
+        PromoteBuild(
+            repository=repository,
+            release=release,
+            build=build,
+            # Named once releases.json is read again before the hand-over.
+            expected_current_build=None,
+        )
     )
     _refuse_pointer_files(repository)
     previous = _previous_current_build(repository, release, build)
@@ -2016,12 +2086,14 @@ def promote_build(
         if _registry_spec(repository, release) is not None:
             release_simulation.microcosm_data_projects()
     simulation = _simulate_published(published)
+    # The download and the simulation can take an hour a file; another build
+    # may have become current meanwhile, so releases.json is read again just
+    # before the hand-over. The request names that build, which the emitter
+    # checks again when it commits, and a verified build's report is checked
+    # against it, as an upload reads it.
+    previous = _previous_current_build(repository, release, build)
+    request = replace(request, expected_current_build=previous)
     if verified_release:
-        # The download and the simulation can take an hour a file; another
-        # build may have become current meanwhile, so the report's comparison
-        # is checked against releases.json read again just before the
-        # hand-over, as an upload reads it.
-        previous = _previous_current_build(repository, release, build)
         if forced_reason is None and verification is not None:
             changed = _current_build_changed(
                 build=build,
