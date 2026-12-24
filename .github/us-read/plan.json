@@ -1,0 +1,56 @@
+{
+ "pa": {
+  "file": "n1",
+  "sets": [
+   {
+    "blocks": 6,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "t2"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pb": {
+  "file": "n2",
+  "sets": [
+   {
+    "blocks": 10,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "t2"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pc": {
+  "file": "n3",
+  "sets": [
+   {
+    "blocks": 34,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "t2"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ }
+}
