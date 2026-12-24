@@ -3508,6 +3508,50 @@ def test_the_restage_tool_stages_in_the_repository_the_release_names(
     assert request.prefix == "staged"
 
 
+@pytest.mark.parametrize(
+    ("error_code", "argv_extra"),
+    [
+        ("REMOTE_DIFFERS", ("--run-id", "uk-restaged-run")),
+        ("EMITTER_UNAVAILABLE", ("--run-id", "uk-attempt")),
+    ],
+    ids=["another run ID after REMOTE_DIFFERS", "no hand-over record"],
+)
+def test_the_restage_tool_stages_in_the_registry_repository_when_no_record_is_reused(
+    tmp_path, monkeypatch, capsys, error_code, argv_extra
+):
+    """A failed record of an earlier staging in the UK release repository
+    saves no upload when the run is staged under another run ID, or when no
+    hand-over was recorded: the new bundle goes to the repository the
+    registry names, where it expires and is deleted."""
+    data = b"synthetic rows"
+    earlier = {
+        "contract_version": 1,
+        "mode": "local_and_remote",
+        "repository": "policyengine/populace-uk-private",
+        "prefix": "staged/uk-attempt",
+        "run_id": "uk-attempt",
+        "revision": None,
+        "status": "failed",
+        "error_code": error_code,
+        "opt_out_reason": None,
+        "files": {
+            "microcosm_uk_2024_25_local.h5": {
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+            }
+        },
+    }
+
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense", "staged_dataset": earlier},
+        argv_extra,
+    )
+
+    assert request.repository == UK_STAGING_REPOSITORY
+
+
 def test_the_restage_tool_stages_where_repo_id_names(tmp_path, monkeypatch, capsys):
     _run_dir, request = _restage_one_bundle(
         tmp_path,
