@@ -682,7 +682,7 @@ Today's county build is larger and slower than #974's:
 | --- | --- | --- | --- | --- |
 | materialize | 74.8 GB, 5,067 s wall, 4,990 CPU-s | long | 16 cores (limit 16), 128 GiB, 23 h timeout | about $7.51 (always non-preemptible) |
 | calibrate | 67.6 GB, 415 s | heavy | 4 cores, 128 GiB, 23 h timeout | about $0.14 |
-| county check | 42.7 GiB, before it ran take-up passes | heavy | 4 cores, 128 GiB | not measured; $26 to $47 non-preemptible, estimated |
+| county check | 42.7 GiB, before it ran take-up passes | heavy | 4 cores, 128 GiB | not measured; at least $26 to $47 non-preemptible, estimated |
 | qa | 21.9 GB, 172 s | light | 2 cores, 48 GiB, 12 h timeout | about $0.02 |
 | finalize | 23.3 GB, 79 s | light | 2 cores, 48 GiB | about $0.01 |
 | package | 21.8 GB, 79 s | light | 2 cores, 48 GiB | about $0.01 |
@@ -901,24 +901,9 @@ overnight build and the Hub were not touched.
   outputs and 0 problems. Modal served Python 3.14.2. The local builds
   recorded 3.14.4.
 
-The heavy materialize replay has not been run. It needs the staging H5 on
-the inputs volume, which is about 10.7 GB to upload, plus one heavy run.
-That is about $1.71 at the local wall time, but at the Modal pace measured
-on 23 September (3.93 times local, below) it is closer to 5.5 hours: about
-$6.70 if nothing preempts it, or about $20 non-preemptible, which a run that
-long needs (see "Preemption and restarts"). Add `"nonpreemptible": true` and
-a `max_wall_seconds` to a copy of the plan first. That run is the next
-step:
-
-```bash
-# On the build machine, the #974 staging H5 is under
-# _recovered/scratch-backup/893/local-hours-rebuild-20260921/full-staging-a3/.
-python3 tools/modal_us_stage_plan.py digest <that dir>/acs_multispine_staging.h5
-# expect f335f573…; then run the printed `modal volume put …` line
-MICROCOSM_MODAL_PLAN=docs/us-modal-stage-example-plan.json modal run tools/modal_us_stage.py
-MICROCOSM_MODAL_PLAN=docs/us-modal-stage-example-plan.json \
-  modal run --detach tools/modal_us_stage.py --run --spawn
-```
+The materialize replay was not run then: it needed the 10.7 GB staging H5 on
+the inputs volume. This checkout can't run it (see "First acceptance: replay
+#974 materialize").
 
 ## Verified on Modal, 3 November 2026: the telemetry token
 
@@ -2108,15 +2093,18 @@ runbook). It reads that one small file and takes seconds, so no tool is
 registered for it.
 
 **The county check can be skipped on Modal.** It lists the counties for which
-materialize would refuse the staging, and it runs the same take-up passes as
-materialize to find them. The SSI and Medicaid pass alone took 3 h 17 min on a
-Mac, so expect 7 to 13 hours on Modal and $26 to $47, and set
-`"nonpreemptible": true`. Materialize makes the same check itself, after those
-passes and before its main engine pass, so a build can go straight to it. The
-risk is to pay for materialize's passes and then be refused. The check's plan takes the staging H5 and summary,
-the PUMA ladder (`ladder`) and the feed, and these options: `county_column`
-(`county_fips_2023`), `county_min_support` (3), `seed` (0), `hh_chunk`
-(20000) and `batch`. Give it the values materialize will get. Its report is
+materialize would refuse the staging. To find them it runs two of
+materialize's take-up passes: SSI and Medicaid, and ACA. The first took
+3 h 17 min on a Mac, so expect at least 7 to 13 hours on Modal and $26 to $47,
+and set `"nonpreemptible": true`. The ACA pass has no measured time and is not
+in that estimate. Materialize makes the same check itself, after those passes
+and the SNAP passes and before its main engine pass, so a build can go straight
+to it. The risk is to pay for all of materialize's take-up passes and then be
+refused.
+
+The check's plan takes the staging H5 and summary, the PUMA ladder (`ladder`)
+and the feed, and these options: `county_column` (`county_fips_2023`),
+`county_min_support` (3), `seed` (0), `hh_chunk` (20000) and `batch`. Give it the values materialize will get. Its report is
 `state/county_agi_support.json`. The program exits 2 when it lists a county
 and 3 when materialize would refuse the file, and the receipt then says
 FAILED: read the report from the run's state. A district build has no county
@@ -2193,9 +2181,11 @@ running attempt, and the new one refuses; a record that did not move
 belongs to a dead one, and the new attempt starts. A restart after
 preemption can therefore spend up to 4.5 more minutes. There is no
 override: a dead attempt stops blocking after one wait, and a running one
-must not be raced. Modal volumes have no atomic lock, so two attempts that
-start within one volume commit of each other can both pass; run one stage
-of a run at a time. The check reports recent records without waiting.
+must not be raced. Modal volumes have no atomic lock, and an attempt writes
+its first record only after it has fetched the plan's branch, which may take up
+to 5 minutes, and checked it. A second attempt launched in that time can start
+too, and both are billed. Run one stage of a run at a time, and launch it
+once. The check reports recent records without waiting.
 
 **The state after a cut.** The mirror writes each file under a temporary
 name and renames it, so it never leaves a half-written file. A preemption
@@ -2229,7 +2219,7 @@ a long preemptible run before it finishes. Two preemptions in one run is a
 small sample: a 95% interval for the rate runs from about 0.08 to 2.4 an
 hour, so read the table as an order of magnitude. Stages of up to about an hour
 are cheaper preemptible, such as finalize and package. A county build's county
-check (7 to 13 hours, estimated), calibrate (4 to 7.2 hours) and qa (2 h 14 min
+check (at least 7 to 13 hours, estimated), calibrate (4 to 7.2 hours) and qa (2 h 14 min
 on a Mac) are not: set `"nonpreemptible": true` for all three. The county example
 plan sets it.
 

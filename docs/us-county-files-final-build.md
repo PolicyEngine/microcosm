@@ -67,7 +67,7 @@ export PYTHONUNBUFFERED=1
   assets, and its ACS units are placed by their own income. A national
   built before `b225af4479` has no such record, `12693b9db` among them, and
   materialize refuses its file in its first minutes.
-- The ladder is the one the proof of concept used. A copy is in the private
+- The ladder is the one the proof of concept used. A copy is in the public
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
 - The feed is the pin in `us/chronicle_feed.json`: Chronicle
