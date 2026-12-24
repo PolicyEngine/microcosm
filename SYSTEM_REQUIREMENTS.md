@@ -16,8 +16,9 @@ GiB (1,073,741,824 bytes), as the build prints it; a "32 GB machine" has 32 GiB.
   2026](#what-a-16-gb-machine-would-take). The US national dataset can be built
   on it, from the base to the certification.
 - **128 GB** is the only size of 16, 32, 64 and 128 GB that fits the US
-  local-area dataset, by the readings of 17 and 18 December 2026. Changes that
-  lower its memory have merged since, and no full build has measured them yet.
+  local-area dataset, by the readings of 17 and 18 December 2026. They are from
+  code before the changes that lower its memory, which no full-size build has
+  measured.
 - **16 GB** is enough to work on the library and to read the published national
   dataset's stored variables, but not to build a dataset ([What a 16 GB machine
   would take](#what-a-16-gb-machine-would-take)), nor to calculate net income
@@ -90,7 +91,8 @@ How the table counts:
   32 GB, 14 at 64 GB and 18 at 128 GB. With more cores, the input runs start
   more workers at 64 and 128 GB, and certification does at 128 GB. Fewer cores
   or workers make a build slower, but its steps still need the memory given
-  here.
+  here. The local-area release works in batches of 20,000 households by default
+  (`--hh-chunk`), the size that the December readings are from.
 - **Linux.** The figures come from a Mac. A Linux worker may need about 0.7 GiB
   more (an estimate). A worker that passes its own memory limit is stopped, and
   its work runs again in a new one; if that one passes the limit too, the build
@@ -200,8 +202,9 @@ certification) and at least 5 more for the local-area one.
   parts of it, on 24 December 2026. None has been tried in a build.
 - **The run times** are estimates: each step's CPU time in its December build,
   on the 18-core Mac, as if one process did it all.
-- **"Older"** marks a reading from before the December changes that lower the
-  local-area builds' memory.
+- **"Older"** marks a reading from code before the changes that lower the
+  local-area builds' memory. No full-size build has run on the newer code, so
+  what it needs is an estimate.
 
 File names below are in `packages/microcosm-build/src/microcosm/build/` unless
 they start with `tools/` or `packages/`.
@@ -269,10 +272,10 @@ they start with `tools/` or `packages/`.
   is joined, the later steps would read only their columns back, and the survey
   would be loaded in parts.
 - **Release: `materialize`.** It held every column of the staging file. It no
-  longer does, and may need only about 13 GiB (a rough estimate); the next
-  build will show. What is left is to build the target matrix without a second
-  copy (`tools/us_acs_local_cd_surface.py`) and to stop keeping every row's
-  text columns (`us_runtime/h5_io.py`).
+  longer does, and may need only about 13 GiB (a rough estimate). What is left
+  is to build the target matrix without a second copy
+  (`tools/us_acs_local_cd_surface.py`) and to stop keeping every row's text
+  columns (`us_runtime/h5_io.py`).
 - **Release: `calibrate`.** It writes the calibrated file while it still holds
   the solver's data (`do_calibrate` in `tools/build_us_acs_local_release.py`).
   It would release that data first, and write every table one column at a time,
