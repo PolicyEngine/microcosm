@@ -28,9 +28,10 @@ uv run microcosm-verify-release-build <release folder> \
   comparison reads, by their paths in that build's folder
   (`build_verification.CURRENT_BUILD_FILES`), with the Hugging Face
   credential the machine has. The UK release repository is private, so a UK
-  verification needs a token that can read it. `releases.json` is always
-  read from the Hub, never from the Hugging Face cache: a cached copy may
-  name a build that is no longer current.
+  verification needs a token that can read it. `releases.json` is read
+  into a cache folder of the command's own, which starts empty, so a copy
+  an earlier read left in the Hugging Face cache, which may name a build
+  that is no longer current, is never used.
 
 It refuses, writing nothing (exit 2), a folder whose part files are of
 another country, give a part twice, hold a promotion part, hold an

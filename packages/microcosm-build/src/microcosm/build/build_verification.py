@@ -325,23 +325,37 @@ def _head_commit(checkout: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _releases_record_read_afresh(download: HubDownload) -> HubDownload:
-    """``download``, with every read of ``releases.json`` made past the cache.
+def _releases_record_read_afresh(download: HubDownload, cache_dir: Path) -> HubDownload:
+    """``download``, with every read of ``releases.json`` made into ``cache_dir``.
 
     ``hf_hub_download`` answers a request the Hub can't serve (no network, a
     401 or 403, a server error, offline mode) with the copy an earlier read
-    left in the cache, without raising; that copy may name a build that is
-    no longer current. Forcing the download makes such a failure raise.
-    Files in build folders never change once published, so their cached
-    copies are read as usual.
+    left in its cache, without raising; that copy may name a build that is
+    no longer current. Reading the record into a cache of the command's own,
+    which starts empty, leaves no such copy to fall back on, while keeping
+    huggingface_hub's second request after an unanswered first one, which
+    ``force_download`` turns off. Files in build folders never change once
+    published, so their cached copies are read as usual.
     """
 
     def download_releases_record_afresh(**keywords: Any) -> str:
         if keywords.get("filename") == RELEASES_RECORD_PATH:
-            keywords["force_download"] = True
+            keywords["cache_dir"] = str(cache_dir)
         return download(**keywords)
 
     return download_releases_record_afresh
+
+
+def _described(error: BaseException) -> str:
+    """The error's class and message, and those of the error it was raised
+    from: huggingface_hub raises a general error from the Hub's own (a 5xx,
+    a 403, a lost connection), whose message names what went wrong."""
+
+    described = f"{type(error).__name__}: {error}"
+    cause = error.__cause__
+    if cause is not None:
+        described += f" (raised from {type(cause).__name__}: {cause})"
+    return described
 
 
 def current_build_folder(
@@ -349,8 +363,9 @@ def current_build_folder(
 ) -> Path | None:
     """Download the files of ``release``'s current build that its comparison reads.
 
-    Reads the release repository's ``releases.json`` from the Hub, never
-    from the cache, resolves the current build with the loader's
+    Reads the release repository's ``releases.json`` from the Hub, into a
+    cache of its own under ``into`` (never a copy an earlier read cached),
+    resolves the current build with the loader's
     ``resolve_certified`` (which checks the build's release manifest), then
     downloads each file :data:`CURRENT_BUILD_FILES`
     names by its path in the build's folder, into
@@ -374,7 +389,8 @@ def current_build_folder(
 
     spec = spec_for_release(release)
     download = _releases_record_read_afresh(
-        hub_download or huggingface_download_function()
+        hub_download or huggingface_download_function(),
+        Path(into) / "releases-record-cache",
     )
     try:
         record_path = download(
@@ -384,7 +400,7 @@ def current_build_folder(
     except Exception as error:  # noqa: BLE001 - every failure is absent evidence
         raise EvidenceAbsent(
             f"{RELEASES_RECORD_PATH} of {release} could not be read: "
-            f"{type(error).__name__}: {error}"
+            f"{_described(error)}"
         ) from error
     entry = record.releases.get(release)
     if entry is None or entry.current is None:
@@ -396,7 +412,7 @@ def current_build_folder(
     except Exception as error:  # noqa: BLE001
         raise EvidenceAbsent(
             f"the current build {entry.current} of {release} could not be resolved: "
-            f"{type(error).__name__}: {error}"
+            f"{_described(error)}"
         ) from error
     build = certified.build or entry.current
     remote_folder = build_folder(release, build)
@@ -414,7 +430,7 @@ def current_build_folder(
                 continue
             raise EvidenceAbsent(
                 f"{name} of {release}'s current build {build} could not be read: "
-                f"{type(error).__name__}: {error}"
+                f"{_described(error)}"
             ) from error
         shutil.copyfile(downloaded, local_folder / name)
     return local_folder
