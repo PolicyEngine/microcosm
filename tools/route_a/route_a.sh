@@ -627,10 +627,11 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
-  # Only where the run may build a base (RUN_STAGES, below); --resolve checks the
-  # commit before it sets CERTIFY_ONLY.
+  # Only where the run may build a base (RUN_STAGES, below), which a release on
+  # BASE_FROM_RUN's base never does; --resolve checks the commit before it sets
+  # CERTIFY_ONLY.
   if [ "$LOCATION_RULE" = legacy ] && [ "$BASE_LEDGER_FACTS_SHA" != "$FEED_SHA" ] && [ "$MODE" != sample ] \
-    && { [ "${CERTIFY_ONLY:-0}" != 1 ] || [ "$REBUILD" = 1 ]; }; then
+    && [ -z "${BASE_FROM_RUN:-}" ] && { [ "${CERTIFY_ONLY:-0}" != 1 ] || [ "$REBUILD" = 1 ]; }; then
     COMMIT_BLOCKERS+=("BASE_LEDGER_FACTS_SHA $BASE_LEDGER_FACTS_SHA is not FEED_SHA $FEED_SHA: the legacy base draws districts from this file, which must be the feed the commit pins; unset BASE_LEDGER_FACTS and BASE_LEDGER_FACTS_SHA")
   fi
   check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
