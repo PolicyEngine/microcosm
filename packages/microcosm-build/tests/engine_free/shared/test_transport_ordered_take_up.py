@@ -391,7 +391,7 @@ def test_rounding_alone_does_not_stop_a_cell():
             "person_id": np.arange(1, 11),
             "take_up_seed": np.linspace(0, 0.9, 10),
             "age": 50,
-            "job_class": [1] * 1 + [BARRED] * (10 - 1),
+            "job_class": [1] + [BARRED] * 9,
         }
     )
     weights = np.full(10, 0.01)

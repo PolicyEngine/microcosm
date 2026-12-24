@@ -235,6 +235,14 @@ def test_an_output_that_is_not_a_new_boolean_loses_the_exemption(change):
     assert "money column person.employment_income" in gap
 
 
+def test_one_number_among_the_outputs_loses_the_exemption():
+    spec = _spec(POSITIVE_FLAGS_REF)
+    outputs = spec["resources"]["transport_graph"]["nodes"][-1]["outputs"]
+    outputs.append({"entity": "person", "column": "amount", "dtype": "float64"})
+    (gap,) = compose._money_producer_gaps(spec)
+    assert "money column person.employment_income" in gap
+
+
 def test_no_other_kernel_gains_the_exemption():
     exempt = {
         kernel
