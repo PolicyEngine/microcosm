@@ -2526,6 +2526,218 @@
           }
         }
       ]
+    },
+    {
+      "status": "session_reviewed_pr2338",
+      "card_row": "BE-MC5",
+      "resource": "holdout_references",
+      "period": 2025,
+      "purpose": {
+        "entity": "person",
+        "measure": "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+        "family": "income_tax",
+        "assertion_policy": "observed_only",
+        "period_match_policy": "exact",
+        "contract_target_id": "eurostat_d51a_c1_individual_income_tax",
+        "reference_set": "holdout",
+        "target_role": "validation"
+      },
+      "decision": {
+        "id": "microcosm#2338",
+        "decided_by": "Belgium session",
+        "decided_on": "2026-12-23",
+        "words": "Active as a comparison only. The model runs it after calibration and never fits it.",
+        "scope": "BE-MC5"
+      },
+      "review": {
+        "file": "be-pay-on-r1: GPT-6.3 Astra's review of microcosm#2338 at 6005ca0859c09165d6f9c0a361eedb2640cdeee6, kept by the Belgium session as review-2338.md",
+        "sha256": "ead877069c65ca122671de8dd56396afc143bf48c4af6ca73dd6a85ae1e8a008",
+        "verdict": "APPROVE",
+        "covers": [
+          "holdout_references.eurostat_d51a_c1_individual_income_tax"
+        ]
+      },
+      "rows": [
+        {
+          "name": "eurostat_d51a_c1_individual_income_tax",
+          "selector_sha256": "f784899f08d16afa8e124d3c97e2d4bb5bd92b726c1fa82d3385d5c8f18e5f15",
+          "metadata": {
+            "source_period": "2025",
+            "holdout_use": "validation_comparator"
+          }
+        }
+      ]
+    },
+    {
+      "status": "session_reviewed_pr2338",
+      "card_row": "BE-MC3",
+      "resource": "holdout_references",
+      "period": 2025,
+      "purpose": {
+        "entity": "person",
+        "measure": "belgium_self_employed_gross_professional_income",
+        "family": "self_employment",
+        "assertion_policy": "observed_only",
+        "period_match_policy": "exact",
+        "contract_target_id": "fpb_net_mixed_income",
+        "reference_set": "holdout",
+        "target_role": "validation"
+      },
+      "decision": {
+        "id": "microcosm#2338",
+        "decided_by": "Belgium session",
+        "decided_on": "2026-12-23",
+        "words": "Active as a comparison only. The model runs it after calibration and never fits it.",
+        "scope": "BE-MC3"
+      },
+      "review": {
+        "file": "be-pay-on-r1: GPT-6.3 Astra's review of microcosm#2338 at 6005ca0859c09165d6f9c0a361eedb2640cdeee6, kept by the Belgium session as review-2338.md",
+        "sha256": "ead877069c65ca122671de8dd56396afc143bf48c4af6ca73dd6a85ae1e8a008",
+        "verdict": "APPROVE",
+        "covers": [
+          "holdout_references.fpb_net_mixed_income"
+        ]
+      },
+      "rows": [
+        {
+          "name": "fpb_net_mixed_income",
+          "selector_sha256": "ad187c4a9826df50a4e17efbf7d85a8da225f6dc7f97d3d4dd1ec2744c667d6d",
+          "metadata": {
+            "source_period": "2025",
+            "holdout_use": "validation_comparator"
+          }
+        }
+      ]
+    },
+    {
+      "status": "session_reviewed_pr2338",
+      "card_row": "BE-MC5",
+      "resource": "diagnostic_references",
+      "period": 2025,
+      "purpose": {
+        "entity": "person",
+        "measure": "employment_income",
+        "family": "household_accounts",
+        "assertion_policy": "observed_only",
+        "period_match_policy": "exact",
+        "contract_target_id": "fpb_gross_wages_and_salaries",
+        "reference_set": "diagnostic",
+        "target_role": "diagnostic"
+      },
+      "decision": {
+        "id": "microcosm#2338",
+        "decided_by": "Belgium session",
+        "decided_on": "2026-12-23",
+        "words": "Active as a comparison only. The model runs it after calibration and never fits it.",
+        "scope": "BE-MC5"
+      },
+      "review": {
+        "file": "be-pay-on-r1: GPT-6.3 Astra's review of microcosm#2338 at 6005ca0859c09165d6f9c0a361eedb2640cdeee6, kept by the Belgium session as review-2338.md",
+        "sha256": "ead877069c65ca122671de8dd56396afc143bf48c4af6ca73dd6a85ae1e8a008",
+        "verdict": "APPROVE",
+        "covers": [
+          "diagnostic_references.fpb_gross_wages_and_salaries"
+        ]
+      },
+      "rows": [
+        {
+          "name": "fpb_gross_wages_and_salaries",
+          "selector_sha256": "7601aace136b8c2313ab36d90e2adbdd3b5801247f5cd624542f10c1a353cda3",
+          "metadata": {
+            "source_period": "2025",
+            "reuses_inputs": [
+              "factor:fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "status": "session_reviewed_pr2338",
+      "card_row": "BE-MC5",
+      "resource": "diagnostic_references",
+      "period": "2025-Q1",
+      "purpose": {
+        "entity": "person",
+        "measure": "people_with_pay",
+        "family": "wages",
+        "assertion_policy": "observed_only",
+        "value_operation": "linear_combination",
+        "period_match_policy": "exact",
+        "contract_target_id": "rsz_people_with_pay",
+        "reference_set": "diagnostic",
+        "target_role": "diagnostic"
+      },
+      "decision": {
+        "id": "microcosm#2338",
+        "decided_by": "Belgium session",
+        "decided_on": "2026-12-23",
+        "words": "Active as a comparison only. The model runs it after calibration and never fits it.",
+        "scope": "BE-MC5"
+      },
+      "review": {
+        "file": "be-pay-on-r1: GPT-6.3 Astra's review of microcosm#2338 at 6005ca0859c09165d6f9c0a361eedb2640cdeee6, kept by the Belgium session as review-2338.md",
+        "sha256": "ead877069c65ca122671de8dd56396afc143bf48c4af6ca73dd6a85ae1e8a008",
+        "verdict": "APPROVE",
+        "covers": [
+          "diagnostic_references.rsz_people_with_pay"
+        ]
+      },
+      "rows": [
+        {
+          "name": "rsz_people_with_pay",
+          "selector_sha256": "6d17d695b26cbc83063cff4f39c64ca58ba92f54d174581bbeb615c6d73f7f63",
+          "metadata": {
+            "source_period": "2025-Q1",
+            "reuses_inputs": []
+          }
+        }
+      ]
+    },
+    {
+      "status": "session_reviewed_pr2338",
+      "card_row": "BE-MC5",
+      "resource": "diagnostic_references",
+      "period": 2025,
+      "purpose": {
+        "entity": "person",
+        "measure": "employment_income",
+        "family": "wages",
+        "assertion_policy": "observed_only",
+        "period_match_policy": "exact",
+        "value_operation": "linear_combination",
+        "contract_target_id": "rsz_pay",
+        "reference_set": "diagnostic",
+        "target_role": "diagnostic"
+      },
+      "decision": {
+        "id": "microcosm#2338",
+        "decided_by": "Belgium session",
+        "decided_on": "2026-12-23",
+        "words": "Active as a comparison only. The model runs it after calibration and never fits it.",
+        "scope": "BE-MC5"
+      },
+      "review": {
+        "file": "be-pay-on-r1: GPT-6.3 Astra's review of microcosm#2338 at 6005ca0859c09165d6f9c0a361eedb2640cdeee6, kept by the Belgium session as review-2338.md",
+        "sha256": "ead877069c65ca122671de8dd56396afc143bf48c4af6ca73dd6a85ae1e8a008",
+        "verdict": "APPROVE",
+        "covers": [
+          "diagnostic_references.rsz_pay"
+        ]
+      },
+      "rows": [
+        {
+          "name": "rsz_pay",
+          "selector_sha256": "21110eddd2f177c3b06a42a328c2273ae0254f3b1498b68a5cae209cb8850d37",
+          "metadata": {
+            "source_period": "2025",
+            "reuses_inputs": [
+              "factor:rsz_ordinary_remuneration_cy2023_to_cy2025_observed",
+              "factor:rsz_ordinary_remuneration_cy2024_to_cy2025_observed"
+            ]
+          }
+        }
+      ]
     }
   ]
 }
