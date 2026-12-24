@@ -76,14 +76,17 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by each entry running at its part's own stage (microcosm#2172).
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
+        # Moved by us_weeks_unemployed_signal's limits: the PUF half takes the
+        # survey half's, and Census rows' limits get their own name, acs
+        # (microcosm#2340).
         "gates_manifest_sha256": (
-            "a12b0a140ce89d83acec09d3ab804d3ea3aa439e24593295a8ae54fe2d05cf0f"
+            "a569b078182818cf60356d8220a8ca7bdc7f4d965a84c718109b0d1da40bc114"
         ),
         "policy_sha256": (
-            "01ce79f94d949bc7ed888b85125a55f52f5d18bb4e3e8beb34d460a0f0e106f6"
+            "30f95d1ba49cd7b0d72bb4157ae1f27c449b8cbbff5af3b0cb397dac03a8c084"
         ),
         "spec_fingerprint": (
-            "df318ec715e2455ba916c5cb1136e65225967a41328cd2bd11834ff1dfeae8f0"
+            "af8b1ead3f1bd783f47913588c9e31c5f0da049508e25dff01be5e71fb94eae2"
         ),
     },
     "pool": {
@@ -145,14 +148,17 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by each entry running at its part's own stage (microcosm#2172).
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
+        # Moved by us_weeks_unemployed_signal's limits: the PUF half takes the
+        # survey half's, and Census rows' limits get their own name, acs
+        # (microcosm#2340).
         "gates_manifest_sha256": (
-            "9c8378e6a31614bd3ff9fccac04d3bfeae97e2e9998c2273abcb5acb89b08c20"
+            "8b93b907f331d8cb6557e006089dc1ee88d6ee9333ed27aceb899e83283e4789"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "dc3e98884e41f3b33660b777a97baed090fc7090243321d460fbeffc9c447c95"
         ),
         "spec_fingerprint": (
-            "ed6b67fdbec46a83c2fb43c71ae519c8bdfb038b1205c233ea7c0bcb4159c6f2"
+            "0a1eda0a2756abe03eda8ba1732f406e29d0e51170ccb583593ce482962274aa"
         ),
     },
     "local": {
