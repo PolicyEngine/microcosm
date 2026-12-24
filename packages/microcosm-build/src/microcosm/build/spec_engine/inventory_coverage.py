@@ -560,6 +560,9 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # Child support, disability benefits and prior-year income taking their
+    # predictors from us/source_stages.json moves both again: it edits their
+    # three modules and source_runtime, all attested. No draw changes.
     "seed_map": "077a9f5022358f21db3f84ca283edf7b02e66c7ca14d904eaffaa096cc877d23",
     "seed_protocol": "2efbb410c333fb8268471a7ccd310baf1debf366c935b2766c7287baa6c9de58",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",

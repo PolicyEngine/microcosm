@@ -100,7 +100,8 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Anthony accepted on 2026-12-22.
     # Child support, disability benefits and prior-year income taking their
     # predictors from us/source_stages.json moves it again through the seed
-    # protocol: the check is in source_runtime. No draw changes.
+    # protocol: it edits their three modules and source_runtime, all attested.
+    # No draw changes.
     assert first.spec_sha256 == (
         "fe39a132c0a3be652e43b6af1c88dfa456e652bc80afc7607e7b93de3c0a47f9"
     )

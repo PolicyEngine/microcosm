@@ -4,9 +4,8 @@ The retired eCPS pipeline carried annual person-level child support received
 directly from ASEC ``CSP_VAL`` and annual child support paid from ``CHSP_VAL``.
 After its PUF support clone received PUF-imputed income, one second-stage QRF
 jointly replaced both child-support leaves on the clone half using eight
-documented predictors and at most 5,000 ASEC training people.  The stage's
-entry in ``us/source_stages.json`` lists the predictors the QRF gets.
-Immutable archived source coordinates are exposed below.
+documented predictors and at most 5,000 ASEC training people.  Immutable
+archived source coordinates are exposed below.
 
 This port preserves the annual positive-dollar semantics, observed top-coded
 values, and person grain.  It does not balance paid against received, negate

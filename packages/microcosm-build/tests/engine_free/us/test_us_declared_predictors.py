@@ -28,17 +28,6 @@ from test_support.microcosm_build import (
     us_prior_year_income,
 )
 
-#: The list each stage's module held, in its order, until the file set it.
-PREDICTORS_BEFORE = (
-    "age",
-    "is_male",
-    "has_esi",
-    "tax_unit_is_joint",
-    "tax_unit_count_dependents",
-    "employment_income",
-    "self_employment_income",
-    "social_security",
-)
 SEED = 7
 
 
@@ -58,16 +47,28 @@ class Stage:
     dropped: tuple[str, ...] = ()
 
     def expanded(self) -> Frame:
-        """The fixture after its ASEC pass, with the PUF half added."""
+        """The fixture after its ASEC pass, with the PUF half added.
+
+        The fixtures give most people the same value for most predictors, so
+        each predictor's source is varied too, in a pattern of its own.
+        """
 
         frame = self.frame()
-        rows = np.arange(len(frame.table("person")), dtype=np.float64)
+        rows = np.arange(len(frame.table("person")))
         amounts = {
             column: 1_000.0 * ((rows * (3 + step)) % 5)
             for step, column in enumerate(self.varied)
         }
-        if amounts:
-            frame = frame.with_columns("person", **amounts)
+        frame = frame.with_columns(
+            "person",
+            **amounts,
+            has_esi=rows % 3 == 1,
+            self_employment_income_before_lsr=700.0 * (rows * 5 % 7),
+            social_security_retirement=900.0 * (rows * 2 % 5),
+            tax_unit_role_input=np.where(rows % 4 == 3, "DEPENDENT", "HEAD"),
+        ).with_columns(
+            "tax_unit", filing_status_input=np.where(rows % 5 < 2, "JOINT", "SINGLE")
+        )
         return clone_us_frame_for_puf_support(
             self.run(frame, seed=SEED, time_period=2024)
         )
@@ -110,13 +111,8 @@ def _asec(frame: Frame) -> np.ndarray:
     return frame.table("person")["person_support_channel"].eq("asec").to_numpy()
 
 
-def _declare(
-    stage: Stage,
-    predictors: object,
-    folder: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Give the stage a copy of the stage file with another predictor list."""
+def _stage_file(stage: Stage) -> tuple[dict[str, object], dict[str, object]]:
+    """The packaged stage file, and the stage's model entry inside it."""
 
     packaged = files("microcosm.build.us").joinpath("source_stages.json")
     manifest = json.loads(packaged.read_text(encoding="utf-8"))
@@ -127,18 +123,37 @@ def _declare(
         for operation in row["operations"]
         if "predictors" in operation
     )
+    return manifest, operation
+
+
+def _declare(
+    stage: Stage,
+    predictors: object,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Give the stage a copy of the stage file with another predictor list."""
+
+    manifest, operation = _stage_file(stage)
     operation["predictors"] = predictors
     (folder / "source_stages.json").write_text(json.dumps(manifest), encoding="utf-8")
     monkeypatch.setattr(stage.module, "files", lambda _package: folder)
 
 
 @each_stage
+@pytest.mark.parametrize("kept", [3, None], ids=["three", "all"])
 def test_the_model_gets_the_list_in_the_file(
-    stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    stage: Stage,
+    kept: int | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    changed = ["social_security", "age", "employment_income"]
     expanded = stage.expanded()
     built = stage.build_predictors(expanded)
+    # A column written from another one's values must show below.
+    assert (built.nunique() > 1).all()
+    assert not built.astype(np.float64).T.duplicated().any()
+    changed = list(reversed(built.columns))[:kept]
     calls: list[tuple[pd.DataFrame, list[str]]] = []
     tests: list[pd.DataFrame] = []
 
@@ -178,13 +193,17 @@ def test_the_model_gets_the_list_in_the_file(
 
 
 @each_stage
-def test_the_output_is_what_the_list_in_python_gave(stage: Stage) -> None:
-    """Fit the same model by hand on the old list, and compare every value."""
+def test_the_output_is_a_fit_on_the_listed_predictors(stage: Stage) -> None:
+    """Fit the same model by hand on the file's list, and compare every value.
+
+    Each stage's own test file pins the list itself.
+    """
 
     expanded = stage.expanded()
     person = expanded.table("person")
     asec = _asec(expanded)
-    predictors, targets = list(PREDICTORS_BEFORE), list(stage.targets)
+    predictors = _stage_file(stage)[1]["predictors"]
+    targets = list(stage.targets)
     table = stage.build_predictors(expanded)[predictors].join(person[targets])
     drawn = (
         QRF(n_estimators=100, seed=SEED)

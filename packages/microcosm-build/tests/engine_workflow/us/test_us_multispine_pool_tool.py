@@ -477,6 +477,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # weights move in their last bits and loss histories by at most
             # 1e-5 of their largest value, which Anthony accepted on
             # 2026-12-22.
+            # Child support, disability benefits and prior-year income taking
+            # their predictors from us/source_stages.json moves it again through
+            # the seed protocol: it edits their three modules and
+            # source_runtime, all attested. No draw changes.
             "spec_sha256": "245f94ed50ba786c1b235bba924c6bb7fc343c1356b14e1f68acedfb5e32412b",
         },
     }
