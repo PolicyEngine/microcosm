@@ -704,6 +704,17 @@ def _load_json(path: Path) -> dict | None:
         return None
 
 
+def _state_problems(plan: plan_lib.Plan) -> tuple[dict | None, list[str]]:
+    """The run's identity file, and why its state refuses this stage.
+
+    Read from the runs volume as it was last reloaded.
+    """
+
+    state = _run_dir(plan) / "state"
+    identity = _load_json(state / plan_lib.ACS_RUN_IDENTITY.path)
+    return identity, plan_lib.prior_state_problems(plan, state, identity)
+
+
 # --------------------------------------------------------------------------- #
 # Functions                                                                     #
 # --------------------------------------------------------------------------- #
@@ -820,18 +831,15 @@ def check_stage(plan_data: dict) -> dict:
     if telemetry_problem:
         problems.append(telemetry_problem)
 
-    # The run's state, before the parser: a stage that is refused for its
-    # state must not first stage a base and its sample's receipt.
-    runs_volume.reload()
-    volume_state = _run_dir(plan) / "state"
-    identity = _load_json(volume_state / plan_lib.ACS_RUN_IDENTITY.path)
-    report["prior_run_identity"] = identity
-    state_problems = plan_lib.prior_state_problems(plan, volume_state, identity)
-
     argv = plan_lib.planned_argv(plan)
+    reads_sample = plan_lib.SAMPLE_RECEIPT_INPUT in plan.inputs
+    if reads_sample:
+        runs_volume.reload()
     if not git["tool_present"]:
         parse = {"returncode": None}
-    elif state_problems and plan_lib.SAMPLE_RECEIPT_INPUT in plan.inputs:
+    elif reads_sample and _state_problems(plan)[1]:
+        # A stage that is refused for its run's state must not first stage a
+        # base and its sample's receipt.
         parse = {
             "returncode": None,
             "problem": "the tool's parser was not run: it reads the sampled base "
@@ -854,6 +862,11 @@ def check_stage(plan_data: dict) -> dict:
     # miss and downloads. Refuse it here as well as before creating links.
     problems += plan_lib.input_link_problems(plan, inputs)
 
+    # Reloaded after the inputs are hashed, which can take minutes: the attempts
+    # below are judged by how recent their records are.
+    runs_volume.reload()
+    volume_state = _run_dir(plan) / "state"
+    report["prior_run_identity"], state_problems = _state_problems(plan)
     problems += state_problems
     # The state the run would pull, hashed in place against its latest receipt.
     latest = plan_lib.latest_receipt(
@@ -891,8 +904,9 @@ def check_stage(plan_data: dict) -> dict:
 class _Refusal(plan_lib.PlanError):
     """A check stopped an attempt before it staged anything.
 
-    The run's lock, its budget, the work disk, the hash seed, or the
-    collector token. The attempt record is finished, so nothing is charged.
+    The run's lock, its state after the wait for that lock, its budget, the
+    work disk, the hash seed, or the collector token. The attempt record is
+    finished, so nothing is charged.
     """
 
 
@@ -912,12 +926,10 @@ def _run_stage(plan_data: dict) -> dict:
     ):
         raise plan_lib.PlanError(f"image clone does not match the plan: {git}")
 
-    run_dir = _run_dir(plan)
     runs_volume.reload()
 
     # 1. Refuse a foreign or missing predecessor before recording an attempt.
-    identity = _load_json(run_dir / "state" / plan_lib.ACS_RUN_IDENTITY.path)
-    problems = plan_lib.prior_state_problems(plan, run_dir / "state", identity)
+    _, problems = _state_problems(plan)
     if problems:
         raise plan_lib.PlanError("; ".join(problems))
 
@@ -984,10 +996,9 @@ def _attempt_stage(
         )
 
     # 3b. The run's state again: an attempt that ended during the wait may have
-    #     written what this stage writes once, or removed what it needs.
-    runs_volume.reload()
-    identity = _load_json(run_dir / "state" / plan_lib.ACS_RUN_IDENTITY.path)
-    problems = plan_lib.prior_state_problems(plan, run_dir / "state", identity)
+    #     written what this stage writes once. The lock's last step reloaded the
+    #     volume, under the attempt's own lock.
+    _, problems = _state_problems(plan)
     if problems:
         raise _Refusal("; ".join(problems))
 

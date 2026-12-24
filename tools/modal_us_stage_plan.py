@@ -1519,9 +1519,12 @@ US_NATIONAL_EDUCATION_DEBT_SEEDS = (SCF_2025_SUMMARY_SEED, SCF_2025_FULL_SEED)
 #: and hashes the base it describes (the check stages both before it parses).
 SAMPLE_RECEIPT_INPUT = "sample_receipt"
 SAMPLE_PARSER_INPUTS = ("base_h5", SAMPLE_RECEIPT_INPUT)
-#: How a build's ID starts, and what it never holds (the build program's
-#: _assert_us_release_id, which runs only after the base has been read).
-US_BUILD_ID_PREFIX = "populace-us-"
+#: A build's ID, and what it never holds. The prefix and the segment are the
+#: build program's own rule (_assert_us_release_id), which it applies only
+#: after it has read the base. The characters and the length are
+#: certification's (_BUILD_ID_RE in microcosm.data.release_certification, up to
+#: 128), less the 9 characters an evidence release adds.
+US_BUILD_ID = re.compile(r"populace-us-[A-Za-z0-9._-]{1,107}")
 US_EVIDENCE_BUILD_ID_SEGMENT = "-evidence-"
 #: The receipt's name beside the sample, and its kind, as
 #: tools/sample_us_base_households.py writes them.
@@ -1608,14 +1611,21 @@ def _us_national_release_problems(plan: Plan) -> list[str]:
         for key in US_NATIONAL_RELEASE_REQUIRED_OPTIONS
         if key not in plan.options
     ]
-    release_id = str(plan.options.get("release_id", US_BUILD_ID_PREFIX))
-    if (
-        not release_id.startswith(US_BUILD_ID_PREFIX)
-        or US_EVIDENCE_BUILD_ID_SEGMENT in release_id
+    release_id = plan.options.get("release_id")
+    if release_id is not None and (
+        US_BUILD_ID.fullmatch(str(release_id)) is None
+        or US_EVIDENCE_BUILD_ID_SEGMENT in str(release_id)
     ):
         problems.append(
-            f"option 'release_id' must start with {US_BUILD_ID_PREFIX!r} and not "
-            f"contain {US_EVIDENCE_BUILD_ID_SEGMENT!r}, got {release_id!r}"
+            "option 'release_id' must start with 'populace-us-', hold only "
+            "letters, digits, '.', '_' and '-', have at most 119 characters and "
+            f"not contain {US_EVIDENCE_BUILD_ID_SEGMENT!r}, got {release_id!r}"
+        )
+    ratio = plan.options.get("max_weight_ratio")
+    if ratio is not None and not (math.isfinite(float(ratio)) and float(ratio) > 1):
+        problems.append(
+            "option 'max_weight_ratio' must be a finite number above 1, as in "
+            f"tools/route_a/sparse_cut.sh, got {ratio!r}"
         )
     dense = bool(plan.options.get("dense_default_dataset"))
     if dense == ("l0_target_records" in plan.options):

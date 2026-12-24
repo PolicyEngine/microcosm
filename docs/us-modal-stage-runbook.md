@@ -1819,13 +1819,23 @@ python3 tools/modal_us_stage_plan.py upload-commands plan.json base_h5=$BASE
     "target_surface": "national_state",
     "maximum_microsim_batch_size": 2000,
     "dense_default_dataset": true
-  }
+  },
+  "nonpreemptible": true
 }
 ```
 
 It shows one of the nine inputs the build needs; `validate` names the others.
 Give steps 4 and 5 the same inputs and options, so that the dry run checks the
 build that follows it.
+
+Keep `"nonpreemptible": true` for the build. Modal can stop an ordinary
+container at any time, and the build then starts again from nothing, because
+its checkpoints are copied only when it ends. Compiling the targets and
+calibrating took 3.2 hours on the build machine. At the rate in "Preemption and
+restarts", an ordinary container runs that long without a stop about 12% of the
+time. A restart more than about an hour and a half after the launch is also
+refused, because the collector token would expire before the attempt's time
+limit. The runner doesn't refuse such a plan.
 
 | Input | Steps | File |
 | --- | --- | --- |
@@ -1866,12 +1876,12 @@ one either, so run it on the full base or leave it out.
 | Option | Tool | Meaning |
 | --- | --- | --- |
 | `reference_build` | `us-national-reference` | Compare with this published build instead of the current one (Route A's `REFERENCE_BUILD`) |
-| `release_id` | dry run, build; required | The build ID. It starts with `populace-us-` and never contains `-evidence-`. Route A's is `populace-us-2024-<7 digits of the base's sha256>-<12 of the commit>-<UTC time>`. The program's own default holds the time, so a second attempt would be another build |
+| `release_id` | dry run, build; required | The build ID. It starts with `populace-us-`, never contains `-evidence-`, and holds at most 119 letters, digits, `.`, `_` and `-`. Certification refuses any other ID, and a finished build's ID can't be changed. Route A's is `populace-us-2024-<7 digits of the base's sha256>-<12 of the commit>-<UTC time>`, with the time as `20261224T100000Z`. The program's own default holds the time, so a second attempt would be another build |
 | `target_surface` | dry run, build; required | `--target-surface`; `national_state` in Route A's settings (`RELEASE_EXTRA_ARGS`) |
 | `maximum_microsim_batch_size` | dry run, build; required | `--maximum-microsim-batch-size`; 2000 in Route A's settings |
 | `dense_default_dataset` | dry run, build | `true` keeps every household. Needs Max's ruling d122, as `DENSE_RELEASE_D122=1` does in Route A |
 | `l0_target_records` | dry run, build | A sparse build's household count |
-| `fence_ssi_adult_bands`, `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in `tools/route_a/sparse_cut.sh`. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts |
+| `fence_ssi_adult_bands`, `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in `tools/route_a/sparse_cut.sh`. `max_weight_ratio` is above 1. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts. Look up each `NAME@PERIOD` in the dense build's `calibration_diagnostics.json` first: neither the check nor the dry run compares the names, and the build refuses an unknown one only after hours of compiling targets |
 | `scf_education_debt` | dry run, build | Adds the education-debt fit, and needs the two 2025 SCF files |
 
 A plan sets exactly one of `dense_default_dataset` and `l0_target_records`.
