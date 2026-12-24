@@ -1,0 +1,658 @@
+{
+"S": [
+{
+"entity": "person",
+"column": "employment_income_before_lsr",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "self_employment_income_before_lsr",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "taxable_interest_income",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "qualified_dividend_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "non_qualified_dividend_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "long_term_capital_gains_before_response",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "short_term_capital_gains",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "social_security_retirement",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "social_security_disability",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "social_security_survivors",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "social_security_dependents",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_private_pension_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "tax_exempt_private_pension_income",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "taxable_ira_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "alimony_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "miscellaneous_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "rental_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "farm_operations_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "unemployment_compensation",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "health_insurance_premiums_without_medicare_part_b",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "other_medical_expenses",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "over_the_counter_health_expenses",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "self_employment_income_last_year",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "veterans_benefits",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "child_support_received",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "child_support_expense",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "disability_benefits",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "workers_compensation",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "traditional_401k_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "roth_401k_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "traditional_ira_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "roth_ira_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "self_employed_pension_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_401k_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_403b_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "tax_exempt_ira_distributions",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "keogh_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_sep_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "schedule_d_capital_gain_distributions",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "educational_assistance",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "fsla_overtime_premium",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "other_health_insurance_premiums",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "health_insurance_premiums",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "spm_unit",
+"column": "spm_unit_pre_subsidy_childcare_expenses",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "spm_unit",
+"column": "spm_unit_energy_subsidy",
+"halves": [
+"asec"
+]
+}
+],
+"N": [
+{
+"entity": "person",
+"column": "employment_income_before_lsr",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "self_employment_income_before_lsr",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_interest_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "qualified_dividend_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "non_qualified_dividend_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "long_term_capital_gains_before_response",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "short_term_capital_gains",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "social_security_retirement",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "social_security_disability",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "social_security_survivors",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "social_security_dependents",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_private_pension_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "tax_exempt_private_pension_income",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "taxable_ira_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "alimony_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "miscellaneous_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "rental_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "farm_operations_income",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "unemployment_compensation",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "health_insurance_premiums_without_medicare_part_b",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "other_medical_expenses",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "over_the_counter_health_expenses",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "self_employment_income_last_year",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "veterans_benefits",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "child_support_received",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "child_support_expense",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "disability_benefits",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "workers_compensation",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "traditional_401k_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "roth_401k_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "traditional_ira_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "roth_ira_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "self_employed_pension_contributions_desired",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_401k_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_403b_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "tax_exempt_ira_distributions",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "keogh_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "taxable_sep_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "schedule_d_capital_gain_distributions",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "educational_assistance",
+"halves": [
+"asec",
+"puf_tax_detail"
+]
+},
+{
+"entity": "person",
+"column": "fsla_overtime_premium",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "other_health_insurance_premiums",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "person",
+"column": "health_insurance_premiums",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "spm_unit",
+"column": "spm_unit_pre_subsidy_childcare_expenses",
+"halves": [
+"asec"
+]
+},
+{
+"entity": "spm_unit",
+"column": "spm_unit_energy_subsidy",
+"halves": [
+"asec"
+]
+}
+]
+}
