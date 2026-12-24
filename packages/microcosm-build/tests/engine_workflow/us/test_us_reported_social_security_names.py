@@ -326,6 +326,24 @@ def _read_donor_social_security_check(path: Path) -> pd.DataFrame:
     return person
 
 
+def _read_acs_staging_base(path: Path) -> pd.DataFrame:
+    """The local-area staging builder's ``--base-h5`` reader, which the
+    preserved builder calls itself (not the wrapper's)."""
+
+    staging = _load_tool("build_us_acs_multispine_base")
+    return staging._legacy._load_base_frame(path).table("person")
+
+
+def _read_post_export_probe_columns(path: Path) -> pd.DataFrame:
+    """The post-export probe's reader of a release's QRF output columns."""
+
+    probe = _load_tool("probe_us_post_export")
+    frame = probe.source_columns_frame(
+        path, _BUILD_NAMES, sampler=probe.load_sampler(), chunk_bytes=1 << 20
+    )
+    return frame.table("person")
+
+
 @pytest.mark.parametrize(
     "read_person_table",
     [
@@ -338,6 +356,8 @@ def _read_donor_social_security_check(path: Path) -> pd.DataFrame:
         _read_selection_source,
         _read_population_structure_holdout,
         _read_donor_social_security_check,
+        _read_acs_staging_base,
+        _read_post_export_probe_columns,
     ],
     ids=[
         "national_load_frame",
@@ -349,6 +369,8 @@ def _read_donor_social_security_check(path: Path) -> pd.DataFrame:
         "selection_source_h5",
         "population_structure_holdout_from_h5",
         "donor_social_security_check",
+        "acs_staging_base_h5",
+        "post_export_probe_columns",
     ],
 )
 def test_release_readers_return_the_build_names(read_person_table, tmp_path):

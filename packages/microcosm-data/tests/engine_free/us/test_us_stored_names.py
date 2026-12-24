@@ -21,6 +21,7 @@ from microcosm.data.us_stored_names import (
     build_tables,
     old_name_failures,
     stored_columns,
+    stored_layout,
     stored_tables,
 )
 
@@ -137,6 +138,31 @@ def test_the_column_lists_are_renamed_in_order():
     assert build_columns(stored_columns(columns)) == columns
     with pytest.raises(ValueError, match="social_security_dependents"):
         stored_columns([*columns, "social_security_dependents_reported"])
+
+
+def test_a_columns_record_is_renamed_on_the_person_table_only():
+    columns = {
+        "person": ["person_id", "social_security_retirement", "age"],
+        "household": ("household_id", "social_security_retirement"),
+    }
+
+    layout = stored_layout(columns)
+
+    assert layout == {
+        "person": ["person_id", "social_security_retirement_reported", "age"],
+        "household": ["household_id", "social_security_retirement"],
+    }
+    assert columns["person"][1] == "social_security_retirement"
+    assert stored_layout(layout) == layout
+    with pytest.raises(ValueError, match="both 'social_security_retirement'"):
+        stored_layout(
+            {
+                "person": [
+                    "social_security_retirement",
+                    "social_security_retirement_reported",
+                ]
+            }
+        )
 
 
 def test_each_stored_old_name_is_a_failure_naming_its_reported_column():
