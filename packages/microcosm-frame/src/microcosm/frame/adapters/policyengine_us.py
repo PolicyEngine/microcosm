@@ -118,7 +118,7 @@ def _migrated_input_conflicts(
     return {
         name
         for name in migrated
-        if name in present and REPORTED_SOCIAL_SECURITY_NAMES[name] in present
+        if name in present and f"{name}{_MIGRATED_INPUT_SOURCE_SUFFIX}" in present
     }
 
 
