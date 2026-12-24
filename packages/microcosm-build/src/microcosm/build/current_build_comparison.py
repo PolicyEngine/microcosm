@@ -137,6 +137,14 @@ def _current_targets_shared(
     }
 
 
+def _percent_cut_at_hundredths(part: int, whole: int) -> str:
+    """``part`` of ``whole`` as a percentage cut, not rounded, at hundredths,
+    so a share below a minimum never reads as the minimum."""
+
+    hundredths = part * 10_000 // whole
+    return f"{hundredths // 100}.{hundredths % 100:02d}%"
+
+
 def _row_differences(surface: Mapping[str, Any]) -> dict[str, int]:
     """How many target rows the two builds do not share, by reason."""
 
@@ -235,12 +243,20 @@ def current_build_comparison(
         "minimum": minimum_share,
     }
     if minimum_share > 0 and not targets_shared["share"] >= minimum_share:
+        current_count = targets_shared["current_targets"]
+        if not current_count:
+            raise EvidenceAbsent(
+                f"The current build {current_build} stores no target in the "
+                "release's declared target set, so the share of its targets "
+                f"that {candidate_build} stores cannot be measured."
+            )
+        share = _percent_cut_at_hundredths(targets_shared["shared"], current_count)
         raise EvidenceAbsent(
             f"{candidate_build} stores {targets_shared['shared']} of the current "
-            f"build {current_build}'s {targets_shared['current_targets']} targets "
-            "in the release's declared target set with the same value, a share "
-            f"of {targets_shared['share']:.3g}, below the minimum of "
-            f"{minimum_share:g}: too few to judge it against the current build."
+            f"build {current_build}'s {current_count} targets in the release's "
+            f"declared target set with the same value, a share of {share}, "
+            f"below the minimum of {minimum_share * 100:g}%: too few to judge it "
+            "against the current build."
         )
     candidate_loss = float(totals["weighted_loss"]["candidate"])
     current_loss = float(totals["weighted_loss"]["reference"])
