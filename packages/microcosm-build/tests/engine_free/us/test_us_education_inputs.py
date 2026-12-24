@@ -387,6 +387,8 @@ class TestFrameIntegration:
     ) -> None:
         rows = [{"ED_VAL": 1_000.0} for _ in range(4)]
         rows.extend({} for _ in range(96))
+        for row in rows:
+            row["tax_unit_role_input"] = "HEAD"
         expanded = clone_us_frame_for_puf_support(_us_frame(rows))
         donor = pd.DataFrame(
             {

@@ -28,7 +28,6 @@ from microcosm.build.us_runtime.pension_source import (
     split_asec_pensions_public_private,
 )
 from microcosm.build.us_runtime.puf_support import (
-    PUF_TAX_DETAIL_CLONE_INDEX,
     PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS,
     _reconcile_puf_pension_components,
 )
@@ -285,11 +284,6 @@ def test_reconcile_puf_pension_components_preserves_asec_shares_and_total() -> N
     person = pd.DataFrame(
         {
             "person_tax_unit_id": [101, 102, 103],
-            "person_support_clone_index": [
-                PUF_TAX_DETAIL_CLONE_INDEX,
-                PUF_TAX_DETAIL_CLONE_INDEX,
-                PUF_TAX_DETAIL_CLONE_INDEX,
-            ],
             # TU 101: 25% private / 75% public; TU 102: 100% public; TU 103: 0 basis -> aggregate fallback (10k/50k = 20% priv, 80% pub)
             "taxable_private_pension_income": [10_000.0, 0.0, 0.0],
             "taxable_public_pension_income": [30_000.0, 10_000.0, 0.0],
@@ -298,7 +292,7 @@ def test_reconcile_puf_pension_components_preserves_asec_shares_and_total() -> N
     _reconcile_puf_pension_components(
         predictions,
         person,
-        person_clone_index="person_support_clone_index",
+        filers=np.ones(3, dtype=bool),
         tax_unit_ids=np.array([101, 102, 103]),
         requested_components=PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS,
     )
@@ -320,11 +314,6 @@ def test_reconcile_puf_pension_components_uses_weighted_fallback_share() -> None
     person = pd.DataFrame(
         {
             "person_tax_unit_id": [101, 102, 103],
-            "person_support_clone_index": [
-                PUF_TAX_DETAIL_CLONE_INDEX,
-                PUF_TAX_DETAIL_CLONE_INDEX,
-                PUF_TAX_DETAIL_CLONE_INDEX,
-            ],
             # Unweighted: 50% private / 50% public.
             # Weighted (weights 1 and 3): 10k / (10k + 30k) = 25% private, 75% public.
             "taxable_private_pension_income": [10_000.0, 0.0, 0.0],
@@ -334,7 +323,7 @@ def test_reconcile_puf_pension_components_uses_weighted_fallback_share() -> None
     _reconcile_puf_pension_components(
         predictions,
         person,
-        person_clone_index="person_support_clone_index",
+        filers=np.ones(3, dtype=bool),
         tax_unit_ids=np.array([101, 102, 103]),
         requested_components=PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS,
         person_weights=np.array([1.0, 3.0, 2.0]),

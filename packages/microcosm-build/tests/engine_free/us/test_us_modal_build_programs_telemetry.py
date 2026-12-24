@@ -983,6 +983,7 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
         "_require_local_spm_units",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_engine_input_null_audit",
         "_local_start_receipts",
         "_base_location_rule",

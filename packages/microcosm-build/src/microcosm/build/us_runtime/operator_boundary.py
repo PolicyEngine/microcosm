@@ -241,6 +241,7 @@ _TAKE_UP_OPERATOR_OUTPUTS: Mapping[str, frozenset[str]] = {
             "takes_up_basic_health_program_if_eligible",
             "takes_up_medicare_if_eligible",
             "takes_up_medicare_part_d_if_eligible",
+            "takes_up_part_d_lis_if_eligible",
             "takes_up_ssi_if_eligible",
             "takes_up_head_start_if_eligible",
             "takes_up_early_head_start_if_eligible",

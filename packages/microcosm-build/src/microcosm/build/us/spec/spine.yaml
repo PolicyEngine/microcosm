@@ -197,6 +197,14 @@ seed_site_bindings:
   owners:
   - kind: source_stage
     id: puf_tax_detail
+- site: puf_rental_carriers
+  owners:
+  - kind: source_stage
+    id: puf_tax_detail
+- site: survey_rental_line_26
+  owners:
+  - kind: source_stage
+    id: puf_tax_detail
 - site: ssi_weighted_replacement_training
   owners:
   - kind: source_stage
@@ -690,7 +698,7 @@ support_roles:
         filing_status: SURVIVING_SPOUSE
       candidate_universe: unique single-tax-unit PUF-detail recipient households with weight capacity
         for the global maximum assigned tail-donor weight
-      required_minimum: selected_q99_5_tail_donor_count_in_filing_status
+      required_minimum: selected_tail_donor_count_in_filing_status
       insufficient_support_action: skip_entire_filing_status_attachment_without_widening
       agi_band_policy: nearest_band_first_then_all_agi_bands_within_filing_status
       agi_band_count: 22

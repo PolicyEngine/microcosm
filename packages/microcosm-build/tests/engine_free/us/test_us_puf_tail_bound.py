@@ -44,6 +44,7 @@ def _expanded_recipient_frame() -> Frame:
             "person_spm_unit_id": ids,
             "person_family_id": ids,
             "person_marital_unit_id": ids,
+            "tax_unit_role_input": ["HEAD"] * 4,
         }
     )
     tables = {

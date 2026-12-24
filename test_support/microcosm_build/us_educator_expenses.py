@@ -81,6 +81,7 @@ def _minimal_us_frame() -> Frame:
                 [10_000, 10_000, 20_000], dtype="int64"
             ),
             "employment_income_before_lsr": np.asarray([75_000.0, 25_000.0, 50_000.0]),
+            "tax_unit_role_input": ["HEAD", "SPOUSE", "HEAD"],
         }
     )
     tables = {

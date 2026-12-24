@@ -116,6 +116,7 @@ from microcosm.build.us_runtime.take_up_contract import (
     TakeUpProgram,
     load_take_up_contract,
 )
+from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_EDUCATION_NOOP_TARGETS,
     US_LATE_RETIREMENT_SOURCE_MIRROR_TARGETS,
@@ -339,29 +340,29 @@ class PoolEngineInputProjectionContract:
 
 
 POOL_SSI_DEPENDENCY_CONTRACT = PoolSsiDependencyContract(
-    engine_version="2.180.7",
+    engine_version="2.247.2",
     root="ssi",
-    input_leaf_count=693,
-    formula_node_count=2385,
-    edge_count=9223,
-    sha256="c56b98c1ee83e878588e992a6316b353fadb9c35a86ee11e80faa91ab79d064f",
+    input_leaf_count=983,
+    formula_node_count=2888,
+    edge_count=11456,
+    sha256="b8e69d0e263d7bf72805f6dd0abadb5aff927dd61f3105a20793193888aa1ca1",
 )
 """Exact static graph consumed by the terminal SSI agreement simulation."""
 
 POOL_ENGINE_INPUT_PROJECTION_CONTRACT = PoolEngineInputProjectionContract(
-    engine_version="2.180.7",
-    input_count=1421,
-    default_count=1420,
-    sha256="3f04418d484ffbd6860c476c31ab0239af7436a0c2e29b7280974363a5beb7ae",
-    defaults_sha256="3a15b8823107c2a0007f3ef583fa423e351c457560ae39320e20ca6fcda4980c",
+    engine_version="2.247.2",
+    input_count=1837,
+    default_count=1836,
+    sha256="4a24462ad29f86c664b6d1ccbe60807dc83d25f045134916cf8870958901f183",
+    defaults_sha256="7c543ed12efaf38e31c40707359f1ab60631afd686115619ab14b1c84f036cdc",
 )
 """Exact installed input registry scanned by the disposable projection."""
 
 POOL_SSI_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_person_input", 1),
-    ("declared_absent_engine_input", 572),
+    ("declared_absent_engine_input", 858),
     ("declared_deferred_null_input", 3),
-    ("materialized_pool_input_surface", 111),
+    ("materialized_pool_input_surface", 115),
     ("seed_stage_program_contract", 6),
 )
 """How each SSI input leaf is provisioned, by count.
@@ -374,14 +375,14 @@ is asserted.
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1245),
+    ("declared_absent_engine_input", 1660),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
     ("materialized_pool_input_surface", 125),
     ("pre_clone_source_and_acs_native_engine_input", 2),
     ("preserved_stacked_engine_input", 5),
-    ("seed_stage_program_contract", 22),
+    ("seed_stage_program_contract", 23),
     ("unprovisioned_source_input", 1),
 )
 """How every installed engine input is provisioned, by count.
@@ -391,9 +392,9 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "46117678abfb4f2200fd0bf2bbc2e0a5f6d26d00294073fcda93754411aefff5"
+    "cb74258fe485feab39dbc0d3fe2937e4cd5adb2ac7921bfa3df8bdf37910c55c"
 )
-"""Pinned content digest of all 2,198 post-transfer consumer/input rows."""
+"""Pinned content digest of all 2,905 post-transfer consumer/input rows."""
 
 
 @dataclass(frozen=True)
@@ -3082,10 +3083,10 @@ def derive_multispine_pool_inputs(frame: Frame) -> PoolStageOutput:
     """Complete deterministic post-transfer inputs without reading a spine.
 
     Schedule D capital-gain distributions are derived once per tax unit from
-    the transferred parent inputs, then carried by the first person only when
-    the unit has no pre-existing values. Existing non-null values are never
-    rewritten. The shared QBI reconciliation then restores its documented
-    all-or-nothing identities on the imputed PUF-detail surface.
+    the transferred parent inputs. A unit with no pre-existing values splits
+    them by each person's own positive long-term gain. Existing non-null values
+    are never rewritten. The shared QBI reconciliation then restores its
+    documented all-or-nothing identities on the imputed PUF-detail surface.
     """
 
     remaining_stage_manifest_receipt = pool_remaining_stage_input_manifest_receipt()
@@ -3165,10 +3166,8 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
         )
 
     tax_unit_ids = frame.table("tax_unit")[tax_unit_id_column]
-    grouped = numeric_sources.groupby(
-        person[membership_column],
-        sort=False,
-    ).sum()
+    unit_of_person = person[membership_column]
+    grouped = numeric_sources.groupby(unit_of_person, sort=False).sum()
     grouped = grouped.reindex(tax_unit_ids.to_numpy())
     if grouped.isna().any().any():
         raise ValueError(
@@ -3177,7 +3176,19 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     derived, derivation_receipt = derive_acs_schedule_d_capital_gain_distributions(
         grouped
     )
-    derived_by_tax_unit = dict(zip(tax_unit_ids.to_numpy(), derived, strict=True))
+    derived_by_tax_unit = pd.Series(derived, index=tax_unit_ids.to_numpy())
+    # The distributions are part of the unit's long-term gain, so each person
+    # gets them in proportion to their own positive gain and never more than it.
+    # A unit has some only when its gains add up to more than zero, so somebody
+    # in it has a gain to split by.
+    placed = pd.Series(
+        split_by_weights(
+            unit_of_person,
+            unit_of_person.map(derived_by_tax_unit),
+            numeric_sources["long_term_capital_gains_before_response"].clip(lower=0.0),
+        ),
+        index=person.index,
+    )
 
     output_column = "schedule_d_capital_gain_distributions"
     if output_column in person:
@@ -3192,26 +3203,13 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
         output = pd.Series(np.nan, index=person.index, dtype=np.float64)
         observed = pd.Series(False, index=person.index)
 
-    derived_units = 0
-    partially_observed_units = 0
-    filled_rows = 0
-    for tax_unit_id, row_indices in person.groupby(
-        membership_column,
-        sort=False,
-    ).groups.items():
-        indices = list(row_indices)
-        missing = [index for index in indices if not bool(observed.loc[index])]
-        if not missing:
-            continue
-        if len(missing) == len(indices):
-            output.loc[missing[0]] = derived_by_tax_unit[tax_unit_id]
-            if len(missing) > 1:
-                output.loc[missing[1:]] = 0.0
-            derived_units += 1
-        else:
-            output.loc[missing] = 0.0
-            partially_observed_units += 1
-        filled_rows += len(missing)
+    # A unit with any existing value keeps it and fills the rest with zero; only
+    # a unit with none gets the derived memo.
+    unit_has_value = observed.groupby(unit_of_person, sort=False).transform("any")
+    derived_rows = ~observed & ~unit_has_value
+    zero_rows = ~observed & unit_has_value
+    output.loc[derived_rows] = placed.loc[derived_rows]
+    output.loc[zero_rows] = 0.0
 
     completed = frame.with_columns(
         "person",
@@ -3228,9 +3226,11 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
             "source_grain": "tax_unit",
             "source_columns": list(source_columns),
             "preserved_nonnull_rows": int(observed.sum()),
-            "filled_rows": filled_rows,
-            "derived_tax_units": derived_units,
-            "partially_observed_tax_units_filled_with_zero": (partially_observed_units),
+            "filled_rows": int((~observed).sum()),
+            "derived_tax_units": int(unit_of_person[derived_rows].nunique()),
+            "partially_observed_tax_units_filled_with_zero": int(
+                unit_of_person[zero_rows].nunique()
+            ),
             "derivation": derivation_receipt,
         },
     )

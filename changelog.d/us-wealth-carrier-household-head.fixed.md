@@ -1,0 +1,1 @@
+Carry the SIPP or SCF financial assets on the person marked `is_household_head`, as the US wealth stage declares (#1215). When that flag is absent or marks nobody or multiple people in a household, both sources use the lowest `A_LINENO` and break ties by row order. Rebuilds refresh older blended draws.

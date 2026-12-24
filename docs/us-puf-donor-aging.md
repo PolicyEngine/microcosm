@@ -15,6 +15,12 @@ tail and the donor-level pin at finalization. Targets and donors then carry
 one level for each concept, and calibration fits the composition of the
 population, not the levels of the donor.
 
+The capital gains tail uses the aged sum of short-term and long-term gains.
+Its cutoff is the lower of the weighted 99.5th percentile of positive sums
+and the fixed ASEC ceiling of $1,999,998. Only sums above that cutoff enter
+the tail. The weighted 99.9th percentile must exceed the ceiling. See the
+[selection and support rules](us-multispine-operator-ordering.md).
+
 ## The rule
 
 The unit of aging is a group of columns. A record's *leg* is the sign of the
@@ -111,13 +117,47 @@ not have, or a donor that is aged twice.
 ## The donor-level pin
 
 After placement and sparsification, finalization pins the PUF arm's level
-per carrier to the aged donor's, by sign leg, for every amount output. Social
-Security (four columns), taxable pensions (two) and self-employment income
-with its SSTB share are joint units. The pin runs before the CPS Social
-Security restore (#1178). A leg that the donor lacks goes to zero on the arm.
+per carrier to the aged donor's, by sign leg, for every amount output. A
+donor record is a return, so the arm's amount for a tax unit is what its head
+and spouse hold, or what everybody holds for tuition. The pin neither counts
+nor moves a dependent's own amounts (microcosm#2105). Social Security (four
+columns), taxable pensions (two) and self-employment income with its SSTB
+share are joint units. The pin runs before the CPS Social Security restore
+(#1178). A leg that the donor lacks goes to zero on the arm.
 A leg that the arm lacks stays as it is, and the receipt records it. The
-primary PUF execution config (schema 7) binds the pin's identity, so a pool
-built without the pin does not pass the late-resource check.
+primary PUF execution config (schema 8) binds the pin's identity, so a pool
+built without the pin, or with the pin that read everybody (schema 7), does not
+pass the late-resource check.
+
+### Rent and royalties in the national base
+
+Before the pin, the build compares the weighted share of PUF copies with
+rental gains to the donor share and repeats the comparison for losses.
+Where the share is higher, it keeps returns in a seeded order until their
+household weights reach the donor share of the arm's total weight. The
+pin then sets the amount per carrier of each sign.
+
+Before the capital gains tail adds copies, each survey tax unit and its
+copy share the survey unit's income decile. Adjacent deciles form a group
+once both halves have at least 50 rental carriers. Any remaining deciles
+join the last group. The head and spouse alone supply the income rank
+and the rental totals. A zero sum of reported rent clears both filers'
+amounts. Dependents keep their own survey rent on both halves.
+
+Within each group, the build orders survey carriers by reported rent
+and PUF carriers by pinned rent, breaking ties with a seeded draw keyed
+to the source tax unit. Each survey carrier takes the average over its
+share of the PUF distribution by weight. If the gains and losses in one
+slice cancel exactly, using zero would erase a survey carrier. The build
+uses the loss at the lower edge of that slice, except in a last slice
+preceded by losses, where it uses the gain at the upper edge.
+
+The build pins the survey amount per carrier to the PUF half's separately
+for gains and losses, then divides the result in proportion to the absolute
+reported amounts. If a sign has no mapped carriers, the pin records that
+it cannot set a level for that sign.
+The `survey_rental_map` record gives the seed and salts, grouped deciles,
+weighted carriers by sign, donor rates and pin receipts without dollar levels.
 
 ## Receipts
 

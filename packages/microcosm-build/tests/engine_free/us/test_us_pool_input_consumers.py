@@ -57,15 +57,22 @@ NON_ENGINE_CONSUMER_ALLOWLIST: dict[str, _ReviewedNonEngineConsumer] = {
 
 _REVIEWED_WIC_CONSUMERS = {
     # WICYN identifies the adult-female reporter/carrier, not the beneficiary.
-    # These targets are reviewed from the six PolicyEngine-US 2.2.1 formulas;
-    # output entity alone is insufficient because Pell aggregates by tax unit
-    # and Virginia reads people inside an SPM-unit aggregation. Values pin the
-    # direct receiver and the enclosing aggregation entity, in that order.
+    # Five targets are reviewed from their PolicyEngine-US 2.2.1 formulas; the
+    # two Maryland ones, from 2.239.23. Output entity alone is insufficient
+    # because Pell aggregates by tax unit and Virginia reads people inside an
+    # SPM-unit aggregation. Values pin the direct receiver and the enclosing
+    # aggregation entity, in that order.
     ("ca_care_categorically_eligible", "parameter_add", "household"): (
         "household",
         "household",
     ),
     ("is_acp_eligible", "parameter_add", "spm_unit"): ("spm_unit", "spm_unit"),
+    # Maryland waives the child care copayment for a family that gets WIC
+    # (Md. Code, Educ. 9.5-113). ``annual_copay_limit`` sums the flag over the
+    # SPM unit and asks only whether anyone has it, so the carrier's flag
+    # answers for the family. The weekly copayment and the monthly scholarship
+    # both call it, each for its own SPM unit.
+    ("md_ccs", "add", "spm_unit"): ("spm_unit", "spm_unit"),
     ("md_ccs_weekly_copay", "add", "spm_unit"): ("spm_unit", "spm_unit"),
     (
         "pell_grant_simplified_formula_applies",

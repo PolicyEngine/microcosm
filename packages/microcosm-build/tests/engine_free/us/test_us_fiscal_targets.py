@@ -1164,7 +1164,7 @@ def test_exclusion_vintage_scope_fails_closed_for_any_vintage_pair(
 
 
 def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> None:
-    """On the pinned feed the receipt names the 40 M-CHIP CHIP ids (20 states
+    """On the pinned feed the receipt names the 42 M-CHIP CHIP ids (21 states
     x 2 CMS months), the 16 other-income ids (ty2020-ty2023) and the ty2020
     tips return count, and allows no vintage bypass (decision d179).
 
@@ -1178,7 +1178,7 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
     _, _, receipt = pinned_feed_national_state_surface
     rules = receipt["rules"]
     m_chip_ids = rules["m_chip_state_chip_enrollment"]["source_record_ids"]
-    assert len(m_chip_ids) == 40
+    assert len(m_chip_ids) == 42
     assert {
         (source_record_id.split(".")[1], source_record_id.split(".")[3])
         for source_record_id in m_chip_ids
@@ -1390,23 +1390,33 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     rows, and its 102 state rows and, in full, 858 district rows move by the
     pair's factor. The age 0 population row (chronicle#464, microcosm#1888)
     joins both surfaces: 34,738 (full bea881165cf3) and 6,458 (national_state
-    0e77d160e04c)."""
+    0e77d160e04c).
+
+    Measured again for policyengine-us 2.239.23 (22 December 2026): the engine
+    encodes Oregon as an M-CHIP state from 2024, so Oregon's CHIP enrollment
+    row leaves both surfaces and no other row moves: 34,737 (full
+    8dabea77d5cb) and 6,457 (national_state 961cbfaa6a6c).
+
+    Measured again when that update joined microcosm#2297's fix (23 December
+    2026): the Medicaid row that stands in for Rhode Island carries its own
+    state's name, so the versions move (full 1dde64c64242, national_state
+    7142c569e357) and no count or value does."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 34_738
+    assert len(registry.specs) == 34_737
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "bea881165cf3"
-    assert len(surface.specs) == 6_458
-    assert surface.version == "0e77d160e04c"
+    assert TargetRegistry(full, country="us").version == "1dde64c64242"
+    assert len(surface.specs) == 6_457
+    assert surface.version == "7142c569e357"
     chip = [
         spec
         for spec in surface.specs
         if spec.family == "cms_medicaid"
         and spec.metadata.get("target_role") == "chip_enrollment"
     ]
-    assert len(chip) == 32
+    assert len(chip) == 31
     assert not [
         spec.name
         for spec in chip
@@ -2569,10 +2579,11 @@ def test_locked_policyengine_us_pin_guards_the_obbba_window_premise() -> None:
     # this pin in the same change, after re-running
     # test_obbba_no_tax_channels_are_absent_from_2024_law_deduction_lists in
     # a [us]-extra environment to re-verify the TY2025-TY2028 window
-    # (re-verified on policyengine-us 2.145.3 on 2026-11-17).
+    # (re-verified on policyengine-us 2.145.3 on 2026-11-17, on 2.239.23 on
+    # 2026-12-22 and on 2.247.2 on 2026-12-23).
     lock_text = (_TEST_PATHS.repository / "uv.lock").read_text()
     versions = re.findall(r'name = "policyengine-us"\nversion = "([^"]+)"', lock_text)
-    assert versions == ["2.180.7"], versions
+    assert versions == ["2.247.2"], versions
 
 
 def test_us_fiscal_target_references_pass_issue_40_coverage_gate() -> None:
@@ -2777,7 +2788,7 @@ def test_the_compile_checks_every_target_level_as_its_last_step(monkeypatch) -> 
 
 
 def test_m_chip_state_chip_enrollment_target_is_not_derived() -> None:
-    """M-CHIP states cannot materialize separate-CHIP support, so the
+    """No child statewide is in separate CHIP in an M-CHIP state, so the
     combined-minus-medicaid fallback must not emit a target for them
     (PolicyEngine/microcosm#321)."""
     registry = compile_us_fiscal_target_registry(
@@ -2817,10 +2828,12 @@ def test_direct_m_chip_state_chip_rows_never_compile(
     for exactly the M-CHIP states, and a direct row compiles to the same
     chip_enrolled role the #321 derivation skip guards, so the fence leaked
     (microcosm#956). The rule drops the row whichever month wins
-    latest-vintage selection: 2024-12 at a 2024 build, 2025-12 at 2025. TX,
-    a separate-CHIP state, keeps its row. Facts use the pinned feed's id and
-    layout (``...state_enrollment.<st>.total_chip_enrollment``)."""
-    states = {"ca": "06", "oh": "39", "tx": "48"}
+    latest-vintage selection: 2024-12 at a 2024 build, 2025-12 at 2025. OR
+    is in the set since policyengine-us 2.239.23, which covers its children
+    through Medicaid from 2024. TX, a separate-CHIP state, keeps its row.
+    Facts use the pinned feed's id and layout
+    (``...state_enrollment.<st>.total_chip_enrollment``)."""
+    states = {"ca": "06", "oh": "39", "or": "41", "tx": "48"}
     facts = [
         *packaged_reference_facts(),
         *(
@@ -2849,7 +2862,8 @@ def test_direct_m_chip_state_chip_rows_never_compile(
     (tx,) = chip.values()
     assert tx.metadata["state_fips"] == "48"
     assert tx.metadata["base_variable"] == "chip_enrolled"
-    assert {"06", "39"} <= _M_CHIP_STATE_FIPS
+    assert {"06", "39", "41"} <= _M_CHIP_STATE_FIPS
+    assert len(_M_CHIP_STATE_FIPS) == 21
     assert "48" not in _M_CHIP_STATE_FIPS
 
 

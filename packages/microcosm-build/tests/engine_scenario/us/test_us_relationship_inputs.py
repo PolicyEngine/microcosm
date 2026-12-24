@@ -28,7 +28,7 @@ class TestCoverageAndExclusion:
 def test_policyengine_2_145_3_contract_and_live_bindings() -> None:
     from policyengine_us import CountryTaxBenefitSystem, Simulation
 
-    assert version("policyengine-us") == "2.180.7"
+    assert version("policyengine-us") == "2.247.2"
     variables = CountryTaxBenefitSystem().variables
     for name in _OUTPUTS:
         variable = variables[name]
@@ -79,8 +79,10 @@ def test_policyengine_2_145_3_contract_and_live_bindings() -> None:
         == "Head of household"
     )
 
-    # The engine's one consumer: the SPM childcare earnings cap counts an
-    # unmarried partner of the reference person when there is no spouse.
+    # One use of the input: the SPM childcare earnings cap counts an unmarried
+    # partner of the reference person when there is no spouse. The engine also
+    # reads it to decide who shares a child care bill when no one in the unit is
+    # under 18, and who heads the family in Nebraska's child care subsidy.
     partnered = {
         "people": {
             "reference_person": {

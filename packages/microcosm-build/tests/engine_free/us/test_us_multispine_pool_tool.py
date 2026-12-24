@@ -590,7 +590,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 6
+    assert current["materializer_version"] == 7
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -612,8 +612,10 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
 
 # 3 predates the CPS Social Security fix (v4); 4 predates housing-tenure
 # conditioning (v5); 5 predates the humanitarian immigration statuses (v6,
-# microcosm#767).
-@pytest.mark.parametrize("pre_fix_version", (3, 4, 5))
+# microcosm#767); 6 predates giving a tax unit's drawn totals to its head and
+# spouse, and property tax for CPS owner households (v7, microcosm#2105 and
+# microcosm#2242).
+@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
@@ -1064,7 +1066,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert callable(keywords["checkpoint"])
     # The pool saves its check results before each checkpoint's write.
     checkpoint_store = keywords["checkpoint"].__wrapped__.__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 6
+    assert checkpoint_store.base_identity["materializer_version"] == 7
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
@@ -1075,11 +1077,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 6
+    assert manifest["stage_checkpoints"]["materializer_version"] == 7
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {6}
+    } == {7}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -1140,7 +1142,20 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # Legacy materializer version 6 (microcosm#767) moves it again, so
         # checkpoints written before the humanitarian immigration statuses
         # rebuild on resume; pool_h5 and agreement remain unchanged.
-        "manifest": "600c2d3f195a7d08cbb53c36c57f9260ce76f2f4ee4a725114ec487b3f851983",
+        # Legacy materializer version 7 (microcosm#2105, microcosm#2242) moves
+        # it again, so checkpoints written before a tax unit's drawn totals went
+        # to its head and spouse, or before property tax for CPS owner
+        # households, rebuild on resume; pool_h5 and agreement remain unchanged.
+        # Capping the capital gains tail cut-off moves it again: the identity
+        # binds the tail's support contract, whose required_minimum label
+        # changed. Then the policyengine-us 2.239.23 lock moves it, because the
+        # take-up contract gains the Part D low-income subsidy flag and names
+        # the new version, and the 2.247.2 lock, which changes only that
+        # version. pool_h5 and agreement are unchanged each time.
+        # Saying where California's children are in CHIP moves it again: the
+        # take-up contract it binds changed its wording. pool_h5 and agreement
+        # are unchanged.
+        "manifest": "c9496f00ef6576e6c89f36fff95267923e227ab8969d11edd7f37d0041b57d88",
     }
 
 
@@ -3626,7 +3641,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,

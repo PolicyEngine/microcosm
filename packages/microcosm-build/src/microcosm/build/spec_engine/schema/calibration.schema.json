@@ -801,6 +801,7 @@
     "schema_version",
     "selection_comparison",
     "selection_quantile",
+    "selection_rule",
     "top_k",
     "worsening_share_tolerance"
    ],
@@ -832,9 +833,10 @@
      "additionalProperties": false,
      "maxProperties": 0
     },
-    "schema_version": {"type": "integer", "minimum": 1},
+    "schema_version": {"const": 3},
     "selection_comparison": {"$ref": "defs.schema.json#/$defs/identifier"},
     "selection_quantile": {"type": "number", "minimum": 0, "maximum": 1},
+    "selection_rule": {"const": "min_of_quantile_and_recipient_topcode"},
     "top_k": {"type": "integer", "minimum": 1},
     "worsening_share_tolerance": {"type": "number", "minimum": 0}
    }

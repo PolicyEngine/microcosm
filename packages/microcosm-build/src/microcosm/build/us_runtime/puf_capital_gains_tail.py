@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import GateResult, tail_concentration_gate
+from microcosm.build.us_runtime.acs_income_universe import acs_people_under_income_age
 from microcosm.build.us_runtime.puf_aggregate_records import (
     PufAggregateDisaggregationSpec,
     load_default_puf_aggregate_disaggregation_spec,
@@ -27,6 +28,7 @@ from microcosm.build.us_runtime.puf_interest_components import (
 from microcosm.build.us_runtime.puf_support import (
     PUF_DONOR_SOURCE_ADJUSTED_GROSS_INCOME_COLUMN,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS,
     US_PERSON_REFERENCE_ID_COLUMNS,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -35,6 +37,11 @@ from microcosm.build.us_runtime.support_provenance import (
     puf_tax_detail_clone_mask,
     support_clone_index_column,
     support_source_id_column,
+)
+from microcosm.build.us_runtime.unit_placement import (
+    TAX_UNIT_ROLE_COLUMN,
+    tax_unit_filer_mask,
+    tax_unit_role_rank,
 )
 from microcosm.frame import (
     US_SCHEMA,
@@ -45,6 +52,7 @@ from microcosm.frame import (
 
 __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN",
+    "PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_AGI_BAND_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_FILING_STATUS_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_DONOR_SOURCE_ID_COLUMN",
@@ -88,11 +96,8 @@ PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K = 100
 PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MAX_TOP_SHARE = 0.75
 PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS = 500
 
-# microcosm#567 diagnostic geometry: recipient predictors are bounded by the
-# $1,999,998 ASEC capital-gains topcode. Weighted q99.5 of positive donor
-# ST+LT is $1,685,506.66, while the next tested upper-tail boundary is already
-# above the recipient ceiling. This is a declared source stratum boundary,
-# not a calibration knob or target multiplier.
+# Aging can lift the weighted percentile of positive donor gains above the
+# ASEC topcode. Cap the cutoff there to keep every gain the survey cannot hold.
 PUF_CAPITAL_GAINS_TAIL_QUANTILE = 0.995
 PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE = 0.999
 PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE = 1_999_998.0
@@ -102,6 +107,13 @@ PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS = (
     "long_term_capital_gains_before_response",
     "long_term_capital_gains_on_collectibles",
     "non_sch_d_capital_gains",
+)
+#: The person columns above in which a dependent keeps what the survey recorded
+#: for them. In the others a dependent holds zero (microcosm#2105).
+PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS = tuple(
+    column
+    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS
+    if column in PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
 )
 PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS = ("unrecaptured_section_1250_gain",)
 _JOINT_VECTOR_COLUMNS = (
@@ -178,7 +190,7 @@ def puf_capital_gains_tail_support_contract_identity(
             "unique single-tax-unit PUF-detail recipient households with "
             "weight capacity for the global maximum assigned tail-donor weight"
         ),
-        "required_minimum": "selected_q99_5_tail_donor_count_in_filing_status",
+        "required_minimum": "selected_tail_donor_count_in_filing_status",
         "insufficient_support_action": (
             "skip_entire_filing_status_attachment_without_widening"
         ),
@@ -223,7 +235,8 @@ def puf_capital_gains_tail_concentration_controls_identity() -> dict[str, object
     """Return the explicit selected-tail and produced-frame gate controls."""
 
     return {
-        "schema_version": 2,
+        "schema_version": 3,
+        "selection_rule": "min_of_quantile_and_recipient_topcode",
         "selection_quantile": PUF_CAPITAL_GAINS_TAIL_QUANTILE,
         "selection_comparison": "strictly_greater_than",
         "reference_quantile": PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
@@ -352,7 +365,7 @@ def select_puf_capital_gains_tail_donors(
     positive = eligible & (weights > 0.0) & (combined > 0.0)
     if not positive.any():
         raise ValueError("PUF capital-gains tail has no eligible positive ST+LT rows.")
-    boundary = _weighted_quantile(
+    quantile_boundary = _weighted_quantile(
         combined[positive],
         weights[positive],
         PUF_CAPITAL_GAINS_TAIL_QUANTILE,
@@ -362,27 +375,21 @@ def select_puf_capital_gains_tail_donors(
         weights[positive],
         PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
     )
-    if boundary > PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE:
-        raise ValueError(
-            "PUF capital-gains q99.5 boundary exceeds the measured ASEC "
-            "recipient topcode: "
-            f"{boundary} > {PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE}."
-        )
-    if next_reference_boundary <= PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE:
+    topcode = PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE
+    if next_reference_boundary <= topcode:
         raise ValueError(
             "PUF capital-gains diagnostic geometry changed: weighted-positive "
             f"q{PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE}="
             f"{next_reference_boundary} no longer exceeds the ASEC recipient "
-            f"topcode {PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE}."
+            f"topcode {topcode}."
         )
 
-    # The stratum is strictly above the declared boundary. This follows the
-    # issue's "above q99.5" contract and avoids transferring a point mass tied
-    # at the quantile observation itself.
+    # Ties at the cutoff stay out of the tail, whichever limit sets it.
+    boundary = min(quantile_boundary, topcode)
     tail_mask = positive & (combined > boundary)
     if not tail_mask.any():
         raise ValueError(
-            "PUF capital-gains donor has no records strictly above its q99.5 boundary."
+            "PUF capital-gains donor has no records strictly above the tail cutoff."
         )
     tail = numeric.loc[tail_mask].copy()
     tail[_TAIL_COMBINED_COLUMN] = combined[tail_mask]
@@ -413,10 +420,14 @@ def select_puf_capital_gains_tail_donors(
     receipt: dict[str, object] = {
         "quantile": PUF_CAPITAL_GAINS_TAIL_QUANTILE,
         "comparison": "strictly_greater_than",
+        "quantile_boundary": quantile_boundary,
+        "boundary_source": (
+            "quantile" if boundary == quantile_boundary else "recipient_topcode"
+        ),
         "realized_boundary": float(boundary),
         "next_reference_quantile": PUF_CAPITAL_GAINS_TAIL_REFERENCE_QUANTILE,
         "next_reference_boundary": float(next_reference_boundary),
-        "recipient_topcode": PUF_CAPITAL_GAINS_TAIL_ASEC_CAPITAL_GAINS_TOPCODE,
+        "recipient_topcode": topcode,
         "eligible_positive_record_count": int(positive.sum()),
         "eligible_positive_weight": float(weights[positive].sum()),
         "eligible_positive_mass": eligible_positive_mass,
@@ -880,10 +891,10 @@ def transfer_puf_capital_gains_tail(
         "boundary": {
             **selection,
             "rationale": (
-                "Weighted-positive ST+LT q99.5 is below the ASEC recipient "
-                "capital-gains topcode while the diagnostic q99.9 reference "
-                "is above it; the strict upper stratum therefore carries all "
-                "donor mass beyond the recipient support ceiling."
+                "Select gains strictly above the lower of the weighted 99.5th "
+                "percentile of positive short-term plus long-term gains and "
+                "the ASEC topcode. This includes every eligible gain above "
+                "the survey ceiling even after donor aging."
             ),
         },
         "weight_domain": {
@@ -1383,8 +1394,17 @@ def _recipient_candidates(
         column for column in _RECIPIENT_AGI_PROXY_COLUMNS if column in person
     ]
     if proxy_columns:
+        # The donor's band is its return's AGI, so the recipient's proxy adds up
+        # the head's and spouse's amounts and no dependent's (microcosm#2105).
+        if TAX_UNIT_ROLE_COLUMN not in puf_people:
+            raise ValueError(
+                "The PUF tail's recipient AGI proxy adds up each tax unit's "
+                f"filers and needs person column {TAX_UNIT_ROLE_COLUMN!r} "
+                "(microcosm#2105)."
+            )
+        filers = puf_people.loc[tax_unit_filer_mask(puf_people[TAX_UNIT_ROLE_COLUMN])]
         proxy = (
-            person.groupby("person_tax_unit_id", sort=False)[proxy_columns]
+            filers.groupby("person_tax_unit_id", sort=False)[proxy_columns]
             .sum()
             .sum(axis=1)
         )
@@ -1421,6 +1441,21 @@ def _recipient_candidates(
     )
     rng = np.random.default_rng(seed)
     puf_tax_units["seeded_order"] = rng.random(len(puf_tax_units))
+    # The tail writes the donor's gains to the unit's head, and an ACS person
+    # under 15 holds no drawn income (microcosm#2105). A unit one heads takes no
+    # tail. Its place in the seeded order is drawn first, so nobody else's moves.
+    under_income_age = acs_people_under_income_age(
+        puf_people, boundary="PUF capital-gains tail recipients"
+    )
+    if under_income_age.any():
+        children = puf_people.loc[under_income_age]
+        child_headed = children.loc[
+            tax_unit_role_rank(children[TAX_UNIT_ROLE_COLUMN]) == 0,
+            "person_tax_unit_id",
+        ]
+        puf_tax_units = puf_tax_units.loc[
+            ~puf_tax_units["recipient_tax_unit_id"].isin(child_headed)
+        ]
     return puf_tax_units.reset_index(drop=True)
 
 
@@ -1721,20 +1756,33 @@ def _clone_and_transfer(
         tables["person"][support_clone_index_column("person")].to_numpy(dtype=np.int64)
         == 2
     )
-    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
-        tables["person"].loc[tail_person_mask, column] = 0.0
-    tail_tax_unit_mask = np.arange(len(tax_unit)) >= original_tax_unit_rows
-    for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
-        tax_unit.loc[tail_tax_unit_mask, column] = 0.0
-
-    if "tax_unit_role_input" not in tables["person"]:
+    if TAX_UNIT_ROLE_COLUMN not in tables["person"]:
         raise ValueError(
             "PUF tail transfer requires person.tax_unit_role_input (#2100)."
         )
     tail_people = tables["person"].loc[
-        tail_person_mask, ["person_tax_unit_id", "tax_unit_role_input"]
+        tail_person_mask, ["person_tax_unit_id", TAX_UNIT_ROLE_COLUMN]
     ]
-    heads = tail_people.loc[tail_people["tax_unit_role_input"].isin(["HEAD", b"HEAD"])]
+    # The donor's gains replace the head's and spouse's. A dependent's own gains
+    # are no part of the donor's return, so their copy keeps what the survey
+    # recorded for them, a missing amount as zero (microcosm#2105).
+    tail_roles = tail_people[TAX_UNIT_ROLE_COLUMN]
+    tail_is_filer = tax_unit_filer_mask(tail_roles)
+    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+        if column in PUF_CAPITAL_GAINS_TAIL_DEPENDENT_HELD_COLUMNS:
+            kept = tail_people.index[~tail_is_filer]
+            tables["person"].loc[kept, column] = (
+                tables["person"].loc[kept, column].fillna(0.0)
+            )
+            cleared = tail_people.index[tail_is_filer]
+        else:
+            cleared = tail_people.index
+        tables["person"].loc[cleared, column] = 0.0
+    tail_tax_unit_mask = np.arange(len(tax_unit)) >= original_tax_unit_rows
+    for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
+        tax_unit.loc[tail_tax_unit_mask, column] = 0.0
+
+    heads = tail_people.loc[tax_unit_role_rank(tail_roles) == 0]
     head_positions_by_tax_unit = heads.groupby("person_tax_unit_id", sort=False).groups
     tax_unit_position_by_id = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
@@ -1998,6 +2046,13 @@ def _frame_capital_gains_concentration_gate(frame: Frame) -> GateResult:
 def _frame_capital_gains_vectors(
     frame: Frame,
 ) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Return every tax unit's gains and weight, adding up all its people.
+
+    This describes the frame, so a dependent's own gains count.
+    :func:`_observed_tail_transfer` compares a tail unit with its donor's return
+    and reads the head and spouse only.
+    """
+
     person = frame.table("person")
     missing_person = sorted(
         {"person_tax_unit_id", *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS}
@@ -2095,7 +2150,11 @@ def _observed_tail_transfer(frame: Frame) -> pd.DataFrame:
 
     person = frame.table("person")
     missing_person = sorted(
-        {"person_tax_unit_id", *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS}
+        {
+            "person_tax_unit_id",
+            TAX_UNIT_ROLE_COLUMN,
+            *PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS,
+        }
         - set(person.columns)
     )
     if missing_person:
@@ -2103,13 +2162,19 @@ def _observed_tail_transfer(frame: Frame) -> pd.DataFrame:
             "Materialized PUF capital-gains tail person columns missing: "
             f"{missing_person}."
         )
-    person_vectors = person.groupby("person_tax_unit_id", sort=False)[
+    # The donor's return is the head's and spouse's, so it is compared with
+    # theirs. A dependent's own gains are no part of it (microcosm#2105).
+    tail_tax_unit_ids = observed["tail_tax_unit_id"].to_numpy(dtype=np.int64)
+    members = person.loc[person["person_tax_unit_id"].isin(tail_tax_unit_ids)]
+    filers = members.loc[tax_unit_filer_mask(members[TAX_UNIT_ROLE_COLUMN])]
+    person_vectors = filers.groupby("person_tax_unit_id", sort=False)[
         list(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS)
     ].sum()
-    tail_tax_unit_ids = observed["tail_tax_unit_id"].to_numpy(dtype=np.int64)
     person_vectors = person_vectors.reindex(tail_tax_unit_ids)
     if person_vectors.isna().any().any():
-        raise ValueError("A materialized PUF capital-gains tail tax unit is empty.")
+        raise ValueError(
+            "A materialized PUF capital-gains tail tax unit has no head or spouse."
+        )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         observed[column] = person_vectors[column].to_numpy(dtype=np.float64)
     observed.sort_values("donor_source_id", kind="mergesort", inplace=True)

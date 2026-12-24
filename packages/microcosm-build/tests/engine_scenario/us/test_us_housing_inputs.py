@@ -10,6 +10,7 @@ def test_policyengine_us_input_contracts_and_rent_consumer() -> None:
     system = CountryTaxBenefitSystem()
     expected_entities = {
         "pre_subsidy_rent": "person",
+        "real_estate_taxes": "person",
         "receives_housing_assistance": "spm_unit",
         "takes_up_housing_assistance_if_eligible": "spm_unit",
         "spm_unit_tenure_type": "spm_unit",
@@ -29,7 +30,7 @@ def test_policyengine_us_live_housing_take_up_neutralization() -> None:
 
     from microcosm.build.us_runtime.reform_coverage_smoke import _build_reform
 
-    assert version("policyengine-us") == "2.180.7"
+    assert version("policyengine-us") == "2.247.2"
     situation = {
         "people": {
             "adult": {

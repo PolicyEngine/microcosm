@@ -309,6 +309,7 @@ _DIRECT_KERNEL_MODULES = (
     "microcosm.build.frame_sampling",
     "microcosm.build.source_runtime",
     "microcosm.build.stochastic_assignment",
+    "microcosm.build.us_runtime.acs_income_universe",
     "microcosm.build.us_runtime.acs_transfer",
     "microcosm.build.us_runtime.adult_care",
     "microcosm.build.us_runtime.child_support",
@@ -344,6 +345,7 @@ _DIRECT_KERNEL_MODULES = (
     "microcosm.build.us_runtime.ssi_disability_criteria",
     "microcosm.build.us_runtime.ssi_take_up",
     "microcosm.build.us_runtime.take_up",
+    "microcosm.build.us_runtime.unit_placement",
     "microcosm.build.us_runtime.weeks_unemployed",
     "microcosm.build.us_runtime.wic_claim",
     "microcosm.build.us_runtime.workers_compensation",
@@ -529,6 +531,29 @@ _LEGACY_SITES = (
         ),
         reset_boundary="fresh_generator_per_live_raw_puf_disaggregation",
         derivation="runtime_seed_overrides_library_default_42",
+    ),
+    *(
+        _site(
+            salt,
+            "stable_entity_draw",
+            value_source="literal",
+            default=26,
+            rng_family="hashlib.blake2b stateless uniform",
+            rng_version=_PYTHON_HASHLIB_VERSION,
+            seed_material=(
+                "literal_seed=26",
+                f"literal_salt={salt}",
+                "tax_unit_source_id",
+            ),
+            consumption_order=(universe, "one_stateless_hash_per_row"),
+            reset_boundary="stateless_per_entity",
+            draw_condition="national_puf_support_base",
+            derivation=_BLAKE2B_DRAW,
+        )
+        for salt, universe in (
+            ("puf_rental_carriers", "excess_puf_rental_carriers_by_sign"),
+            ("survey_rental_line_26", "survey_tax_units"),
+        )
     ),
     _site(
         "ssi_weighted_replacement_training",
@@ -997,6 +1022,8 @@ LEGACY_V1_SITES = tuple(
     for site in _LEGACY_SITES
     if site.id
     not in {
+        "puf_rental_carriers",
+        "survey_rental_line_26",
         "child_disability_donor_draw",
         "child_disability_tie_draw",
         "immigration_arrival_year_draw",

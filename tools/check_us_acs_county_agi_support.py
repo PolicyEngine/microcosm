@@ -147,11 +147,13 @@ class _Read(BaseException):
 
 class _NoReformSimulation:
     """The simulation of an engine pass without a reform, as R2's and this
-    check's are: policyengine-core sets its ``baseline`` only when a reform
-    is applied. Any other attribute is a read.
+    check's are: in policyengine-core 3.49.44 it does not compare with current
+    law, so ``compares_with_current_law`` is False and ``baseline`` is None.
+    Any other attribute is a read.
     """
 
     baseline = None
+    compares_with_current_law = False
 
     def __init__(self, population: "_ReadRefusingPopulation") -> None:
         self._population = population
@@ -204,7 +206,7 @@ def _reads_nothing(variable: Any, period: Any, parameters: Any) -> bool:
     the engine: in policyengine-us 2.145.3, ``charitable_contributions_ald``
     returns 0 in a year whose above-the-line deductions leave it out, and the
     labor supply and capital gains behavioral responses return 0 when the
-    simulation has no baseline. Anything else, an error included, counts as
+    simulation does not compare with current law. Anything else, an error included, counts as
     a read.
     """
 

@@ -665,7 +665,7 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 150
+    assert len(surface) == len(by_name) == 151
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
@@ -674,7 +674,8 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
             "pool_transfer_target_families": 123,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
-            "load_take_up_contract": 22,
+            # takes_up_part_d_lis_if_eligible is the 23rd.
+            "load_take_up_contract": 23,
         }
     )
     assert by_name["bank_account_assets"] == PoolInputSurfaceEntry(
@@ -784,10 +785,16 @@ def test_ssi_static_dependency_closure_matches_pinned_engine_graph() -> None:
     assert closure.root == "ssi"
     # policyengine-us 2.145.3 computes SSI and Medicaid deeming month by month
     # (policyengine-us 2.144.2), so the closure grew from 54 input leaves, 63
-    # formulas and 187 edges on 2.2.1.
-    assert len(closure.input_leaves) == 693
-    assert len(closure.formula_nodes) == 2385
-    assert len(closure.edges) == 9223
+    # formulas and 187 edges on 2.2.1. It has 983, 2,888 and 11,456 on
+    # 2.247.2, up from 974, 2,851 and 11,348 on 2.239.23. The nine new leaves
+    # come two ways. Five inputs for an earlier unemployment benefit year come
+    # through SSI's unearned income. The other four come through the Social
+    # Security COLA means test: other miscellaneous deductions, Nebraska's
+    # child care hours, and the two inputs that link a spouse or partner to
+    # the household head.
+    assert len(closure.input_leaves) == 983
+    assert len(closure.formula_nodes) == 2888
+    assert len(closure.edges) == 11456
     assert closure.sha256 == POOL_SSI_DEPENDENCY_CONTRACT.sha256
     # Every leaf of the 2.2.1 closure is still read.
     assert set(closure.input_leaves) >= {
@@ -927,13 +934,13 @@ def test_remaining_stage_manifest_covers_seed_programs_and_structure() -> None:
     }
     programs = [entry for entry in seed if entry.variable in program_names]
 
-    assert len(programs) == len(program_names) == 22
+    assert len(programs) == len(program_names) == 23
     assert {entry.variable for entry in programs} == program_names
     assert Counter(entry.provision for entry in programs) == Counter(
         {
             "administrative_seed_or_preserved_input": 2,
             "transferred_or_preserved_input": 3,
-            "preserved_input_or_disclosed_engine_default": 17,
+            "preserved_input_or_disclosed_engine_default": 18,
         }
     )
     structural = {
@@ -986,15 +993,15 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
         entry for entry in manifest if entry.consumer == "ssi_static_dependency_closure"
     ]
 
-    assert len(leaves) == 693
+    assert len(leaves) == 983
     assert tuple(sorted(entry.variable for entry in leaves)) == closure.input_leaves
     assert Counter(entry.provision for entry in leaves) == Counter(
         {
             "assembled_native_person_input": 1,
-            "materialized_pool_input_surface": 111,
+            "materialized_pool_input_surface": 115,
             "seed_stage_program_contract": 6,
             "declared_deferred_null_input": 3,
-            "declared_absent_engine_input": 572,
+            "declared_absent_engine_input": 858,
         }
     )
     transferred_complete = sum(
@@ -1015,10 +1022,16 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     # generic is_disabled flag, so is_disabled - a materialized pool input -
     # left the SSI closure. is_disabled remains an engine input elsewhere.
     # 108/114 since policyengine-us 2.145.3 computes SSI deeming month by
-    # month: the closure reads 689 input leaves, most at their engine default.
-    # microcosm#776 materializes years_since_us_entry, which the closure reads.
-    assert (transferred_complete, deferred, transferred_absent) == (112, 3, 578)
-    assert (seeded_complete, deferred, seeded_absent) == (118, 3, 572)
+    # month: the closure read 689 input leaves then, and reads 983 on 2.247.2,
+    # most at their engine default. microcosm#776 materializes
+    # years_since_us_entry, which the closure reads.
+    # 116/122 on policyengine-us 2.239.23: five materialized interview-coverage
+    # reports (CHAMPVA, Marketplace, other direct purchase, TRICARE and VA)
+    # joined the closure and receives_snap left it. The leaves with no source,
+    # which keep their engine default, rose from 572 to 849. On 2.247.2 nine
+    # more joined it, so they rose to 858.
+    assert (transferred_complete, deferred, transferred_absent) == (116, 3, 864)
+    assert (seeded_complete, deferred, seeded_absent) == (122, 3, 858)
     assert all(
         entry.fallback is not None
         for entry in leaves
@@ -1040,7 +1053,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
         entry for entry in manifest if entry.consumer == "_simulation_projection"
     ]
 
-    assert len(projection) == POOL_ENGINE_INPUT_PROJECTION_CONTRACT.input_count == 1421
+    assert len(projection) == POOL_ENGINE_INPUT_PROJECTION_CONTRACT.input_count == 1837
     assert {(entry.entity, entry.variable) for entry in projection} == {
         (index.variable_metadata(variable).entity, variable)
         for variable in index.variables()
@@ -1048,14 +1061,14 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
     assert Counter(entry.provision for entry in projection) == Counter(
         {
             "materialized_pool_input_surface": 125,
-            "seed_stage_program_contract": 22,
+            "seed_stage_program_contract": 23,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
             "pre_clone_source_and_acs_native_engine_input": 2,
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1245,
+            "declared_absent_engine_input": 1660,
             "unprovisioned_source_input": 1,
         }
     )
@@ -1097,9 +1110,9 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
 def test_remaining_stage_manifest_is_unique_complete_and_stable() -> None:
     manifest = pool_remaining_stage_input_manifest(_installed_variable_metadata_index())
 
-    assert len(manifest) == 2198
+    assert len(manifest) == 2905
     assert Counter(entry.stage for entry in manifest) == Counter(
-        {"derive": 34, "seed": 38, "simulate": 2126}
+        {"derive": 34, "seed": 39, "simulate": 2832}
     )
     assert len(
         {
@@ -1112,16 +1125,16 @@ def test_remaining_stage_manifest_is_unique_complete_and_stable() -> None:
     receipt = pool_remaining_stage_input_manifest_receipt(
         _installed_variable_metadata_index()
     )
-    assert receipt["entry_count"] == 2198
+    assert receipt["entry_count"] == 2905
     assert receipt["stage_counts"] == {
         "derive": 34,
-        "seed": 38,
-        "simulate": 2126,
+        "seed": 39,
+        "simulate": 2832,
     }
     assert receipt["engine_input_projection_contract"] == {
-        "engine_version": "2.180.7",
-        "input_count": 1421,
-        "default_count": 1420,
+        "engine_version": "2.247.2",
+        "input_count": 1837,
+        "default_count": 1836,
         "sha256": POOL_ENGINE_INPUT_PROJECTION_CONTRACT.sha256,
         "defaults_sha256": POOL_ENGINE_INPUT_PROJECTION_CONTRACT.defaults_sha256,
     }
@@ -1827,6 +1840,7 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     person = pd.DataFrame(
         {
             "person_tax_unit_id": [10, 10, 20, 20],
+            "tax_unit_role_input": ["HEAD", "DEPENDENT", "HEAD", "DEPENDENT"],
             "qualified_tuition_expenses": [np.nan, np.nan, np.nan, np.nan],
             "is_full_time_college_student": pd.Series(
                 [False, True, pd.NA, False],
@@ -1837,10 +1851,12 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     student_basis = person["is_full_time_college_student"].copy()
     puf_support_module._write_person_tax_unit_totals(
         person,
-        mask=pd.Series(True, index=person.index),
+        mask=np.ones(len(person), dtype=bool),
         column="qualified_tuition_expenses",
         totals=pd.Series({10: 100.0, 20: 50.0}),
+        unit_weights=pd.Series({10: 1.0, 20: 1.0}),
         nonnegative=True,
+        all_members=True,
         fallback_basis_columns=("is_full_time_college_student",),
     )
     np.testing.assert_array_equal(
@@ -1855,6 +1871,7 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     qbi_person = pd.DataFrame(
         {
             "person_tax_unit_id": [30, 30],
+            "tax_unit_role_input": ["HEAD", "SPOUSE"],
             "sstb_w2_wages_from_qualified_business": [np.nan, np.nan],
             "business_is_sstb": pd.Series([False, True], dtype="boolean"),
         }
@@ -1862,9 +1879,10 @@ def test_puf_allocation_basis_maps_boolean_incidence_explicitly() -> None:
     qbi_basis = qbi_person["business_is_sstb"].copy()
     puf_support_module._write_person_tax_unit_totals(
         qbi_person,
-        mask=pd.Series(True, index=qbi_person.index),
+        mask=np.ones(len(qbi_person), dtype=bool),
         column="sstb_w2_wages_from_qualified_business",
         totals=pd.Series({30: 60.0}),
+        unit_weights=pd.Series({30: 1.0}),
         nonnegative=True,
         fallback_basis_columns=("business_is_sstb",),
     )
@@ -2296,6 +2314,43 @@ def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts
     assert len(calls) == 3
 
 
+@pytest.mark.parametrize("tax", [5_600.0, 0.0])
+def test_pool_property_tax_draw_preserves_native_taxamt_and_blanks(
+    monkeypatch: pytest.MonkeyPatch, tax: float
+) -> None:
+    from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
+    from test_support.microcosm_build.us_housing_inputs import _RentQRF
+
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RentQRF)
+    asec = _real_pre_clone_source_frame().with_columns("household", H_TENURE=[1, 2])
+    acs = (
+        _source_frame()
+        .with_columns("person", RELSHIPP=[20, 20])
+        .with_columns(
+            "household", TEN=[1, 3], TAXAMT=[tax, np.nan], ADJHSG=[1_100_000, 1_100_000]
+        )
+    )
+    assembled = assemble_spines(
+        {"asec": asec, "acs": map_acs_native_inputs(acs).frame},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    before = assembled.table("person")
+    native = before.PERIDNUM.isna()
+    expected = before.loc[native, "real_estate_taxes"].copy()
+    assert expected.iloc[0] == pytest.approx(tax * 1.1)
+    assert pd.isna(expected.iloc[1])
+    prepared = prepare_multispine_source_inputs_for_clone(
+        assembled, acs_rent_donor=_rent_donor()
+    )
+    taxes = prepared.frame.table("person").real_estate_taxes
+    pd.testing.assert_series_equal(taxes[native], expected)
+    assert taxes[~native].tolist() == [4_000.0, 0.0, 0.0, 0.0]
+    assert all(
+        "real_estate_taxes" not in columns
+        for columns in pool_transfer_target_families()["person"].values()
+    )
+
+
 def test_pool_without_bedroom_donor_keeps_original_housing_callback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2343,7 +2398,7 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
         calls.append("housing_gate")
         return GateResult("fixture_housing", True)
 
-    def unexpected_rent(*args, **kwargs):
+    def unexpected_draw(*args, **kwargs):
         raise AssertionError("the existing housing gate already passes")
 
     def bedrooms(frame, donor, **kwargs):
@@ -2362,9 +2417,8 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
     monkeypatch.setattr(
         housing_inputs_module, "us_housing_inputs_signal_gate", passed_gate
     )
-    monkeypatch.setattr(
-        housing_inputs_module, "impute_us_pre_subsidy_rent", unexpected_rent
-    )
+    # Rent and property tax are both drawn here.
+    monkeypatch.setattr(housing_inputs_module, "_draw_acs_head_amount", unexpected_draw)
     monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
     result = prepare_multispine_source_inputs_for_clone(
         prepared.frame,
@@ -2959,6 +3013,68 @@ def test_schedule_d_derivation_preserves_existing_values_and_receipt() -> None:
     assert completed.metadata == frame.metadata
     assert receipt["preserved_nonnull_rows"] == 1
     assert receipt["filled_rows"] == len(person) - 1
+
+
+def test_schedule_d_derivation_follows_each_persons_own_gain() -> None:
+    from microcosm.build.us_runtime.capital_gain_distributions import (
+        load_capital_gain_distribution_shares,
+    )
+
+    # Two people per tax unit: gains, amounts reported outside Schedule D, any
+    # memo already there, and the gain each person's memo is a share of.
+    units = [
+        # The person listed first has no gain (microcosm#2105).
+        ([0.0, 10_000.0], 0.0, [np.nan, np.nan], [0.0, 10_000.0]),
+        ([6_000.0, 4_000.0], 0.0, [np.nan, np.nan], [6_000.0, 4_000.0]),
+        # The unit's memo comes from its net gain, 3,000.
+        ([-2_000.0, 5_000.0], 0.0, [np.nan, np.nan], [0.0, 3_000.0]),
+        # A net loss, and gains reported outside Schedule D, have no memo.
+        ([1_000.0, -5_000.0], 0.0, [np.nan, np.nan], [0.0, 0.0]),
+        ([8_000.0, 1_000.0], 3_000.0, [np.nan, np.nan], [0.0, 0.0]),
+    ]
+    unit_ids = np.arange(1, len(units) + 2, dtype=np.int64)
+    person_units = np.repeat(unit_ids, 2)
+    # The last unit already has one person's memo, which stays.
+    gains = np.asarray([*(unit[0] for unit in units), [9_000.0, 9_000.0]]).ravel()
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, len(gains) + 1, dtype=np.int64),
+            **{
+                f"person_{entity}_id": person_units
+                for entity in US_SCHEMA.group_entities
+            },
+            "long_term_capital_gains_before_response": gains,
+            "non_sch_d_capital_gains": np.asarray(
+                [*([unit[1], 0.0] for unit in units), [0.0, 0.0]]
+            ).ravel(),
+            "schedule_d_capital_gain_distributions": np.asarray(
+                [*(unit[2] for unit in units), [np.nan, 7.0]]
+            ).ravel(),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            **{
+                entity: pd.DataFrame({f"{entity}_id": unit_ids})
+                for entity in US_SCHEMA.group_entities
+            },
+        },
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(unit_ids)), WeightKind.DESIGN)},
+    )
+
+    result = _complete_schedule_d_input(frame)
+
+    share = load_capital_gain_distribution_shares().schedule_d_cgd_share_of_lt_net_gains
+    memo = result.frame.table("person")["schedule_d_capital_gain_distributions"]
+    np.testing.assert_allclose(
+        memo, [*(share * np.asarray([unit[3] for unit in units]).ravel()), 0.0, 7.0]
+    )
+    # The memo is part of its holder's own gain.
+    assert (memo <= np.clip(gains, 0.0, None)).all()
+    assert result.receipt["derived_tax_units"] == len(units)
+    assert result.receipt["partially_observed_tax_units_filled_with_zero"] == 1
 
 
 def test_pool_asset_deferrals_are_typed_null_receipted_and_fail_when_stale() -> None:

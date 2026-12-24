@@ -45,6 +45,9 @@ _EXPECTED_SPM_FORMULA_OWNED = frozenset(
 _EXPECTED_SPM_INPUTS = frozenset(
     {"is_household_spouse", "is_spm_independent_minor_role"}
 )
+# policyengine-us 2.239.23 declares this input as a subclass of
+# ``spm_unit_assets``, not of ``Variable``, so the snapshot records it.
+_EXPECTED_OK_CCS_INPUTS = frozenset({"ok_ccs_certified_assets"})
 
 
 def _write_variable_source(
@@ -292,14 +295,15 @@ def test_generated_snapshot_covers_the_pinned_default_system() -> None:
         | _EXPECTED_SPM_FORMULA_OWNED
     )
 
-    assert set(generated) == formula_owned | _EXPECTED_PUF | _EXPECTED_SPM_INPUTS
-    assert len(generated) == 120
+    inputs = _EXPECTED_PUF | _EXPECTED_SPM_INPUTS | _EXPECTED_OK_CCS_INPUTS
+    assert set(generated) == formula_owned | inputs
+    assert len(generated) == 121
     assert {name for name, item in generated.items() if item.formula_owned} == (
         formula_owned
     )
-    assert {name for name, item in generated.items() if not item.formula_owned} == (
-        _EXPECTED_PUF | _EXPECTED_SPM_INPUTS
-    )
+    assert {
+        name for name, item in generated.items() if not item.formula_owned
+    } == inputs
 
     expected_metadata = {
         "AK": ("household", "bool", "year"),
@@ -313,15 +317,16 @@ def test_generated_snapshot_covers_the_pinned_default_system() -> None:
         "is_spm_independent_minor_role": ("person", "bool", "point"),
         "spm_measurement_adults": ("spm_unit", "int", "year"),
         "spm_unit_spm_threshold": ("spm_unit", "float", "year"),
+        "ok_ccs_certified_assets": ("spm_unit", "float", "month"),
     }
     for name, expected in expected_metadata.items():
         metadata = generated[name].metadata
         assert (metadata.entity, metadata.dtype, metadata.period) == expected
 
     index = module.PolicyEngineUSVariableMetadataIndex()
-    assert len(index._definitions) == 8_103
-    assert len(index.variables()) == 1_421
-    assert len(index.formula_owned_outputs(index._definitions)) == 6_682
+    assert len(index._definitions) == 9_169
+    assert len(index.variables()) == 1_837
+    assert len(index.formula_owned_outputs(index._definitions)) == 7_332
     assert index.formula_owned_outputs(["AK", "e00700", "ar_agi", "mi_surtax"]) == {
         "AK",
         "ar_agi",

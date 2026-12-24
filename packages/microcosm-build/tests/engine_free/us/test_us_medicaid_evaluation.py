@@ -112,8 +112,8 @@ def test_assigned_households_and_route_preparation(route, engines, monkeypatch, 
     original = {entity: frame.table(entity).copy() for entity in frame.entities}
     fills = []
 
-    def context(summary_path, *, engine, system):
-        assert engine is None and system is None
+    def context(summary_path, *, engine, system, summary=None):
+        assert engine is None and system is None and summary is None
         fills.append(summary_path)
         default = SimpleNamespace(value_type=float, default_value=3.0)
         return acs._ReviewedNullContext(

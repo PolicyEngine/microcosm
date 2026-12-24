@@ -20,7 +20,7 @@ engine:
 - ``income_tax`` equals that less ``income_tax_refundable_credits``.
 
 The carer's nonrefundable credits exceed a small positive tax, which is where
-the engine's float32 cap leaves a residue: under policyengine-us 2.180.7, as
+the engine's float32 cap leaves a residue: under policyengine-us 2.247.2, as
 under 2.2.1, the tax less the capped credits comes out at 4.9e-05, not zero.
 Line 22 read from the uncapped credits is zero, so the carer is no return with
 tax.

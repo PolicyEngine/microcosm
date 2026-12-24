@@ -11,8 +11,11 @@ from __future__ import annotations
 import ast
 import copy
 import hashlib
-from collections.abc import Callable, Mapping
+import sys
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 
@@ -69,6 +72,30 @@ class ConsumerReceipt:
     aggregation_entity: str = ""
 
 
+def _keeps_hash(cls: type) -> type:
+    """Compute each value's hash once.
+
+    The index hashes whole environments at every statement, and a local
+    function's value holds those of the functions it captures. Hashed afresh
+    each time, one long formula took minutes. The kept hash is no field, so
+    equality and ``replace`` ignore it. It holds for this process only, so
+    these values must not be pickled.
+    """
+
+    compute = cls.__hash__
+
+    def kept_hash(self) -> int:
+        kept = self.__dict__
+        value = kept.get("_kept_hash")
+        if value is None:
+            value = kept["_kept_hash"] = compute(self)
+        return value
+
+    cls.__hash__ = kept_hash
+    return cls
+
+
+@_keeps_hash
 @dataclass(frozen=True)
 class _StringValue:
     """One exact string, retaining how the string was obtained."""
@@ -84,6 +111,7 @@ class _FunctionID:
     function_name: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _SequenceValue:
     """An exact finite sequence (also used for finite set domains)."""
@@ -95,6 +123,7 @@ class _SequenceValue:
     subset: bool = False
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _MapValue:
     """An exact finite string-keyed mapping."""
@@ -102,6 +131,19 @@ class _MapValue:
     items: tuple[tuple[str, _ExactValue], ...]
 
 
+@_keeps_hash
+@dataclass(frozen=True)
+class _KeyedValue:
+    """A ``Counter`` or ``defaultdict`` a function fills: the keys it may hold.
+
+    ``by_key[(name, n)].add(month)`` followed by ``for (name, _), months in
+    by_key.items()`` reads each name.  What is stored under a key stays opaque.
+    """
+
+    keys: tuple[_ExactValue, ...] = ()
+
+
+@_keeps_hash
 @dataclass(frozen=True)
 class _ParameterPathValue:
     """A parameter path that is materialized only when its values are read."""
@@ -109,6 +151,7 @@ class _ParameterPathValue:
     parts: tuple[str, ...]
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _AlternativeValue:
     """Finite exact alternatives from an unresolved but bounded branch."""
@@ -116,17 +159,20 @@ class _AlternativeValue:
     values: tuple[_ExactValue, ...]
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _BoolValue:
     value: bool
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _IntValue:
     value: int
     source: _SequenceValue | None = None
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _EntityValue:
     """A symbolic PolicyEngine population/entity object."""
@@ -134,6 +180,7 @@ class _EntityValue:
     name: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _OpaqueValue:
     """A known non-string value whose internals are irrelevant to the index."""
@@ -141,6 +188,7 @@ class _OpaqueValue:
     label: str = "opaque"
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _UnknownValue:
     """A monotone unknown: operations must preserve, never erase, its origin."""
@@ -148,6 +196,7 @@ class _UnknownValue:
     origins: tuple[str, ...]
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _VariableClassValue:
     """A variable class fetched by name from the tax-benefit system.
@@ -162,6 +211,7 @@ class _VariableClassValue:
     name: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _VariableEntityValue:
     """The entity a variable class declares (``.entity.is_person``, ``.key``)."""
@@ -169,6 +219,7 @@ class _VariableEntityValue:
     key: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _LocalFunctionValue:
     """A function defined inside the function being interpreted.
@@ -185,28 +236,39 @@ class _LocalFunctionValue:
     defined_in: str = ""
 
 
+@cache
+def _names_read(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
+    """The names ``node`` reads and does not take as parameters, sorted.
+
+    The index asks for them at every call of a local function.
+    ``_index_policyengine_us_sources`` empties this cache, which holds the
+    parsed source, when it is done.
+    """
+
+    own = set(_bound_parameters(node))
+    return tuple(
+        sorted(
+            {
+                item.id
+                for item in ast.walk(node)
+                if isinstance(item, ast.Name)
+                and isinstance(item.ctx, ast.Load)
+                and item.id not in own
+            }
+        )
+    )
+
+
 def _closure_bindings(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     env: Mapping[str, _ExactValue],
 ) -> tuple[tuple[str, _ExactValue], ...]:
     """The defining scope's values of the names ``node`` reads and does not bind."""
 
-    own = set(_bound_parameters(node))
-    return tuple(
-        sorted(
-            {
-                (item.id, env[item.id])
-                for item in ast.walk(node)
-                if isinstance(item, ast.Name)
-                and isinstance(item.ctx, ast.Load)
-                and item.id in env
-                and item.id not in own
-            },
-            key=lambda binding: binding[0],
-        )
-    )
+    return tuple((name, env[name]) for name in _names_read(node) if name in env)
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _PackageHelperValue:
     """A PolicyEngine-US package helper imported inside a function."""
@@ -214,6 +276,7 @@ class _PackageHelperValue:
     identifier: _FunctionID
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _SourceFunctionValue:
     """A formula-module function imported inside a function."""
@@ -225,6 +288,7 @@ _ExactValue = (
     _StringValue
     | _SequenceValue
     | _MapValue
+    | _KeyedValue
     | _ParameterPathValue
     | _AlternativeValue
     | _BoolValue
@@ -455,6 +519,23 @@ class _ParameterListResolver:
         return _make_alternative(
             tuple(_ParameterPathValue((*path, name)) for name in names)
         )
+
+    def child_names(self, path: tuple[str, ...]) -> _SequenceValue | None:
+        """The names a loop over the directory parameter node ``path`` visits.
+
+        ``for group in p.sources: for name in p.sources[group]``. A path that
+        names a parameter file, or no parameter directory, gives None.
+        """
+
+        if not path or self._root.joinpath(*path).with_suffix(".yaml").exists():
+            return None
+        children = _alternatives(self.children(path))
+        names = tuple(
+            _StringValue(child.parts[-1], parameter_backed=True)
+            for child in children
+            if isinstance(child, _ParameterPathValue)
+        )
+        return _SequenceValue(names) if len(names) == len(children) else None
 
 
 def _source_name(node: ast.expr) -> str | None:
@@ -853,6 +934,7 @@ def _sequence_display(
     else leaves the display unknown.
     """
     displays: list[list[_ExactValue]] = [[]]
+    subset = False
     for element in node.elts:
         if isinstance(element, ast.Starred):
             spliced = evaluate(element.value)
@@ -863,6 +945,10 @@ def _sequence_display(
                 isinstance(value, _SequenceValue) for value in alternatives
             ):
                 return _unknown(f"starred:{node.lineno}")
+            subset = subset or any(
+                isinstance(value, _SequenceValue) and value.subset
+                for value in alternatives
+            )
             displays = [
                 [*display, *value.items]
                 for display in displays
@@ -877,7 +963,10 @@ def _sequence_display(
                 display.append(item)
     set_like = isinstance(node, ast.Set)
     return _make_alternative(
-        tuple(_SequenceValue(tuple(display), set_like=set_like) for display in displays)
+        tuple(
+            _SequenceValue(tuple(display), set_like=set_like, subset=subset)
+            for display in displays
+        )
     )
 
 
@@ -1067,6 +1156,37 @@ def _alternatives(value: _ExactValue) -> tuple[_ExactValue, ...]:
     if isinstance(value, _AlternativeValue):
         return value.values
     return (value,)
+
+
+def _is_every_alternative(value: _ExactValue, kind: type) -> bool:
+    return all(isinstance(item, kind) for item in _alternatives(value))
+
+
+def _exact_names(value: _ExactValue) -> tuple[str, ...] | None:
+    """The distinct strings a collection holds, None when it may hold others."""
+
+    if isinstance(value, _MapValue):
+        return tuple(key for key, _item in value.items)
+    if isinstance(value, _SequenceValue):
+        names = [item.value for item in value.items if isinstance(item, _StringValue)]
+        if len(names) == len(value.items):
+            return tuple(dict.fromkeys(names))
+    return None
+
+
+def _count_keys(value: _ExactValue) -> tuple[_ExactValue, ...] | None:
+    """The keys ``Counter(value)`` may hold, None when it may hold others."""
+
+    keys: list[_ExactValue] = []
+    for alternative in _alternatives(value):
+        if isinstance(alternative, _KeyedValue):
+            keys.extend(alternative.keys)
+            continue
+        names = _exact_names(alternative)
+        if names is None:
+            return None
+        keys.extend(_StringValue(name) for name in names)
+    return tuple(dict.fromkeys(keys))
 
 
 def _materialize_value(
@@ -1260,12 +1380,50 @@ class _ExactEvaluator:
             Callable[[str, str, int, _ExactValue | None], _ExactValue] | None
         ) = None,
         known_variables: frozenset[str] = frozenset(),
+        source_function_return: (
+            Callable[
+                [ast.Call, Mapping[str, _ExactValue], _EvaluationFrame],
+                _ExactValue | None,
+            ]
+            | None
+        ) = None,
     ) -> None:
         # Answers ``<variable class>.adds``/``.subtracts``/``.entity``/
         # ``.defined_for`` from the source inventory; without it they stay
         # unknown.
         self._variable_attribute = variable_attribute
         self._known_variables = known_variables
+        # Interprets a formula-module function for the list it returns;
+        # without it such a call stays opaque.
+        self._source_function_return = source_function_return
+
+    def _returned_list(
+        self,
+        node: ast.expr,
+        local_env: Mapping[str, _ExactValue],
+        frame: _EvaluationFrame,
+    ) -> _ExactValue | None:
+        """What ``f(...)`` returns when ``f`` names a formula-module function.
+
+        None for every other expression, which keeps its evaluated value.
+        Only ``names + f(...)`` and ``f(...) if test else ()`` ask: every
+        other call is followed where its result is assigned, looped over or
+        read (:meth:`_ConsumerInterpreter._call_return_value`).
+        """
+
+        if (
+            self._source_function_return is None
+            or not isinstance(node, ast.Call)
+            or not isinstance(node.func, ast.Name)
+        ):
+            return None
+        name = node.func.id
+        if name in local_env:
+            if not _is_every_alternative(local_env[name], _SourceFunctionValue):
+                return None
+        elif name not in frame.source_bindings:
+            return None
+        return self._source_function_return(node, local_env, frame)
 
     def evaluate(
         self,
@@ -1362,23 +1520,46 @@ class _ExactEvaluator:
                 line=node.lineno,
             )
             if isinstance(node.op, ast.Add):
+                # policyengine-us 2.239's ``wy_ssp_eligible`` loops over
+                # ``list(earned_sources) + ssi_gross_unearned_sources(...)``.
+                if _is_every_alternative(left, _SequenceValue):
+                    returned = self._returned_list(node.right, local_env, frame)
+                    if returned is not None:
+                        right = _materialize_value(
+                            returned, frame=frame, line=node.lineno
+                        )
+                elif _is_every_alternative(right, _SequenceValue):
+                    returned = self._returned_list(node.left, local_env, frame)
+                    if returned is not None:
+                        left = _materialize_value(
+                            returned, frame=frame, line=node.lineno
+                        )
                 return _combine_values(left, right, "add")
             if isinstance(node.op, ast.Sub):
                 return _combine_values(left, right, "subtract")
             return _GENERIC_OPAQUE
         if isinstance(node, ast.IfExp):
-            condition = self.evaluate(node.test, local_env, frame)
-            truth = _truth(condition)
-            if truth is True:
-                return self.evaluate(node.body, local_env, frame)
-            if truth is False:
-                return self.evaluate(node.orelse, local_env, frame)
-            return _make_alternative(
-                (
-                    self.evaluate(node.body, local_env, frame),
-                    self.evaluate(node.orelse, local_env, frame),
+            truth = _truth(self.evaluate(node.test, local_env, frame))
+            branches: list[_ExactValue] = []
+            for branch, outcome in ((node.body, True), (node.orelse, False)):
+                if truth is (not outcome):
+                    continue
+                # Each branch is read with what the test's outcome says about
+                # the names it tests, as in an ``if`` statement.
+                branch_env = (
+                    local_env
+                    if truth is not None
+                    else _ConsumerInterpreter._narrow_test(
+                        node.test, local_env, outcome
+                    )
                 )
-            )
+                returned = self._returned_list(branch, branch_env, frame)
+                branches.append(
+                    self.evaluate(branch, branch_env, frame)
+                    if returned is None
+                    else returned
+                )
+            return _make_alternative(tuple(branches))
         if isinstance(node, ast.JoinedStr):
             return self._joined_string(node, local_env, frame)
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
@@ -1396,6 +1577,21 @@ class _ExactEvaluator:
                 if all(item is True for item in truths):
                     return _BoolValue(True)
             else:
+                # ``variable.adds or []`` is its first true operand, else its
+                # last: a list, mapping or string keeps its value once every
+                # operand up to it is decided.
+                chosen = next(
+                    (
+                        position
+                        for position, item in enumerate(truths)
+                        if item is not False
+                    ),
+                    len(values) - 1,
+                )
+                if truths[chosen] is not None and isinstance(
+                    values[chosen], (_SequenceValue, _MapValue, _StringValue)
+                ):
+                    return values[chosen]
                 if any(item is True for item in truths):
                     return _BoolValue(True)
                 if all(item is False for item in truths):
@@ -1430,6 +1626,16 @@ class _ExactEvaluator:
             return self._convert_collection(function_name, value, node.lineno)
         if function_name == "dict":
             return self._dict_call(node, local_env, frame)
+        if isinstance(node.func, ast.Name) and function_name == "zip" and node.args:
+            rows = self._zip(node, local_env, frame)
+            if rows is not None:
+                return rows
+        if isinstance(node.func, ast.Name) and function_name == "Counter":
+            counted = self._counter(node, local_env, frame)
+            if counted is not None:
+                return counted
+        if isinstance(node.func, ast.Name) and function_name == "defaultdict":
+            return _KeyedValue()
         if function_name == "isinstance" and len(node.args) == 2 and not node.keywords:
             return self._isinstance_call(node, local_env, frame)
         if (
@@ -1549,6 +1755,12 @@ class _ExactEvaluator:
                 return self._change_case(method, base, node.lineno)
             if method == "split" and not node.args:
                 return self._split(base, node.lineno)
+            if method == "split" and len(node.args) == 1 and not node.keywords:
+                separator = self.evaluate(node.args[0], local_env, frame)
+                if isinstance(separator, _StringValue) and _is_every_alternative(
+                    base, _StringValue
+                ):
+                    return self._split(base, node.lineno, separator.value)
             if method == "replace" and len(node.args) == 2:
                 old = self.evaluate(node.args[0], local_env, frame)
                 new = self.evaluate(node.args[1], local_env, frame)
@@ -1586,6 +1798,60 @@ class _ExactEvaluator:
         # Engine reads and numerical/model-api calls do not themselves produce
         # a string domain; sink scanning authenticates their arguments.
         return _GENERIC_OPAQUE
+
+    def _zip(
+        self,
+        node: ast.Call,
+        local_env: Mapping[str, _ExactValue],
+        frame: _EvaluationFrame,
+    ) -> _ExactValue | None:
+        """The rows of ``zip(...)`` over exact sequences, None for anything else.
+
+        policyengine-us 2.239's Georgia TANF allocation pairs each parent with
+        a role: ``for parent, role in zip(parents, ("is_tax_unit_head", ...))``.
+        """
+
+        columns: list[tuple[_ExactValue, ...]] = []
+        for argument in node.args:
+            if isinstance(argument, ast.Starred):
+                return None
+            column = _materialize_value(
+                self.evaluate(argument, local_env, frame),
+                frame=frame,
+                line=node.lineno,
+            )
+            if (
+                not isinstance(column, _SequenceValue)
+                or column.subset
+                or column.set_like
+            ):
+                return None
+            columns.append(column.items)
+        # Python's own ``zip`` stops at the shortest column.
+        return _SequenceValue(
+            tuple(_SequenceValue(row) for row in zip(*columns, strict=False))
+        )
+
+    def _counter(
+        self,
+        node: ast.Call,
+        local_env: Mapping[str, _ExactValue],
+        frame: _EvaluationFrame,
+    ) -> _ExactValue | None:
+        """``Counter(names)``: a count, kept opaque, under each name."""
+
+        if len(node.args) > 1 or node.keywords:
+            return None
+        if not node.args:
+            return _KeyedValue()
+        keys = _count_keys(
+            _materialize_value(
+                self.evaluate(node.args[0], local_env, frame),
+                frame=frame,
+                line=node.lineno,
+            )
+        )
+        return None if keys is None else _KeyedValue(keys)
 
     def _isinstance_call(
         self,
@@ -1699,7 +1965,13 @@ class _ExactEvaluator:
                             ),
                         )
                     )
-            results.append(_SequenceValue(items, set_like=function_name == "set"))
+            results.append(
+                _SequenceValue(
+                    items,
+                    set_like=function_name == "set",
+                    subset=alternative.subset,
+                )
+            )
         return _make_alternative(tuple(results))
 
     def _dict_call(
@@ -1730,6 +2002,19 @@ class _ExactEvaluator:
             return _unknown(f"{method}:{line}")
         results: list[_ExactValue] = []
         for alternative in _alternatives(value):
+            if isinstance(alternative, _KeyedValue) and method != "values":
+                keys = alternative.keys
+                results.append(
+                    _SequenceValue(
+                        keys
+                        if method == "keys"
+                        else tuple(
+                            _SequenceValue((key, _GENERIC_OPAQUE)) for key in keys
+                        ),
+                        subset=True,
+                    )
+                )
+                continue
             if not isinstance(alternative, _MapValue):
                 results.append(_unknown(f"{method}:{line}"))
                 continue
@@ -1787,6 +2072,9 @@ class _ExactEvaluator:
                         else default
                     )
                     continue
+                if isinstance(base_value, _KeyedValue):
+                    results.append(_make_alternative((_GENERIC_OPAQUE, default)))
+                    continue
                 if not (
                     isinstance(base_value, _MapValue)
                     and isinstance(key_value, _StringValue)
@@ -1823,7 +2111,9 @@ class _ExactEvaluator:
             results.append(_constructed_string(alternative, transformed))
         return _make_alternative(tuple(results))
 
-    def _split(self, value: _ExactValue, line: int) -> _ExactValue:
+    def _split(
+        self, value: _ExactValue, line: int, separator: str | None = None
+    ) -> _ExactValue:
         if _contains_unknown(value):
             return _unknown(f"split:{line}")
         results: list[_ExactValue] = []
@@ -1835,7 +2125,7 @@ class _ExactEvaluator:
                 _SequenceValue(
                     tuple(
                         _constructed_string(alternative, part)
-                        for part in alternative.value.split()
+                        for part in alternative.value.split(separator)
                     )
                 )
             )
@@ -2126,6 +2416,11 @@ class _ExactEvaluator:
                         left_value, _StringValue
                     ):
                         result = left_value.value in dict(right_value.items)
+                    elif isinstance(right_value, _StringValue) and isinstance(
+                        left_value, _StringValue
+                    ):
+                        # ``"." in source`` tells a parameter path from a name.
+                        result = left_value.value in right_value.value
                     else:
                         results.append(_unknown(f"membership:{node.lineno}"))
                         continue
@@ -2159,6 +2454,9 @@ class _ExactEvaluator:
         frame: _EvaluationFrame,
     ) -> _ExactValue:
         states: list[dict[str, _ExactValue]] = [dict(local_env)]
+        # An ``if`` the index can't decide keeps its item as one the result
+        # may hold, so the result is some subset of the items kept.
+        subset = False
         for generator in node.generators:
             expanded: list[dict[str, _ExactValue]] = []
             for state in states:
@@ -2170,6 +2468,7 @@ class _ExactEvaluator:
                 for sequence in _alternatives(iterable):
                     if not isinstance(sequence, _SequenceValue):
                         return _unknown(f"comprehension:{generator.iter.lineno}")
+                    subset = subset or sequence.subset
                     for item in sequence.items:
                         bound = dict(state)
                         if not _bind_target(generator.target, item, bound):
@@ -2194,10 +2493,8 @@ class _ExactEvaluator:
                                     if isinstance(item, _BoolValue)
                                 )
                             if truth is None:
-                                return _unknown(
-                                    f"comprehension-filter:{condition.lineno}"
-                                )
-                            if not truth:
+                                subset = True
+                            elif not truth:
                                 include = False
                                 break
                         if include:
@@ -2207,8 +2504,11 @@ class _ExactEvaluator:
         if any(_contains_unknown(value) for value in values):
             return _unknown(f"comprehension-result:{node.lineno}")
         return _SequenceValue(
-            tuple(dict.fromkeys(values)) if isinstance(node, ast.SetComp) else values,
+            tuple(dict.fromkeys(values))
+            if subset or isinstance(node, ast.SetComp)
+            else values,
             set_like=isinstance(node, ast.SetComp),
+            subset=subset,
         )
 
     def _dict_comprehension(
@@ -2365,6 +2665,36 @@ class _Flow:
     value: _ExactValue | None = None
 
 
+#: Equal for two flows exactly when their environments are equal.
+_Bindings = frozenset[tuple[str, _ExactValue | None]] | None
+
+
+def _distinct_bindings(flows: list[_Flow]) -> list[_Bindings]:
+    """Each flow's environment as a key: what it binds unlike the first one.
+
+    Flows that split at a branch share nearly every value, and keying whole
+    environments at each statement took most of the index's time. None stands
+    for the empty environment a ``return`` leaves, and a name bound to None
+    for one the first environment binds and this one doesn't.
+    """
+
+    first = next((flow.env for flow in flows if flow.env), {})
+    keys: list[_Bindings] = []
+    for flow in flows:
+        env = flow.env
+        if not env:
+            keys.append(None)
+            continue
+        unlike: list[tuple[str, _ExactValue | None]] = [
+            (name, value)
+            for name, value in env.items()
+            if (other := first.get(name)) is not value and other != value
+        ]
+        unlike.extend((name, None) for name in first.keys() - env.keys())
+        keys.append(frozenset(unlike))
+    return keys
+
+
 def _function_parameters(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[ast.arg, ...]:
@@ -2395,6 +2725,36 @@ def _bound_parameters(
     return tuple(names)
 
 
+def _only_calls_its_argument(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    call: ast.Call,
+    argument: ast.expr,
+) -> bool:
+    """Whether ``function`` only ever calls what ``call`` passes as ``argument``."""
+
+    if any(isinstance(item, ast.Starred) for item in call.args):
+        return False
+    if argument in call.args:
+        position = call.args.index(argument)
+        parameters = _function_parameters(function)
+        if position >= len(parameters):
+            return False
+        name = parameters[position].arg
+    else:
+        name = next(item.arg or "" for item in call.keywords if item.value is argument)
+        if name not in _bound_parameters(function):
+            return False
+    callees = {
+        id(node.func) for node in ast.walk(function) if isinstance(node, ast.Call)
+    }
+    uses = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id == name
+    ]
+    return bool(uses) and all(id(node) in callees for node in uses)
+
+
 def _directly_called_local_functions(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> frozenset[str]:
@@ -2402,19 +2762,36 @@ def _directly_called_local_functions(
 
     Those are interpreted at each call.  A local function that is also passed
     or returned as a value, or never called, is interpreted where it is
-    defined instead, with unknown arguments.
+    defined instead, with unknown arguments.  Passing one to another local
+    function that only calls it (policyengine-us 2.239's
+    ``_eval_ce_chain64(leaf_name, path, year, _eval_int_leaf64)``) is a call
+    by name too: it is interpreted at the call inside that function.
     """
 
-    local = {
-        node.name
-        for node in ast.walk(function)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node is not function
-    }
-    callees = {
-        id(node.func)
+    local: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for node in ast.walk(function):
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node is not function
+        ):
+            local.setdefault(node.name, []).append(node)
+    calls = [
+        node
         for node in ast.walk(function)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    callees = {id(call.func) for call in calls}
+    handed_on = {
+        id(argument)
+        for call in calls
+        if isinstance(call.func, ast.Name) and call.func.id in local
+        for argument in (*call.args, *(keyword.value for keyword in call.keywords))
+        if isinstance(argument, ast.Name)
+        and argument.id in local
+        and all(
+            _only_calls_its_argument(receiver, call, argument)
+            for receiver in local[call.func.id]
+        )
     }
     loads = [
         node
@@ -2424,8 +2801,120 @@ def _directly_called_local_functions(
         and node.id in local
     ]
     called = {node.id for node in loads if id(node) in callees}
-    escaping = {node.id for node in loads if id(node) not in callees}
+    escaping = {
+        node.id
+        for node in loads
+        if id(node) not in callees and id(node) not in handed_on
+    }
     return frozenset(called - escaping)
+
+
+def _plainly_assigned_names(module: _ModuleIR) -> frozenset[str]:
+    """Names ``module``'s functions bind by plain assignment and in no other way.
+
+    An assignment inside a ``try`` or ``match`` statement counts as another
+    way: the interpreter can reach the code after it without that binding.
+    """
+
+    plain: set[str] = set()
+    other: set[str] = set()
+
+    def visit(node: ast.AST, guarded: bool) -> None:
+        guarded = guarded or isinstance(node, (ast.Try, ast.TryStar, ast.Match))
+        if isinstance(node, ast.Assign) and not guarded:
+            names = {
+                target.id for target in node.targets if isinstance(target, ast.Name)
+            }
+            plain.update(names)
+            for target in node.targets:
+                if not isinstance(target, ast.Name):
+                    visit(target, guarded)
+            visit(node.value, guarded)
+            return
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            other.add(node.id)
+        elif isinstance(node, ast.arg):
+            other.add(node.arg)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            other.update(node.names)
+        elif isinstance(node, ast.alias):
+            other.add((node.asname or node.name).split(".")[0])
+        elif isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ) or (
+            isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar))
+            and node.name
+        ):
+            other.add(node.name or "")
+        for child in ast.iter_child_nodes(node):
+            visit(child, guarded)
+
+    for definition in (*module.functions, *module.classes):
+        visit(definition, False)
+    return frozenset(plain - other)
+
+
+#: Calls whose result a function fills in place and the interpreter follows.
+_FILLED_COLLECTIONS = frozenset({"Counter", "defaultdict"})
+
+
+def _followed_collections(module: _ModuleIR) -> frozenset[str]:
+    """Names of ``Counter``/``defaultdict`` collections whose every use is followed.
+
+    The interpreter sees a collection filled by the function that binds it:
+    ``counts.subtract(...)``, ``by_key[key].add(...)``.  It does not carry
+    back what a nested function, or a function handed the collection, puts in.
+    A name used in any such way is left out, and its collection stays opaque.
+    """
+
+    assigned: set[str] = set()
+    escaping: set[str] = set()
+
+    def visit_function(function: ast.AST) -> None:
+        bound = (
+            set(_bound_parameters(function))
+            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+            else set()
+        )
+        loads: list[tuple[str, ast.AST]] = []
+
+        def visit(node: ast.AST) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    visit_function(child)
+                    continue
+                if isinstance(child, ast.Name):
+                    if isinstance(child.ctx, ast.Load):
+                        loads.append((child.id, node))
+                    else:
+                        bound.add(child.id)
+                visit(child)
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Call)
+                and _source_name(node.value.func) in _FILLED_COLLECTIONS
+            ):
+                assigned.update(
+                    target.id for target in node.targets if isinstance(target, ast.Name)
+                )
+
+        visit(function)
+        for name, parent in loads:
+            if isinstance(parent, ast.Attribute):
+                if parent.attr in {"get", "items", "keys", "values"}:
+                    continue
+                if parent.attr in {"subtract", "update"} and name in bound:
+                    continue
+            elif isinstance(parent, ast.Subscript):
+                if name in bound:
+                    continue
+            elif isinstance(parent, (ast.BoolOp, ast.Compare, ast.If, ast.UnaryOp)):
+                continue
+            escaping.add(name)
+
+    for definition in (*module.functions, *module.classes):
+        visit_function(definition)
+    return frozenset(assigned - escaping)
 
 
 def _function_bindings(
@@ -2647,6 +3136,9 @@ class _ConsumerInterpreter:
         self._evaluator = _ExactEvaluator(
             self._variable_class_attribute,
             known_variables=frozenset(definitions),
+            source_function_return=lambda call, env, frame: self._call_return_value(
+                call, env, frame, None
+            ),
         )
         self._helper_modules = MappingProxyType(dict(helper_modules or {}))
         self._helper_reviews = (
@@ -2692,6 +3184,11 @@ class _ConsumerInterpreter:
         self.reviewed_helpers: set[str] = set()
         self._helper_digests: dict[_FunctionID, str] = {}
         self._local_calls: set[tuple[int, object]] = set()
+        # The arguments of every active call to each local function, outermost
+        # first, and per-module facts about the names its functions bind.
+        self._local_call_arguments: dict[int, list[Mapping[str, _ExactValue]]] = {}
+        self._plain_names: dict[str, frozenset[str]] = {}
+        self._followed_names: dict[str, frozenset[str]] = {}
         self._local_call_cache: dict[tuple[object, ...], _ExactValue | None] = {}
         self._receipts: dict[str, set[ConsumerReceipt]] = {}
         self._helper_receipts: dict[str, set[ConsumerReceipt]] = {}
@@ -2859,8 +3356,12 @@ class _ConsumerInterpreter:
         A variable the inventory does not define stays unknown, so a read it
         names fails closed. For a defined variable class that omits ``adds`` /
         ``subtracts`` / ``defined_for``, 3-argument ``getattr(v, attr, default)``
-        returns ``default`` and ``defined_for`` defaults to ``None`` (as on
-        ``Variable``); 2-argument ``v.adds`` / ``v.subtracts`` stays unknown.
+        returns ``default``, and ``v.adds`` / ``v.subtracts`` /
+        ``v.defined_for`` is ``None``, as Core's ``Variable`` sets it
+        (policyengine-us 2.239's ``income_amount`` follows ``variable.adds``
+        down to a variable that has none). A class that could get its lists
+        some other way, from a second base or a statement other than a plain
+        assignment, stays unknown.
         """
 
         located = self._variable_classes.get(name)
@@ -2886,7 +3387,15 @@ class _ConsumerInterpreter:
                 return self._class_list_value(module, owner, assigned[1])
         if default is not None:
             return default
-        if attribute == "defined_for":
+        if attribute == "defined_for" or not (
+            len(owner.bases) > 1
+            or any(
+                isinstance(node, ast.Name) and node.id == attribute
+                for statement in owner.body
+                if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))
+                for node in ast.walk(statement)
+            )
+        ):
             return _NONE_VALUE
         return _unknown(f"variable-class-attribute:{name}.{attribute}:{line}")
 
@@ -3175,6 +3684,16 @@ class _ConsumerInterpreter:
                 if isinstance(statement, ast.Assign)
                 else [statement.target]
             )
+            if (
+                isinstance(expression, ast.Call)
+                and _source_name(expression.func) in _FILLED_COLLECTIONS
+                and not all(
+                    isinstance(target, ast.Name)
+                    and target.id in self._followed_collections(frame.module)
+                    for target in targets
+                )
+            ):
+                value = _GENERIC_OPAQUE
             for target in targets:
                 if not self._assign_value(target, value, updated, frame):
                     self._assign_unknown(target, updated, statement.lineno)
@@ -3323,6 +3842,75 @@ class _ConsumerInterpreter:
             return merged
         return [flow]
 
+    def _followed_collections(self, module: _ModuleIR) -> frozenset[str]:
+        if module.module_name not in self._followed_names:
+            self._followed_names[module.module_name] = _followed_collections(module)
+        return self._followed_names[module.module_name]
+
+    def _is_never_bound(
+        self,
+        expression: ast.expr,
+        env: Mapping[str, _ExactValue],
+        frame: _EvaluationFrame,
+    ) -> bool:
+        """Whether a loop's iterable is a local list this path never assigned.
+
+        Python raises there, so the path ends.  Two tests that always agree at
+        run time (``if not reformed: terms = []`` and, later, ``if not
+        reformed: for term in terms:``) leave such a path when the index can't
+        decide them.  It applies only to a name the module's functions bind by
+        plain assignment and in no other way, so a binding the interpreter
+        doesn't model still fails closed.
+
+        policyengine-us 2.239's ``is_medicaid_ltss_income_eligible`` loops four
+        times over ``_cross_ent_int_terms`` and two lists like it, which a
+        nested function fills.  A nested function's appends are not carried
+        back to the function around it, so the index records nothing at those
+        four loops.  No read is lost: the nested function appends either a
+        name from the interest and dividend lists the formula also reads
+        directly, or a name it has just read itself.
+        """
+
+        if not isinstance(expression, ast.Name):
+            return False
+        name = expression.id
+        if (
+            name in env
+            or name in frame.module_env
+            or name in frame.source_bindings
+            or name in frame.helper_bindings
+        ):
+            return False
+        module = frame.module
+        if module.module_name not in self._plain_names:
+            self._plain_names[module.module_name] = _plainly_assigned_names(module)
+        return name in self._plain_names[module.module_name]
+
+    def _loop_iterable(
+        self,
+        expression: ast.expr,
+        env: Mapping[str, _ExactValue],
+        frame: _EvaluationFrame,
+        owner_name: str | None,
+    ) -> _ExactValue:
+        """What a ``for`` statement visits.
+
+        A call to a local or formula-module function is followed for the list
+        it returns (``for name in _expand(names):``), and a parameter folder
+        visits its children's names.
+        """
+
+        value = self._evaluator.evaluate(expression, env, frame)
+        if isinstance(expression, ast.Call) and isinstance(value, _OpaqueValue):
+            returned = self._call_return_value(expression, env, frame, owner_name)
+            if returned is not None:
+                value = returned
+        if isinstance(value, _ParameterPathValue):
+            names = self._resolver.child_names(value.parts)
+            if names is not None:
+                return names
+        return _materialize_value(value, frame=frame, line=expression.lineno)
+
     def _analyze_for(
         self,
         statement: ast.For | ast.AsyncFor,
@@ -3330,12 +3918,10 @@ class _ConsumerInterpreter:
         frame: _EvaluationFrame,
         owner_name: str | None,
     ) -> list[_Flow]:
+        if self._is_never_bound(statement.iter, flow.env, frame):
+            return []
         self._scan_expression(statement.iter, flow.env, frame, owner_name)
-        iterable = _materialize_value(
-            self._evaluator.evaluate(statement.iter, flow.env, frame),
-            frame=frame,
-            line=statement.iter.lineno,
-        )
+        iterable = self._loop_iterable(statement.iter, flow.env, frame, owner_name)
         results: list[_Flow] = []
         alternatives = _alternatives(iterable)
         non_none = tuple(value for value in alternatives if value != _NONE_VALUE)
@@ -3419,6 +4005,31 @@ class _ConsumerInterpreter:
                 owner_name,
                 aggregation_entity,
             )
+            return
+        if isinstance(expression, ast.IfExp):
+            for part, part_env in (
+                (expression.test, env),
+                (expression.body, self._narrow_test(expression.test, env, True)),
+                (expression.orelse, self._narrow_test(expression.test, env, False)),
+            ):
+                self._scan_expression(
+                    part, part_env, frame, owner_name, aggregation_entity
+                )
+            return
+        if isinstance(expression, ast.BoolOp):
+            # Python runs a later operand only when every earlier one lets it:
+            # true before ``and``, false before ``or``.  ``source not in names
+            # and person(source, period)`` therefore reads no listed name.
+            continues = isinstance(expression.op, ast.And)
+            for operand in expression.values:
+                self._scan_expression(
+                    operand, env, frame, owner_name, aggregation_entity
+                )
+                if _truth(self._evaluator.evaluate(operand, env, frame)) is (
+                    not continues
+                ):
+                    return
+                env = self._narrow_test(operand, env, continues)
             return
         if isinstance(expression, ast.Call):
             function_name = _source_name(expression.func)
@@ -3636,6 +4247,14 @@ class _ConsumerInterpreter:
         positional = (*node.args.posonlyargs, *node.args.args)
         for argument, value in zip(positional, call.args, strict=False):
             bound[argument.arg] = self._evaluator.evaluate(value, env, frame)
+        if node.args.vararg is not None:
+            # ``def supplied(*variables)`` takes the call's remaining arguments.
+            bound[node.args.vararg.arg] = _SequenceValue(
+                tuple(
+                    self._evaluator.evaluate(value, env, frame)
+                    for value in call.args[len(positional) :]
+                )
+            )
         for keyword in call.keywords:
             if keyword.arg in bound:
                 bound[keyword.arg] = self._evaluator.evaluate(keyword.value, env, frame)
@@ -3698,6 +4317,37 @@ class _ConsumerInterpreter:
             return ("int", value.value)
         return _value_identity(value)
 
+    @staticmethod
+    def _widen_recursive_argument(
+        outer: _ExactValue | None,
+        value: _ExactValue,
+    ) -> _ExactValue:
+        """Bound an argument a recursive local function extends at every call.
+
+        ``_collect(adds, chain + (step,))`` passes a longer tuple each time, so
+        no call would ever equal an active one.  A sequence that extends the
+        active call's becomes some subset of both calls' distinct items, which
+        stops growing once every item has been seen.
+        """
+
+        if outer is None or not (
+            _is_every_alternative(outer, _SequenceValue)
+            and _is_every_alternative(value, _SequenceValue)
+        ):
+            return value
+        before = [v for v in _alternatives(outer) if isinstance(v, _SequenceValue)]
+        after = [v for v in _alternatives(value) if isinstance(v, _SequenceValue)]
+        if not any(
+            len(new.items) > len(old.items) and set(old.items) <= set(new.items)
+            for old in before
+            for new in after
+        ):
+            return value
+        return _SequenceValue(
+            tuple(dict.fromkeys(item for v in (*before, *after) for item in v.items)),
+            subset=True,
+        )
+
     def _analyze_local_function(
         self,
         node: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -3706,6 +4356,12 @@ class _ConsumerInterpreter:
         frame: _EvaluationFrame,
         owner_name: str | None,
     ) -> _ExactValue | None:
+        active = self._local_call_arguments.setdefault(id(node), [])
+        if active:
+            arguments = {
+                name: self._widen_recursive_argument(active[-1].get(name), value)
+                for name, value in arguments.items()
+            }
         arg_key = tuple(
             (name, self._local_call_value_key(value))
             for name, value in sorted(arguments.items())
@@ -3733,6 +4389,7 @@ class _ConsumerInterpreter:
         if cache_key in self._local_call_cache:
             return self._local_call_cache[cache_key]
         self._local_calls.add(active_key)
+        active.append(arguments)
         try:
             scope = dict(env)
             scope[node.name] = _LocalFunctionValue(node)
@@ -3744,6 +4401,7 @@ class _ConsumerInterpreter:
                 owner_name=owner_name,
             )
         finally:
+            active.pop()
             self._local_calls.discard(active_key)
         values = [
             flow.value
@@ -3843,6 +4501,14 @@ class _ConsumerInterpreter:
                             f"{source_module}.{alias.name} inside a function, "
                             "but that helper module was not inventoried."
                         )
+                    constant = self._module_envs[source_module].get(alias.name)
+                    if isinstance(
+                        constant, (_MapValue, _SequenceValue, _StringValue)
+                    ) and not _contains_unknown(constant):
+                        # ``SPARSE_EXPLICIT_MARKER_MAP[component]`` names a
+                        # variable through a helper module's exact table.
+                        env[bound] = constant
+                        continue
                     env[bound] = _OpaqueValue(f"imported:{source_module}.{alias.name}")
                 return
             if source_module in self._modules:
@@ -4349,6 +5015,12 @@ class _ConsumerInterpreter:
         aggregation_entity: str = "",
     ) -> None:
         value = self._evaluator.evaluate(expression, env, frame)
+        if isinstance(expression, ast.Call) and isinstance(value, _OpaqueValue):
+            # ``add(tax_unit, period, ks_credit_order(period, parameters))``
+            # reads the list the function returns.
+            returned = self._call_return_value(expression, env, frame, owner_name)
+            if returned is not None:
+                value = returned
         self._record_receipts(
             value,
             expression=expression,
@@ -4448,6 +5120,73 @@ class _ConsumerInterpreter:
             f"{expression.lineno}: {ast.unparse(expression)}."
         )
 
+    def _add_collection_key(
+        self,
+        name: str,
+        key_node: ast.expr,
+        env: dict[str, _ExactValue],
+        frame: _EvaluationFrame,
+    ) -> None:
+        """``by_key[(name, n)].add(x)`` on a followed ``defaultdict``: keep the key.
+
+        A part of the key the index can't follow (here a running count) stays
+        opaque, so the name beside it survives when paths join.
+        """
+
+        current = env.get(name)
+        if current is None or not _is_every_alternative(current, _KeyedValue):
+            return
+        key = self._evaluator.evaluate(key_node, env, frame)
+        if isinstance(key, _SequenceValue):
+            key = replace(
+                key,
+                items=tuple(
+                    _GENERIC_OPAQUE if _contains_unknown(item) else item
+                    for item in key.items
+                ),
+            )
+        elif _contains_unknown(key):
+            key = _GENERIC_OPAQUE
+        env[name] = self._with_keys(current, (key,))
+
+    def _add_count_keys(
+        self,
+        name: str,
+        argument: ast.expr,
+        env: dict[str, _ExactValue],
+        frame: _EvaluationFrame,
+    ) -> None:
+        """``counts.subtract(names)`` or ``.update(names)`` on a followed ``Counter``."""
+
+        current = env.get(name)
+        if current is None or not _is_every_alternative(current, _KeyedValue):
+            return
+        added = _count_keys(
+            _materialize_value(
+                self._evaluator.evaluate(argument, env, frame),
+                frame=frame,
+                line=argument.lineno,
+            )
+        )
+        env[name] = (
+            _unknown(f"mutation:{name}")
+            if added is None
+            else self._with_keys(current, added)
+        )
+
+    @staticmethod
+    def _with_keys(
+        current: _ExactValue,
+        added: tuple[_ExactValue, ...],
+    ) -> _KeyedValue:
+        held = (
+            key
+            for value in _alternatives(current)
+            if isinstance(value, _KeyedValue)
+            for key in value.keys
+        )
+        return _KeyedValue(tuple(dict.fromkeys((*held, *added))))
+
     def _apply_mutation(
         self,
         expression: ast.expr,
@@ -4458,15 +5197,29 @@ class _ConsumerInterpreter:
         if not (
             isinstance(expression, ast.Call)
             and isinstance(expression.func, ast.Attribute)
-            and isinstance(expression.func.value, ast.Name)
-            and expression.func.attr in {"append", "extend"}
             and expression.args
         ):
             return updated
-        name = expression.func.value.id
+        method = expression.func.attr
+        changed = expression.func.value
+        if (
+            method in {"add", "append"}
+            and isinstance(changed, ast.Subscript)
+            and isinstance(changed.value, ast.Name)
+        ):
+            self._add_collection_key(changed.value.id, changed.slice, updated, frame)
+            return updated
+        if not isinstance(changed, ast.Name):
+            return updated
+        if method in {"subtract", "update"}:
+            self._add_count_keys(changed.id, expression.args[0], updated, frame)
+            return updated
+        if method not in {"append", "extend"}:
+            return updated
+        name = changed.id
         previous = env.get(name, _unknown(f"mutation:{name}"))
         argument = self._evaluator.evaluate(expression.args[0], env, frame)
-        if expression.func.attr == "append":
+        if method == "append":
             extension: _ExactValue = _SequenceValue((argument,))
         else:
             extension = _materialize_value(
@@ -4476,6 +5229,46 @@ class _ConsumerInterpreter:
             )
         updated[name] = _combine_values(previous, extension, "add")
         return updated
+
+    @staticmethod
+    def _narrow_test(
+        test: ast.expr,
+        env: Mapping[str, _ExactValue],
+        outcome: bool,
+    ) -> dict[str, _ExactValue]:
+        """What ``env`` holds once ``test`` came out true or false."""
+
+        if outcome:
+            return _ConsumerInterpreter._narrow_positive_test(test, env)
+        return _ConsumerInterpreter._narrow_negative_test(test, env)
+
+    @staticmethod
+    def _narrow_to_members(
+        name: str,
+        container: _ExactValue | None,
+        env: dict[str, _ExactValue],
+    ) -> None:
+        """After ``if name not in container: return``, name is one of its items."""
+
+        if name not in env or container is None:
+            return
+        members: list[str] = []
+        for value in _alternatives(container):
+            names = _exact_names(value)
+            if names is None:
+                return
+            members.extend(names)
+        current = env[name]
+        if _is_every_alternative(current, _StringValue):
+            kept = tuple(
+                value
+                for value in _alternatives(current)
+                if isinstance(value, _StringValue) and value.value in members
+            )
+        else:
+            kept = tuple(_StringValue(member) for member in dict.fromkeys(members))
+        if kept:
+            env[name] = _make_alternative(kept)
 
     @staticmethod
     def _narrow_positive_test(
@@ -4490,6 +5283,11 @@ class _ConsumerInterpreter:
             clause = conjuncts.pop()
             if isinstance(clause, ast.BoolOp) and isinstance(clause.op, ast.And):
                 conjuncts.extend(clause.values)
+                continue
+            if isinstance(clause, ast.UnaryOp) and isinstance(clause.op, ast.Not):
+                narrowed = _ConsumerInterpreter._narrow_negative_test(
+                    clause.operand, narrowed
+                )
                 continue
             name: str | None = None
             keep_type: type | tuple[type, ...] | None = None
@@ -4558,9 +5356,20 @@ class _ConsumerInterpreter:
         test: ast.expr,
         env: Mapping[str, _ExactValue],
     ) -> dict[str, _ExactValue]:
-        """Record exact ``None`` binding on the false branch of ``x is not None``."""
+        """What a false test leaves behind.
+
+        ``x is not None`` leaves ``None``, ``x not in names`` leaves one of
+        the names, ``not x`` leaves what a true ``x`` does, and ``a or b``
+        leaves both operands false.
+        """
 
         narrowed = dict(env)
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
+            for clause in test.values:
+                narrowed = _ConsumerInterpreter._narrow_negative_test(clause, narrowed)
+            return narrowed
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            return _ConsumerInterpreter._narrow_positive_test(test.operand, narrowed)
         if (
             isinstance(test, ast.Compare)
             and len(test.ops) == 1
@@ -4579,6 +5388,10 @@ class _ConsumerInterpreter:
                 )
                 if kept:
                     narrowed[container_name] = _make_alternative(kept)
+            if isinstance(test.left, ast.Name):
+                _ConsumerInterpreter._narrow_to_members(
+                    test.left.id, narrowed.get(container_name), narrowed
+                )
             return narrowed
         if (
             isinstance(test, ast.Compare)
@@ -4669,6 +5482,8 @@ class _ConsumerInterpreter:
                 set_like=any(seq.set_like for seq in seqs),
                 subset=True,
             )
+        if all(isinstance(value, _KeyedValue) for value in flat):
+            return cls._with_keys(_make_alternative(tuple(flat)), ())
         if all(isinstance(value, _LocalFunctionValue) for value in flat):
             locals_ = [
                 value for value in flat if isinstance(value, _LocalFunctionValue)
@@ -4738,16 +5553,15 @@ class _ConsumerInterpreter:
         flows: list[_Flow],
         frame: _EvaluationFrame,
     ) -> list[_Flow]:
-        unique_normal: dict[tuple[tuple[str, _ExactValue], ...], _Flow] = {}
-        unique_other: dict[
-            tuple[str, tuple[tuple[str, _ExactValue], ...], _ExactValue | None], _Flow
-        ] = {}
-        for flow in flows:
+        if len(flows) < 2:  # nothing to compare it with
+            return list(flows)
+        unique_normal: dict[_Bindings, _Flow] = {}
+        unique_other: dict[tuple[str, _Bindings, _ExactValue | None], _Flow] = {}
+        for flow, bindings in zip(flows, _distinct_bindings(flows), strict=True):
             if flow.signal == "normal":
-                unique_normal[tuple(sorted(flow.env.items()))] = flow
+                unique_normal[bindings] = flow
             else:
-                key = (flow.signal, tuple(sorted(flow.env.items())), flow.value)
-                unique_other[key] = flow
+                unique_other[flow.signal, bindings, flow.value] = flow
         normal_list = list(unique_normal.values())
         if len(normal_list) > _FLOW_JOIN_THRESHOLD:
             normal_list = [cls._join_normal_flows(normal_list, frame)]
@@ -4758,6 +5572,26 @@ class _ConsumerInterpreter:
                 f"{frame.consumer!r} in {frame.module.display_path}."
             )
         return [*normal_list, *unique_other.values()]
+
+
+#: Python's limit while one index pass runs.  The interpreter recurses through
+#: nested statements, expressions and followed calls, and policyengine-us
+#: 2.239's long-term care formulas need more than the default of 1,000.  The
+#: engine sets the same 3,000 when it is imported; this module must give the
+#: same answer in a process that has not imported it.
+_INDEX_RECURSION_LIMIT = 3_000
+
+
+@contextmanager
+def _index_recursion_limit() -> Iterator[None]:
+    """Allow one index pass its depth, then restore the caller's limit."""
+
+    before = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(before, _INDEX_RECURSION_LIMIT))
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(before)
 
 
 def _index_policyengine_us_sources(
@@ -4813,7 +5647,11 @@ def _index_policyengine_us_sources(
         helper_modules=helper_modules,
         helper_reviews=helper_reviews,
     )
-    consumers = interpreter.run()
+    try:
+        with _index_recursion_limit():
+            consumers = interpreter.run()
+    finally:
+        _names_read.cache_clear()
     return _PolicyEngineUSSourceIndex(
         definitions=MappingProxyType(definitions),
         consumers=consumers,

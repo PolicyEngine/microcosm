@@ -11,12 +11,16 @@
 # - programs: the means-tested program roots. They are the engine's own list
 #   gov.household.cbo_means_tested_transfers (Medicaid, CHIP, SNAP, housing
 #   assistance, SSI, TANF, free and reduced-price school meals, the SPM energy
-#   subsidy and general assistance), plus the income-tested programs
-#   microcosm#1022 names that the CBO list leaves out (ACA premium tax credit,
-#   WIC, Lifeline, Head Start, EITC, CTC), plus the engine's state benefit
-#   aggregate household_state_benefits for state means-tested programs, and the
-#   county general assistance and relief programs policyengine-us models as
-#   standalone outputs. State income tax credits are out of scope.
+#   subsidy, general assistance and, from policyengine-us 2.239.23, the Medicare
+#   Part D low-income subsidy, the Medicare Savings Programs, state supplements
+#   to SSI and state cash assistance outside TANF), plus the income-tested
+#   programs microcosm#1022 names that the CBO list leaves out (ACA premium tax
+#   credit, WIC, Lifeline, Head Start, EITC, CTC), plus the engine's state
+#   benefit aggregate household_state_benefits for state means-tested programs,
+#   and the county general assistance and relief programs policyengine-us models
+#   as standalone outputs. The state programs the CBO list names are all parts of
+#   household_state_benefits, so they are roots of state_benefits too. State
+#   income tax credits are out of scope.
 # - consumers: every program with a root the column reaches in the static
 #   dependency graph of the pinned engine
 #   (PolicyEngineUSVariableMetadataIndex.consumer_receipts with follow_helpers,
@@ -47,7 +51,12 @@
 #   the children have Medicaid, CHIP or Marketplace coverage
 #   (has_child_coverage_for_medicaid_adult_group, 42 CFR 435.119(c)); and, with
 #   a stored take-up draw, the PTC's take-up responds to the net premium
-#   (effective_takes_up_aca) in the PTC's own direction. Register validation
+#   (effective_takes_up_aca) in the PTC's own direction. From policyengine-us
+#   2.239.23 full-benefit Medicaid enrollment is an automatic route to the Part D
+#   subsidy (part_d_lis_automatic_enrollment) and sets msp_cost to 0, so a
+#   Medicaid bias moves the subsidy in its own direction and the Medicare Savings
+#   Programs the opposite way, unless it runs only through the Medicaid work
+#   requirement, which exempts Medicare enrollees. Register validation
 #   (REVIEWED_FILL_COUPLINGS, and so the release gate) fails when an entry marks
 #   Medicaid, CHIP, SSI or TANF known_bias and leaves the PTC or SNAP harmless,
 #   or gives the PTC Medicaid's own direction; the engine-tier test checks that
@@ -64,7 +73,7 @@
 schema_version: 1
 issue: "microcosm#1022"
 reviewed_against:
-  policyengine_us: "2.180.7"
+  policyengine_us: "2.247.2"
 programs:
   aca_ptc:
     label: "ACA premium tax credit"
@@ -101,6 +110,12 @@ programs:
   medicaid:
     label: "Medicaid"
     roots: [medicaid]
+  msp:
+    label: "Medicare Savings Programs"
+    roots: [msp_cost]
+  part_d_lis:
+    label: "Medicare Part D low-income subsidy (Extra Help)"
+    roots: [part_d_lis]
   school_meals:
     label: "Free and reduced-price school meals"
     roots: [free_school_meals, reduced_price_school_meals]
@@ -111,8 +126,16 @@ programs:
     label: "SSI"
     roots: [ssi]
   state_benefits:
-    label: "State means-tested benefits (household_state_benefits)"
-    roots: [household_state_benefits]
+    label: >-
+      State means-tested benefits: household_state_benefits and the state SSI
+      supplements and cash assistance the CBO list names, which it totals
+    roots: [household_state_benefits, al_ssp, ak_ssp, ca_state_supplement, ca_capi,
+      co_state_supplement, ct_ssp, de_ssp, dc_ossp, fl_oss, ga_ssp, hi_oss, id_aabd,
+      in_ssp, ia_ssa, ks_sspp, ky_ssp, la_oss, me_ssp, md_paa, ma_state_supplement,
+      mi_ssp, mn_msa, mo_ssp, mt_ssp, ne_aabd, nv_oss, nh_ssp, nj_ssp,
+      nm_ssi_state_supplement, ny_ssp, nc_sa, oh_rss, ok_ssp, or_ssp, pa_ssp, ri_ssp,
+      sc_ssi_state_supplement, sd_ssp, tx_ssi_state_supplement, ut_ssp, vt_aabd, va_ag,
+      wa_ssp, wi_ssp, wy_ssp, co_oap, ma_eaedc, wa_sfa, wa_rca, dc_gac]
   tanf:
     label: "TANF, the federal total of every state program"
     roots: [tanf]
@@ -130,8 +153,8 @@ entries:
       because the ACS asks none of them, so no ACS student claims the AOTC and qualified
       tuition goes to the lifetime learning credit instead.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [ctc]
         verdict: known_bias
@@ -141,8 +164,8 @@ entries:
           its tax-liability limit (ctc_limiting_tax_liability). With the lifetime
           learning credit in place of the AOTC's nonrefundable part, that limit moves a
           little either way, and only where tax liability binds the CTC.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid, msp,
+          part_d_lis, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through the tax-liability chain: nonrefundable credits ahead of
@@ -165,7 +188,7 @@ entries:
           which barely moves, because its applicants owe almost no income tax (see the
           Medicaid note). Head Start and school meals read SNAP receipt, which therefore
           does not change.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -174,6 +197,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -191,7 +226,7 @@ entries:
     fill_value: "0"
     spines: [acs_2024_1yr]
     rows: "every ACS person"
-    summary: "No policyengine-us 2.180.7 variable reads it."
+    summary: "No policyengine-us 2.247.2 variable reads it."
     consumers: []
     notes: []
   - entity: person
@@ -203,8 +238,8 @@ entries:
       Scholarships, grants and other educational assistance received; no ACS item
       isolates it. SNAP does not count it.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [wic]
         verdict: known_bias
@@ -219,14 +254,14 @@ entries:
           School meals no longer count educational assistance
           (gov.usda.school_meals.income.sources leaves it out, citing 20 U.S.C. 1087uu).
           Two static paths remain. One runs from WIC receipt through California CARE's
-          electricity discount into Illinois AABD's utility allowance, which no
-          household can take: CARE is defined for California and the AABD utility
-          allowance for Illinois. The other, from policyengine-us 2.180.7, runs through
-          Orange County and San Bernardino County general relief, which SNAP counts as
-          unearned income (gov.usda.snap.income.sources.unearned_spm_unit), into SNAP
-          receipt, which confers categorical eligibility; the slightly larger relief
-          grant lowers the allotment but does not take a relief recipient off SNAP, so
-          categorical eligibility does not change.
+          and FERA's electricity discounts into Illinois AABD's utility allowance, which
+          no household can take: CARE and FERA are defined for California and the AABD
+          utility allowance for Illinois. The other, from policyengine-us 2.180.7, runs
+          through Orange County and San Bernardino County general relief, which SNAP
+          counts as unearned income (gov.usda.snap.income.sources.unearned_spm_unit),
+          into SNAP receipt, which confers categorical eligibility; the slightly larger
+          relief grant lowers the allotment but does not take a relief recipient off
+          SNAP, so categorical eligibility does not change.
       - programs: [general_assistance]
         verdict: known_bias
         direction: overstates
@@ -237,11 +272,12 @@ entries:
         verdict: harmless
         note: >-
           Its only state-benefit routes are California's CVRP, whose income test counts
-          it (ca_cvrp_countable_income), and California CARE, through WIC receipt and,
-          from policyengine-us 2.180.7, SNAP receipt (Orange and San Bernardino relief
-          is SNAP income). Both pay nothing on these files: CVRP's rebate needs a
-          purchased-vehicle amount (ca_cvrp_vehicle_rebate_amount) and CARE's discounts
-          an electricity or gas expense, which no stage writes.
+          it (ca_cvrp_countable_income), and California CARE and FERA, through WIC
+          receipt and, from policyengine-us 2.180.7, SNAP receipt (Orange and San
+          Bernardino relief is SNAP income). All pay nothing on these files: CVRP's
+          rebate needs a purchased-vehicle amount (ca_cvrp_vehicle_rebate_amount) and
+          the CARE and FERA discounts an electricity or gas expense, which no stage
+          writes.
       - programs: [snap]
         verdict: known_bias
         direction: understates
@@ -253,20 +289,21 @@ entries:
           much (see the general assistance note), so the unit's SNAP countable income is
           slightly too high and its allotment slightly too low. SNAP itself does not
           count educational assistance.
-      - programs: [aca_ptc, chip, head_start, lifeline, medicaid]
+      - programs: [aca_ptc, chip, head_start, lifeline, medicaid, msp, part_d_lis]
         verdict: harmless
         note: >-
           Reached through SNAP receipt, which confers Head Start and Lifeline
           categorical eligibility and, from 2027, Medicaid's community-engagement
           pass-through (gov.hhs.medicaid.eligibility.work_requirements.applies), which
-          the PTC and CHIP see through Medicaid eligibility; the relief-driven SNAP
-          change in the SNAP note lowers an allotment slightly without taking it away
-          from a relief recipient, so receipt does not change. Otherwise reached only
-          through the behavioral responses (labor_supply_behavioral_response and
+          the PTC, CHIP, the Medicare Savings Programs and the Part D subsidy see
+          through Medicaid eligibility; the relief-driven SNAP change in the SNAP note
+          lowers an allotment slightly without taking it away from a relief recipient,
+          so receipt does not change. Otherwise reached only through the behavioral
+          responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform, as every release pass is; inert.
-      - programs: [ctc, eitc, housing_assistance, ssi, tanf]
+      - programs: [eitc, ssi]
         verdict: harmless
         note: >-
           Reached only through the behavioral responses
@@ -274,6 +311,19 @@ entries:
           read household_net_income, and the labor-supply elasticities they gate), which
           return 0 before reading anything in an engine pass without a reform, as every
           release pass is; inert.
+      - programs: [ctc, housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the inert behavioral responses of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD,
+          Pennsylvania child care and the itemized deductions ahead of the CTC count.
+          Medicaid eligibility does not change (see the note that covers Medicaid), so
+          nothing past it does. It reaches TANF only through Pennsylvania child care,
+          which no Virginia household receives.
   - entity: person
     column: employment_income_before_lsr
     fill_value: "0"
@@ -283,12 +333,12 @@ entries:
       Wages before labor-supply responses. ACS WAGP is asked from age 15, so only
       persons under 15 are filled.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
-          state_benefits, tanf, wic]
+          housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap,
+          ssi, state_benefits, tanf, wic]
         verdict: harmless
         note: >-
           0 is the source-consistent value: WAGP is not asked below age 15, and the
@@ -345,8 +395,8 @@ entries:
       because the ACS asks none of them, so no ACS student claims the AOTC and qualified
       tuition goes to the lifetime learning credit instead.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [ctc]
         verdict: known_bias
@@ -356,8 +406,8 @@ entries:
           its tax-liability limit (ctc_limiting_tax_liability). With the lifetime
           learning credit in place of the AOTC's nonrefundable part, that limit moves a
           little either way, and only where tax liability binds the CTC.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid, msp,
+          part_d_lis, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through the tax-liability chain: nonrefundable credits ahead of
@@ -380,7 +430,7 @@ entries:
           which barely moves, because its applicants owe almost no income tax (see the
           Medicaid note). Head Start and school meals read SNAP receipt, which therefore
           does not change.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -389,6 +439,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -411,8 +473,8 @@ entries:
       because the ACS asks none of them, so no ACS student claims the AOTC and qualified
       tuition goes to the lifetime learning credit instead.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [ctc]
         verdict: known_bias
@@ -422,8 +484,8 @@ entries:
           its tax-liability limit (ctc_limiting_tax_liability). With the lifetime
           learning credit in place of the AOTC's nonrefundable part, that limit moves a
           little either way, and only where tax liability binds the CTC.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid, msp,
+          part_d_lis, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through the tax-liability chain: nonrefundable credits ahead of
@@ -446,7 +508,7 @@ entries:
           which barely moves, because its applicants owe almost no income tax (see the
           Medicaid note). Head Start and school meals read SNAP receipt, which therefore
           does not change.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -455,6 +517,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -477,8 +551,8 @@ entries:
       because the ACS asks none of them, so no ACS student claims the AOTC and qualified
       tuition goes to the lifetime learning credit instead.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [ctc]
         verdict: known_bias
@@ -488,8 +562,8 @@ entries:
           its tax-liability limit (ctc_limiting_tax_liability). With the lifetime
           learning credit in place of the AOTC's nonrefundable part, that limit moves a
           little either way, and only where tax liability binds the CTC.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid, msp,
+          part_d_lis, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through the tax-liability chain: nonrefundable credits ahead of
@@ -512,7 +586,7 @@ entries:
           which barely moves, because its applicants owe almost no income tax (see the
           Medicaid note). Head Start and school meals read SNAP receipt, which therefore
           does not change.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -521,6 +595,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -555,8 +641,8 @@ entries:
       because the ACS asks none of them, so no ACS student claims the AOTC and qualified
       tuition goes to the lifetime learning credit instead.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [ctc]
         verdict: known_bias
@@ -566,8 +652,8 @@ entries:
           its tax-liability limit (ctc_limiting_tax_liability). With the lifetime
           learning credit in place of the AOTC's nonrefundable part, that limit moves a
           little either way, and only where tax liability binds the CTC.
-      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, general_assistance, lifeline, medicaid, msp,
+          part_d_lis, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through the tax-liability chain: nonrefundable credits ahead of
@@ -590,7 +676,7 @@ entries:
           which barely moves, because its applicants owe almost no income tax (see the
           Medicaid note). Head Start and school meals read SNAP receipt, which therefore
           does not change.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -599,6 +685,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -634,8 +732,8 @@ entries:
       workers' quarters), whose residents can pay for their shelter; 0 is right only
       for those who pay nothing.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [snap]
         verdict: known_bias
@@ -716,6 +814,14 @@ entries:
           Marketplace too (is_medicaid_ineligible_due_to_work_requirement in
           gov.aca.ineligible_coverage). Kept known_bias because REVIEWED_FILL_COUPLINGS
           requires it wherever Medicaid is.
+      - programs: [msp, part_d_lis]
+        verdict: harmless
+        note: >-
+          Both serve only Medicare enrollees and read Medicaid enrollment. The rent
+          moves Medicaid only through the work requirement (see the Medicaid note),
+          which exempts a person eligible for Medicare (is_medicare_eligible in
+          medicaid_work_requirement_eligible). Neither program's own income test reads
+          rent.
       - programs: [chip, ctc, housing_assistance]
         verdict: harmless
         note: >-
@@ -754,7 +860,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS person"
     summary: >-
-      No policyengine-us 2.180.7 variable reads it; it is a provenance flag the
+      No policyengine-us 2.247.2 variable reads it; it is a provenance flag the
       prior-year income gate reads.
     consumers: []
     notes: []
@@ -769,12 +875,12 @@ entries:
       Native TAXAMT on the reference person of owner-occupied units; TAXAMT is blank for
       every other household, whose members keep the default.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [aca_ptc, chip, ctc, general_assistance, head_start,
-          housing_assistance, lifeline, medicaid, school_meals, snap, state_benefits,
-          tanf, wic]
+          housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap,
+          state_benefits, tanf, wic]
         verdict: harmless
         note: >-
           The filled households own no home, so they pay no property tax directly and 0
@@ -814,8 +920,8 @@ entries:
       pass-through profit is missing on ACS rows. SNAP's income sources do not include
       it.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [ctc, eitc, housing_assistance, lifeline, medicaid, state_benefits,
           tanf]
@@ -837,6 +943,25 @@ entries:
           eligibility bars both the PTC (is_aca_marketplace_enrollee) and CHIP
           (is_chip_eligible_child), so those households lose PTC or CHIP eligibility
           instead.
+      - programs: [part_d_lis]
+        verdict: known_bias
+        direction: overstates
+        via: [medicaid]
+        note: >-
+          The subsidy's own income test does not count S corporation income
+          (part_d_lis_countable_income). Full-benefit Medicaid enrollment is an
+          automatic route to it (part_d_lis_automatic_enrollment), so a Medicare
+          enrollee whose understated MAGI passes a Medicaid limit, as a parent's can,
+          also gets the subsidy; tiny.
+      - programs: [msp]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
+        note: >-
+          The programs' own income test does not count S corporation income
+          (msp_countable_income), and msp_cost is 0 for a person enrolled in full
+          Medicaid, so the same Medicare enrollees lose any Medicare Savings Program
+          cost; tiny.
       - programs: [snap]
         verdict: known_bias
         direction: mixed
@@ -880,11 +1005,16 @@ entries:
         note: >-
           Reached only through the contributed COLA means test
           (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
+          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, the behavioral
           responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
+          in an engine pass without a reform, and, from policyengine-us 2.239.23, Ohio's
+          modeled unemployment insurance, which SSI counts from 2026
+          (gov.states.household.modeled_state_unemployment_compensation) and whose
+          dependents count reads the spouse's market income (oh_ui_dependents_count).
+          oh_ui is 0 on these files, because no stage writes its base-period wages or
+          qualifying weeks; inert.
   - entity: person
     column: self_employment_income_before_lsr
     fill_value: "0"
@@ -894,12 +1024,12 @@ entries:
       Self-employment income before labor-supply responses. ACS SEMP is asked from age
       15, so only persons under 15 are filled.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
-          state_benefits, tanf, wic]
+          housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap,
+          ssi, state_benefits, tanf, wic]
         verdict: harmless
         note: >-
           0 is the source-consistent value: SEMP is not asked below age 15, and the
@@ -911,9 +1041,28 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS person"
     summary: >-
-      Read only by earned_income_last_year, which reaches no means-tested program.
-    consumers: []
-    notes: []
+      Self-employment income in the prior year; the ACS asks no prior-year item. Read by
+      earned_income_last_year, which reaches no means-tested program, and, from
+      policyengine-us 2.239.23, by Oklahoma's EITC
+      (ok_federal_eitc_prior_year_earned_income), which a filer whose earnings fell may
+      compute on the prior year's. At 0, an Oklahoma filer whose prior-year earnings
+      came from self-employment misses that election, so Oklahoma's credit is too low
+      where the election would raise it; state income tax credits are out of this
+      register's scope.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
+    notes:
+      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+          housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap,
+          ssi, state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          Reached only through Oklahoma's EITC into household_net_income and from there
+          the behavioral responses (labor_supply_behavioral_response and
+          capital_gains_behavioral_response, which read household_net_income, and the
+          labor-supply elasticities they gate), which return 0 before reading anything
+          in an engine pass without a reform, as every release pass is; inert.
   - entity: person
     column: ssi_reported
     fill_value: "0"
@@ -922,7 +1071,7 @@ entries:
       ACS persons under 15 (outside the SSIP universe) and donor-spine persons without a
       reported amount
     summary: >-
-      Read only by applicable_ssi, which policyengine-us 2.180.7 documents as
+      Read only by applicable_ssi, which policyengine-us 2.247.2 documents as
       deprecated: no program reads it, and programs count ssi directly
       (policyengine-us#9111).
     consumers: []
@@ -940,19 +1089,20 @@ entries:
       person files reports code 12, so every donor-spine value is 0 too
       (microcosm#922).
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-          housing_assistance, lifeline, medicaid, school_meals, snap, state_benefits,
-          tanf, wic]
+          housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap,
+          state_benefits, tanf, wic]
         verdict: harmless
         note: >-
           0 is the value the donor gives every person: no pinned ASEC respondent reports
           strike benefits, so a QRF transfer from the donor would also draw 0 on these
           rows. Federal tax counts them through taxable_strike_benefits (gross income,
           AGI, EITC earned income, the filing requirement), and HUD unearned income,
-          school-meal and WIC income, Missouri and Texas TANF unearned income, Marin and
+          school-meal and WIC income, the income tests of the Part D subsidy and the
+          Medicare Savings Programs, Missouri and Texas TANF unearned income, Marin and
           San Bernardino general relief and several state programs count them directly;
           the fill differs from the true value only for ACS respondents whose OIP
           includes strike pay, which no pinned ASEC year observes.
@@ -979,18 +1129,20 @@ entries:
     summary: >-
       Weeks worked in the past 12 months. Staging maps ACS WKWN natively on every ACS
       row (microcosm#1021) and leaves it blank, with WKHP, below age 16, where the ACS
-      does not ask it. policyengine-us 2.180.7 reads it as an input (its 2.2.1
+      does not ask it. policyengine-us 2.247.2 reads it as an input (its 2.2.1
       formula_2025 is gone, policyengine-us#9660): SNAP's work tests average usual hours
       over the year with it, Wisconsin Works averages the W-2 parent's hours, Hawaii TDI
-      counts qualifying weeks and SPM work expenses count adults' weeks. 0 is the
-      engine's "not reported" value, which keeps usual hours unchanged.
+      counts qualifying weeks, New York's employee disability benefits contribution is
+      capped per week worked and SPM work expenses count adults' weeks. 0 is the
+      engine's "not reported" value, which keeps usual hours unchanged and gives New
+      York's cap 52 weeks.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [aca_ptc, chip, ctc, general_assistance, head_start,
-          housing_assistance, lifeline, medicaid, school_meals, snap, state_benefits,
-          tanf, wic]
+          housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap,
+          state_benefits, tanf, wic]
         verdict: harmless
         note: >-
           The filled rows are persons under 16. Below 15 their usual hours are the
@@ -999,10 +1151,10 @@ entries:
           persons under 16 and the ABAWD time limit starts at 18, Medicaid's work
           requirement (from 2027) covers ages 19 to 64, and Wisconsin Works reads the
           hours of the W-2 parent (a custodial parent or the tax-unit head or spouse who
-          claims the child), rarely a person under 16. Hawaii TDI reaches only the Marin
-          and Los Angeles general relief net incomes, through payroll withholding, a
-          route no household can take. The other consumers read these only through
-          those programs' results.
+          claims the child), rarely a person under 16. Hawaii TDI and New York's
+          contribution reach only the Marin and Los Angeles general relief net incomes,
+          through payroll withholding, a route no household can take. The other
+          consumers read these only through those programs' results.
       - programs: [eitc, ssi]
         verdict: harmless
         note: >-
@@ -1025,11 +1177,11 @@ entries:
       combined_sales_tax_rate and local_sales_tax_table), which uses the county's
       population-weighted rate when block and place are blank, as on ACS rows.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
-      - programs: [aca_ptc, chip, head_start, lifeline, medicaid, school_meals, snap,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, head_start, lifeline, medicaid, msp, part_d_lis,
+          school_meals, snap, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through the local sales tax rate (sales_tax_location reads block,
@@ -1057,7 +1209,7 @@ entries:
           Marin general relief subtracts withholding estimated from income tax before
           credits, and policyengine-us has no official California locality rates, so the
           location cannot change local sales tax there.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -1066,6 +1218,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -1084,8 +1248,8 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
-      limitation mixed_sub_puma_column_coverage).
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
+      (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
   - entity: household
@@ -1102,8 +1266,8 @@ entries:
       count-only rules of San Francisco CAAP, Los Angeles General Relief and
       lives_in_vehicle.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [general_assistance]
         verdict: known_bias
@@ -1133,7 +1297,7 @@ entries:
           allotment is too low; the grants are small enough that the allotment stays
           positive.
       - programs: [aca_ptc, chip, ctc, head_start, housing_assistance, lifeline,
-          medicaid, school_meals, state_benefits, tanf, wic]
+          medicaid, msp, part_d_lis, school_meals, state_benefits, tanf, wic]
         verdict: harmless
         note: >-
           Montana and Washington TANF (Washington RCA through it) and Illinois AABD (its
@@ -1176,8 +1340,8 @@ entries:
       (reviewed limitation acs_household_vehicle_value_default). SNAP's own asset test
       (snap_assets) reads no vehicle.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [snap]
         verdict: known_bias
@@ -1205,7 +1369,9 @@ entries:
           Los Angeles), and the asset test of Illinois's Medicaid buy-in for workers
           with disabilities (HBWD: il_aabd_countable_vehicle_value in
           il_hbwd_countable_assets, against a $25,000 limit), so Medicaid eligibility is
-          overstated there.
+          overstated there. From policyengine-us 2.239.23 Marin counts CAPI as income
+          (ca_marin_general_relief_net_income), so a CAPI recipient the zero value
+          passes gets a smaller Marin grant; tiny.
       - programs: [aca_ptc]
         verdict: known_bias
         direction: understates
@@ -1225,6 +1391,24 @@ entries:
           CHIP requires Medicaid ineligibility (is_chip_eligible_child). HBWD covers ages
           16 to 64, so a 16- to 18-year-old it makes Medicaid-eligible in Illinois loses
           CHIP; tiny.
+      - programs: [part_d_lis]
+        verdict: known_bias
+        direction: overstates
+        via: [medicaid]
+        note: >-
+          Full-benefit Medicaid enrollment is an automatic route to the subsidy
+          (part_d_lis_automatic_enrollment), so a Medicare enrollee whose zero vehicle
+          value passes the Illinois HBWD asset test gets it without meeting its income
+          test. The subsidy's own resource test (part_d_lis_resource_eligible) reads no
+          vehicle.
+      - programs: [msp]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
+        note: >-
+          msp_cost is 0 for a person enrolled in full Medicaid, so the same Illinois
+          HBWD enrollees lose any Medicare Savings Program cost. The programs' own
+          resource test (msp_asset_eligible) reads no vehicle.
       - programs: [lifeline, wic]
         verdict: known_bias
         direction: overstates
@@ -1280,7 +1464,7 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.180.7 variable reads it; SNAP's asset test reads snap_assets
+      No policyengine-us 2.247.2 variable reads it; SNAP's asset test reads snap_assets
       (bank, stock and bond holdings).
     consumers: []
     notes: []
@@ -1297,11 +1481,11 @@ entries:
       Alaska's Heating Assistance Program (ak_hap), which reaches no means-tested
       program.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
-      - programs: [aca_ptc, chip, head_start, lifeline, medicaid, school_meals, snap,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, head_start, lifeline, medicaid, msp, part_d_lis,
+          school_meals, snap, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through the local sales tax rate (sales_tax_location reads block,
@@ -1329,7 +1513,7 @@ entries:
           Marin general relief subtracts withholding estimated from income tax before
           credits, and policyengine-us has no official California locality rates, so the
           location cannot change local sales tax there.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -1338,6 +1522,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -1356,8 +1552,8 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
-      limitation mixed_sub_puma_column_coverage).
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
+      (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
   - entity: household
@@ -1366,8 +1562,8 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
-      limitation mixed_sub_puma_column_coverage).
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
+      (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
   - entity: household
@@ -1382,11 +1578,11 @@ entries:
       (hi_liheap_flat_rate), which feeds only the LIHEAP total; other programs read
       spm_unit_tenure_type.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
-      - programs: [aca_ptc, chip, head_start, lifeline, medicaid, school_meals, snap,
-          state_benefits, wic]
+      - programs: [aca_ptc, chip, head_start, lifeline, medicaid, msp, part_d_lis,
+          school_meals, snap, state_benefits, wic]
         verdict: harmless
         note: >-
           Among the programs here it is read only by Colorado's in-kind support and
@@ -1403,7 +1599,7 @@ entries:
           (ssi_receives_shelter_from_others_in_household,
           ssi_receives_outside_shelter_support), inputs no stage produces, and SSI
           recipients are charged SSA's ISM, which reads no tenure.
-      - programs: [ctc, eitc, general_assistance, housing_assistance, ssi, tanf]
+      - programs: [eitc, ssi]
         verdict: harmless
         note: >-
           Reached only through the behavioral responses
@@ -1411,14 +1607,28 @@ entries:
           read household_net_income, and the labor-supply elasticities they gate), which
           return 0 before reading anything in an engine pass without a reform, as every
           release pass is; inert.
+      - programs: [ctc, general_assistance, housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the inert behavioral responses of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD,
+          Pennsylvania child care and the itemized deductions ahead of the CTC count.
+          Medicaid eligibility does not change (see the note that covers Medicaid), so
+          nothing past it does. It reaches TANF only through Pennsylvania child care and
+          general assistance only through a California rent, neither of which a Virginia
+          household has.
   - entity: household
     column: tract_geoid
     fill_value: "''"
     spines: [acs_2024_1yr]
     rows: "every ACS household"
     summary: >-
-      No policyengine-us 2.180.7 variable reads it. Donor-spine-only geography (reviewed
-      limitation mixed_sub_puma_column_coverage).
+      No policyengine-us 2.247.2 variable reads it. Donor-spine-only geography
+      (reviewed limitation mixed_sub_puma_column_coverage).
     consumers: []
     notes: []
   - entity: tax_unit
@@ -1428,11 +1638,11 @@ entries:
     rows: "every ACS tax unit"
     summary: "Second-home mortgage balance; the ACS has no item."
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [aca_ptc, chip, ctc, general_assistance, head_start, lifeline,
-          medicaid, school_meals, snap, state_benefits, wic]
+          medicaid, msp, part_d_lis, school_meals, snap, state_benefits, wic]
         verdict: harmless
         note: >-
           0 matches the donor: the base carries the second-home legs as all-zero columns
@@ -1441,7 +1651,7 @@ entries:
           already see the household's whole balance. Second-residence interest is now
           the person input second_residence_mortgage_interest
           (PolicyEngine/policyengine-us#9605), which no stage produces.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -1450,6 +1660,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -1469,16 +1691,16 @@ entries:
     rows: "every ACS tax unit"
     summary: "Second-home mortgage origination year; the ACS has no item."
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [aca_ptc, chip, ctc, general_assistance, head_start, lifeline,
-          medicaid, school_meals, snap, state_benefits, wic]
+          medicaid, msp, part_d_lis, school_meals, snap, state_benefits, wic]
         verdict: harmless
         note: >-
           Inert while second_home_mortgage_balance is the reviewed default 0 on the same
           rows: an unknown year (0) only classifies that balance as post-2017 debt.
-      - programs: [eitc, housing_assistance, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -1487,6 +1709,18 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [housing_assistance, tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that HUD and
+          Pennsylvania child care deduct. Medicaid eligibility does not change (see the
+          note that covers Medicaid), so nothing past it does. It reaches TANF only
+          through Pennsylvania child care, which no Virginia household receives.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -1505,10 +1739,12 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS SPM unit"
     summary: >-
-      The LIHEAP amount itself: policyengine-us does not model LIHEAP and counts this
-      input as a means-tested transfer (gov.household.cbo_means_tested_transfers). Its
-      only readers are spm_unit_benefits and the CBO transfer total; SNAP's standard
-      utility allowance reads has_heating_cooling_expense and heating_type, not this.
+      The LIHEAP amount itself. policyengine-us models the state LIHEAP programs, but
+      nothing reads their total (liheap, from gov.hhs.liheap.regular_payments); it
+      counts this input as the means-tested transfer instead
+      (gov.household.cbo_means_tested_transfers). The input's only readers are
+      spm_unit_benefits and the CBO transfer total; SNAP's standard utility allowance
+      reads has_heating_cooling_expense and heating_type, not this.
     consumers: [liheap]
     notes:
       - programs: [liheap]
@@ -1526,8 +1762,8 @@ entries:
     summary: >-
       Native ACS TEN for housing units; group quarters have none and read as renters.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [housing_assistance]
         verdict: harmless
@@ -1541,14 +1777,14 @@ entries:
           (Los Angeles County, the Texas TDHCA area and four Kansas PHAs). The verdict
           holds while staging writes the flag False there.
       - programs: [aca_ptc, chip, ctc, general_assistance, head_start, lifeline,
-          medicaid, school_meals, snap, state_benefits, wic]
+          medicaid, msp, part_d_lis, school_meals, snap, state_benefits, wic]
         verdict: harmless
         note: >-
           Reached only through housing_assistance into rent, which stays 0 for these
           units because their pre-subsidy rent is 0, and into California CARE and FERA
           income (Los Angeles County group quarters only), which pay nothing on these
           files; nil.
-      - programs: [eitc, tanf]
+      - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
@@ -1557,6 +1793,17 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+      - programs: [tanf]
+        verdict: harmless
+        note: >-
+          Reached through the two inert routes of the EITC note and, from
+          policyengine-us 2.239.23, through Medicaid: in Virginia a parent's Medicaid
+          eligibility decides whether the parent's income counts in a blind or disabled
+          child's own Medicaid (va_medicaid_parent_eligible), which decides whether the
+          state pays the child's Medicare Part B premium
+          (medicaid_part_b_buy_in_premium_coverage), a medical expense that Pennsylvania
+          child care deducts, whose copayment Alabama TANF counts as a child-care cost.
+          No household lives in all three states; inert.
       - programs: [ssi]
         verdict: harmless
         note: >-

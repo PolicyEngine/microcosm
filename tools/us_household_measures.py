@@ -89,7 +89,8 @@ import platform
 import sys
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -572,10 +573,29 @@ class EngineRun:
     aggregate_variables_computed: tuple[str, ...] = ()
 
 
-def _known(simulation: Any, names: Sequence[str]) -> set[tuple[str, str]]:
+def _known(
+    simulation: Any,
+    names: Sequence[str],
+    known_at_load: Collection[tuple[str, str]] = (),
+) -> set[tuple[str, str]]:
     from microcosm.data.us_engine_variables import engine_known_periods
 
-    return engine_known_periods(simulation, names)
+    return engine_known_periods(simulation, names, known_at_load=known_at_load)
+
+
+def _recorded(simulation: Any) -> AbstractContextManager[None]:
+    """Have the engine count the formulas it runs, for :func:`_known` to read.
+
+    An engine without policyengine-core's count is left alone. No policyengine-us
+    that empties its finished branches runs on a core that old.
+    """
+
+    if not hasattr(simulation, "count_calculations"):
+        return nullcontext()
+    # Not at the top: ``verify`` must run without the build package.
+    from microcosm.build.us_runtime.household_batches import record_engine_branches
+
+    return record_engine_branches(simulation)
 
 
 def engine_batch_calculator(
@@ -604,23 +624,25 @@ def engine_batch_calculator(
         simulation = microsimulation_cls(dataset=dataset, spm=dict(spm))
         try:
             before = _known(simulation, POPULATION_AGGREGATE_VARIABLES)
-            engine_ids = _household_ids(
-                simulation.calculate(HOUSEHOLD_ID, year, map_to="household")
-            )
-            values = {
-                name: np.asarray(
-                    simulation.calculate(name, year, map_to="household"),
-                    dtype=np.float64,
+            with _recorded(simulation):
+                engine_ids = _household_ids(
+                    simulation.calculate(HOUSEHOLD_ID, year, map_to="household")
                 )
-                for name in variables
-            }
-            computed = sorted(
-                {
-                    name
-                    for name, _ in _known(simulation, POPULATION_AGGREGATE_VARIABLES)
-                    - before
+                values = {
+                    name: np.asarray(
+                        simulation.calculate(name, year, map_to="household"),
+                        dtype=np.float64,
+                    )
+                    for name in variables
                 }
-            )
+                computed = sorted(
+                    {
+                        name
+                        for name, _ in _known(
+                            simulation, POPULATION_AGGREGATE_VARIABLES, before
+                        )
+                    }
+                )
         finally:
             del simulation
             gc.collect()

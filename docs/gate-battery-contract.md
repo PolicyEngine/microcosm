@@ -503,14 +503,14 @@ no local targets records them `not_applicable`, and every build evaluates
 the same manifest.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 162 entries in five parts, one for each US
-build tool: `base` (Route A's base, 37), `pool` (the multispine pool, 8),
+`us/checks.json` now declares 166 entries in five parts, one for each US
+build tool: `base` (Route A's base, 39), `pool` (the multispine pool, 8),
 `release_check_preflight` (Route A's release-check preflight, 7),
-`national` (the national release, 81) and `local` (ACS local, 29). Each
+`national` (the national release, 83) and `local` (ACS local, 29). Each
 entry id starts with `us_<part>`, except the preflight's, which start with
 `us_preflight_`. Each part has one stage per place where its tool hands its
 checks evidence, listed in the order the build reaches them
-(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 78
+(microcosm#2172): 38 `base` stages, 5 `pool` ones, 1 preflight one, 80
 `national` ones, and 29 `local` ones, which are 28 places and
 `local.finalize`.
 A one-entry stage is usually named for its entry without the
@@ -619,8 +619,9 @@ reports together when their entry blocks. The place that checks the written
 H5 runs `national.end`, which decides them all and writes the results, so a
 build that stops there keeps its H5 and record and exits 3 with the run's
 message, or 1 where the written file failed its own check.
-`national.retirement_distributions`, before the solve, waits as well, and so
-do `national.degenerate_input` and `national.ecps_parity` when an earlier
+`national.retirement_distributions`, `national.support_half_levels` and
+`national.dependent_drawn_income`, before the solve, wait as well, and so do
+`national.degenerate_input` and `national.ecps_parity` when an earlier
 failure is on record. With earlier failures on record, a waiting check that
 raised is one more failure line, as before (microcosm#547). The
 frozen-support, exact-k, CPS educational-attainment and SCF education-debt

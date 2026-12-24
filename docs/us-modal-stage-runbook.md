@@ -174,8 +174,8 @@ that release's current build.
    Later stages of the same run pick up from that state. Before
    paying for inputs, a stage after materialize checks that the run's
    `checkpoints/run_identity.json` exists and pins the same staging and
-   ladder digests. The tool re-verifies the staging digest itself
-   (`_verify_run_identity`).
+   ladder digests. The tool re-verifies the staging digest itself, and that
+   materialize ran on the installed policyengine-us (`_verify_run_identity`).
 5. **Every output has a receipt.** `runs/<run_id>/receipts/<stage>-<utc>.json`
    (`microcosm-modal-us-stage-receipt/1`) records:
    - the plan and its sha256;

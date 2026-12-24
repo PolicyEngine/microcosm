@@ -12,6 +12,7 @@ engine, so the tests run without it.
 from __future__ import annotations
 
 import enum
+import hashlib
 import importlib.util
 import json
 import pickle
@@ -318,6 +319,7 @@ def _install_stand_ins(
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
@@ -397,6 +399,10 @@ def _run_inputs(
     (tmp_path / "staging.summary.json").write_text(
         json.dumps(
             {
+                "output": {"sha256": module._sha256(staging)},
+                "engine_versions": {
+                    "policyengine_us": module._installed_engine_version()
+                },
                 "reviewed_limitations": [],
                 "reviewed_engine_input_nulls": _register(frame, registered),
                 "transfer_coverage": {"registered_inputs": pensions},
@@ -1007,6 +1013,16 @@ def test_a_copied_number_column_filled_with_a_text_default_is_written(
     _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
 
 
+def _record_staging(staging: Path) -> None:
+    """Name the staging H5 as it now stands in its summary, as the writer that
+    left it so would have; the stage refuses a summary of another file."""
+
+    path = staging.with_suffix(".summary.json")
+    summary = json.loads(path.read_text())
+    summary["output"]["sha256"] = hashlib.sha256(staging.read_bytes()).hexdigest()
+    path.write_text(json.dumps(summary))
+
+
 def _restore_person_column(staging: Path, column: str, values) -> None:
     """Store a person column ``write_nullable_us_h5`` would refuse, as an older
     or foreign writer could have."""
@@ -1018,6 +1034,7 @@ def _restore_person_column(staging: Path, column: str, values) -> None:
         person[column] = values
         store.remove("person")
         put_frame_table(store, "person", person, preferred_format="fixed")
+    _record_staging(staging)
 
 
 def test_a_mixed_object_column_is_refused_at_load_even_when_it_is_dropped(
@@ -1407,6 +1424,7 @@ def _list_in_person_codec(staging: Path, columns: list[str]) -> None:
         store.get_storer(
             "person"
         ).attrs._microcosm_frame_table_codec = frame_table_codec_text(columns)
+    _record_staging(staging)
 
 
 def test_a_codec_listed_boolean_array_column_is_written_as_the_whole_load_reads_it(

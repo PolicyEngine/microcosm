@@ -246,6 +246,11 @@ from microcosm.build.us_runtime.acs_local_auto_loans import (
 from microcosm.build.us_runtime.acs_local_coverage_anchors import (
     ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
 )
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    ACS_LOCAL_DEPENDENT_INCOME_COLUMNS,
+    ACS_LOCAL_DEPENDENT_INCOME_KEY,
+    acs_local_dependent_income_record_failures,
+)
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
     ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS,
@@ -2049,6 +2054,7 @@ def fill_reviewed_nulls(
     *,
     engine=None,
     system=None,
+    summary: dict | None = None,
     quiet: bool = False,
 ):
     """Apply the nullable-artifact contract for the engine pass (H5 untouched).
@@ -2062,7 +2068,8 @@ def fill_reviewed_nulls(
     one, or a null one, raises :class:`DeclaredSourceInputNullError`. Nor
     is the ESI employer premium input, registered or not: a null there
     refuses the build. ``engine`` and ``system`` default to the
-    PolicyEngine-US adapter and tax-benefit system. ``quiet`` logs nothing,
+    PolicyEngine-US adapter and tax-benefit system. ``summary`` is the staging
+    summary, if the caller has already read it. ``quiet`` logs nothing,
     for a pass over one household chunk of the frame, whose null counts
     never match the register's.
 
@@ -2081,7 +2088,9 @@ def fill_reviewed_nulls(
     A refusal changes no table.
     """
 
-    rules = read_reviewed_null_rules(summary_path, engine=engine, system=system)
+    rules = read_reviewed_null_rules(
+        summary_path, engine=engine, system=system, summary=summary
+    )
     tables = {entity: frame.table(entity) for entity in frame.entities}
     counts = [
         count_reviewed_nulls(
@@ -2146,10 +2155,11 @@ def _default_reviewed_null_system():
 
 
 def _reviewed_null_context(
-    summary_path: Path, *, engine=None, system=None
+    summary_path: Path, *, engine=None, system=None, summary: dict | None = None
 ) -> _ReviewedNullContext:
     """Read the staging register and the engine's inputs, or refuse.
 
+    ``summary`` is the staging summary, if the caller has already read it.
     Raises ``ValueError`` for a summary without a register and
     :class:`DeclaredSourceInputNullError` for a register naming a declared
     dataset source input.
@@ -2159,7 +2169,8 @@ def _reviewed_null_context(
         us_declared_dataset_source_inputs,
     )
 
-    summary = json.loads(Path(summary_path).read_text())
+    if summary is None:
+        summary = json.loads(Path(summary_path).read_text())
     register = {
         (entry["entity"], entry["column"]): entry
         for entry in summary.get("reviewed_engine_input_nulls", [])
@@ -2200,12 +2211,14 @@ class ReviewedNullRules(NamedTuple):
 
 
 def read_reviewed_null_rules(
-    summary_path: Path, *, engine=None, system=None
+    summary_path: Path, *, engine=None, system=None, summary: dict | None = None
 ) -> ReviewedNullRules:
     """Read the register and the engine's inputs, and refuse nothing yet."""
 
     try:
-        context = _reviewed_null_context(summary_path, engine=engine, system=system)
+        context = _reviewed_null_context(
+            summary_path, engine=engine, system=system, summary=summary
+        )
     except Exception as refusal:
         return ReviewedNullRules(context=None, refusal=refusal)
     return ReviewedNullRules(context=context, refusal=None)
@@ -2740,6 +2753,7 @@ def _household_agi(
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
+    summary: dict | None = None,
 ) -> np.ndarray:
     """Each household's AGI as the state SOI AGI row stores it, before the
     engine pass (microcosm#1661).
@@ -2752,6 +2766,7 @@ def _household_agi(
     column the file stores for its rows (:func:`_with_stored_columns`,
     tracker task 3.1 · 8), then projected and filled on its own, as the
     engine pass projects and fills it, before its batches are computed.
+    ``summary`` is the staging summary, if the caller has already read it.
 
     Minimum support uses these sums before moving households. The reviewed
     local sales tax and refundable CTC paths through tax liability affect
@@ -2779,6 +2794,7 @@ def _household_agi(
             period=period,
             engine=engine,
             system=system,
+            summary=summary,
             quiet=True,
         )
         return projected
@@ -3179,6 +3195,7 @@ class _MaterializeChunks:
         staging_h5: Path,
         formula_owned: set[str],
         summary_path: Path,
+        summary: dict | None,
         fills_manifest_path: Path | None,
         period: int,
         plan: cd_surface.DistrictSplitPlan,
@@ -3195,6 +3212,7 @@ class _MaterializeChunks:
         self._staging_h5 = Path(staging_h5)
         self._formula_owned = formula_owned
         self._summary_path = summary_path
+        self._summary = summary
         self._fills_manifest_path = fills_manifest_path
         self._period = period
         self._plan = plan
@@ -3222,7 +3240,7 @@ class _MaterializeChunks:
         if frame is None:
             raise RuntimeError("A materialize run's chunks are written once.")
         try:
-            rules = read_reviewed_null_rules(self._summary_path)
+            rules = read_reviewed_null_rules(self._summary_path, summary=self._summary)
             chunk_set = _StagingBatchFiles(
                 staging,
                 frame,
@@ -3576,6 +3594,7 @@ def prepare_materialize_chunks(
     period: int = PERIOD,
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
+    summary: dict | None = None,
     fills_manifest_path: Path | None = None,
     workers: _LocalPoolPlanning | None = None,
     batch_parent: Path | None = None,
@@ -3623,6 +3642,9 @@ def prepare_materialize_chunks(
             frame = chunks.frame_after_chunks(frame)
             ...  # close the reader and drop every reference to it
             materialized = chunks.materialize()
+
+    ``summary`` is the staging summary at ``summary_path``, if the caller has
+    already read it.
 
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first chunk; tests install a
@@ -3679,6 +3701,7 @@ def prepare_materialize_chunks(
         staging_h5=staging_h5,
         formula_owned=formula_owned,
         summary_path=summary_path,
+        summary=summary,
         fills_manifest_path=fills_manifest_path,
         period=period,
         plan=cd_surface.plan_district_split(specs),
@@ -5640,6 +5663,9 @@ class _TakeUpEngineRuns:
     free (``HouseholdBatchFiles``'s ``required_free_bytes``). Leaving the
     context (:meth:`close`) removes both directories.
 
+    ``summary`` is the staging summary at ``summary_path``, if the caller has
+    already read it.
+
     ``workers`` is the materialize stage's request to plan its pools
     (:class:`_LocalPoolPlanning`). Without it (the steps' tests, and the
     county AGI pre-check) every run computes its batches in this process.
@@ -5663,6 +5689,7 @@ class _TakeUpEngineRuns:
         summary_path: Path,
         hh_chunk: int,
         batch_parent: Path,
+        summary: dict | None = None,
         workers: _LocalPoolPlanning | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
@@ -5670,6 +5697,7 @@ class _TakeUpEngineRuns:
         self.staging_h5 = Path(staging_h5)
         self.staging_sha256 = staging_sha256
         self.summary_path = summary_path
+        self.summary = summary
         self.hh_chunk = hh_chunk
         self.batch_parent = Path(batch_parent)
         self.workers = workers
@@ -5735,7 +5763,7 @@ class _TakeUpEngineRuns:
 
         if self._rules is None:
             self._rules = read_reviewed_null_rules(
-                self.summary_path, system=self._system
+                self.summary_path, system=self._system, summary=self.summary
             )
         return self._rules
 
@@ -6714,7 +6742,12 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
 
 
 def _snap_fill_reviewed_income_nulls(
-    summary_path: Path, *, dtypes: Mapping | None = None, engine=None, system=None
+    summary_path: Path,
+    *,
+    dtypes: Mapping | None = None,
+    engine=None,
+    system=None,
+    summary: dict | None = None,
 ) -> tuple[str, ...]:
     """Person columns the engine pass fills with what the joint SNAP fill reads
     for a null: zero, or False for ``is_household_head``.
@@ -6727,10 +6760,13 @@ def _snap_fill_reviewed_income_nulls(
     nor a :data:`NEVER_DEFAULT_FILLED` column, whose default, filled and cast
     as that fill does it into a null of the column's type in ``dtypes`` (the
     person table's; a float column without them), is zero (False for the head
-    flag).
+    flag). ``summary`` is the staging summary, if the caller has already read
+    it.
     """
 
-    context = _reviewed_null_context(summary_path, engine=engine, system=system)
+    context = _reviewed_null_context(
+        summary_path, engine=engine, system=system, summary=summary
+    )
     columns = []
     for entity, column in sorted(context.register):
         if (
@@ -6807,7 +6843,9 @@ def _with_local_snap_take_up(
     # zero only where the staging register fills it with that default.
     reviewed_income_nulls = (
         _snap_fill_reviewed_income_nulls(
-            engine.summary_path, dtypes=frame.table("person").dtypes.to_dict()
+            engine.summary_path,
+            dtypes=frame.table("person").dtypes.to_dict(),
+            summary=engine.summary,
         )
         if isinstance(targets["fill_propensity"], SnapFillAssetPropensity)
         else ()
@@ -7222,11 +7260,13 @@ def do_materialize(
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
     _require_staging_engine(staging_summary)
+    engine_version = _installed_engine_version()
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
     # decides, so it can run while the new donor's evidence is reviewed;
@@ -7254,6 +7294,7 @@ def do_materialize(
     materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
+    _require_summary_of_staging(staging_summary, staging_sha)
     ladder_sha = _sha256(args.ladder)
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
@@ -7291,11 +7332,14 @@ def do_materialize(
     # setting as the chunks, with this process's footprint and --hh-chunk.
     # Their first run reads the staging H5 hashed above once more and writes
     # its households in batch files in the checkpoint directory, which the
-    # context removes when the steps are done.
+    # context removes when the steps are done. The steps and the passes below
+    # use the staging summary checked above: read again from its path, a
+    # summary replaced meanwhile would change which nulls are filled.
     with _TakeUpEngineRuns(
         staging_h5=args.staging_h5,
         staging_sha256=staging_sha,
         summary_path=summary_path,
+        summary=staging_summary,
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_parent=args.checkpoint_dir,
@@ -7377,6 +7421,7 @@ def do_materialize(
                 period=PERIOD,
                 hh_chunk=args.hh_chunk,
                 batch=args.batch,
+                summary=staging_summary,
             )
             if _needs_county_soi_support(args, geographies)
             else None
@@ -7401,6 +7446,7 @@ def do_materialize(
             period=PERIOD,
             dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
             summary_path=summary_path,
+            summary=staging_summary,
             fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
             workers=materialize_workers,
             batch_parent=args.checkpoint_dir,
@@ -7504,6 +7550,14 @@ def do_materialize(
         key: holdout[key]
         for key in ("unit", "salt", "fraction", "held_units", "held_targets")
     }
+    # Each worker process loads the engine from disk when it starts, so one
+    # installed during the run may have answered some of the chunks.
+    if _installed_engine_version() != engine_version:
+        raise SystemExit(
+            f"policyengine-us changed from {engine_version} to "
+            f"{_installed_engine_version()} while materialize ran, so this "
+            "checkpoint may hold answers of both. Re-run --stage materialize."
+        )
     (args.checkpoint_dir / "run_identity.json").write_text(
         json.dumps(
             {
@@ -7511,6 +7565,7 @@ def do_materialize(
                 "feed": str(Path(args.feed).resolve()),
                 "feed_sha256": _sha256(county_surface.feed_path(args.feed)),
                 "staging_sha256": staging_sha,
+                "engine_versions": {"policyengine_us": engine_version},
                 "ladder_sha256": ladder_sha,
                 "households": n_households,
                 "n_targets": len(roles),
@@ -7597,6 +7652,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
             "district measures (microcosm#1731), so its district rows of those "
             "measures would train. Re-run --stage materialize."
         )
+    _require_materialize_engine(identity)
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -8085,8 +8141,8 @@ def _require_current_calibration(identity: dict, summary: dict, *, stage: str) -
 
     A sparse-era run identity (one that records ``target_roles_sha256``)
     binds its calibration: the summary must carry that identity's digest.
-    Pre-sparse checkpoints stay readable (finalize's read-only path); package
-    refuses them separately (no sampling block).
+    A pre-sparse identity binds none; :func:`_verify_run_identity` refuses it
+    first, as it records no engine.
     """
 
     if "target_roles_sha256" not in identity:
@@ -8423,10 +8479,13 @@ def do_calibrate(args) -> None:
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
+    _require_staging_engine(staging_summary)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -9222,6 +9281,7 @@ def _streamed_calibrated_tables(
     staging: _StagingRead,
     frame,
     *,
+    staging_summary: dict,
     loaded_columns: dict[str, list[str]],
     loaded_person_ids: np.ndarray,
     weights: np.ndarray,
@@ -9300,7 +9360,9 @@ def _streamed_calibrated_tables(
     # fill_reviewed_nulls on the whole tables, over the rows the H5 keeps. A
     # copied column is filled as it is written, so counting, which also tries
     # its fill, reads it in the parts it is copied in.
-    rules = read_reviewed_null_rules(_staging_summary_path(args))
+    rules = read_reviewed_null_rules(
+        _staging_summary_path(args), summary=staging_summary
+    )
     counts = []
     for entity, plan in plans.items():
         table = projected.table(entity)
@@ -9467,10 +9529,13 @@ def _write_calibrated_artifact(
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
+    _require_local_dependent_income(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
+    _require_staging_engine(staging_summary)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -9547,6 +9612,7 @@ def _write_calibrated_artifact(
                 args,
                 staging,
                 frame,
+                staging_summary=staging_summary,
                 loaded_columns=loaded_columns,
                 loaded_person_ids=loaded_person_ids,
                 weights=weights,
@@ -9556,7 +9622,7 @@ def _write_calibrated_artifact(
         gc.collect()
         live.check_shared_columns()
         location_attributes = calibrated_location_root_attributes(
-            _load_json(_staging_summary_path(args)),
+            staging_summary,
             targets_ladder_sha256=identity.get("ladder_sha256"),
         )
         tables = {
@@ -10328,6 +10394,13 @@ def do_qa(args) -> None:
     from microcosm.build.us_runtime.base_pool import spine_column
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
+    # The calibrated file holds the take-up materialize assigned, so qa refuses
+    # it on another engine before the first engine pass. The rest of the
+    # identity is recorded, not re-verified: finalize and package verify it,
+    # and refuse a run that has none.
+    qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    if qa_identity:
+        _require_materialize_engine(qa_identity)
     with _open_calibrated_households(args.out_h5) as households:
         # The whole load read these tags before the first engine pass; a file
         # without them is refused at the same point.
@@ -10410,8 +10483,6 @@ def do_qa(args) -> None:
             if entry["person_weight"]
             else 0.0
         )
-    # Recorded, not re-verified: finalize and package verify the identity.
-    qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
     run_identity_sha256 = _run_identity_digest(qa_identity) if qa_identity else None
     artifact_sha256 = _sha256(args.out_h5)
     # microcosm#1712: the SNAP reports first, so spine_qa.json, written last,
@@ -11002,7 +11073,12 @@ def finalize_reviewed_limitations(
                 "remedy experiments). The QRF transfer replicates the donor "
                 "distribution onto the ACS spine."
             ),
-            "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+            "treatment": (
+                "Tracked via microcosm#393; propagates on re-transfer. ACS "
+                "dependents aged 15 and over don't carry it: their amount is "
+                "capped at their own other-income answer "
+                "(acs_dependent_income_set_to_answers)."
+            ),
             "calibration_blocker": False,
         },
         {
@@ -11038,11 +11114,13 @@ def finalize_reviewed_limitations(
                 "take-up is the take-up contract's seeded draw by number of "
                 "qualifying children (microcosm#1675), and WIC take-up the "
                 "national generator's draw, made in staging (microcosm#1154). "
-                "The other runtime-owned takes_up_* flags (Early Head Start, "
-                "CHIP and the rest) are neither transferred nor seeded on ACS "
-                "rows, so they ship at the engine default, universal take-up; "
+                "The other runtime-owned takes_up_* flags (CHIP and the "
+                "rest) are neither transferred nor seeded on ACS rows, so "
+                "they ship at the engine default, universal take-up; "
                 "the reviewed-fill consumer register records their known "
-                "biases (acs_reviewed_default_fill_consumers). The QA "
+                "biases (acs_reviewed_default_fill_consumers). Early Head "
+                "Start's flag is not stored either, and from policyengine-us "
+                "2.239.23 a dataset without it pays no Early Head Start. The QA "
                 "probe's SNAP take-up table is a December-eligible snapshot "
                 "(unit- and person-weighted), informational and never "
                 "graded; it is not the FNS fiscal-year participation rate, "
@@ -11294,7 +11372,10 @@ def finalize_reviewed_limitations(
                 "already transfers "
                 + ", ".join(ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS)
                 + ", so this pass transfers only the other account types and "
-                "refuses any overlap with the shared plan."
+                "refuses any overlap with the shared plan. For retirement and "
+                "disability amounts, dependents aged 15 and over keep their "
+                "own answers' totals instead "
+                "(acs_dependent_income_set_to_answers)."
             ),
             "treatment": (
                 "Gated by acs_local_income_transfer_signal at staging and "
@@ -11322,9 +11403,13 @@ def finalize_reviewed_limitations(
                 "items stand in for the ASEC PEDIS* items, and a blank below "
                 "an item's minimum question age reads as no difficulty; age, "
                 "sex, wages and marriage are native; interest, dividend and "
-                "rental income, liquid assets and Social Security disability "
-                "come from the shared transfer, and disability benefits from "
-                "the local income pass. ACS persons under 65 who report SSI "
+                "rental income and Social Security disability come from the "
+                "shared transfer, liquid assets from the redraw that reads SNAP "
+                "receipt, and disability benefits from the local income pass. "
+                "Dependents aged 15 and over keep their own answers' totals for "
+                "interest, dividends, rent and disability benefits "
+                "(acs_dependent_income_set_to_answers). ACS persons under 65 "
+                "who report SSI "
                 "(SSIP) are anchored, and the draws are keyed on "
                 "acs_2024_1yr:SERIALNO:SPORDER and the build seed. SSI take-up "
                 "on ACS rows is then assigned against these criteria "
@@ -11413,6 +11498,29 @@ def finalize_reviewed_limitations(
                 "Medicaid states and every shortfall and excess are "
                 "reported, not failed. The consumer export applies the "
                 "recorded assignment and must reproduce its digest."
+            ),
+            "calibration_blocker": False,
+        },
+        {
+            "id": "acs_dependent_income_set_to_answers",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": list(ACS_LOCAL_DEPENDENT_INCOME_COLUMNS),
+            "reason": (
+                "ACS dependents aged 15 and over report their own investment "
+                "and retirement totals. R1 uses positive tax draws to split "
+                "INTP and RETP. With no positive draw it assigns the answer "
+                "to taxable interest or a taxable private pension by convention. "
+                "An investment loss goes to rent. Adjusted OIP caps alimony "
+                "and miscellaneous income because it also includes benefits "
+                "and child support. SEMP already includes business and farm "
+                "earnings. The ACS does not ask about capital gains, so "
+                "dependents' capital gains are zero, including losses."
+            ),
+            "treatment": (
+                "R1 clears additional business draws, tax items outside the "
+                "survey and business flags. The acs_local_dependent_income_signal "
+                "gate checks the answers and zeros before staging export."
             ),
             "calibration_blocker": False,
         },
@@ -12820,6 +12928,46 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
     return receipt
 
 
+def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> None:
+    """Refuse a staging summary written with another staging H5.
+
+    Every staging check here reads the summary, so its evidence has to be about
+    the file in use. The staging builder records that file's digest in it. Pass
+    the summary the stage goes on to use: a second read could find another one.
+    """
+
+    output = staging_summary.get("output")
+    recorded = output.get("sha256") if isinstance(output, dict) else None
+    if recorded != staging_sha256:
+        raise SystemExit(
+            "The staging summary describes another file: it records a staging H5 "
+            f"with sha256 {recorded}, and the one in use has {staging_sha256}. "
+            "Use the summary the staging builder wrote with this file, or re-run "
+            "staging (tools/build_us_acs_multispine_base.py)."
+        )
+
+
+def _require_local_dependent_income(staging_summary: dict) -> dict:
+    """The staging dependent income receipt, or refuse the staging run.
+
+    Staging sets the drawn income of ACS dependents aged 15 and over to their
+    own answers and gates the result before writing the H5. A summary without
+    the current rule's receipt and a passing gate comes from an earlier run,
+    whose dependents still hold their draws, while this release's limitations
+    say they don't.
+    """
+
+    failures = acs_local_dependent_income_record_failures(staging_summary)
+    if failures:
+        raise SystemExit(
+            "The staging summary records no passing ACS dependent income step: "
+            "dependents aged 15 and over would keep income drawn from the donor "
+            f"in place of their own answers. {' '.join(failures)} Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
+        )
+    return staging_summary[ACS_LOCAL_DEPENDENT_INCOME_KEY]
+
+
 def _require_local_pensions(
     staging_summary: dict, person_columns: Sequence[str] | None = None
 ) -> None:
@@ -12994,6 +13142,41 @@ def _require_staging_engine(
             "inputs its own engine defines, so re-run staging on this engine "
             "(the summary's engine_versions)."
         )
+
+
+def _require_materialize_engine(identity: dict) -> None:
+    """Refuse a checkpoint materialized on another policyengine-us than this one.
+
+    The target matrix and the recorded take-up are answers of the engine
+    materialize ran on, and no file digest shows that the installed engine
+    changed since. The stages after it would ship those answers under the
+    installed engine's name, which package records. A run identity that
+    records no engine predates the record, so it is refused too.
+    """
+
+    recorded = (identity.get("engine_versions") or {}).get("policyengine_us")
+    installed = _installed_engine_version()
+    if recorded == installed:
+        return
+    if recorded is None:
+        record = "records no policyengine-us version for materialize"
+        advice = (
+            "Re-run --stage materialize on this engine, then the stages after "
+            "it; if the staging summary records another engine, re-run staging "
+            "first."
+        )
+    else:
+        record = f"records that materialize ran on policyengine-us {recorded}"
+        advice = (
+            "Re-run staging on this engine, then --stage materialize and the "
+            "stages after it. To finish this checkpoint instead, run the stage "
+            f"where policyengine-us {recorded} is installed."
+        )
+    raise SystemExit(
+        f"The run identity {record}, and this stage runs {installed}. The "
+        "checkpoint's target matrix and its SSI, Medicaid, ACA and SNAP take-up "
+        f"are the answers of the engine materialize ran on. {advice}"
+    )
 
 
 def _installed_engine_version() -> str:
@@ -13245,6 +13428,9 @@ def do_finalize(args) -> None:
             "--stage calibrate first."
         )
     identity = _verify_run_identity(args)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
+    _require_local_dependent_income(staging_summary)
+    _require_staging_engine(staging_summary)
     _require_current_calibration(identity, diagnostics, stage="finalize")
     if "target_roles_sha256" in identity:
         _verify_checkpoint_digests(args.checkpoint_dir, identity)
@@ -14175,6 +14361,7 @@ def do_package(
     spine_qa = _load_json(args.checkpoint_dir / "spine_qa.json")
     consumer_export = _load_json(args.checkpoint_dir / "consumer_export.json")
     identity = _verify_run_identity(args)
+    _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     if not gate_report:
         raise SystemExit("No gate report; run --stage finalize first.")
     if not final_summary.get("simulation_ready"):
@@ -14183,6 +14370,8 @@ def do_package(
         )
     # Before any release directory exists: a refused smoke leaves nothing.
     staging_orchestration = _require_uncapped_staging(staging_summary)
+    _require_local_dependent_income(staging_summary)
+    _require_staging_engine(staging_summary)
     soi_mode = _require_recorded_soi_mode(materialize_rss)
     _require_full_rung(identity)
     _require_current_calibration(identity, diagnostics, stage="package")

@@ -79,14 +79,23 @@ machine on 2026-11-13; the run notes are not in this repository.
 - **Build.** The same builder with the county scope:
 
   ```bash
-  uv run python tools/build_us_chronicle_feed.py --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json --chronicle-root <clean Chronicle checkout at the scope's commit> --chronicle-command "uv run --frozen --python 3.13 chronicle" --out <dir> --skip-artifact
+  uv run python tools/build_us_chronicle_feed.py --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json --chronicle-root <clean Chronicle checkout at the scope's commit> --chronicle-command "uv run --frozen --python 3.13 chronicle" --pin packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts.json --out <dir> --skip-artifact
   ```
 
   `--python 3.13` matters on a fresh checkout: without it, `uv` can pick a
-  newer Python for which Chronicle's locked wheels do not exist. A rebuild
-  that differs from the pin is refused by the pin's digest, not accepted.
+  newer Python for which Chronicle's locked wheels do not exist. With `--pin`,
+  the builder fails when the commit, the scope, the row count or the SHA256
+  differs from the pin's. Without it, the builder never reads the pin. It
+  writes the file and the receipt first, so a run that is meant to move the pin
+  fails too, and its receipt holds the new values.
 
-  The build at that commit wrote 180,326 rows (922 MB), SHA256
+  The current pin's build, at `54378082`, holds 180,326 rows (922 MB), SHA256
+  `d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa`. To check
+  the pin, run the command above at the scope's commit. The US facts feed
+  workflow does this for every pull request that changes a pin, a scope, the
+  builder or the workflow.
+
+  History: the first build, at `3e9d3a0`, also wrote 180,326 rows, SHA256
   `67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea`. Its
   output folder peaked at 2.89 GB under a disk-cap watcher that deleted each
   finished package's intermediates. Nine of its ten record sets matched an
@@ -94,9 +103,7 @@ machine on 2026-11-13; the run notes are not in this repository.
   set, period type, period value, source row and source column and comparing
   value, unit, measure and geography; PEP county was not in that build.
   `c32c0b0` is on no branch of the Chronicle remote and that build's output
-  has been deleted, so the comparison cannot be re-run. Rebuilding at
-  `3e9d3a0` with the command above and comparing the file's SHA256 with the
-  pin's can.
+  has been deleted, so the comparison cannot be re-run.
 - **Reading it.** `us_runtime/county_facts.load_us_county_facts` first hashes
   the file and refuses it unless its digest and row count are the pin's, so a
   wrong file is named as such before any row is parsed. A second pass hashes
@@ -124,13 +131,16 @@ machine on 2026-11-13; the run notes are not in this repository.
   row for De Baca County (35011) and is a median, so it is a diagnostic, not a
   linear target. B01003 carries margin-of-error rows for only some counties.
   Connecticut appears as its nine planning regions (09110-09190) in every
-  package. Against the main pin's state SOI parents, the SOI county rows split
-  the other 49 states and DC into 6,278 county targets whose shares sum to one
-  and whose targets sum to their state parents. The raw county sums are not
-  the parents: county AGI falls short of the state parent by up to 5%
-  (Montana), and returns differ by at most 0.05%. The rung uses the county
-  rows only as shares, so it rescales them to the parents. Hawaii is refused,
-  naming 15005, until the rung declares a treatment for it.
+  package. The rung declares one SOI cell for Kalawao and Maui (15009), so the
+  SOI county rows split the 50 states and DC into 6,286 county targets: two for
+  each of 3,143 cells ([the rung's page](us-acs-local-county-rung.md)). Any
+  other county missing from SOI is refused.
+
+  The raw county sums are not the state parents, so the rung uses the county
+  rows only as shares and rescales them to the parents. At the first pin,
+  before the shared cell, the rung refused Hawaii. The other 49 states and DC
+  gave 6,278 targets. Their county AGI fell short of the state parent by up to
+  5% (Montana), and their returns differed by at most 0.05%.
 
 A later main re-pin can fold these pairs into the main scope only by retiring
 the county pin in the same change.

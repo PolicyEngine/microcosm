@@ -51,7 +51,8 @@ family reads one more predictor, household SNAP receipt:
   asset call read the shared transfer's interest, dividend, rental, estate,
   pension and IRA draws, summed as the donor's shared retirement and
   investment predictors sum them, in place of the raw ``RETP`` and ``INTP``
-  answers (blank under 15, as the answers are). It moves every ACS person's
+  answers (blank under 15, as the answers are). Its rent is the drawn
+  ``rental_income``; the donor's is the survey report. It moves every ACS person's
   assets, not only those of SNAP households.
 
 The receipt records the predictor on each side (its weighted share of
@@ -82,6 +83,7 @@ from microcosm.build.us_runtime.acs_local_receipt_anchors import (
 )
 from microcosm.build.us_runtime.acs_transfer import (
     ACS_DONOR_CHANNEL_AUTO,
+    ACS_TRANSFER_SURVEY_COMPONENT_INPUTS,
     ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     AcsImputedInput,
@@ -607,7 +609,12 @@ def _drawn_sums(frame: Frame) -> dict[str, np.ndarray]:
 
     person = frame.table("person")
     sums: dict[str, np.ndarray] = {}
-    for source, (_feature, components) in _SHARED_COMBINED_PREDICTORS.items():
+    for source, (_feature, donor_components) in _SHARED_COMBINED_PREDICTORS.items():
+        # ACS rows hold the drawn input, not the raw survey column.
+        components = [
+            ACS_TRANSFER_SURVEY_COMPONENT_INPUTS.get(column, column)
+            for column in donor_components
+        ]
         absent = [column for column in (source, *components) if column not in person]
         if absent:
             raise ValueError(

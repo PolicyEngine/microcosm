@@ -3228,6 +3228,36 @@ exit "${STUB_RC:-0}"
 """
 
 
+def _run_sparse_cut(
+    tmp_path: Path,
+    dense: Path,
+    *,
+    args: tuple[str, ...] = (),
+    env: dict[str, str | None] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the script in the fixture ``_sparse_cut`` made under ``tmp_path``;
+    called again, a rerun."""
+
+    chosen = {
+        "SPARSE_CUT_FROM_RUN": str(dense),
+        "SPARSE_CUT_HOUSEHOLDS": "57240",
+        **(env or {}),
+    }
+    script = tmp_path / "checkout" / "tools" / "route_a" / "sparse_cut.sh"
+    return subprocess.run(
+        ["bash", str(script), *args],
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(tmp_path / "home"),
+            "ROUTE_A_ENV": str(tmp_path / "route_a.env"),
+            **{name: value for name, value in chosen.items() if value is not None},
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
 def _sparse_cut(
     tmp_path: Path,
     *,
@@ -3236,9 +3266,10 @@ def _sparse_cut(
     env: dict[str, str | None] | None = None,
     dense_run: str = "run-12693b9db03d",
     dense_files: dict[str, str] | None = None,
+    driver: str = _SPARSE_CUT_STUB,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
     """Run tools/route_a/sparse_cut.sh, from a git checkout of its own, beside
-    a stand-in driver, on a fixture dense run under ``dense-root``, with
+    a stand-in ``driver``, on a fixture dense run under ``dense-root``, with
     ``dense_files`` (relative path: text) written into that run. The script
     is given that run and 57,240 households unless ``env`` sets them; a
     ``None`` in ``env`` leaves its variable unset."""
@@ -3247,7 +3278,7 @@ def _sparse_cut(
     tools = checkout / "tools" / "route_a"
     tools.mkdir(parents=True)
     shutil.copy2(ROUTE_A_TOOLS / "sparse_cut.sh", tools / "sparse_cut.sh")
-    write_executable(tools / "route_a.sh", _SPARSE_CUT_STUB)
+    write_executable(tools / "route_a.sh", driver)
     git = ["git", "-C", str(checkout)]
     identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.com"]
     subprocess.run([*git, "init", "-q"], check=True, timeout=20)
@@ -3284,23 +3315,7 @@ def _sparse_cut(
     )
     home = tmp_path / "home"
     home.mkdir()
-    chosen = {
-        "SPARSE_CUT_FROM_RUN": str(dense),
-        "SPARSE_CUT_HOUSEHOLDS": "57240",
-        **(env or {}),
-    }
-    result = subprocess.run(
-        ["bash", str(tools / "sparse_cut.sh"), *args],
-        env={
-            "PATH": os.environ["PATH"],
-            "HOME": str(home),
-            "ROUTE_A_ENV": str(settings),
-            **{name: value for name, value in chosen.items() if value is not None},
-        },
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    result = _run_sparse_cut(tmp_path, dense, args=args, env=env)
     head = subprocess.run(
         [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -3335,14 +3350,16 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["BASE_FROM_RUN"] == str(paths["dense"])
     assert settings["DENSE_RELEASE_D122"] == "0"
     # The dense release's own arguments, not the settings file's, without
-    # the dense flag and with the count and the fence. The export-mass
+    # the dense flag and with the count. The adult SSI bands stay enforced
+    # unless the fence is asked for. The export-mass
     # reference the dense run named by hand is dropped from both: the driver
     # refuses it and resolves the reference itself (microcosm#2088).
     assert settings["RELEASE_EXTRA_ARGS"] == (
         "--maximum-microsim-batch-size 2000 --target-surface national_state "
         "--scf-education-debt --target-family-loss-multiplier ssa=4 "
-        "--l0-target-records 57240 --fence-ssi-adult-bands"
+        "--l0-target-records 57240"
     )
+    assert "bands are enforced" in result.stdout
     assert settings["EXPORT_MASS_REF_H5"] == ""
     assert settings["STOP_BEFORE_RELEASE"] == "0"
     assert settings["ROUTE_A_DRY_RUN"] == "1"
@@ -3414,8 +3431,9 @@ def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
     extra = _stub_settings(result.stdout)["RELEASE_EXTRA_ARGS"].split()
     assert "--no-staging" not in extra
     assert extra.count("--l0-target-records") == 1
-    assert extra.count("--fence-ssi-adult-bands") == 1
-    assert extra[-3:] == ["--l0-target-records", "57240", "--fence-ssi-adult-bands"]
+    # A fence in the dense release's arguments never carries over by itself.
+    assert "--fence-ssi-adult-bands" not in extra
+    assert extra[-2:] == ["--l0-target-records", "57240"]
     assert "1" not in extra and "--l0-target-records=2" not in extra
 
 
@@ -3439,10 +3457,9 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     # The cap replaces the dense release's, in either spelling.
     assert extra.count("--max-weight-ratio") == 1
     assert "3" not in extra and "--max-weight-ratio=4" not in extra
-    assert extra[-5:] == [
+    assert extra[-4:] == [
         "--l0-target-records",
         "100000",
-        "--fence-ssi-adult-bands",
         "--max-weight-ratio",
         "10",
     ]
@@ -3457,14 +3474,50 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     assert uncapped.returncode == 0, uncapped.stdout + uncapped.stderr
     settings = _stub_settings(uncapped.stdout)
     extra = settings["RELEASE_EXTRA_ARGS"].split()
-    assert extra[-5:] == [
+    assert extra[-4:] == [
         "3",
         "--max-weight-ratio=4",
         "--l0-target-records",
         "57240",
-        "--fence-ssi-adult-bands",
     ]
     assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+
+
+def test_the_sparse_cut_fences_the_adult_ssi_bands_only_when_asked(
+    tmp_path: Path,
+) -> None:
+    """The fence was decided for builds without the child disability stage
+    (microcosm#1928), so a cut of a later build keeps the bands enforced."""
+    fenced, paths = _sparse_cut(
+        tmp_path / "a",
+        env={
+            "SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "1",
+            "SPARSE_CUT_MAX_WEIGHT_RATIO": "10",
+        },
+    )
+    assert fenced.returncode == 0, fenced.stdout + fenced.stderr
+    settings = _stub_settings(fenced.stdout)
+    assert settings["RELEASE_EXTRA_ARGS"].split()[-5:] == [
+        "--l0-target-records",
+        "57240",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "10",
+    ]
+    # A root of its own: an enforced cut never resumes a fenced one's build.
+    assert settings["RUN_ROOT"] == (
+        f"{paths['dense_root']}-sparse-cut-57240-x10-ssi-fence"
+    )
+    assert "bands are fenced" in fenced.stdout
+
+    enforced, paths = _sparse_cut(
+        tmp_path / "b", env={"SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "0"}
+    )
+    assert enforced.returncode == 0, enforced.stdout + enforced.stderr
+    settings = _stub_settings(enforced.stdout)
+    assert "--fence-ssi-adult-bands" not in settings["RELEASE_EXTRA_ARGS"]
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+    assert "bands are enforced" in enforced.stdout
 
 
 _INCOME_TAX_ROW = (
@@ -3498,10 +3551,9 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     extra = settings["RELEASE_EXTRA_ARGS"].split()
     # The cut's weights replace the dense release's, sorted, after the cap.
     assert "old@2024=9" not in extra
-    assert extra[-9:] == [
+    assert extra[-8:] == [
         "--l0-target-records",
         "100000",
-        "--fence-ssi-adult-bands",
         "--max-weight-ratio",
         "8",
         "--target-loss-multiplier",
@@ -3553,6 +3605,7 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
         ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
         ("cap-one", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
         ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
+        ("fence-text", "SPARSE_CUT_FENCE_SSI_ADULT_BANDS must be 0 or 1"),
         ("relative", "must be an absolute path"),
         ("spaces", "cannot pass through RELEASE_EXTRA_ARGS"),
         ("weights-format", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
@@ -3592,6 +3645,8 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
         env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "1"
     if case == "cap-text":
         env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "10x"
+    if case == "fence-text":
+        env["SPARSE_CUT_FENCE_SSI_ADULT_BANDS"] = "yes"
     if case == "relative":
         env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-12693b9db03d"
     if case in ("no-config", "unaccepted"):
@@ -3608,6 +3663,258 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
     assert result.returncode == 64, result.stdout + result.stderr
     assert message in result.stderr
     assert "ARGS" not in result.stdout
+
+
+def _driver_that_keeps_a_release() -> str:
+    """A stand-in for route_a.sh that decides with the driver's own code: from
+    its look for an accepted release to its certify stage, which it names
+    instead of running. A release it starts leaves the base's digest, as the
+    driver records it, and what the supervisor of one that passed leaves: the
+    command and the result."""
+
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+
+    def part(start: str, end: str) -> str:
+        assert source.count(start) == 1, start
+        return source[source.index(start) : source.index(end, source.index(start))]
+
+    return "\n".join(
+        [
+            "#!/bin/bash",
+            "set -u",
+            '. "$ROUTE_A_ENV"',
+            "echo DRIVER STARTED",
+            "MODE=run REBUILD=0 BUILT_FAILED_GATES_RC=3 RESOURCE_WAIT_HOURS=1",
+            "C=$COMMIT RUN=$RUN_ROOT/run-${COMMIT:0:12} LOG=$RUN_ROOT/route_a.log",
+            f"PY={shlex.quote(sys.executable)} W=/w SSI=/ssi.json SCF=/scf.dta",
+            "TAIL=${QRF_TAIL_EXCLUSIONS-}",
+            f"FEED_SHA={'a' * 64} SSI_SHA={'b' * 64} BASE_SHA={'c' * 64}",
+            "TOKEN_WRAPPER=/with_hf_token.sh AGENT_SECRET=/agent-secret",
+            "EXPORT_MASS_REF_RECORD=$RUN_ROOT/reference/input_mass_reference.json",
+            "BASE_H5=$BASE_FROM_RUN/base-out/base_populace_us_2024_puf_support.h5",
+            "REL_CKPT=$RUN/release-checkpoints BUILD_ENV={}",
+            'mkdir -p "$RUN"',
+            part("log() {", "free_bytes() {"),
+            _function("new_release_id"),
+            _function("release_command"),
+            _function("stage_ran"),
+            _function("release_ran"),
+            part("stage_done() {", "# --- 1. Clean worktree(s)"),
+            part("release_accepted() {", "RUN_STAGES=()\n"),
+            _function("run_stage"),
+            "wait_prior_supervisor() { :; }",
+            "write_config() { :; }",
+            "release_inputs_key() { echo the-inputs-key; }",
+            part("\nRELEASE_PENDING=0\n", "# A release on BASE_FROM_RUN's base"),
+            'if [ "$RELEASE_PENDING" = 1 ]; then',
+            '  mkdir -p "$RUN/release-sup" "$REL_OUT"',
+            '  cp "$BASE_FROM_RUN/base.sha256" "$RUN/base.sha256"',
+            '  "$PY" -c \'import json, sys; print(json.dumps({"argv": sys.argv[1:]}))\' \\',
+            '    "${RELEASE_ARGV[@]}" > "$RUN/release-sup/COMMAND.json"',
+            '  printf \'{\\n "returncode": 0,\\n "refusal": null\\n}\\n\' \\',
+            '    > "$RUN/release-sup/RESULT.json"',
+            "  echo '{}' > \"$REL_OUT/build_record.json\"",
+            '  echo "BUILDS $RID"',
+            "fi",
+            part(
+                "\nif ! stage_done release; then\n", "wait_prior_supervisor certify\n"
+            ),
+            'echo "CERTIFIES $RID"',
+            "",
+        ]
+    )
+
+
+def _certified_release(result: subprocess.CompletedProcess[str]) -> str:
+    assert result.returncode == 0, result.stdout + result.stderr
+    (release,) = re.findall(r"^CERTIFIES (\S+)$", result.stdout, re.M)
+    return release
+
+
+def _assert_refused_before_the_driver(
+    result: subprocess.CompletedProcess[str],
+) -> None:
+    assert "CERTIFIES" not in result.stdout, result.stdout
+    assert "DRIVER STARTED" not in result.stdout, result.stdout
+    assert result.returncode == 64, result.stdout + result.stderr
+    assert "will not keep, resume or certify the release in" in result.stderr
+
+
+@pytest.mark.parametrize("root", ["named", "default"])
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("SPARSE_CUT_FENCE_SSI_ADULT_BANDS", "1"),
+        ("SPARSE_CUT_HOUSEHOLDS", "50000"),
+        ("SPARSE_CUT_MAX_WEIGHT_RATIO", "10"),
+        ("SPARSE_CUT_TARGET_LOSS_MULTIPLIERS", "b@2024=2"),
+    ],
+    ids=["fence", "households", "cap", "weights"],
+)
+def test_a_sparse_cut_never_certifies_a_release_built_with_other_arguments(
+    tmp_path: Path, setting: str, value: str, root: str
+) -> None:
+    """Run, not read: the driver keeps the release it finds when it certifies,
+    so a cut that differs in one setting stops before the driver runs, whether
+    the root was named or is the cut's default. The same cut resumes."""
+    new_root = tmp_path / "dense-root-sparse-cut-57240"
+    named = {"SPARSE_CUT_RUN_ROOT": str(new_root)}
+    earlier = {**named, setting: value}
+    first, paths = _sparse_cut(
+        tmp_path, driver=_driver_that_keeps_a_release(), env=earlier
+    )
+    release = _certified_release(first)
+    assert f"BUILDS {release}" in first.stdout
+    settings = (new_root / "route_a.sparse_cut.env").read_bytes()
+
+    changed = _run_sparse_cut(
+        tmp_path, paths["dense"], env=named if root == "named" else {}
+    )
+    _assert_refused_before_the_driver(changed)
+    assert (new_root / "route_a.sparse_cut.env").read_bytes() == settings
+
+    again = _run_sparse_cut(tmp_path, paths["dense"], env=earlier)
+    assert _certified_release(again) == release
+    assert "BUILDS" not in again.stdout
+
+
+@pytest.mark.parametrize("state", ["finished", "running", "failed"])
+def test_a_sparse_cut_refuses_the_release_a_stopped_driver_left(
+    tmp_path: Path, state: str
+) -> None:
+    """A supervisor outlives its driver, and the next driver keeps what it
+    finishes, so a release needs no acceptance marker to be compared."""
+    named = {"SPARSE_CUT_RUN_ROOT": str(tmp_path / "cut-root")}
+    fenced = {**named, "SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "1"}
+    first, paths = _sparse_cut(
+        tmp_path, driver=_driver_that_keeps_a_release(), env=fenced
+    )
+    _certified_release(first)
+    (supervisor,) = (tmp_path / "cut-root").glob("run-*/release-sup")
+    (supervisor / "ACCEPTED").unlink()
+    if state == "running":
+        (supervisor / "RESULT.json").unlink()
+    if state == "failed":
+        (supervisor / "RESULT.json").write_text(
+            '{\n "returncode": 1,\n "refusal": null\n}\n'
+        )
+
+    changed = _run_sparse_cut(tmp_path, paths["dense"], env=named)
+    _assert_refused_before_the_driver(changed)
+    again = _run_sparse_cut(tmp_path, paths["dense"], env=fenced)
+    _certified_release(again)
+    assert ("BUILDS" in again.stdout) == (state != "finished")
+
+
+@pytest.mark.parametrize(
+    "record", [None, "not json", '{"argv": null}', '{"argv": ["other.py"]}']
+)
+def test_a_sparse_cut_refuses_an_accepted_release_whose_command_is_unreadable(
+    tmp_path: Path, record: str | None
+) -> None:
+    first, paths = _sparse_cut(tmp_path, driver=_driver_that_keeps_a_release())
+    _certified_release(first)
+    (command,) = tmp_path.glob("dense-root-sparse-cut-57240/run-*/release-sup/COMMAND*")
+    command.unlink()
+    if record is not None:
+        command.write_text(record)
+    again = _run_sparse_cut(tmp_path, paths["dense"])
+    _assert_refused_before_the_driver(again)
+    assert "cannot read what the release ran" in again.stderr
+
+
+@pytest.mark.parametrize("change", ["base", "replaced", "arguments", "register"])
+def test_a_sparse_cut_refuses_a_release_cut_from_another_dense_release(
+    tmp_path: Path, change: str
+) -> None:
+    """The cut's own settings are the same: the dense run named is another, its
+    base was replaced in place, or its release arguments or the tail register
+    changed since."""
+    named = {"SPARSE_CUT_RUN_ROOT": str(tmp_path / "cut-root")}
+    first, paths = _sparse_cut(
+        tmp_path, driver=_driver_that_keeps_a_release(), env=named
+    )
+    _certified_release(first)
+    dense = paths["dense"]
+    config = json.loads((dense / "release-config.json").read_text())
+    if change == "base":
+        dense = _accepted_base_run(tmp_path / "other-dense", payload=b"other\n")
+    elif change == "replaced":
+        (dense / "base.sha256").write_text(f"{'d' * 64}  base.h5\n")
+    elif change == "register":
+        with (tmp_path / "route_a.env").open("a") as settings:
+            settings.write("QRF_TAIL_EXCLUSIONS=/tail-register.json\n")
+    else:
+        config["argv"].remove("--scf-education-debt")
+    (dense / "release-config.json").write_text(json.dumps(config))
+    for args in ((), ("--resolve",)):
+        changed = _run_sparse_cut(tmp_path, dense, args=args, env=named)
+        _assert_refused_before_the_driver(changed)
+
+
+def test_a_sparse_cut_resumes_when_its_dense_run_has_moved(tmp_path: Path) -> None:
+    """The base is told by its digest, not by where the dense run is."""
+    named = {"SPARSE_CUT_RUN_ROOT": str(tmp_path / "cut-root")}
+    first, paths = _sparse_cut(
+        tmp_path, driver=_driver_that_keeps_a_release(), env=named
+    )
+    release = _certified_release(first)
+    (tmp_path / "moved").mkdir()
+    moved = paths["dense"].rename(tmp_path / "moved" / paths["dense"].name)
+    again = _run_sparse_cut(tmp_path, moved, env=named)
+    assert _certified_release(again) == release
+    assert "BUILDS" not in again.stdout
+
+
+def test_a_sparse_cut_refuses_while_a_supervisor_is_starting_a_release(
+    tmp_path: Path,
+) -> None:
+    """The supervisor records the command a moment after it starts, and the
+    next driver keeps what it finishes."""
+    first, paths = _sparse_cut(tmp_path, driver=_driver_that_keeps_a_release())
+    _certified_release(first)
+    (supervisor,) = tmp_path.glob("dense-root-sparse-cut-57240/run-*/release-sup")
+    for name in ("ACCEPTED", "COMMAND.json", "RESULT.json"):
+        (supervisor / name).unlink()
+    script = tmp_path / "supervise.py"
+    script.write_text("print(flush=True)\ninput()\n")
+    starting = subprocess.Popen(
+        [sys.executable, str(script), str(supervisor), "config.json"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert starting.stdout is not None
+        starting.stdout.readline()
+        _assert_refused_before_the_driver(_run_sparse_cut(tmp_path, paths["dense"]))
+    finally:
+        starting.communicate(b"\n", timeout=20)
+    _certified_release(_run_sparse_cut(tmp_path, paths["dense"]))
+
+
+def test_a_sparse_cut_resumes_without_staging_and_after_a_refused_admission(
+    tmp_path: Path,
+) -> None:
+    """--no-staging comes from the settings, not from the cut, and a release
+    whose supervisor refused to start it ran nothing to compare."""
+    unstaged = {"ROUTE_A_STAGING": "0"}
+    first, paths = _sparse_cut(
+        tmp_path, driver=_driver_that_keeps_a_release(), env=unstaged
+    )
+    release = _certified_release(first)
+    (supervisor,) = tmp_path.glob("dense-root-sparse-cut-57240/run-*/release-sup")
+    assert (
+        "--no-staging" in json.loads((supervisor / "COMMAND.json").read_text())["argv"]
+    )
+    again = _run_sparse_cut(tmp_path, paths["dense"], env=unstaged)
+    assert _certified_release(again) == release
+
+    for name in ("ACCEPTED", "COMMAND.json"):
+        (supervisor / name).unlink()
+    (supervisor / "RESULT.json").write_text('{\n "status": "REFUSED_ADMISSION"\n}\n')
+    retried = _run_sparse_cut(tmp_path, paths["dense"], env=unstaged)
+    _certified_release(retried)
+    assert "BUILDS" in retried.stdout
 
 
 def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:

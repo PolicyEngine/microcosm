@@ -545,6 +545,9 @@ def with_us_energy_subsidy_input(
             "US energy-subsidy stage output does not cover every person before "
             "SPM-unit reduction."
         )
+    # The unit takes its first member's value, the archive's
+    # ``value_from_first_person`` rule that the manifest declares. The output is
+    # an SPM-unit column, so no amount lands on that person.
     unit_values = (
         aligned_people.assign(
             person_spm_unit_id=person["person_spm_unit_id"].to_numpy()

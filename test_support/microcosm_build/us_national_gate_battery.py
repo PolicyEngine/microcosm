@@ -35,8 +35,12 @@ NATIONAL_RELEASE_CHECKS_STAGE = "national.release_checks"
 NATIONAL_LAST_STAGE_BEFORE_THE_SOLVE = "national.ecps_parity"
 #: The release ID the test runs write their results under.
 NATIONAL_TEST_RELEASE_ID = "microcosm-us-test"
-#: The stage before the solve that always waits for the end of the build.
-_ALWAYS_WAITS = "national.retirement_distributions"
+#: These stages always wait for the end of the build.
+_ALWAYS_WAITS = (
+    "national.retirement_distributions",
+    "national.support_half_levels",
+    "national.dependent_drawn_income",
+)
 #: The stages before the solve that wait for the end of the build on a dry run
 #: or once an earlier failure is on record.
 _WAITS_AFTER_A_FAILURE = ("national.degenerate_input", "national.ecps_parity")
@@ -124,7 +128,7 @@ def waits_for_the_end(stage: str, *, after_a_failure: bool, dry_run: bool) -> bo
     )
     if stage in _WAITS_AFTER_A_FAILURE:
         return after_a_failure or dry_run
-    return not before_the_solve or stage == _ALWAYS_WAITS
+    return not before_the_solve or stage in _ALWAYS_WAITS
 
 
 def pass_national_stages_before(

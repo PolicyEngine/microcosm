@@ -57,6 +57,7 @@ _SECTION_911_LEAVES = (
 )
 _SECTION_911_ELECTION = (
     "foreign_earned_income_exclusion",
+    "foreign_earned_income_exclusion_gross",
     "section_911_excluded_income",
     *_SECTION_911_LEAVES,
 )
@@ -90,6 +91,14 @@ _MT_DEPENDENT_EXEMPTIONS = (
     "mt_dependent_exemptions_person",
     "is_tax_unit_head",
     "is_tax_unit_spouse",
+)
+# ``tools/ltss_mn_inputs.py``: a person's annual age, its marker and birth date.
+_LTSS_AGE = (
+    "age",
+    "medicaid_ltss_age_explicit_marker",
+    "birth_year",
+    "social_security_birth_month",
+    "social_security_birth_day",
 )
 
 # The Social Security helpers build variable names from a component.
@@ -248,7 +257,85 @@ def _pia_ratio_reads(component: str) -> tuple[str, ...]:
     return tuple(reads)
 
 
-#: Reviews of every helper policyengine-us 2.180.7's formulas call.
+def _lever_reads(component: str) -> tuple[str, ...]:
+    """``social_security_benefit_levers.benefit_with_levers``."""
+
+    return (
+        *_ss(
+            component,
+            "base",
+            "source",
+            "joint_cola_factor",
+            "pia_ratio_factor",
+            "payable_factor",
+        ),
+        "social_security_across_the_board_factor",
+    )
+
+
+# ``tools/social_security/stage1_gate.py``'s DATA_YEAR_INPUTS.
+_DATA_YEAR_INPUTS = _ss(
+    "retirement", "data_year", "data_year_reported", "data_year_age"
+)
+# ``tools/social_security/data_year_projection.py``'s CALENDAR_INPUTS.
+_CALENDAR_INPUTS = (
+    "birth_year",
+    *(
+        name
+        for component in _SS_COMPONENTS
+        for name in _ss(
+            component,
+            "worker_eligibility_year",
+            "entitlement_year",
+            "first_cola_year",
+        )
+    ),
+    "social_security_worker_computation_year",
+    *_calculator(
+        "eligibility_year",
+        "worker_birth_year",
+        "death_year",
+        "birth_date",
+        "worker_birth_date",
+        "entitlement_month",
+        "death_date",
+    ),
+)
+# What ``data_year_projection.projection_basis`` reads: first the values, then
+# the inputs it refuses when any is supplied (its ABSENT).
+_PROJECTION_BASIS = (
+    *_DATA_YEAR_INPUTS,
+    "projected_year_reweighted",
+    "age",
+    *(name for component in _SS_COMPONENTS for name in _ss(component, "reported")),
+    *(name for component in _SS_COMPONENTS for name in _ss(component, "source")),
+    *_ss(
+        "retirement",
+        "projected",
+        "projected_from_data_year",
+        "data_year_pia",
+        "grown",
+        "grown_from_data_year",
+    ),
+    "social_security",
+    *(f"social_security_{component}" for component in _SS_COMPONENTS),
+    *(name for component in _SS_COMPONENTS for name in _ss(component, "base")),
+    *_ss("retirement", "worker_id", "claim_age_months"),
+    *_CALENDAR_INPUTS,
+    *(
+        name
+        for component in _SS_COMPONENTS
+        for name in _ss(
+            component, "first_cola_month", "entitlement_month", "cola_withheld"
+        )
+    ),
+    *_ss("retirement", "joint_cola_factor", "payable_factor"),
+    "social_security_across_the_board_factor",
+    "social_security_payable_factor",
+)
+
+
+#: Reviews of every helper policyengine-us 2.247.2's formulas call.
 POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
     {
         "policyengine_us.model_api.all_of_variables": HelperReview(
@@ -260,11 +347,11 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.model_api.allocate_joint_amount_to_minimize_combined_tax": HelperReview(
-            digest=("8afa7ae71ce9806261cf1e4f698fa5fa591c9502ea5ea27083f6a098dda6b5eb"),
+            digest=("027b9e2b1d14ef65ed4079a6273edae6ce8f391f2c6b2343fe0b15b0f8f9d908"),
             rationale=_READ_FREE,
         ),
         "policyengine_us.model_api.move_dependent_amounts_to_filer": HelperReview(
-            digest="66c1eca4acd7471bdd5b56757b96ecd7f8749c88b06aa625a22e04487b74e8b3",
+            digest="f6fc6e72c2facb2f72ba22218f1841a086f23fef83db8f400ba8f1ca094d065d",
             reads=("is_tax_unit_dependent", "is_tax_unit_head", "is_tax_unit_spouse"),
             rationale=(
                 "Moves the passed person amounts of tax unit dependents onto the "
@@ -300,7 +387,7 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             rationale=_READ_FREE,
         ),
         "policyengine_us.parameters.gov.states.tx.twc.ccs.payment.rates_expanded_age_groups.get_rates": HelperReview(
-            digest=("5da20dd4745dafcf5189b49bba20e946277e32bc26b5302712462d74fd5ed119"),
+            digest=("ebfe1df37f3fb33dc62a8d117fa892ca9c8f0da7cefe00ef1d98aea8d6b1d277"),
             rationale=_READ_FREE,
         ),
         "policyengine_us.reforms.congress.s770.section_8.active_residual": HelperReview(
@@ -342,6 +429,14 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
                 "time outside this source tree, so no receipt can name them."
             ),
         ),
+        "policyengine_us.spm.validate_text_geography_input": HelperReview(
+            digest="cfb83e34983f38f056f8ad32f7370fe34f3e0322fcfcac9c0c260c6c5cd42cb4",
+            rationale=(
+                "Pads numeric codes in the passed array to the width the passed name "
+                "fixes, or raises on a value that is no such code. The name only "
+                "selects the form; no variable is read."
+            ),
+        ),
         "policyengine_us.tools.general.earliest_input_year": HelperReview(
             digest="20bf73d19ef9bc496303bb03386d16eb5d780df079f2e06125cfb39b1df6b918",
             rationale=(
@@ -353,12 +448,12 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.general.filer_share": HelperReview(
-            digest="d4d54b9d564d108ba717e899a91a0dd62774350213941e1c8e7d8a6283477a34",
+            digest="132452887c967bfd4cbc9657407b9136891586d87a058a2d2d49baabe27eab2f",
             reads=("is_tax_unit_dependent",),
             rationale="Splits passed amounts among each tax unit's non-dependents.",
         ),
         "policyengine_us.tools.general.get_itemization_branch": HelperReview(
-            digest="eaa3820c76e1b027eda56d6598d4ca7eaf9398c9737f16d4665553a7616a58f3",
+            digest="5c25a86371894bcebc5138f88a94d5f44cb0d004162696d0f8b0158781edf2cd",
             reads=(
                 "claim_of_right_section_1341_eligible",
                 "claim_of_right_credit_applies",
@@ -380,6 +475,14 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             arguments=((1, "variable"),),
             rationale="Tests whether the named variable was supplied for the period.",
         ),
+        "policyengine_us.tools.general.has_input_or_carry_over": HelperReview(
+            digest="668b1e4aa7f595adf4e4c33519771384cfbf5c99b11b522cc5ed765e39d8a8bc",
+            arguments=((1, "variable"),),
+            rationale=(
+                "Tests whether the named variable was supplied for the period, or for "
+                "an earlier one that Core carries forward."
+            ),
+        ),
         "policyengine_us.tools.general.in_state": HelperReview(
             digest="6e4def773609523032dec0787f2744955486cae5674b32fc7edaddb82266bd5a",
             reads=("state_code_str",),
@@ -396,7 +499,7 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.general.person_share_of_tax_unit_amount": HelperReview(
-            digest="1154dacef5680704b9a883766421892d5866acbf369bb17afa0b67cf79b9f0e3",
+            digest="a6c2f1203b13596e7104793c1acc43a1396e75c900aadd10080c76ea87ea23b3",
             arguments=((2, "tax_unit_variable"), (3, "person_variable")),
             reads=(
                 "is_tax_unit_dependent",
@@ -407,6 +510,21 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
                 "Reads the named tax-unit amount and person amounts, and "
                 "attributes the amount to the head and spouse; with "
                 "split_between_spouses it reads is_tax_unit_head_or_spouse."
+            ),
+        ),
+        "policyengine_us.tools.general.reads_each_month": HelperReview(
+            digest="ea32c7c5df4be8ad2f77f73efe86801e0a5434e6000e8f5be45c51fa1f377e56",
+            rationale=(
+                "Checks a passed variable's definition (its period, quantity type and "
+                "formulas) for whether Core reads it month by month; reads no value."
+            ),
+        ),
+        "policyengine_us.tools.general.reform_changed_variable": HelperReview(
+            digest="6972e81ea2ae78e93fa1ce5cdee23529e654fa5d93ac970814d5f3698447aece",
+            rationale=(
+                "Compares the named variable's definition with the model's own "
+                "declaration, as recorded when the system loaded, and reads its "
+                "abolition parameter; reads no variable's value."
             ),
         ),
         "policyengine_us.tools.general.spouse": HelperReview(
@@ -452,6 +570,14 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             digest="85c7a06f4e739c20bb74f2d7a4cd8794b719ce8527f37f8c6097f0d00ff3fa6f",
             rationale=_READ_FREE,
         ),
+        "policyengine_us.tools.geography.county_helpers.county_str_by_fips": HelperReview(
+            digest="5dd4b1a430a7fbd9cee56f5a86183b4081320be8adddf4df87090efea0e5785b",
+            rationale=(
+                "Maps county FIPS codes to county names from the county FIPS file, "
+                "the packaged one unless the working directory has its own "
+                "data/county_fips_2020.csv.gz; caches the result and reads no variable."
+            ),
+        ),
         "policyengine_us.tools.geography.county_helpers.load_county_fips_dataset": HelperReview(
             digest=("6aa0734d69ad2ae78207cb463166e4069942487061a70970784b28bff9c6ebb2"),
             rationale=_READ_FREE,
@@ -461,7 +587,7 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             rationale=_READ_FREE,
         ),
         "policyengine_us.tools.local_sales_tax_geography.sales_tax_location": HelperReview(
-            digest="ba5d9465d9774de9a6eb1f56902b2ab91794f5a28af2c8c625c64b19b96c278e",
+            digest="3f402ef0af01b2aa597a1f114421f042e2eea48c26504e1cf8b0bf5788f1fe64",
             reads=(
                 "state_code_str",
                 "county_fips",
@@ -502,12 +628,112 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.ltss_inputs.ltss_monthly_age_explicit_mask": HelperReview(
-            digest="334a6306168882bcdaec560c83208f84c09eb9b585a1e841725b19b25e0d1a98",
+            digest="9597b471b42c36924e41e3ad035334349a47d44df6841bcd627ad4c4d86d28ba",
             reads=("medicaid_ltss_monthly_age_explicit_marker",),
             rationale=(
-                "Returns the row-level explicit monthly_age input mask from "
-                "holder metadata or the persisted "
-                "medicaid_ltss_monthly_age_explicit_marker holder."
+                "Returns the row-level explicit monthly_age input mask: the "
+                "recorded medicaid_ltss_monthly_age_explicit_marker input if "
+                "there is one, else holder metadata, else the marker's stored "
+                "values. The passed holder is the caller's monthly_age."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs._is_reformed_in_tbs": HelperReview(
+            digest="60e33417fabb69ad33652ca12a53bfcc17669b380f8a60dde881e0eb37335e0d",
+            rationale=(
+                "Compares the named variable's definition and abolition switch in the "
+                "passed system with policyengine_us.system's unreformed one; reads no "
+                "variable's value."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs._is_var_reformed": HelperReview(
+            digest="6e6dff99bd55f811b9b064c07f695ba777443156cade16825f4780c466c98ace",
+            rationale=(
+                "Compares the named variable's definition and abolition switch in the "
+                "passed system with policyengine_us.system's unreformed one; reads no "
+                "variable's value."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs.compute_ltss_medicare_age": HelperReview(
+            digest="ff3272f04e55cba6560dbdda8dacbc84eeee77e8abfb7c77365ed33da9bd6f5c",
+            reads=_LTSS_AGE,
+            rationale=(
+                "Works out the age for Medicare Part A from the birth date, else from "
+                "the supplied or calculated annual age, else from the passed age. It "
+                "also reads birth_month and birth_day if the system defines them; "
+                "policyengine-us does not, so no receipt can name them."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs.compute_ltss_month_age": HelperReview(
+            digest="307ca4477e6d5587cec2ee15f641fd86a41a5b30a58ce3db077e0642f3d95d84",
+            reads=(
+                *_LTSS_AGE,
+                "monthly_age",
+                "medicaid_ltss_monthly_age_explicit_marker",
+            ),
+            rationale=(
+                "Works out each person's age in the month from the birth date and the "
+                "annual age, or from monthly_age where supplied, and which people "
+                "supplied one. The markers show which rows of an input were entered."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs.compute_medicaid_ltss_gross_earned_effective64": HelperReview(
+            digest="c9813ce8efc3d744869be13822a04703bbe12e51582f0750b7280dbe23667840",
+            reads=(
+                "medicaid_ltss_gross_earned_income",
+                "medicaid_ltss_gross_earned_income_precision_residual",
+                "medicaid_ltss_gross_earned_income_override",
+                "medicaid_ltss_gross_earned_income_override_precision_residual",
+                "medicaid_ltss_gross_earned_income_explicit_marker",
+                "medicaid_ltss_reported_gross_earned_income",
+                "medicaid_ltss_reported_gross_earned_income_precision_residual",
+            ),
+            rationale=(
+                "Restores the cents of medicaid_ltss_gross_earned_income from its "
+                "precision residuals, override, marker and reported amount. Only where "
+                "a reform changes that variable does it also run the variable's own "
+                "formula, adds, subtracts and defined_for, whose reads belong to that "
+                "variable and cannot be named here."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs.ltss_is_abolished": HelperReview(
+            digest="a8c80ff9673b6b3b551559f8a57a1459c0817bf4fbbc12524abe8d014158f409",
+            rationale=(
+                "Reads the passed variable's abolition switch from the passed "
+                "parameters; reads no variable's value."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs.ltss_is_hospital_inpatient_at": HelperReview(
+            digest="7c08630377dacc94cea68c32714a3bbfc0a809751540d0157d87171f4cc4c22d",
+            reads=(
+                "medicaid_ltss_is_hospital_inpatient",
+                "medicaid_ltss_carry_forward_synth_bitmask",
+                "state_code",
+            ),
+            rationale=(
+                "Reads the hospital flag for the month, overlays inputs that span "
+                "months on rows with no value of their own, and keeps an earlier flag "
+                "only in New Jersey and Colorado. The bitmask, or else the raw "
+                "situation, shows which rows were entered."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs.ltss_setting_at": HelperReview(
+            digest="a639d93f845a307e61b8d6f927b4c508ee258c0858ec6380a9a2cfd98810e07f",
+            reads=(
+                "medicaid_ltss_setting",
+                "medicaid_ltss_carry_forward_synth_bitmask",
+            ),
+            rationale=(
+                "Reads the care setting for the month and overlays inputs that span "
+                "months on rows with no value of their own. The raw situation, or else "
+                "the bitmask, shows which rows were entered."
+            ),
+        ),
+        "policyengine_us.tools.ltss_mn_inputs.receives_ssi_for_period": HelperReview(
+            digest="fbd9348befab6456b9483451eee6586142df46fd9f4597771ffb0f7421aa258b",
+            reads=("receives_ssi",),
+            rationale=(
+                "Reads receives_ssi only if it is supplied for the month or its year, "
+                "or calculated, so an earlier month's input does not carry."
             ),
         ),
         "policyengine_us.tools.mt_separate_return.mt_allocate_dependent_exemptions": HelperReview(
@@ -586,7 +812,7 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.ny_ccap.ny_ccap_monthly_rate": HelperReview(
-            digest="a30988e30ff823be0c97840d5b83bc8e15ad4ede41e2ad9edd2c7fcd36e4540c",
+            digest="8f8bc2d232f9619030c005e086e4ad341b61eea120cfdabb505fcd0db38eed9c",
             reads=(
                 "ny_ccap_duration_of_care",
                 "childcare_hours_per_day",
@@ -597,30 +823,52 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
                 "rates by the child's duration of care, hours and days."
             ),
         ),
+        "policyengine_us.tools.part_d_lis_payment_inputs.payment_allocation": HelperReview(
+            digest="00b79cedff57e78a30a10a5e16b231d09d17a0119aff5f7be813cfeb0b7eacab",
+            reads_by_argument=(
+                (
+                    2,
+                    "payment_name",
+                    (
+                        ("msp", ("msp", "msp_payment_was_allocated")),
+                        ("ssi", ("ssi", "ssi_payment_was_allocated")),
+                    ),
+                ),
+            ),
+            rationale=(
+                "Finds the branch that stores the payment for the month and returns "
+                "that branch's marker for an amount spread from an annual input, unless "
+                "the marker is abolished. It writes one entry to Core's store history, "
+                "so that a later marker counts as a read; it changes no value."
+            ),
+        ),
         "policyengine_us.tools.period_branch.drop_inherited_values": HelperReview(
             digest="7e9d081792f54f60217b30fc862b4f4297b31a17b975553c8baa1ecf9f8480de",
             rationale="Deletes a branch's calculated arrays; reads no value.",
         ),
         "policyengine_us.tools.period_branch.drop_recomputed_values": HelperReview(
-            digest="1c2eb13cfae72ed5f3c2a9965c3f94525a22cc24f349f7103f3b9138fade00cf",
+            digest="957928d7d6be2c955796f860f718c2af563051de803c46866b7f2e194878a14a",
             rationale=(
                 "Deletes a branch's values of the formula variables whose names "
-                "contain a passed part; reads no value."
+                "contain a passed part, keeping supplied values of the names in "
+                "preserve_inputs; reads no value. The stored-input check on those "
+                "names only decides which values are dropped."
             ),
         ),
         "policyengine_us.tools.period_branch.get_branch_for_period": HelperReview(
-            digest="5cea518a7ce51e7e0c108b67c26c497b71bedaf079f123890196ea537bd392ad",
+            digest="f7a1257a08da4a342ec716885b548e3fdc82e67e5cf8691ead78d3a2b9ddd0d3",
             rationale=(
                 "Returns a per-period branch with no overrides; the caller's "
                 "reads on it are recorded at the caller."
             ),
         ),
         "policyengine_us.tools.period_branch.get_override_branch": HelperReview(
-            digest="63b5ee0e86b58117b63368507f8c534e335287500eedbcc3d9acba8bb34551fd",
+            digest="4102f158e273a98d3401bbc78b67cd170a1fd0a7e089a2fdd329fe363f193886",
             rationale=(
                 "Returns a branch with the passed inputs set. Overrides are "
                 "written, not read; the stored-value check on them only "
-                "decides whether inherited values are dropped."
+                "decides whether inherited values are dropped. A new branch "
+                "whose setup fails is removed and emptied."
             ),
         ),
         "policyengine_us.tools.period_branch.has_input": HelperReview(
@@ -628,12 +876,44 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             arguments=((1, "variable"),),
             rationale="Tests whether the named variable was supplied for the period.",
         ),
+        "policyengine_us.tools.period_branch.open_temporarily": HelperReview(
+            digest="3022c5c9ef4461943f21e011b95b88ed9a6cb1887cc6b2b4c29bbaae69726e94",
+            rationale=(
+                "Gives the branch that the passed function makes for one with "
+                "block, then removes and empties it, and puts back a branch "
+                "already held under the name. It names no variable; the passed "
+                "function's reads and the block's reads are recorded at the "
+                "caller."
+            ),
+        ),
+        "policyengine_us.tools.period_branch.released": HelperReview(
+            digest="04e2707f46ea7196969556d9551a7f34cc9e6ea5b82ab3244b7111a4819ca673",
+            rationale=(
+                "Enters the passed context manager, which gives a branch, and "
+                "empties that branch when the with block ends; reads no value."
+            ),
+        ),
+        "policyengine_us.tools.period_branch.setting_up_branch": HelperReview(
+            digest="e41a6a246044c59ed6fbb4a5086ff718db16312491c6edc85db61e67cfaa8506",
+            rationale=(
+                "Opens a branch for the with block that sets it up, and removes "
+                "and empties it if the block raises; reads no value."
+            ),
+        ),
+        "policyengine_us.tools.period_branch.temporary_override_branch": HelperReview(
+            digest="afbb6851102553f6ed02ee874cb0e6bc71fde0565f5b3cb9102c1d814a5bb327",
+            rationale=(
+                "Gives get_override_branch's branch for one with block, then "
+                "removes and empties it. Overrides are written, not read; the "
+                "caller's reads on the branch are recorded at the caller."
+            ),
+        ),
         "policyengine_us.tools.pinned_tbs.get_2020_irc_tbs": HelperReview(
             digest="a129ec48d9486efa296e17b738e53e19af8ac0943b87ff9f9161cf6592d96b52",
             rationale=_READ_FREE,
         ),
         "policyengine_us.tools.pinned_tbs.get_pre_arpa_eitc_tbs": HelperReview(
-            digest="9839d1e29248608c133276bef65dbf1a7377f01f8618dae8c95f10fad8c00519",
+            digest="d85600a4fa0dae8ad4552e83c5fb9fbe98e1a0afa261e491ebd1158d2240964b",
             rationale=_READ_FREE,
         ),
         "policyengine_us.tools.pinned_tbs.get_pre_tcja_ctc_tbs": HelperReview(
@@ -641,19 +921,20 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             rationale=_READ_FREE,
         ),
         "policyengine_us.tools.section_911.elects_section_911_exclusion": HelperReview(
-            digest=("607ded7ddab79c8612b2d1b74288bc3f301a6d89f5560c93af407dbda6f799fd"),
+            digest=("8a0e9554535a5a1f759d984793359a38479a4488e0d876227443c31e8f707045"),
             reads=_SECTION_911_ELECTION,
             rationale=(
-                "Tests the section 911 aggregates and every Form 2555 leaf "
-                "for a positive amount."
+                "Tests the section 911 aggregates, the Form 2555 gross exclusion "
+                "and every Form 2555 leaf for a positive amount."
             ),
         ),
         "policyengine_us.tools.section_911.excludes_amount_under_section_911": HelperReview(
-            digest="c74893b970e058754c0dd5b920e89dfb5d1d567e6c86d9354f81c089055d468d",
+            digest="d611391fafa3ac7d84a51640fb58fc70151ad13d31b00826d7e4361d253670c8",
             reads=_SECTION_911_ELECTION,
             rationale=(
-                "Tests the Form 2555 exclusion leaves when any leaf was supplied, "
-                "else the legacy section 911 aggregates, for a positive amount."
+                "Tests the Form 2555 gross exclusion and, when any leaf was "
+                "supplied, the exclusion leaves, else the legacy section 911 "
+                "aggregates, for a positive amount."
             ),
         ),
         "policyengine_us.tools.section_911.has_section_911_leaf_inputs": HelperReview(
@@ -671,6 +952,56 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             rationale=(
                 "Reads the Form 2555 gross exclusion when any leaf was "
                 "supplied, else the legacy aggregate."
+            ),
+        ),
+        "policyengine_us.tools.social_security.data_year_projection.check_data_year_only_projected": HelperReview(
+            digest="258d1a4813ad0ee9c1a569e45fbb0ca7a60e994e1ccaac48fb2c3849cb07bf0a",
+            reads=_ss("retirement", "data_year_reported", "reported"),
+            rationale=(
+                "Raises if a record with a data-year amount that the projection does "
+                "not pay has no reported amount for the year."
+            ),
+        ),
+        "policyengine_us.tools.social_security.data_year_projection.check_switch_off_inputs": HelperReview(
+            digest="e89ee7fb5b9485380ab76115274fc7c1570da86368efdca61d0bbf49ac835348",
+            reads=(
+                *_DATA_YEAR_INPUTS,
+                *_CALENDAR_INPUTS,
+                *_ss("retirement", "reported"),
+            ),
+            rationale=(
+                "Checks the data-year inputs with the projection off: raises on a wrong "
+                "shape, a missing data year, an amount with no reported amount beside "
+                "it, or any supplied birth_year or Social Security date input. The "
+                "tests for supplied inputs are recorded in Core's store history."
+            ),
+        ),
+        "policyengine_us.tools.social_security.data_year_projection.grow_from_data_year": HelperReview(
+            digest="dd62feb2f481daef409dff946232e213c862037fd8001834ba8930b792434ef1",
+            reads=_PROJECTION_BASIS,
+            rationale=(
+                "Grows each retirement amount that projection_basis selects by the "
+                "average retired-worker benefit. It opens the two average-benefit "
+                "parameter files to see which years they publish."
+            ),
+        ),
+        "policyengine_us.tools.social_security.data_year_projection.project_reported_retirement": HelperReview(
+            digest="af21217b44609830a42e8060428c8ef70778c37ae8d019374acd0ecc85c56a30",
+            reads=_PROJECTION_BASIS,
+            rationale=(
+                "Projects the records that projection_basis selects from their "
+                "data-year amount and ages, by the PIA formula, COLA and claiming "
+                "parameters."
+            ),
+        ),
+        "policyengine_us.tools.social_security.data_year_projection.projection_basis": HelperReview(
+            digest="625fbe78d922fcd21629fcc2bf8697c94ab173658f764e0f976d3699736b1878",
+            reads=_PROJECTION_BASIS,
+            rationale=(
+                "Selects the records to project or grow from the data-year inputs, age, "
+                "reweighting marker and each component's reported amount and source, "
+                "and raises when any of the inputs it rules out is supplied. The tests "
+                "for supplied inputs are recorded in Core's store history."
             ),
         ),
         "policyengine_us.tools.social_security.earnings.highest_earnings": HelperReview(
@@ -731,7 +1062,7 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.social_security.population.reported_pia_ratio_output": HelperReview(
-            digest="e624811091b5e33f46f0778a7f4fa5ad0ba22bb8fb37d72e2c757eb6aa42b2df",
+            digest="9a29a69ba04a1f7f8d0233c30685630b19b7ddcb9cdf96437f0b3fa2e548172d",
             reads_by_argument=(
                 (
                     3,
@@ -747,11 +1078,63 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
                 "amount, source, worker links and entitlement dates, with age and "
                 "birth year; retirement also reads the other components' amounts, "
                 "claim age and birth date, survivors and dependents the worker "
-                "benefit ratio, and survivors the ss_calculator survivor basis."
+                "benefit ratio, and survivors the ss_calculator survivor basis. "
+                "rows, an array, limits which records it infers and names no "
+                "further read."
+            ),
+        ),
+        "policyengine_us.tools.social_security.stage1_gate.projection_on": HelperReview(
+            digest="c7fe8b73dd0b1732aebfdb26a86d2ed26749308d1b194635d7e3cc202cc16c62",
+            rationale=_READ_FREE,
+        ),
+        "policyengine_us.tools.social_security.stage1_gate.stores_data_year_input": HelperReview(
+            digest="c8dded4dcca75d20f1b504e0a8d13bf98e8c1645092b145afa57cc97005f01e1",
+            reads=_DATA_YEAR_INPUTS,
+            rationale=(
+                "Tests whether any data-year input was supplied for any period."
+            ),
+        ),
+        "policyengine_us.tools.social_security_benefit_levers.benefit_with_levers": HelperReview(
+            digest="906571921d3bf9ab444c04df8448e44b516948d7ad595a7532a1faf6569bc691",
+            reads=("social_security_across_the_board_factor",),
+            reads_by_argument=(
+                (
+                    2,
+                    "component",
+                    tuple(
+                        (component, _lever_reads(component))
+                        for component in _SS_COMPONENTS
+                    ),
+                ),
+            ),
+            rationale=(
+                "Multiplies a component's base by its COLA, PIA-ratio, across-the-board "
+                "and payable-share factors where its source is reported. "
+                "adjust_pia_ratio is the caller's own function, whose reads are the "
+                "caller's."
+            ),
+        ),
+        "policyengine_us.tools.social_security_benefit_levers.cola_events": HelperReview(
+            digest="66dc8e420d308b9ad1a07c020679246bf1f6c42f105863e6fcb9ce8c3932568c",
+            rationale=_READ_FREE,
+        ),
+        "policyengine_us.tools.social_security_benefit_levers.government_pension_offsets": HelperReview(
+            digest="f6f6b6478a980a00baf6c0f3439581f4eacffa271677aa7260b8a25ad5fb18ff",
+            reads=(
+                "ss_gpo_amount",
+                *_lever_reads("dependents"),
+                *_ss("dependents", "entitlement_year", "entitlement_month"),
+                *_lever_reads("survivors"),
+                *_ss("survivors", "entitlement_year", "entitlement_month"),
+            ),
+            rationale=(
+                "Splits the Government Pension Offset between the dependents and "
+                "survivors benefits after levers, by the months each is payable. It "
+                "reads only ss_gpo_amount when no one has an offset."
             ),
         ),
         "policyengine_us.tools.social_security_benefit_levers.reported_joint_cola_factor": HelperReview(
-            digest="708092d4e7a3f6c153300de84b3f8250f0d3f48efa05e10ac2a01682650dff32",
+            digest="b96cd5bf79e7fcc5aa34783352af3a509309d599faf11097f62c443fa5314a04",
             reads_by_argument=(
                 (
                     3,
@@ -786,17 +1169,30 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
                 "retirement or survivors source the calculator's amount."
             ),
         ),
+        "policyengine_us.tools.social_security_inputs.holds_dataset_inputs": HelperReview(
+            digest="88aba4ede891fea47185d00ddc2661b0e79d320bd1b62c9c20542242fd963c62",
+            rationale=(
+                "Tests two attributes of the passed simulation for whether its inputs "
+                "came from a dataset; reads no variable."
+            ),
+        ),
         "policyengine_us.tools.state_eitc_helpers.calculate_eitc_demographic_eligibility": HelperReview(
-            digest="a48a167c24a380f51aefd2ebab692da805b4545389697a00b623bb29cf96b3dc",
-            reads=("age", "is_full_time_student", "is_tax_unit_dependent"),
+            digest="b7220992479dca5cf79b5f96727f2ac24ec34e9e1c47561055e267944af78c09",
+            reads=(
+                "age",
+                "is_full_time_student",
+                "is_tax_unit_dependent",
+                "head_or_spouse_is_dependent_elsewhere_without_filing_exception",
+            ),
             reads_when_omitted=((3, "child_count", ("eitc_child_count",)),),
             rationale=(
-                "Applies the EITC child-count test and the childless age test to "
-                "the filer and spouse."
+                "Applies the EITC child-count test and, without a child, the age "
+                "test to the filer and spouse and the bar on a filer who is "
+                "another taxpayer's dependent."
             ),
         ),
         "policyengine_us.tools.state_eitc_helpers.calculate_eitc_like_amount": HelperReview(
-            digest="389ce1c330e65b5db60c83ff0514143dd74a7ca857df3a769775688a4ea07834",
+            digest="7d5e0aaf33a0b3425c4c0199bef1a3067d3d83044e35c93f0d6ea7465de838a9",
             reads=(
                 "takes_up_eitc",
                 "eitc_earned_income",
@@ -839,12 +1235,20 @@ POLICYENGINE_US_HELPER_REVIEWS: Mapping[str, HelperReview] = MappingProxyType(
             ),
         ),
         "policyengine_us.tools.state_eitc_helpers.eitc_section_911_eligible": HelperReview(
-            digest=("aaed8c181d4a7f367ed3daee8a0040d039aced4d7655e331199c23a9257c19ff"),
+            digest=("b337a12bc8b9942106b68e5aa264d6926ad03f8e7067f6e8d0e06999406f977b"),
             reads=_SECTION_911_ELECTION,
             rationale="Negates the section 911 election test.",
         ),
+        "policyengine_us.tools.state_eitc_helpers.has_eitc_qualifying_child": HelperReview(
+            digest="504c6f490b4e3df2d804c62ec4221819f56ffe7d574b1ab0644a6c35dce97c6e",
+            reads=("eitc_child_count", "is_eitc_qualifying_child"),
+            rationale=(
+                "Tests for a positive EITC child count or any member who is a "
+                "qualifying child."
+            ),
+        ),
         "policyengine_us.tools.tob.income_tax_with_social_security_override": HelperReview(
-            digest="8cdd90a8b28701875815425f9b1753d74319f4bbd0cdf7da0139cb62229f76c4",
+            digest="fe057fecd4ef294475f3163c4676806efe6b15430c88c114c57f016cf0fd6d41",
             reads=("income_tax_chapter_1",),
             rationale=(
                 "Reads chapter 1 income tax on a short-lived branch where taxable "

@@ -57,15 +57,15 @@ def test_every_concept_but_liquid_assets_and_lineage_reaches_the_us_engine() -> 
 
 def test_the_liquid_asset_reason_describes_each_donor_half() -> None:
     # The donor gives each household its whole vector from the SCF or the
-    # SIPP. The halves differ in unit and in term deposits, and neither holds
-    # each owner's share, so the reason must not say the columns hold a
-    # household total on one member.
+    # SIPP. Both include certificates of deposit, but the units differ and
+    # neither half holds each owner's share.
     reason = MAPPING.unmapped["fact:person.liquid_financial_assets"]
     for claim in (
         "SCF-sourced households carry a draw of an SCF family-unit total",
+        "cds (certificates of deposit)",
         "SIPP-sourced households carry a draw from a model trained on "
         "individual SIPP holdings",
-        "includes certificates of deposit",
+        "TVAL_BANK includes certificates of deposit",
         "Neither half holds each owner's share",
     ):
         assert claim in reason, claim

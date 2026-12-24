@@ -71,6 +71,7 @@ def _assembled_spines() -> Frame:
         person_spm_unit_id=primary_ids["spm_unit"],
         person_family_id=primary_ids["family"],
         person_marital_unit_id=primary_ids["marital_unit"],
+        tax_unit_role_input=["HEAD", "HEAD"],
     )
     tables["tax_unit"]["filing_status_input"] = ["SINGLE", "JOINT"]
     return Frame(

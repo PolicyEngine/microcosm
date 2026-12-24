@@ -7,6 +7,11 @@ policyengine-us 2.180.7 (microcosm#1985). The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
 no `--allow-default-donor-column`, and a published donor manifest.
 
+The engine named here is the one this build was planned on. A commit after the
+move to policyengine-us 2.247.2 installs 2.247.2 from `uv.lock`, and its
+reviewed-fill register is reviewed against 2.247.2. To run the build as
+written, use a commit that locks 2.180.7.
+
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).
 
@@ -226,6 +231,25 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   and the ACS `FS` answer (microcosm#1712). It checks the donor's
   `receives_snap` in its first minutes, and the summary carries the call's
   receipt (`acs_local_snap_asset_predictors`). This needs no flag either.
+- After the tax and asset draws, R1 sets ACS dependents' investment and
+  retirement totals from age 15 to their own answers. It caps alimony and
+  miscellaneous income at adjusted other income, removes business income
+  already counted in self-employment and sets capital gains and other
+  unasked tax items to zero. The step uses no random numbers. Later steps
+  that read these amounts can also change: the car-loan draw and the SSI
+  disability flag in R1, then SSI, Medicaid, marketplace and SNAP take-up
+  in R2.
+  Other households can change as well. One national share scales every ACS
+  household's qualified car-loan interest. County support moves a set number
+  of households, and take-up fills set counts. Calibration solves all the
+  weights together. To compare with a file built without this step, first check
+  `acs_local_auto_loans.qualified_share` in the two staging summaries and
+  `minimum_support.moves_sha256` in the two `county_support.json` files.
+  Check `acs_local_dependent_income` and `acs_local_dependent_income_gate`
+  in the summary. Expect zero people in `under_15_cleared` because the
+  transfers already clear those draws. A failed gate stops staging before
+  export. A small sample can fail it because no filer in it holds one of the
+  three kinds of income. R2 refuses a staging run made without this step.
 
 ### Step 2: the two checks
 
@@ -391,12 +415,15 @@ R2 can run again on a staging R1 has already written:
    `--target-family-loss-multiplier ssa=<value>`, then qa, finalize and
    package: about 3 hours, with no new materialize.
 
-The staging has to come from an R1 with microcosm#1720's staging stages, on
-this commit's engine. The 5 December staging predates both: 25 columns those
-stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it ran
-policyengine-us 2.145.3, where this commit runs 2.180.7 (microcosm#1985). So
-the reviewed-fill check of step 2 refuses it on both counts, as materialize
-would.
+The staging has to come from an R1 with microcosm#1720's staging stages and
+the dependents' own-answers step, on this commit's engine. Materialize refuses
+an earlier staging, such as the 19 December one.
+
+The 5 December staging also predates microcosm#1720 and this engine: 25 columns
+those stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it
+ran policyengine-us 2.145.3, where this build was planned on 2.180.7
+(microcosm#1985). So the reviewed-fill check of step 2 refuses it on both
+counts, as materialize would.
 
 ## 5. The rehearsal, before certification ends (files only)
 

@@ -103,6 +103,12 @@
       "name": "base.retirement_distributions"
     },
     {
+      "name": "base.support_half_levels"
+    },
+    {
+      "name": "base.dependent_drawn_income"
+    },
+    {
       "name": "base.education_inputs"
     },
     {
@@ -299,6 +305,12 @@
     },
     {
       "name": "national.other_health_insurance"
+    },
+    {
+      "name": "national.support_half_levels"
+    },
+    {
+      "name": "national.dependent_drawn_income"
     },
     {
       "name": "national.esi_premiums"
@@ -521,6 +533,14 @@
           0.05,
           0.25
         ],
+        "owner_tax_share_band": [
+          0.9,
+          1.0
+        ],
+        "owner_tax_mean_band": [
+          2000.0,
+          8000.0
+        ],
         "housing_assistance_share_band": [
           0.005,
           0.08
@@ -712,6 +732,14 @@
         "rent_share_band": [
           0.05,
           0.25
+        ],
+        "owner_tax_share_band": [
+          0.9,
+          1.0
+        ],
+        "owner_tax_mean_band": [
+          2000.0,
+          8000.0
         ],
         "housing_assistance_share_band": [
           0.005,
@@ -1142,6 +1170,57 @@
         }
       },
       "notes": "Route A base (tools/build_us_puf_support_base.py): retirement distributions after support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
+    },
+    {
+      "id": "us_base_support_half_levels",
+      "check": "us_support_half_levels",
+      "stage": "base.support_half_levels",
+      "criticality": "release_blocking",
+      "parameters": {
+        "columns": [
+          "traditional_401k_contributions_desired",
+          "roth_401k_contributions_desired",
+          "traditional_ira_contributions_desired",
+          "roth_ira_contributions_desired",
+          "self_employed_pension_contributions_desired",
+          "spm_unit_pre_subsidy_childcare_expenses",
+          "spm_unit_energy_subsidy",
+          "child_support_received",
+          "child_support_expense",
+          "disability_benefits",
+          "workers_compensation",
+          "weeks_unemployed",
+          "employment_income_last_year",
+          "self_employment_income_last_year",
+          "taxable_401k_distributions",
+          "taxable_403b_distributions",
+          "keogh_distributions",
+          "taxable_sep_distributions",
+          "receives_housing_assistance",
+          "takes_up_housing_assistance_if_eligible",
+          "health_insurance_premiums_without_medicare_part_b",
+          "other_health_insurance_premiums"
+        ],
+        "optional_columns": [
+          "employment_income_last_year",
+          "health_insurance_premiums_without_medicare_part_b",
+          "other_health_insurance_premiums"
+        ],
+        "max_ratio": 5,
+        "min_tax_file_rows": 250
+      },
+      "notes": "Check survey-trained predictions after support cloning. The prior-year fit drops the formula-owned wage column, and only the national build writes other_health_insurance_premiums. The base carries health_insurance_premiums_without_medicare_part_b from the ASEC; the national build predicts it on the copies. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
+    },
+    {
+      "id": "us_base_dependent_drawn_income",
+      "check": "us_dependent_drawn_income",
+      "stage": "base.dependent_drawn_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "max_ratio": 2,
+        "min_tax_file_rows": 100
+      },
+      "notes": "Check which dependents hold income after the base has drawn tax-return amounts."
     },
     {
       "id": "us_base_education_inputs",
@@ -2090,6 +2169,14 @@
           0.05,
           0.25
         ],
+        "owner_tax_share_band": [
+          0.9,
+          1.0
+        ],
+        "owner_tax_mean_band": [
+          2000.0,
+          8000.0
+        ],
         "housing_assistance_share_band": [
           0.005,
           0.08
@@ -2552,6 +2639,55 @@
         ]
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): other health insurance premiums. Raises at once today."
+    },
+    {
+      "id": "us_national_support_half_levels",
+      "check": "us_support_half_levels",
+      "stage": "national.support_half_levels",
+      "criticality": "release_blocking",
+      "parameters": {
+        "columns": [
+          "traditional_401k_contributions_desired",
+          "roth_401k_contributions_desired",
+          "traditional_ira_contributions_desired",
+          "roth_ira_contributions_desired",
+          "self_employed_pension_contributions_desired",
+          "spm_unit_pre_subsidy_childcare_expenses",
+          "spm_unit_energy_subsidy",
+          "child_support_received",
+          "child_support_expense",
+          "disability_benefits",
+          "workers_compensation",
+          "weeks_unemployed",
+          "employment_income_last_year",
+          "self_employment_income_last_year",
+          "taxable_401k_distributions",
+          "taxable_403b_distributions",
+          "keogh_distributions",
+          "taxable_sep_distributions",
+          "receives_housing_assistance",
+          "takes_up_housing_assistance_if_eligible",
+          "health_insurance_premiums_without_medicare_part_b",
+          "other_health_insurance_premiums"
+        ],
+        "optional_columns": [
+          "employment_income_last_year"
+        ],
+        "max_ratio": 5,
+        "min_tax_file_rows": 250
+      },
+      "notes": "Check survey-trained predictions once the premium inputs are available. The prior-year fit drops the formula-owned wage column. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
+    },
+    {
+      "id": "us_national_dependent_drawn_income",
+      "check": "us_dependent_drawn_income",
+      "stage": "national.dependent_drawn_income",
+      "criticality": "release_blocking",
+      "parameters": {
+        "max_ratio": 2,
+        "min_tax_file_rows": 100
+      },
+      "notes": "Recheck income held by dependents, and by Census children under 15, on the national frame and report failures at the end of the build."
     },
     {
       "id": "us_national_esi_premiums",

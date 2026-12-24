@@ -86,6 +86,7 @@ def _joint_support_frame() -> Frame:
                 "person_marital_unit_id": np.asarray([100_000, 100_000], dtype="int64"),
                 "employment_income_before_lsr": [50_000.0, 20_000.0],
                 "self_employment_income_before_lsr": [0.0, 40_000.0],
+                "tax_unit_role_input": ["HEAD", "SPOUSE"],
             }
         ),
         "household": pd.DataFrame({"household_id": np.asarray([10], dtype="int64")}),

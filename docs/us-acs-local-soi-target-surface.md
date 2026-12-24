@@ -1080,6 +1080,12 @@ supported: each would remove the other's).
 `--stage package` refuses a checkpoint whose `materialize_rss.json` does not
 record one of the four modes, before any release directory exists.
 
+`run_identity.json` names the policyengine-us version materialize ran on
+(`engine_versions`). Calibrate, qa, finalize and package refuse a checkpoint of
+another version, or one that names none, because its target matrix and take-up
+are that engine's answers. Materialize stops without writing the identity when
+the installed version changed while it ran.
+
 `state_cd` runs also record:
 
 - `run_identity.json`: the sha256 of `target_registry.json`,
