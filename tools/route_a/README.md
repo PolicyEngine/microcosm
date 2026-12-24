@@ -99,6 +99,7 @@ All machine locations come from the settings file:
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
 | `QRF_TAIL_EXCLUSIONS` | Optional tail exclusion register |
+| `RELEASE_MUST_MATCH` | Optional: `1` makes a run that certifies stop when the accepted release ran with another command or other inputs than this run's (see "Stages and gates"); `0`, the default, certifies it as it is |
 | `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
@@ -727,6 +728,15 @@ release read by path when it was launched (the base H5, the release's
 pinned inputs and the export input-mass reference record), so a file replaced
 in place under the same path stops it too. The dry run's settings key
 carries the same digest.
+By default a run that certifies compares neither: it certifies the accepted
+build as it is, without checking its inputs against their pins again. A run on
+another run's base still hashes that base, and stops when it changed. With
+`RELEASE_MUST_MATCH=1`, which `sparse_cut.sh` sets, a run that certifies checks
+the release's inputs against their pins and makes both comparisons first. A
+missing `release-inputs.key` or a missing export input-mass reference stops it
+too, and so does a release still running with another command or other inputs,
+which it doesn't wait for. When the commands differ, `route_a.log` lists the
+arguments that do.
 `--rebuild` moves the accepted release, its probe and its
 `ROUTE_A_BUILT.json` aside (`*.set-aside-<time>`), so the release builds again on the accepted base
 under a new ID, and the dry run's settings key decides whether the dry run
@@ -816,8 +826,10 @@ absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
   merged since (for example the PUF donor aging and its donor-level pin,
   microcosm#2147) does not reach it, so the release is not what the current
   commit would build from scratch, and nothing refuses such a run;
-- checks that the base H5 still hashes to the digest the earlier run recorded
-  in `base.sha256`, and stops otherwise;
+- hashes the base H5 on every start, and stops unless it has the digest the
+  earlier run recorded in `base.sha256`. It then records that digest in its
+  own `base.sha256`, once, and stops when a later start finds another base:
+  its accepted stages read the first one;
 - links the earlier run's compiled target frame
   (`release-checkpoints/target_frame_checkpoint.h5`) into its own checkpoint
   root before the release starts, or copies it across filesystems. The release
@@ -868,16 +880,31 @@ that run's recorded release arguments (`release-config.json`), and sets:
   fence, weight cap and per-target loss weights set. `EXPORT_MASS_REF_H5` is
   cleared, since the driver resolves the export input-mass reference itself
   (microcosm#2088);
-- `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on.
+- `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on;
+- `RELEASE_MUST_MATCH=1`, so the driver certifies a release it finds in the root
+  only when this cut's settings made it.
 
-The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
-`SPARSE_CUT_RUN_ROOT` overrides the new root. A root holds one cut: when
-the release this commit left there ran with other extra arguments, another tail
-register (`QRF_TAIL_EXCLUSIONS`) or on another base, or its recorded command
-(`release-sup/COMMAND.json`) cannot be read, the script stops before it writes
-anything, so it never keeps, resumes or certifies that release. It tells bases
-apart by the digest each run records, so a dense run may move. That includes a
-release that failed or was stopped: to change a setting, name a new root.
+The settings it runs with are written to
+`<RUN_ROOT>/route_a.sparse_cut.<digest>.env`, whose digest is the first 12 hex
+digits of the file's sha256, so two cuts with different settings of their own
+never share one. `route_a.log` names the file each start read. Of two starts at
+once in one root, the driver's lock lets one run, and the other exits 75.
+`SPARSE_CUT_RUN_ROOT` overrides the new root. The root may hold only letters,
+digits, `.`, `_`, `-` and `/`, since the driver looks for its supervisors with
+a pattern built from the path. A root holds one cut of a commit: before the
+driver certifies the release this commit left there, whether an earlier driver
+accepted it or a stopped driver's supervisor finished it, it compares the
+release's recorded command (`release-sup/COMMAND.json`) and the digest of its
+inputs (`release-inputs.key`: the base, the feed, the tail register, the SSI
+basis, the SCF extract and the export input-mass reference) with this cut's. It
+stops when either differs or cannot be read, and an earlier certification is not
+reused either. A release that a stopped driver's supervisor is still running is
+compared before the driver waits for it. The command names every file by its
+path, so restart a cut from the same checkout, with the dense run where it was.
+A release that ended without a build is never kept: the next one starts with
+this cut's settings, on the base the root started on. It can reuse the targets
+the first one compiled, which hold no setting of a cut. To change a setting once
+the root holds a build, name a new root.
 `SPARSE_CUT_FENCE_SSI_ADULT_BANDS=1` passes `--fence-ssi-adult-bands` to the
 release (below). Unset, the adult SSI recipient bands stay enforced, and a miss
 over 5% fails the build. The fence was decided for builds without the child
@@ -902,8 +929,8 @@ Before anything runs, the script checks each name against the dense build's
 weights the critical federal income tax liability target four times as much
 as the standard formula does.
 `bash tools/route_a/sparse_cut.sh --resolve` checks the inputs and pins without
-running a stage. A rerun with the same settings resumes from the accepted
-stages. At the end the
+running a stage, and compares no release. A rerun with the same settings
+resumes from the accepted stages. At the end the
 script packs the run's logs and JSON (no H5, npz, checkpoint or artifact) into
 `$HOME/route-a-sparse-cut-evidence-<time>.tar.gz` and prints the path; its exit
 code is the driver's.

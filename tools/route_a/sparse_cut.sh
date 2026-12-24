@@ -42,16 +42,22 @@
 #                       first against the dense build's diagnostics
 #   certification       --certify at the certified tier; the release-gate dry
 #                       run stays on
-# The settings it runs with are written to <RUN_ROOT>/route_a.sparse_cut.env.
-# Rerunning it resumes: accepted stages are skipped. A root holds one cut: the
-# script stops, before it writes anything, when the release this commit left in
-# RUN_ROOT ran with other extra arguments, another tail register or another base.
+# The settings it runs with are written to
+# <RUN_ROOT>/route_a.sparse_cut.<digest>.env, whose digest is the first 12 hex
+# digits of the file's sha256, so two cuts with different settings of their
+# own never share one; route_a.log names the file each start read. Rerunning it
+# resumes: accepted stages are skipped. A root holds one cut of a commit: with
+# RELEASE_MUST_MATCH=1, which the settings set, the driver stops before
+# certification when the release this commit left in RUN_ROOT ran with another
+# command or other inputs than this cut's. A release that ended without a build
+# is never kept, and the next one starts with this cut's settings.
 #
 # At the end it packs the run's evidence (logs and JSON, no data files) into
 # $HOME/route-a-sparse-cut-evidence-<time>.tar.gz and prints the path.
 # Exit codes are route_a.sh's: 0 certified and both preflights ran; 4 built
-# and certified but the release-gate preflight is BLOCKED; anything else
-# stopped the run, and route_a.log and ROUTE_A_FAILED in RUN_ROOT say where.
+# and certified but the release-gate preflight is BLOCKED; 75 another start
+# holds RUN_ROOT; anything else stopped the run, and route_a.log and
+# ROUTE_A_FAILED in RUN_ROOT say where.
 set +x
 set -u
 
@@ -163,8 +169,8 @@ if [ ${#TARGET_WEIGHTS[@]} -gt 0 ]; then
 fi
 FROM_ROOT=$(dirname -- "$FROM_RUN")
 # A cut with another household count, cap, per-target weights or fence gets a
-# root of its own by default. A root can still hold another cut's release, so
-# check_release_in_root refuses that one.
+# root of its own by default. A named root can still hold another cut's
+# release, which the driver refuses (RELEASE_MUST_MATCH, below).
 SUFFIX=-sparse-cut-$HOUSEHOLDS
 [ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
 [ -z "$TW_DIGEST" ] || SUFFIX+="-tw$TW_DIGEST"
@@ -172,6 +178,8 @@ SUFFIX=-sparse-cut-$HOUSEHOLDS
 NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
 case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
 NEW_ROOT=${NEW_ROOT%/}
+# The driver finds its supervisors with a pattern built from this path.
+[[ "$NEW_ROOT" =~ ^[A-Za-z0-9._/-]+$ ]] || die "the run root may hold only letters, digits, '.', '_', '-' and '/', not $NEW_ROOT: set SPARSE_CUT_RUN_ROOT"
 [ "$NEW_ROOT" != "$FROM_ROOT" ] \
   || die "the sparse cut needs a RUN_ROOT of its own, not the dense run's ($FROM_ROOT)"
 COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
@@ -242,56 +250,13 @@ DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RA
   || die "could not read the dense release's arguments from $FROM_RUN/release-config.json"
 { IFS= read -r EXTRA; IFS= read -r DENSE_COMMIT; } <<< "$DERIVED"
 
-# When it certifies, the driver keeps the release it finds in the root without
-# comparing what it ran, so a release that ran anything but this cut is refused
-# here. The supervisor's record says what ran: release-config.json is rewritten
-# for a release that has not started.
-check_release_in_root() {  # $1 = the release's recorded command, $2 = its run's base.sha256, $3 = the dense run's base.sha256, $4 = the settings' tail register or empty, $5 = the cut's extra arguments
-  "$PYTHON_BIN" -I - "$1" "$2" "$3" "$4" "$5" <<'EOF'
-import json
-import sys
-
-recorded, ran_on, dense_base, register = sys.argv[1:5]
-extra = sys.argv[5].split()
-register_flag = "--qrf-tail-concentration-exclusions"
-try:
-    with open(recorded) as handle:
-        argv = json.load(handle)["argv"]
-    start = argv.index("--seed") + 2
-    before = argv[:start]
-    ran_register = before[before.index(register_flag) + 1] if register_flag in before else ""
-    with open(ran_on) as handle:
-        ran_base = handle.read(64)
-except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
-    sys.exit(f"cannot read what the release ran: {error!r}")
-if argv[start : start + 1] == ["--no-staging"]:
-    start += 1
-if argv[start:] != extra:
-    sys.exit(f"{recorded}: the release ran with the extra arguments {argv[start:]}, not {extra}")
-if ran_register != register:
-    sys.exit(f"{recorded}: the release ran with the tail register {ran_register!r}, not {register!r}")
-with open(dense_base) as handle:
-    if ran_base != handle.read(64):
-        sys.exit(f"{ran_on}: the release ran on another base than {dense_base} records")
-EOF
-}
-RELEASE_RUN=$NEW_ROOT/run-${COMMIT:0:12}
-RELEASE_SUP=$RELEASE_RUN/release-sup
-# A supervisor that never started its release leaves neither file. One that is
-# starting it now has not recorded the command yet, so it is refused.
-if [ -e "$RELEASE_SUP/ACCEPTED" ] || [ -e "$RELEASE_SUP/COMMAND.json" ] \
-  || pgrep -f "supervise\.py $RELEASE_SUP " >/dev/null 2>&1; then
-  check_release_in_root "$RELEASE_SUP/COMMAND.json" "$RELEASE_RUN/base.sha256" \
-    "$FROM_RUN/base.sha256" "$(setting QRF_TAIL_EXCLUSIONS)" "$EXTRA" \
-    || die "will not keep, resume or certify the release in $RELEASE_SUP: set SPARSE_CUT_RUN_ROOT to a new directory for this cut, or restore the settings that release ran with"
-fi
-
 mkdir -p "$NEW_ROOT" || die "cannot create $NEW_ROOT"
-OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
+# Written under this process's own name, then named by its content.
+WRITTEN=$NEW_ROOT/route_a.sparse_cut.$$.tmp
 {
   echo "# shellcheck shell=bash"
   echo "# Written by tools/route_a/sparse_cut.sh at ${COMMIT:0:12}: the dense run's"
-  echo "# settings, then the sparse cut's. Rewritten on every run of the script."
+  echo "# settings, then the sparse cut's. The file's name holds its digest."
   printf '. %q\n' "$SETTINGS"
   printf 'COMMIT=%q\n' "$COMMIT"
   echo "REQUIRE_ON_MAIN=0"
@@ -306,10 +271,14 @@ OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
   echo "STOP_BEFORE_RELEASE=0"
   echo "ROUTE_A_DRY_RUN=1"
   echo "ROUTE_A_CERTIFY=1"
+  echo "RELEASE_MUST_MATCH=1"
   echo "ROUTE_A_CERTIFY_TIER=certified"
   echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS="
-} > "$OVERLAY.tmp" || die "cannot write $OVERLAY"
-mv "$OVERLAY.tmp" "$OVERLAY" || die "cannot write $OVERLAY"
+} > "$WRITTEN" || die "cannot write $WRITTEN"
+DIGEST=$(openssl dgst -sha256 -r "$WRITTEN" | cut -c1-12)
+[[ "$DIGEST" =~ ^[0-9a-f]{12}$ ]] || die "cannot digest $WRITTEN"
+OVERLAY=$NEW_ROOT/route_a.sparse_cut.$DIGEST.env
+mv "$WRITTEN" "$OVERLAY" || die "cannot write $OVERLAY"
 
 say "build commit ${COMMIT:0:12}; the dense run $FROM_RUN (build commit ${DENSE_COMMIT:-unrecorded})"
 say "RUN_ROOT $NEW_ROOT; settings $OVERLAY"
@@ -339,6 +308,7 @@ rc=$?
 case $rc in
   0) say "done: certified, both preflights ran; hand-off $NEW_ROOT/ROUTE_A_DONE.json" ;;
   4) say "built and certified, but the release-gate preflight is BLOCKED; hand-off $NEW_ROOT/ROUTE_A_BLOCKED.json" ;;
+  75) say "stopped (exit 75): another start holds $NEW_ROOT" ;;
   *) say "stopped (exit $rc): $NEW_ROOT/ROUTE_A_FAILED and $NEW_ROOT/route_a.log say where" ;;
 esac
 # The runbook's evidence command (docs/national-build-runbook.md, "Sending the

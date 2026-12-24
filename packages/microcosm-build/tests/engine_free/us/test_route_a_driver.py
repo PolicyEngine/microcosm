@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -34,7 +35,8 @@ _RELEASE_CONFIG = 'write_config release 45 "${RELEASE_WALL_SECONDS:-345600}"'
 #: The guard that refuses to keep an accepted build built with other settings.
 _RERUN_GUARD = (
     'if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && '
-    '[ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then'
+    '[ "$RELEASE_PENDING" = 0 ] \\\n'
+    '    && { [ "$ROUTE_A_CERTIFY" != 1 ] || [ "$RELEASE_MUST_MATCH" = 1 ]; }; then'
 )
 
 
@@ -1851,10 +1853,11 @@ def test_route_a_checks_the_certification_parser_for_the_tier_flags() -> None:
 def test_route_a_certifies_an_accepted_build_without_hashing_its_inputs() -> None:
     """Certification reads none of the raw inputs, which the build verified
     when it ran, so --certify on an accepted build hashes them neither at the
-    start nor after the wait (microcosm#1585 item 11, PR 4a)."""
+    start nor after the wait (microcosm#1585 item 11, PR 4a), unless
+    RELEASE_MUST_MATCH=1 holds the build to this run's inputs."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     decided = source.index(
-        'if [ "$ROUTE_A_CERTIFY" = 1 ] && '
+        'if [ "$ROUTE_A_CERTIFY" = 1 ] && [ "$RELEASE_MUST_MATCH" = 0 ] && '
         '[ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then'
     )
     first = source.index("verify_inputs\nfi\ncheck_commit")
@@ -1910,18 +1913,17 @@ def _run_functions(names: list[str], settings: dict[str, str], commands: str):
     )
 
 
+@pytest.mark.parametrize("name", ["ROUTE_A_DRY_RUN", "RELEASE_MUST_MATCH"])
 @pytest.mark.parametrize(("value", "status"), [("0", 0), ("1", 0), ("yes", 64)])
-def test_the_dry_run_setting_accepts_only_zero_or_one(
-    tmp_path: Path, value: str, status: int
+def test_a_zero_or_one_setting_accepts_nothing_else(
+    tmp_path: Path, name: str, value: str, status: int
 ) -> None:
-    result = run_driver_settings(
-        tmp_path, {"ROUTE_A_DRY_RUN": value}, '\necho "$ROUTE_A_DRY_RUN"\n'
-    )
+    result = run_driver_settings(tmp_path, {name: value}, f'\necho "${name}"\n')
     assert result.returncode == status, result.stderr.decode()
     if status == 0:
         assert result.stdout.decode().strip() == value
     else:
-        assert "ROUTE_A_DRY_RUN must be 0 or 1" in result.stderr.decode()
+        assert f"{name} must be 0 or 1" in result.stderr.decode()
 
 
 def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
@@ -2124,21 +2126,22 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     """A rerun to build keeps an accepted build only for the settings it was
     built with; with others it says how to build again, rather than keep the
     build without a word (review of #1681). Certification and the probe read
-    the build, so they skip the check."""
+    the build, so they skip the check, except that RELEASE_MUST_MATCH=1 makes
+    certification run it."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     rid = source.index("RID=$(accepted_release_id)")
-    assert _RERUN_GUARD in source
-    guard = source.index(_RERUN_GUARD)
-    check = source.index('release_ran "${RELEASE_ARGV[@]}"')
-    inputs = source.index("inputs_now=$(release_inputs_key)")
+    guard = source.index(_RERUN_GUARD + "\n  refuse_other_release\nfi\n")
     handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then\n  "$PY" -')
-    assert rid < guard < check < inputs < handoff
+    assert rid < guard < handoff
+    refusal = _function("refuse_other_release")
+    check = refusal.index('release_ran "${RELEASE_ARGV[@]}"')
+    inputs = refusal.index("inputs_now=$(release_inputs_key)")
     assert (
         'REBUILD_ADVICE="rerun with --rebuild to build again with these"'
-        in source[guard:check]
+        in refusal[:check]
     )
-    assert "$REBUILD_ADVICE" in source[check:inputs]
-    assert "$REBUILD_ADVICE" in source[inputs:handoff]
+    assert "$REBUILD_ADVICE" in refusal[check:inputs]
+    assert "$REBUILD_ADVICE" in refusal[inputs:]
     # The key the guard compares is the one the release was launched with,
     # and the dry run's key carries it too.
     launched = source.index('echo "$INPUTS_KEY" > "$RUN/release-inputs.key"')
@@ -2643,6 +2646,8 @@ def _resolve_reference(
         "REFERENCE_RESOLVER": "tools/resolve_us_reference.py",
         "REFERENCE_BUILD": "",
         "CERTIFY_ONLY": "0",
+        "RELEASE_MUST_MATCH": "0",
+        "KEPT": "no",
         "RESOLVER_CALLS": str(calls),
         **settings,
     }
@@ -2652,6 +2657,7 @@ def _resolve_reference(
         "export RESOLVER_CALLS\n"
         "log() { printf 'LOG %s\\n' \"$*\"; }\n"
         "PROBE_LAUNCHER=(/usr/bin/env -u HF_TOKEN)\n"
+        'release_kept() { [ "$KEPT" = yes ]; }\n'
         "resolve_export_mass_reference\n"
         'printf "SHA %s\\n" "$EXPORT_MASS_REF_SHA"\n',
     )
@@ -2715,14 +2721,26 @@ def test_a_reference_record_changed_after_resolution_stops_the_run(
     assert len(calls) == 1
 
 
-def test_certifying_an_accepted_build_resolves_no_reference(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("settings", "resolves"),
+    [
+        ({"CERTIFY_ONLY": "1"}, False),
+        ({"RELEASE_MUST_MATCH": "1", "KEPT": "yes"}, False),
+        ({"RELEASE_MUST_MATCH": "1"}, True),
+        ({"KEPT": "yes"}, True),
+    ],
+)
+def test_certifying_an_accepted_build_resolves_no_reference(
+    tmp_path: Path, settings: dict[str, str], resolves: bool
+) -> None:
     """A run that only certifies or probes an accepted build compares the
-    record its build read, so it never resolves another one."""
-    result, calls = _resolve_reference(tmp_path, CERTIFY_ONLY="1")
+    record its build read, so it never resolves another one, nor does a run
+    whose accepted build must match it."""
+    result, calls = _resolve_reference(tmp_path, **settings)
 
-    assert result.returncode != 0
-    assert "holds none" in result.stderr
-    assert calls == []
+    assert (result.returncode == 0) == resolves
+    assert ("holds none" in result.stderr) != resolves
+    assert len(calls) == resolves
 
 
 def test_the_export_reference_is_resolved_before_any_stage_reads_it() -> None:
@@ -2837,6 +2855,7 @@ def _rerun_guard(
     settings = {
         "MODE": mode,
         "ROUTE_A_CERTIFY": "0",
+        "RELEASE_MUST_MATCH": "0",
         "RELEASE_PENDING": "0",
         "RUN": str(run),
         "RUN_ROOT": str(run_root),
@@ -2852,6 +2871,7 @@ def _rerun_guard(
     script += helpers + _function("stage_ran") + "\n" + _function("release_ran") + "\n"
     script += "release_command() { RELEASE_ARGV=(/w/python -B release.py --seed 0); }\n"
     script += "release_inputs_key() { printf '%s\\n' \"$KEY_NOW\"; }\n"
+    script += _function("refuse_other_release") + "\n"
     script += source[start:end] + "echo PASSED\n"
     return subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=30
@@ -3215,7 +3235,7 @@ _SPARSE_CUT_STUB = """#!/bin/bash
 . "$ROUTE_A_ENV"
 for name in COMMIT REQUIRE_ON_MAIN PREFLIGHT_COMMIT RUN_ROOT BASE_FROM_RUN \\
     DENSE_RELEASE_D122 RELEASE_EXTRA_ARGS EXPORT_MASS_REF_H5 STOP_BEFORE_RELEASE \\
-    ROUTE_A_DRY_RUN ROUTE_A_CERTIFY ROUTE_A_CERTIFY_TIER \\
+    ROUTE_A_DRY_RUN ROUTE_A_CERTIFY RELEASE_MUST_MATCH ROUTE_A_CERTIFY_TIER \\
     ROUTE_A_EVIDENCE_FAILURE_OWNERS FEED; do
   printf 'SETTING %s=%s\\n' "$name" "${!name-<unset>}"
 done
@@ -3336,6 +3356,15 @@ def _stub_settings(stdout: str) -> dict[str, str]:
     )
 
 
+def _settings_file_of(root: Path) -> Path:
+    """The one settings file the sparse cut wrote in ``root``, named by the
+    digest of its content."""
+    (settings,) = root.glob("route_a.sparse_cut.*")
+    digest = hashlib.sha256(settings.read_bytes()).hexdigest()
+    assert settings.name == f"route_a.sparse_cut.{digest[:12]}.env"
+    return settings
+
+
 def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     tmp_path: Path,
 ) -> None:
@@ -3364,12 +3393,13 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["STOP_BEFORE_RELEASE"] == "0"
     assert settings["ROUTE_A_DRY_RUN"] == "1"
     assert settings["ROUTE_A_CERTIFY"] == "1"
+    assert settings["RELEASE_MUST_MATCH"] == "1"
     assert settings["ROUTE_A_CERTIFY_TIER"] == "certified"
     assert settings["ROUTE_A_EVIDENCE_FAILURE_OWNERS"] == ""
     # Everything else is the dense run's settings.
     assert settings["FEED"] == "/feed.jsonl"
     assert "ARGS --certify" in result.stdout
-    assert (new_root / "route_a.sparse_cut.env").is_file()
+    written = _settings_file_of(new_root)
     assert "starts from the dense run's compiled targets" not in result.stdout
     assert "compiles its targets again" in result.stdout
     assert f"hand-off {new_root}/ROUTE_A_DONE.json" in result.stdout
@@ -3378,9 +3408,7 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     listed = subprocess.run(
         ["tar", "-tzf", str(bundle)], capture_output=True, text=True, check=True
     ).stdout.split()
-    assert {"./ROUTE_A_DONE.json", "./route_a.log", "./route_a.sparse_cut.env"} <= set(
-        listed
-    )
+    assert {"./ROUTE_A_DONE.json", "./route_a.log", f"./{written.name}"} <= set(listed)
     assert not [name for name in listed if name.endswith(".h5")]
     # The dense run is read, never written.
     assert not (paths["dense"] / "release-checkpoints").exists()
@@ -3411,6 +3439,11 @@ def test_the_sparse_cut_passes_resolve_and_the_driver_exit_through(
     blocked, _ = _sparse_cut(tmp_path / "c", env={"STUB_RC": "4"})
     assert blocked.returncode == 4
     assert "ROUTE_A_BLOCKED.json" in blocked.stdout
+
+    held, _ = _sparse_cut(tmp_path / "d", env={"STUB_RC": "75"})
+    assert held.returncode == 75
+    assert "another start holds" in held.stdout
+    assert "ROUTE_A_FAILED" not in held.stdout
 
 
 def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
@@ -3466,7 +3499,7 @@ def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
     # A cap: a root of its own, beside the same count's uncapped cut.
     new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x10")
     assert settings["RUN_ROOT"] == str(new_root)
-    assert (new_root / "route_a.sparse_cut.env").is_file()
+    assert _settings_file_of(new_root)
     assert not Path(f"{paths['dense_root']}-sparse-cut-100000").exists()
 
     # Unset, the dense release's own cap passes through untouched.
@@ -3563,7 +3596,7 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
     ]
     new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x8-tw{digest}")
     assert settings["RUN_ROOT"] == str(new_root)
-    assert (new_root / "route_a.sparse_cut.env").is_file()
+    assert _settings_file_of(new_root)
     checked = paths["dense"] / "release-out/rid/build/calibration_diagnostics.json"
     assert f"their names are rows of {checked}" in weighted.stdout
 
@@ -3600,6 +3633,7 @@ def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
         ("no-config", "has no release-config.json"),
         ("unaccepted", "no accepted base at"),
         ("same-root", "needs a RUN_ROOT of its own"),
+        ("root-pattern", "the run root may hold only letters, digits"),
         ("no-from-run", "set SPARSE_CUT_FROM_RUN to the dense run's directory"),
         ("no-households", "set SPARSE_CUT_HOUSEHOLDS to the household count"),
         ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
@@ -3635,6 +3669,8 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
         argv.append("/path with spaces.h5")
     if case == "same-root":
         env["SPARSE_CUT_RUN_ROOT"] = str(tmp_path / "dense-root")
+    if case == "root-pattern":
+        env["SPARSE_CUT_RUN_ROOT"] = str(tmp_path / "cut+root")
     if case == "no-from-run":
         env["SPARSE_CUT_FROM_RUN"] = None
     if case == "no-households":
@@ -3666,11 +3702,12 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
 
 
 def _driver_that_keeps_a_release() -> str:
-    """A stand-in for route_a.sh that decides with the driver's own code: from
-    its look for an accepted release to its certify stage, which it names
-    instead of running. A release it starts leaves the base's digest, as the
-    driver records it, and what the supervisor of one that passed leaves: the
-    command and the result."""
+    """A stand-in for route_a.sh that decides with the driver's own code: the
+    lock, whether the inputs are verified again, the base and its digest, the
+    release's inputs key, and from the look for an accepted release to the
+    certify stage, which it names instead of running. A release it starts
+    leaves what the supervisor of one that passed leaves: the command and the
+    result. The inputs are made up, and nothing hashes them."""
 
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
 
@@ -3682,33 +3719,61 @@ def _driver_that_keeps_a_release() -> str:
         [
             "#!/bin/bash",
             "set -u",
+            # With TOGETHER, two drivers started at once wait for each other
+            # before either reads its settings, then pause between taking the
+            # lock and writing their pid in it, where the other can find it
+            # without one. Alone, the driver waits for nothing.
+            'if [ -n "${TOGETHER-}" ]; then',
+            '  : > "$TOGETHER/$$"',
+            "  for _ in $(seq 200); do",
+            '    [ "$(ls "$TOGETHER" | wc -l)" -ge 2 ] && break; sleep 0.05',
+            "  done",
+            '  mkdir() { command mkdir "$@" || return; [ "$1" != "$LOCK" ] || sleep 0.5; }',
+            "else",
+            "  sleep() { :; }",
+            "fi",
             '. "$ROUTE_A_ENV"',
-            "echo DRIVER STARTED",
+            'echo "DRIVER RUNS $RELEASE_EXTRA_ARGS"',
+            part(
+                "# 1 makes a run that certifies treat",
+                "# The tier certification chooses",
+            ),
             "MODE=run REBUILD=0 BUILT_FAILED_GATES_RC=3 RESOURCE_WAIT_HOURS=1",
-            "C=$COMMIT RUN=$RUN_ROOT/run-${COMMIT:0:12} LOG=$RUN_ROOT/route_a.log",
+            "C=$COMMIT PC=$COMMIT LOG=$RUN_ROOT/route_a.log PRUNE_BASE_CHECKPOINTS=0",
             f"PY={shlex.quote(sys.executable)} W=/w SSI=/ssi.json SCF=/scf.dta",
-            "TAIL=${QRF_TAIL_EXCLUSIONS-}",
-            f"FEED_SHA={'a' * 64} SSI_SHA={'b' * 64} BASE_SHA={'c' * 64}",
+            "TAIL=${QRF_TAIL_EXCLUSIONS-} FEED_BYTES=1",
+            f"FEED_SHA={'a' * 64} SSI_SHA={'b' * 64} EXPORT_MASS_REF_SHA={'c' * 64}",
             "TOKEN_WRAPPER=/with_hf_token.sh AGENT_SECRET=/agent-secret",
             "EXPORT_MASS_REF_RECORD=$RUN_ROOT/reference/input_mass_reference.json",
-            "BASE_H5=$BASE_FROM_RUN/base-out/base_populace_us_2024_puf_support.h5",
-            "REL_CKPT=$RUN/release-checkpoints BUILD_ENV={}",
-            'mkdir -p "$RUN"',
             part("log() {", "free_bytes() {"),
+            part(
+                "LOCK=$RUN_ROOT/.route_a.lock\n",
+                'if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT',
+            ),
+            "verify_inputs() { echo VERIFIES INPUTS; }",
+            part("\nCERTIFY_ONLY=0\n", 'check_commit "$C" "$PC"\n'),
+            "RUN=$RUN_ROOT/run-${COMMIT:0:12} BUILD_ENV={}",
+            'mkdir -p "$RUN"',
+            _function("input_rows"),
+            _function("release_input_rows"),
+            _function("release_inputs_key"),
             _function("new_release_id"),
             _function("release_command"),
             _function("stage_ran"),
             _function("release_ran"),
+            _function("refuse_other_release"),
             part("stage_done() {", "# --- 1. Clean worktree(s)"),
             part("release_accepted() {", "RUN_STAGES=()\n"),
             _function("run_stage"),
-            "wait_prior_supervisor() { :; }",
+            'wait_prior_supervisor() { ! supervisor_running "$1" || echo "WAITS FOR $1"; }',
             "write_config() { :; }",
-            "release_inputs_key() { echo the-inputs-key; }",
-            part("\nRELEASE_PENDING=0\n", "# A release on BASE_FROM_RUN's base"),
+            part("BASE_CKPT=$RUN/base-checkpoints\n", "PF_BLOCKED=0\n"),
+            part(
+                "\nREL_CKPT=$RUN/release-checkpoints\n",
+                "# A release on BASE_FROM_RUN's base",
+            ),
             'if [ "$RELEASE_PENDING" = 1 ]; then',
             '  mkdir -p "$RUN/release-sup" "$REL_OUT"',
-            '  cp "$BASE_FROM_RUN/base.sha256" "$RUN/base.sha256"',
             '  "$PY" -c \'import json, sys; print(json.dumps({"argv": sys.argv[1:]}))\' \\',
             '    "${RELEASE_ARGV[@]}" > "$RUN/release-sup/COMMAND.json"',
             '  printf \'{\\n "returncode": 0,\\n "refusal": null\\n}\\n\' \\',
@@ -3725,22 +3790,41 @@ def _driver_that_keeps_a_release() -> str:
     )
 
 
-def _certified_release(result: subprocess.CompletedProcess[str]) -> str:
+def _certified(result: subprocess.CompletedProcess[str], *, built: bool) -> str:
+    """The release the driver certified, which it built now or kept."""
     assert result.returncode == 0, result.stdout + result.stderr
     (release,) = re.findall(r"^CERTIFIES (\S+)$", result.stdout, re.M)
+    assert (f"BUILDS {release}" in result.stdout) == built
+    # A release the driver keeps has its inputs checked against their pins.
+    assert "VERIFIES INPUTS" in result.stdout
     return release
 
 
-def _assert_refused_before_the_driver(
-    result: subprocess.CompletedProcess[str],
+def _assert_refused_by_the_driver(
+    result: subprocess.CompletedProcess[str], reason: str
 ) -> None:
-    assert "CERTIFIES" not in result.stdout, result.stdout
-    assert "DRIVER STARTED" not in result.stdout, result.stdout
-    assert result.returncode == 64, result.stdout + result.stderr
-    assert "will not keep, resume or certify the release in" in result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert reason in result.stdout
+    assert "CERTIFIES" not in result.stdout
+    assert "BUILDS" not in result.stdout
+    # The wrapper has no --rebuild, so the advice never names it.
+    assert "--rebuild" not in result.stdout
 
 
-@pytest.mark.parametrize("root", ["named", "default"])
+def _kept_cut(
+    tmp_path: Path, **settings: str
+) -> tuple[Path, dict[str, str], Path, str]:
+    """A cut built and certified in a root named for it: the dense run it was
+    cut from, its settings, its run directory and its release."""
+    env = {"SPARSE_CUT_RUN_ROOT": str(tmp_path / "cut-root"), **settings}
+    first, paths = _sparse_cut(
+        tmp_path, driver=_driver_that_keeps_a_release(), env=dict(env)
+    )
+    release = _certified(first, built=True)
+    (run,) = (tmp_path / "cut-root").glob("run-*")
+    return paths["dense"], env, run, release
+
+
 @pytest.mark.parametrize(
     ("setting", "value"),
     [
@@ -3751,170 +3835,324 @@ def _assert_refused_before_the_driver(
     ],
     ids=["fence", "households", "cap", "weights"],
 )
-def test_a_sparse_cut_never_certifies_a_release_built_with_other_arguments(
-    tmp_path: Path, setting: str, value: str, root: str
+def test_a_sparse_cut_never_certifies_a_release_built_with_other_settings(
+    tmp_path: Path, setting: str, value: str
 ) -> None:
-    """Run, not read: the driver keeps the release it finds when it certifies,
-    so a cut that differs in one setting stops before the driver runs, whether
-    the root was named or is the cut's default. The same cut resumes."""
-    new_root = tmp_path / "dense-root-sparse-cut-57240"
-    named = {"SPARSE_CUT_RUN_ROOT": str(new_root)}
-    earlier = {**named, setting: value}
-    first, paths = _sparse_cut(
-        tmp_path, driver=_driver_that_keeps_a_release(), env=earlier
-    )
-    release = _certified_release(first)
-    assert f"BUILDS {release}" in first.stdout
-    settings = (new_root / "route_a.sparse_cut.env").read_bytes()
-
-    changed = _run_sparse_cut(
-        tmp_path, paths["dense"], env=named if root == "named" else {}
-    )
-    _assert_refused_before_the_driver(changed)
-    assert (new_root / "route_a.sparse_cut.env").read_bytes() == settings
-
-    again = _run_sparse_cut(tmp_path, paths["dense"], env=earlier)
-    assert _certified_release(again) == release
-    assert "BUILDS" not in again.stdout
-
-
-@pytest.mark.parametrize("state", ["finished", "running", "failed"])
-def test_a_sparse_cut_refuses_the_release_a_stopped_driver_left(
-    tmp_path: Path, state: str
-) -> None:
-    """A supervisor outlives its driver, and the next driver keeps what it
-    finishes, so a release needs no acceptance marker to be compared."""
-    named = {"SPARSE_CUT_RUN_ROOT": str(tmp_path / "cut-root")}
-    fenced = {**named, "SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "1"}
-    first, paths = _sparse_cut(
-        tmp_path, driver=_driver_that_keeps_a_release(), env=fenced
-    )
-    _certified_release(first)
-    (supervisor,) = (tmp_path / "cut-root").glob("run-*/release-sup")
-    (supervisor / "ACCEPTED").unlink()
-    if state == "running":
-        (supervisor / "RESULT.json").unlink()
-    if state == "failed":
-        (supervisor / "RESULT.json").write_text(
-            '{\n "returncode": 1,\n "refusal": null\n}\n'
-        )
-
-    changed = _run_sparse_cut(tmp_path, paths["dense"], env=named)
-    _assert_refused_before_the_driver(changed)
-    again = _run_sparse_cut(tmp_path, paths["dense"], env=fenced)
-    _certified_release(again)
-    assert ("BUILDS" in again.stdout) == (state != "finished")
+    """Run, not read: in a root named for both, a cut without the setting (an
+    enforced one after a fenced one) stops before certification. The same cut
+    resumes."""
+    dense, env, _, release = _kept_cut(tmp_path, **{setting: value})
+    other = {name: text for name, text in env.items() if name != setting}
+    refused = _run_sparse_cut(tmp_path, dense, env=other)
+    _assert_refused_by_the_driver(refused, "with other release settings than")
+    assert "SPARSE_CUT_RUN_ROOT" in refused.stdout
+    # The log says what differs, and which settings file each start read.
+    log = (tmp_path / "cut-root" / "route_a.log").read_text()
+    differs = "--fence-ssi-adult-bands" if setting.endswith("BANDS") else value
+    assert f"\n< {differs}\n" in log
+    assert set(re.findall(r" settings: (\S+)$", log, re.M)) == {
+        str(path) for path in (tmp_path / "cut-root").glob("route_a.sparse_cut.*")
+    }
+    again = _run_sparse_cut(tmp_path, dense, env=env)
+    assert _certified(again, built=False) == release
 
 
 @pytest.mark.parametrize(
-    "record", [None, "not json", '{"argv": null}', '{"argv": ["other.py"]}']
+    ("change", "reason"),
+    [
+        ("register", "with other release inputs than"),
+        ("arguments", "with other release settings than"),
+        ("moved", "with other release settings than"),
+        ("base", "started on a base with sha256"),
+    ],
 )
-def test_a_sparse_cut_refuses_an_accepted_release_whose_command_is_unreadable(
-    tmp_path: Path, record: str | None
+def test_a_sparse_cut_never_certifies_a_release_that_read_other_inputs(
+    tmp_path: Path, change: str, reason: str
 ) -> None:
-    first, paths = _sparse_cut(tmp_path, driver=_driver_that_keeps_a_release())
-    _certified_release(first)
-    (command,) = tmp_path.glob("dense-root-sparse-cut-57240/run-*/release-sup/COMMAND*")
-    command.unlink()
-    if record is not None:
-        command.write_text(record)
-    again = _run_sparse_cut(tmp_path, paths["dense"])
-    _assert_refused_before_the_driver(again)
-    assert "cannot read what the release ran" in again.stderr
-
-
-@pytest.mark.parametrize("change", ["base", "replaced", "arguments", "register"])
-def test_a_sparse_cut_refuses_a_release_cut_from_another_dense_release(
-    tmp_path: Path, change: str
-) -> None:
-    """The cut's own settings are the same: the dense run named is another, its
-    base was replaced in place, or its release arguments or the tail register
-    changed since."""
-    named = {"SPARSE_CUT_RUN_ROOT": str(tmp_path / "cut-root")}
-    first, paths = _sparse_cut(
-        tmp_path, driver=_driver_that_keeps_a_release(), env=named
-    )
-    _certified_release(first)
-    dense = paths["dense"]
+    """The cut's own settings are the same: the tail register was edited in
+    place and its pin with it, the dense release's arguments changed, the dense
+    run moved, or another dense run is named."""
+    settings = tmp_path / "route_a.env"
+    dense, env, run, release = _kept_cut(tmp_path, QRF_TAIL_EXCLUSIONS="/t.json")
+    before = {path: path.read_text() for path in (settings, run / "base.sha256")}
     config = json.loads((dense / "release-config.json").read_text())
-    if change == "base":
-        dense = _accepted_base_run(tmp_path / "other-dense", payload=b"other\n")
-    elif change == "replaced":
-        (dense / "base.sha256").write_text(f"{'d' * 64}  base.h5\n")
-    elif change == "register":
-        with (tmp_path / "route_a.env").open("a") as settings:
-            settings.write("QRF_TAIL_EXCLUSIONS=/tail-register.json\n")
+    named = dense
+    if change == "register":
+        with settings.open("a") as handle:
+            handle.write(f"QRF_TAIL_EXCLUSIONS_SHA={'d' * 64}\n")
+    elif change == "arguments":
+        argv = [word for word in config["argv"] if word != "--scf-education-debt"]
+        (dense / "release-config.json").write_text(json.dumps({"argv": argv}))
+    elif change == "moved":
+        named = dense.rename(tmp_path / "moved-run")
     else:
-        config["argv"].remove("--scf-education-debt")
+        named = _accepted_base_run(tmp_path / "other-dense", payload=b"other\n")
+        (named / "release-config.json").write_text(json.dumps(config))
+    refused = _run_sparse_cut(tmp_path, named, env=env)
+    _assert_refused_by_the_driver(refused, reason)
+    assert (run / "base.sha256").read_text() == before[run / "base.sha256"]
+
+    if change == "moved":
+        named.rename(dense)
+    settings.write_text(before[settings])
     (dense / "release-config.json").write_text(json.dumps(config))
-    for args in ((), ("--resolve",)):
-        changed = _run_sparse_cut(tmp_path, dense, args=args, env=named)
-        _assert_refused_before_the_driver(changed)
+    again = _run_sparse_cut(tmp_path, dense, env=env)
+    assert _certified(again, built=False) == release
 
 
-def test_a_sparse_cut_resumes_when_its_dense_run_has_moved(tmp_path: Path) -> None:
-    """The base is told by its digest, not by where the dense run is."""
-    named = {"SPARSE_CUT_RUN_ROOT": str(tmp_path / "cut-root")}
-    first, paths = _sparse_cut(
-        tmp_path, driver=_driver_that_keeps_a_release(), env=named
-    )
-    release = _certified_release(first)
-    (tmp_path / "moved").mkdir()
-    moved = paths["dense"].rename(tmp_path / "moved" / paths["dense"].name)
-    again = _run_sparse_cut(tmp_path, moved, env=named)
-    assert _certified_release(again) == release
-    assert "BUILDS" not in again.stdout
-
-
-def test_a_sparse_cut_refuses_while_a_supervisor_is_starting_a_release(
+def test_a_refused_restart_leaves_the_base_the_release_ran_on_on_record(
     tmp_path: Path,
 ) -> None:
-    """The supervisor records the command a moment after it starts, and the
-    next driver keeps what it finishes."""
-    first, paths = _sparse_cut(tmp_path, driver=_driver_that_keeps_a_release())
-    _certified_release(first)
-    (supervisor,) = tmp_path.glob("dense-root-sparse-cut-57240/run-*/release-sup")
-    for name in ("ACCEPTED", "COMMAND.json", "RESULT.json"):
-        (supervisor / name).unlink()
+    """A base replaced in place, with an older file, is refused before and
+    after the dense run records it, and neither refusal rewrites this run's
+    own record. The first base, restored, is accepted again."""
+    dense, env, run, release = _kept_cut(tmp_path)
+    base = dense / "base-out" / "base_populace_us_2024_puf_support.h5"
+    first, record = base.read_bytes(), (run / "base.sha256").read_text()
+    dense_record = (dense / "base.sha256").read_text()
+
+    base.write_bytes(b"another base\n")
+    os.utime(base, (0, 0))
+    refused = _run_sparse_cut(tmp_path, dense, env=env)
+    _assert_refused_by_the_driver(refused, "base.sha256 recorded")
+    assert (run / "base.sha256").read_text() == record
+
+    other = hashlib.sha256(b"another base\n").hexdigest()
+    (dense / "base.sha256").write_text(f"{other}  {base}\n")
+    refused = _run_sparse_cut(tmp_path, dense, env=env)
+    _assert_refused_by_the_driver(refused, "started on a base with sha256")
+    assert (run / "base.sha256").read_text() == record
+
+    base.write_bytes(first)
+    (dense / "base.sha256").write_text(dense_record)
+    again = _run_sparse_cut(tmp_path, dense, env=env)
+    assert _certified(again, built=False) == release
+
+
+def test_a_sparse_cut_compares_the_release_a_stopped_driver_left(
+    tmp_path: Path,
+) -> None:
+    """A supervisor outlives its driver, and the next driver accepts what it
+    finished, so that release is compared too, and again on the next start."""
+    dense, fenced, run, release = _kept_cut(
+        tmp_path, SPARSE_CUT_FENCE_SSI_ADULT_BANDS="1"
+    )
+    (run / "release-sup" / "ACCEPTED").unlink()
+    enforced = {**fenced, "SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "0"}
+    for _ in range(2):
+        refused = _run_sparse_cut(tmp_path, dense, env=enforced)
+        _assert_refused_by_the_driver(refused, "with other release settings than")
+    again = _run_sparse_cut(tmp_path, dense, env=fenced)
+    assert _certified(again, built=False) == release
+
+
+def test_a_sparse_cut_compares_a_running_release_before_it_waits(
+    tmp_path: Path,
+) -> None:
+    """A release can run for days, so a start with another command or other
+    inputs stops at once. The same cut waits for it, and so does a start that
+    finds no command recorded yet."""
+    dense, env, run, _ = _kept_cut(tmp_path, QRF_TAIL_EXCLUSIONS="/t.json")
+    supervisor = run / "release-sup"
+    (supervisor / "ACCEPTED").unlink()
+    (supervisor / "RESULT.json").unlink()
     script = tmp_path / "supervise.py"
     script.write_text("print(flush=True)\ninput()\n")
-    starting = subprocess.Popen(
+    running = subprocess.Popen(
         [sys.executable, str(script), str(supervisor), "config.json"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     )
     try:
-        assert starting.stdout is not None
-        starting.stdout.readline()
-        _assert_refused_before_the_driver(_run_sparse_cut(tmp_path, paths["dense"]))
+        assert running.stdout is not None
+        running.stdout.readline()
+        for name, value, reason in (
+            ("SPARSE_CUT_FENCE_SSI_ADULT_BANDS", "1", "other release settings than"),
+            ("QRF_TAIL_EXCLUSIONS_SHA", "d" * 64, "other release inputs than"),
+        ):
+            refused = _run_sparse_cut(tmp_path, dense, env={**env, name: value})
+            _assert_refused_by_the_driver(refused, reason)
+            assert "WAITS FOR release" not in refused.stdout
+        same = _run_sparse_cut(tmp_path, dense, env=env)
+        assert "WAITS FOR release" in same.stdout, same.stdout + same.stderr
+        (supervisor / "COMMAND.json").unlink()
+        early = _run_sparse_cut(tmp_path, dense, env=env)
+        assert "WAITS FOR release" in early.stdout, early.stdout + early.stderr
     finally:
-        starting.communicate(b"\n", timeout=20)
-    _certified_release(_run_sparse_cut(tmp_path, paths["dense"]))
+        running.communicate(b"\n", timeout=20)
 
 
-def test_a_sparse_cut_resumes_without_staging_and_after_a_refused_admission(
-    tmp_path: Path,
+@pytest.mark.parametrize("ended", ["failed", "refused admission"])
+def test_a_release_without_a_build_is_followed_by_one_with_this_cuts_settings(
+    tmp_path: Path, ended: str
 ) -> None:
-    """--no-staging comes from the settings, not from the cut, and a release
-    whose supervisor refused to start it ran nothing to compare."""
-    unstaged = {"ROUTE_A_STAGING": "0"}
-    first, paths = _sparse_cut(
-        tmp_path, driver=_driver_that_keeps_a_release(), env=unstaged
-    )
-    release = _certified_release(first)
-    (supervisor,) = tmp_path.glob("dense-root-sparse-cut-57240/run-*/release-sup")
-    assert (
-        "--no-staging" in json.loads((supervisor / "COMMAND.json").read_text())["argv"]
-    )
-    again = _run_sparse_cut(tmp_path, paths["dense"], env=unstaged)
-    assert _certified_release(again) == release
+    """A release that failed, or never started, is not kept: the next one runs
+    with the settings given now, on the base the root started on."""
+    dense, fenced, run, _ = _kept_cut(tmp_path, SPARSE_CUT_FENCE_SSI_ADULT_BANDS="1")
+    enforced = {**fenced, "SPARSE_CUT_FENCE_SSI_ADULT_BANDS": "0"}
+    supervisor = run / "release-sup"
+    (supervisor / "ACCEPTED").unlink()
+    if ended == "failed":
+        result = '{\n "returncode": 1,\n "refusal": null\n}\n'
+    else:
+        (supervisor / "COMMAND.json").unlink()
+        result = '{\n "status": "REFUSED_ADMISSION"\n}\n'
+    (supervisor / "RESULT.json").write_text(result)
 
-    for name in ("ACCEPTED", "COMMAND.json"):
-        (supervisor / name).unlink()
-    (supervisor / "RESULT.json").write_text('{\n "status": "REFUSED_ADMISSION"\n}\n')
-    retried = _run_sparse_cut(tmp_path, paths["dense"], env=unstaged)
-    _certified_release(retried)
-    assert "BUILDS" in retried.stdout
+    config = (dense / "release-config.json").read_text()
+    other = _accepted_base_run(tmp_path / "other-dense", payload=b"other\n")
+    (other / "release-config.json").write_text(config)
+    refused = _run_sparse_cut(tmp_path, other, env=enforced)
+    _assert_refused_by_the_driver(refused, "started on a base with sha256")
+
+    _certified(_run_sparse_cut(tmp_path, dense, env=enforced), built=True)
+    ran = json.loads((supervisor / "COMMAND.json").read_text())["argv"]
+    assert "--fence-ssi-adult-bands" not in ran
+    refused = _run_sparse_cut(tmp_path, dense, env=fenced)
+    _assert_refused_by_the_driver(refused, "with other release settings than")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "reason"),
+    [
+        ("release-sup/COMMAND.json", None, "cannot read the release id"),
+        ("release-sup/COMMAND.json", "not json", "cannot read the release id"),
+        ("release-sup/COMMAND.json", '{"argv": null}', "cannot read the release id"),
+        (
+            "release-sup/COMMAND.json",
+            '{"argv": ["--release-id", "x"]}',
+            "with other release settings than",
+        ),
+        ("release-inputs.key", None, "release-inputs.key is missing"),
+        ("release-inputs.key", "", "with other release inputs than"),
+    ],
+)
+def test_a_sparse_cut_refuses_a_release_it_cannot_compare(
+    tmp_path: Path, name: str, text: str | None, reason: str
+) -> None:
+    dense, env, run, _ = _kept_cut(tmp_path)
+    (run / name).unlink()
+    if text is not None:
+        (run / name).write_text(text)
+    refused = _run_sparse_cut(tmp_path, dense, env=env)
+    _assert_refused_by_the_driver(refused, reason)
+
+
+def test_a_sparse_cut_resumes_without_staging(tmp_path: Path) -> None:
+    """--no-staging comes from the settings, before the cut's arguments."""
+    dense, env, run, release = _kept_cut(tmp_path, ROUTE_A_STAGING="0")
+    command = json.loads((run / "release-sup" / "COMMAND.json").read_text())
+    assert "--no-staging" in command["argv"]
+    again = _run_sparse_cut(tmp_path, dense, env=env)
+    assert _certified(again, built=False) == release
+
+
+@pytest.mark.parametrize("step", ["mkdir", "sleep"])
+def test_a_driver_stops_when_another_start_took_its_lock(
+    tmp_path: Path, step: str
+) -> None:
+    """Run, not read: of two starts at once, the other one takes the lock here
+    after this one's mkdir, before it writes its pid, or after that, before
+    its second look. Either way this one stops, and the other's pid stays."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("LOCK=$RUN_ROOT/.route_a.lock\n")
+    end = source.index('rm -f "$RUN_ROOT/ROUTE_A_FAILED"', start)
+    script = f"set -u\nRUN_ROOT={shlex.quote(str(tmp_path))}\nsleep() {{ :; }}\n"
+    script += f'{step}() {{ command {step} "$@" && echo other > "$LOCK/pid"; }}\n'
+    script += source[start:end] + "echo HOLDS\n"
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 75, result.stdout + result.stderr
+    assert "HOLDS" not in result.stdout
+    assert (tmp_path / ".route_a.lock" / "pid").read_text() == "other\n"
+
+
+def test_two_cuts_started_at_once_in_one_root_never_mix(tmp_path: Path) -> None:
+    """Each start writes a settings file of its own, so its driver runs the
+    cut it announced, and the driver's lock lets one of the two through."""
+    _, paths = _sparse_cut(
+        tmp_path, driver=_driver_that_keeps_a_release(), args=("--help",)
+    )
+    together, root = tmp_path / "together", tmp_path / "cut-root"
+    together.mkdir()
+
+    def start(fence: str) -> subprocess.CompletedProcess[str]:
+        env = {"SPARSE_CUT_RUN_ROOT": str(root), "TOGETHER": str(together)}
+        env["SPARSE_CUT_FENCE_SSI_ADULT_BANDS"] = fence
+        return _run_sparse_cut(tmp_path, paths["dense"], env=dict(env))
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(start, ("0", "1")))
+    for fenced, result in enumerate(results):
+        (ran,) = re.findall(r"^DRIVER RUNS (.*)$", result.stdout, re.M)
+        assert ("--fence-ssi-adult-bands" in ran) == bool(fenced)
+        assert f"bands are {'fenced' if fenced else 'enforced'}" in result.stdout
+    assert len(list(root.glob("route_a.sparse_cut.*"))) == 2
+    # Each start's file has a name of its own before its content names it too.
+    script = (ROUTE_A_TOOLS / "sparse_cut.sh").read_text(encoding="utf-8")
+    assert "WRITTEN=$NEW_ROOT/route_a.sparse_cut.$$.tmp\n" in script
+    # The second one finds the lock held or, when it was slow, the release that
+    # the first one left.
+    codes = [result.returncode for result in results]
+    assert sorted(codes) in ([0, 75], [0, 1]), results
+    winner = codes.index(0)
+    _certified(results[winner], built=True)
+    (command,) = root.glob("run-*/release-sup/COMMAND.json")
+    ran = json.loads(command.read_text())["argv"]
+    assert ("--fence-ssi-adult-bands" in ran) == bool(winner)
+    assert not (root / ".route_a.lock").exists()
+
+
+@pytest.mark.parametrize("must_match", [None, "1"])
+def test_a_dense_build_is_certified_uncompared_unless_it_must_match(
+    tmp_path: Path, must_match: str | None
+) -> None:
+    """Run, not read: by default --certify certifies the accepted build as it
+    is, though its settings changed and its inputs key is gone, and verifies
+    no input again."""
+    driver = write_executable(tmp_path / "route_a.sh", _driver_that_keeps_a_release())
+    run = tmp_path / "root" / f"run-{'1' * 12}"
+    for name, text in {
+        "base-sup/ACCEPTED": "returncode=0 2026-12-20 10:00:00\n",
+        "base-out/base_populace_us_2024_puf_support.h5": "base\n",
+        "release-sup/ACCEPTED": "returncode=0 2026-12-20 19:00:00\n",
+        "release-sup/COMMAND.json": '{"argv": ["--release-id", "dense"]}',
+        "release-out/dense/build_record.json": "{}",
+    }.items():
+        (run / name).parent.mkdir(parents=True, exist_ok=True)
+        (run / name).write_text(text)
+    settings = {
+        "RUN_ROOT": str(run.parent),
+        "COMMIT": "1" * 40,
+        "FEED": "/feed.jsonl",
+        "RELEASE_EXTRA_ARGS": "--dense-default-dataset",
+        "ROUTE_A_CERTIFY": "1",
+        "ROUTE_A_CERTIFY_TIER": "certified",
+        "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "",
+        **({} if must_match is None else {"RELEASE_MUST_MATCH": must_match}),
+    }
+    (tmp_path / "route_a.env").write_text(
+        "".join(f"{name}={shlex.quote(value)}\n" for name, value in settings.items())
+    )
+    result = subprocess.run(
+        ["bash", str(driver)],
+        env={
+            "PATH": os.environ["PATH"],
+            "ROUTE_A_ENV": str(tmp_path / "route_a.env"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if must_match is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "CERTIFIES dense" in result.stdout
+        assert "inputs: not hashed again" in result.stdout
+        assert "VERIFIES INPUTS" not in result.stdout
+    else:
+        assert "VERIFIES INPUTS" in result.stdout
+        _assert_refused_by_the_driver(result, "with other release settings than")
 
 
 def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:

@@ -98,6 +98,12 @@ case "$ROUTE_A_STAGING" in 0|1) ;; *) echo "ROUTE_A_STAGING must be 0 or 1" >&2;
 : "${ROUTE_A_CERTIFY=0}"
 [ "$CERTIFY_FLAG" = 1 ] && ROUTE_A_CERTIFY=1
 case "$ROUTE_A_CERTIFY" in 0|1) ;; *) echo "ROUTE_A_CERTIFY must be 0 or 1" >&2; exit 64 ;; esac
+# 1 makes a run that certifies treat an accepted release as a rerun that only
+# builds does: it verifies the release's inputs again, and stops unless the
+# release ran with this run's command and inputs. sparse_cut.sh sets it. 0
+# certifies the accepted release as it is.
+: "${RELEASE_MUST_MATCH:=0}"
+case "$RELEASE_MUST_MATCH" in 0|1) ;; *) echo "RELEASE_MUST_MATCH must be 0 or 1" >&2; exit 64 ;; esac
 # The tier certification chooses (microcosm#1585 item 11): certified, into the
 # national release, or evidence, into the evidence release, with the per-run
 # owners file ROUTE_A_EVIDENCE_FAILURE_OWNERS (an absolute path) checked ahead
@@ -896,6 +902,39 @@ release_inputs_key() {
   } | openssl dgst -sha256 -r | cut -c1-64
 }
 
+# Stops the run unless release $RID, which it would keep, was started with this
+# run's command and inputs: kept with others, it would pass for this run's
+# without a word (review of #1681). A sample rerun builds again in a sample run
+# directory of its own, since --rebuild is a mode of its own.
+refuse_other_release() {
+  local REBUILD_ADVICE inputs_now
+  if [ "$MODE" = sample ]; then
+    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
+  elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
+    REBUILD_ADVICE="build with these in another run root (RUN_ROOT; SPARSE_CUT_RUN_ROOT for sparse_cut.sh)"
+  else
+    REBUILD_ADVICE="rerun with --rebuild to build again with these"
+  fi
+  release_command
+  if ! release_ran "${RELEASE_ARGV[@]}"; then
+    if [ "$RELEASE_MUST_MATCH" = 1 ]; then
+      log "the arguments that differ, < build $RID's and > this run's:"
+      "$PY" -c 'import json,sys; print(*json.load(open(sys.argv[1]))["argv"], sep="\n")' "$RUN/release-sup/COMMAND.json" \
+        | diff - <(printf '%s\n' "${RELEASE_ARGV[@]}") | tee -a "$LOG"
+    fi
+    fail "build $RID was started with other release settings than this run's (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
+  fi
+  if [ -f "$RUN/release-inputs.key" ]; then
+    inputs_now=$(release_inputs_key) || fail "cannot digest the release's inputs"
+    [ "$inputs_now" = "$(cat "$RUN/release-inputs.key")" ] \
+      || fail "build $RID was started with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since: $REBUILD_ADVICE, or restore them"
+  elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
+    fail "build $RID cannot be compared with this run's release inputs, since $RUN/release-inputs.key is missing: $REBUILD_ADVICE, or restore it"
+  else
+    log "release inputs not compared: $RUN/release-inputs.key predates this driver"
+  fi
+}
+
 # The probe's arguments, one per line, from the build record: the export,
 # then its reference. A build that passed its gates is its own reference
 # (its build directory). A failed build is no reference, nor is one whose
@@ -983,13 +1022,19 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
   mkdir "$LOCK" || { echo "cannot take $LOCK" >&2; exit 75; }
 fi
-echo $$ > "$LOCK/pid"
+# Two starts at once can each find no live driver in the lock and take it. A
+# start never writes its pid over another's, and the one whose pid is there a
+# second later holds the lock.
+( set -C; echo $$ > "$LOCK/pid" ) 2>/dev/null || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
+sleep 1
+[ "$(cat "$LOCK/pid" 2>/dev/null)" = $$ ] || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
 trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' EXIT
 rm -f "$RUN_ROOT/ROUTE_A_FAILED"
 # A sample run's hand-over holds only for the run that wrote it.
 [ "$MODE" = sample ] && rm -f "$RUN_ROOT/ROUTE_A_SAMPLED.json"
 
 log "route A driver start (pid $$)"
+log "settings: $ROUTE_A_ENV"
 if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
   log "--sample: draws no sample; builds the release without staging on the sample another run drew ($SAMPLE_FRACTION of $SAMPLE_BASE_H5, seed $SAMPLE_SEED), whose receipt is $SAMPLE_DRAWN_RECEIPT; every stage is stopped at the memory budget"
 elif [ "$MODE" = sample ]; then
@@ -1002,9 +1047,10 @@ PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}
 refuse_bad_release_args
 # Certifying an accepted build reads none of the raw inputs, which the build
 # verified when it ran, so they are not hashed again (microcosm#1585 item 11,
-# PR 4a).
+# PR 4a). RELEASE_MUST_MATCH=1 compares the release's inputs by their pins, so
+# they are.
 CERTIFY_ONLY=0
-if [ "$ROUTE_A_CERTIFY" = 1 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
+if [ "$ROUTE_A_CERTIFY" = 1 ] && [ "$RELEASE_MUST_MATCH" = 0 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
   CERTIFY_ONLY=1
 fi
 # --probe reads the written build alone, so it needs an accepted one, and
@@ -1292,8 +1338,9 @@ PROBE_STAGES=take_up_participation,reform_coverage_smoke,reform_validation,demog
 resolve_export_mass_reference() {
   local recorded build selection
   if [ ! -f "$REFERENCE_DIR/reference.json" ]; then
-    [ "$CERTIFY_ONLY" = 0 ] \
-      || fail "export input-mass reference: $REFERENCE_DIR holds none, so the accepted build's release inputs cannot be compared; the run that built it resolved one there"
+    if [ "$CERTIFY_ONLY" = 1 ] || { [ "$RELEASE_MUST_MATCH" = 1 ] && release_kept; }; then
+      fail "export input-mass reference: $REFERENCE_DIR holds none, so the accepted build's release inputs cannot be compared; the run that built it resolved one there"
+    fi
     if [ -n "$REFERENCE_BUILD" ]; then
       log "export input-mass reference: resolving the listed build $REFERENCE_BUILD into $REFERENCE_DIR"
     else
@@ -1498,16 +1545,23 @@ elif ! stage_done base; then
   run_stage base 0
 fi
 [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
-if [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
+if [ -n "${BASE_FROM_RUN:-}" ]; then
+  # Another run's base is hashed on every start. This run records its digest
+  # once and never rewrites it: a base replaced since is refused, and the
+  # record still names the one this run's accepted stages read.
+  BASE_NOW=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
+  FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
+  [ "$BASE_NOW" = "$FROM_BASE_SHA" ] \
+    || fail "$BASE_H5 hashes to $BASE_NOW, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"
+  [ -f "$RUN/base.sha256" ] || echo "$BASE_NOW  $BASE_H5" > "$RUN/base.sha256"
+elif [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
   BASE_SHA=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
   echo "$BASE_SHA  $BASE_H5" > "$RUN/base.sha256"
 fi
 BASE_SHA=$(cut -c1-64 "$RUN/base.sha256")
 [[ $BASE_SHA =~ ^[0-9a-f]{64}$ ]] || fail "$RUN/base.sha256 holds no sha256; delete it and rerun"
-if [ -n "${BASE_FROM_RUN:-}" ]; then
-  FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
-  [ "$BASE_SHA" = "$FROM_BASE_SHA" ] \
-    || fail "$BASE_H5 hashes to $BASE_SHA, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"
+if [ -n "${BASE_FROM_RUN:-}" ] && [ "$BASE_NOW" != "$BASE_SHA" ]; then
+  fail "$RUN started on a base with sha256 $BASE_SHA, and $BASE_H5 hashes to $BASE_NOW: build on this base in another run root (RUN_ROOT; SPARSE_CUT_RUN_ROOT for sparse_cut.sh), or restore the earlier one"
 fi
 log "base H5 $BASE_H5 sha256 $BASE_SHA ($(file_bytes "$BASE_H5") bytes)"
 # A run on another run's base built none, so it has no base checkpoints to prune.
@@ -1550,6 +1604,13 @@ fi
 refuse_bad_release_args
 stage_done prefetch || run_stage prefetch 0
 REL_CKPT=$RUN/release-checkpoints
+# A release can run for days, so with RELEASE_MUST_MATCH=1 one that still runs
+# is compared before the wait, once its supervisor has recorded its command.
+if [ "$RELEASE_MUST_MATCH" = 1 ] && supervisor_running release \
+    && RID=$(accepted_release_id 2>/dev/null); then
+  REL_OUT=$RUN/release-out/$RID
+  refuse_other_release
+fi
 wait_prior_supervisor release
 RELEASE_PENDING=0
 if ! release_accepted; then
@@ -1639,26 +1700,12 @@ if ! stage_done release; then
 fi
 RID=$(accepted_release_id) || fail "cannot read the release id from release-sup/COMMAND.json"
 REL_OUT=$RUN/release-out/$RID
-# A rerun to build keeps an accepted build only for the settings it was built
-# with; with other settings it would otherwise keep that build without a word
-# (review of #1681). So does a sample rerun, which builds again in a sample
-# run directory of its own, since --rebuild is a mode of its own.
-if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then
-  if [ "$MODE" = sample ]; then
-    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
-  else
-    REBUILD_ADVICE="rerun with --rebuild to build again with these"
-  fi
-  release_command
-  release_ran "${RELEASE_ARGV[@]}" \
-    || fail "build $RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
-  if [ -f "$RUN/release-inputs.key" ]; then
-    inputs_now=$(release_inputs_key) || fail "cannot digest the release's inputs"
-    [ "$inputs_now" = "$(cat "$RUN/release-inputs.key")" ] \
-      || fail "build $RID was accepted with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since: $REBUILD_ADVICE, or restore them"
-  else
-    log "release inputs not compared: $RUN/release-inputs.key predates this driver"
-  fi
+# A rerun to build keeps an accepted build only for the settings and inputs it
+# was built with. So does a run that certifies with RELEASE_MUST_MATCH=1, before
+# it certifies.
+if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$RELEASE_PENDING" = 0 ] \
+    && { [ "$ROUTE_A_CERTIFY" != 1 ] || [ "$RELEASE_MUST_MATCH" = 1 ]; }; then
+  refuse_other_release
 fi
 # The release tool builds and stops: its build record is what certification
 # reads (microcosm#1585 item 11, PR 4a). A build has no tier, so it writes its
