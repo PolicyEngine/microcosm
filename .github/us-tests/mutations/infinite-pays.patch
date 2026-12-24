@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: an infinite amount is no payment
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1492,7 +1492,7 @@
+     homeowner = person_tenure.isin(_HOMEOWNER_TENURES).to_numpy()
+     tax_file_owners = household_ids.isin(membership[tax_file & homeowner]).to_numpy()
+     tax_file_paying = household_ids.isin(
+-        membership[tax_file & np.isfinite(taxes) & (taxes > 0.0)]
++        membership[tax_file & (taxes > 0.0)]
+     ).to_numpy()
+     tax_file_owner_weight = float(weights[tax_file_owners].sum())
+     # None where the frame has no tax-file owners: there is no share to check.
