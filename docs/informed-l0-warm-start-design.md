@@ -78,7 +78,7 @@ silently misjoin across a rebuild.
 
 ### Selection-source manifest (committed, laptop-reproducible)
 
-To make the sparse default reproducible from `main` on a laptop **without**
+To make the selected support reproducible from `main` on a laptop **without**
 re-downloading the source H5 every time, the selection can be frozen once into a
 small committed JSON:
 
@@ -222,7 +222,7 @@ Because Phase 1 recovered a usable selection, run the sparse path against the Bu
 F base (`18833fb6…`) with the recovered frozen support and report income tax / SS /
 loss / within-10% versus the certified reference (0.044 / 94.7%) and cold-L0
 (0.119 / 50.2%). Detached compute (nohup + pidfile). If the run reproduces certified
-quality, the sparse default is once again buildable from `main`.
+quality, the selected support is once again buildable from `main`.
 
 ## Out of scope / deferred
 

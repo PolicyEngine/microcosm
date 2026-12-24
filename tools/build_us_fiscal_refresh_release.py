@@ -1950,8 +1950,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "to recover onto the base pool (microcosm#328). The base frame is "
             "reduced to exactly the source's records — matched by stable source "
             "identity (see --selection-join-key), not row order — before target "
-            "materialization and calibration. This reconstructs the certified "
-            "default's informed-L0/warm-start step as committed machinery. "
+            "materialization and calibration. The cut comes before calibration "
+            "and does not choose the calibration arm: Builds I, J and M to P "
+            "paired a selection source with --dense-default-dataset. --exact-k "
+            "refuses one. "
             "Mutually exclusive with --selection-source-manifest."
         ),
     )
@@ -1961,7 +1963,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional committed selection-source manifest JSON (produced by "
             "tools/build_us_selection_source_manifest.py) naming the frozen "
-            "support's record identities directly, so the sparse default is "
+            "support's record identities directly, so the selection is "
             "reproducible on a laptop without downloading the source H5. "
             "Mutually exclusive with --selection-source-h5."
         ),
@@ -25036,7 +25038,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # countable-resource assets, tips, education credits, ...) is absent from the
     # export entirely, so every reform binding through it silently scores ~$0
     # while mass and parity gates still pass. Runs on the calibrated export for
-    # BOTH the dense and sparse default paths (both reach this line). The SSI
+    # every calibration arm (--dense-default-dataset, --exact-k, or neither
+    # flag). The SSI
     # asset inputs ship as hard requirements with no exclusion, so this gate is
     # RED on today's asset-less artifacts by design (Deliverable 2 turns it
     # green); that is the gate doing its job, not a bug.
@@ -25098,8 +25101,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # microcosm#454: the calibrated ESI premium total over the anchor's
     # universe (every policyholder) against BEA NIPA 7.8 line 17 within tolerance,
     # red when the column is absent or zero-mass or the raw ASEC coverage
-    # columns are gone. Runs on the calibrated export for BOTH the dense and
-    # sparse default paths; the verdict ships as the esi_premiums gate
+    # columns are gone. Runs on the calibrated export for every
+    # calibration arm (--dense-default-dataset, --exact-k, or neither
+    # flag); the verdict ships as the esi_premiums gate
     # evidence, with the base and export signal verdicts beside it so a waived
     # assignment failure stays on the record.
     esi_premiums_anchor = _national_waiting_check(
@@ -26018,8 +26022,8 @@ def _certify_us_build(
         # before certification: the input coverage gate requires every probe's
         # binding inputs on the base and on the export, and the stored-input
         # gate checks the written H5. An error while the smoke scores still
-        # stops certification, as any error here does. Runs on both dense and
-        # sparse default paths (both reach this line).
+        # stops certification, as any error here does. Runs on every
+        # calibration arm (--dense-default-dataset, --exact-k, or neither flag).
         if not args.skip_reform_coverage_smoke:
             if telemetry is not None:
                 telemetry.stage(
