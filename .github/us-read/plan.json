@@ -1,0 +1,637 @@
+{
+ "p0": {
+  "pages": {
+   "23in11si.xls": "https://www.irs.gov/pub/irs-soi/23in11si.xls",
+   "23in14ar.xls": "https://www.irs.gov/pub/irs-soi/23in14ar.xls",
+   "23in55cmcsv.csv": "https://www.irs.gov/pub/irs-soi/23in55cmcsv.csv",
+   "25inweek47.xlsx": "https://www.irs.gov/pub/irs-soi/25inweek47.xlsx",
+   "23in41ts.xls": "https://www.irs.gov/pub/irs-soi/23in41ts.xls",
+   "23in42ts.xls": "https://www.irs.gov/pub/irs-soi/23in42ts.xls",
+   "23in43ts.xls": "https://www.irs.gov/pub/irs-soi/23in43ts.xls",
+   "shares.html": "https://taxfoundation.org/data/all/federal/who-pays-federal-income-taxes-tax-year-2023/",
+   "one.html": "https://budgetmodel.wharton.upenn.edu/p/2026-03-16-working-americans-tax-cut-act-revenue-and-distributional-effects/",
+   "two.html": "https://taxfoundation.org/research/all/federal/van-hollen-cory-booker-tax-cut-plans/",
+   "three.html": "https://budgetlab.yale.edu/research/senator-van-hollens-working-americans-tax-cut-act",
+   "law.pdf": "https://lawfilesext.leg.wa.gov/biennium/2025-26/Pdf/Bills/Senate%20Passed%20Legislature/6346-S.PL.pdf",
+   "fiscal.pdf": "https://www.sos.wa.gov/sites/default/files/2026-07/FIS%20-%20Initiative%20645%20-%20FINAL.pdf",
+   "book.pdf": "https://content.leg.colorado.gov/sites/default/files/2026-blue-book-en-accessible.pdf",
+   "lao.html": "https://lao.ca.gov/BallotAnalysis/Proposition?number=3&year=2026"
+  },
+  "words": {
+   "law.pdf": [
+    "credit"
+   ],
+   "book.pdf": [
+    "Amendment 87",
+    "graduated"
+   ]
+  }
+ },
+ "p1": {
+  "file": [
+   "s1",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z/populace_us_2024_acs_local.h5",
+   "3ce781c440a7f933b1d952ff4e9d9f65f4698c64b94d2fad165af0c662838d6c"
+  ],
+  "states": [
+   6,
+   53,
+   8,
+   30
+  ],
+  "groups": [
+   {
+    "states": [
+     53
+    ],
+    "piles": 5,
+    "tasks": [
+     {
+      "year": 2028,
+      "worlds": [
+       "base",
+       "wa"
+      ],
+      "wanted": [
+       "wa_income_tax",
+       "income_tax",
+       "wa_millionaires_tax",
+       "wa_capital_gains_tax",
+       "long_term_capital_gains"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   },
+   {
+    "states": [
+     8
+    ],
+    "piles": 4,
+    "tasks": [
+     {
+      "year": 2027,
+      "worlds": [
+       "base",
+       "co:2027"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "income_tax"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base",
+       "co:2024"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   },
+   {
+    "states": [
+     6
+    ],
+    "piles": 14,
+    "tasks": [
+     {
+      "year": 2031,
+      "worlds": [
+       "base",
+       "ca"
+      ],
+      "wanted": [
+       "ca_income_tax",
+       "income_tax"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   },
+   {
+    "states": [
+     30
+    ],
+    "piles": 2,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p2": {
+  "file": [
+   "s2",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-5e8944bfa-20261205T213746Z/microcosm_us_2024_acs_local.h5",
+   "c5c2f642e63c8e77ad958f60b8d6915401a396cd6d53c4d3e4f13c36ea243cc9"
+  ],
+  "states": [
+   6,
+   53,
+   8,
+   30
+  ],
+  "groups": [
+   {
+    "states": [
+     53
+    ],
+    "piles": 5,
+    "tasks": [
+     {
+      "year": 2028,
+      "worlds": [
+       "base",
+       "wa"
+      ],
+      "wanted": [
+       "wa_income_tax",
+       "income_tax",
+       "wa_millionaires_tax",
+       "wa_capital_gains_tax",
+       "long_term_capital_gains"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   },
+   {
+    "states": [
+     8
+    ],
+    "piles": 4,
+    "tasks": [
+     {
+      "year": 2027,
+      "worlds": [
+       "base",
+       "co:2027"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "income_tax"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base",
+       "co:2024"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   },
+   {
+    "states": [
+     6
+    ],
+    "piles": 16,
+    "tasks": [
+     {
+      "year": 2031,
+      "worlds": [
+       "base",
+       "ca"
+      ],
+      "wanted": [
+       "ca_income_tax",
+       "income_tax"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   },
+   {
+    "states": [
+     30
+    ],
+    "piles": 2,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p3": {
+  "file": [
+   "n1",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+   "6496cc4393d4d3c6574f76eca231de5898c803b9067645591fd5c4d3e65aee84"
+  ],
+  "report": [
+   6,
+   53,
+   8,
+   30
+  ],
+  "groups": [
+   {
+    "piles": 6,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     },
+     {
+      "year": 2026,
+      "worlds": [
+       "base",
+       "new:1",
+       "new:3"
+      ],
+      "wanted": [
+       "income_tax"
+      ]
+     },
+     {
+      "year": 2027,
+      "worlds": [
+       "base",
+       "sur:2027",
+       "two",
+       "gain"
+      ],
+      "wanted": [
+       "income_tax"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p4": {
+  "file": [
+   "n2",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/microcosm_us_2024.h5",
+   "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08"
+  ],
+  "report": [
+   6,
+   53,
+   8,
+   30
+  ],
+  "groups": [
+   {
+    "piles": 9,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     },
+     {
+      "year": 2026,
+      "worlds": [
+       "base",
+       "new:1",
+       "new:3",
+       "act:full",
+       "act:part"
+      ],
+      "wanted": [
+       "income_tax",
+       "income_tax_before_refundable_credits",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p5": {
+  "file": [
+   "n2",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/microcosm_us_2024.h5",
+   "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08"
+  ],
+  "groups": [
+   {
+    "piles": 9,
+    "tasks": [
+     {
+      "year": 2027,
+      "worlds": [
+       "base",
+       "sur:2027",
+       "two",
+       "gain"
+      ],
+      "wanted": [
+       "income_tax"
+      ]
+     },
+     {
+      "year": 2031,
+      "worlds": [
+       "base",
+       "sur:2031"
+      ],
+      "wanted": [
+       "income_tax"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p6": {
+  "file": [
+   "n1",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+   "6496cc4393d4d3c6574f76eca231de5898c803b9067645591fd5c4d3e65aee84"
+  ],
+  "groups": [
+   {
+    "piles": 6,
+    "tasks": [
+     {
+      "year": 2026,
+      "worlds": [
+       "base",
+       "new:3",
+       "act:full",
+       "act:part"
+      ],
+      "wanted": [
+       "income_tax",
+       "income_tax_before_refundable_credits",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p7": {
+  "file": [
+   "n3",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/microcosm_us_2024.h5",
+   "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864"
+  ],
+  "groups": [
+   {
+    "piles": 30,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     },
+     {
+      "year": 2026,
+      "worlds": [
+       "base",
+       "new:3",
+       "act:full",
+       "act:part"
+      ],
+      "wanted": [
+       "income_tax",
+       "income_tax_before_refundable_credits",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p8": {
+  "file": [
+   "s3",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-15dab735d-20261219T042828Z/microcosm_us_2024_acs_local.h5",
+   "27d7f9ce6ce1d9896cb68ad19b6f8a7462d0b297ef549f33b0a006d81f43f2ec"
+  ],
+  "states": [
+   53,
+   8
+  ],
+  "groups": [
+   {
+    "states": [
+     53
+    ],
+    "piles": 5,
+    "tasks": [
+     {
+      "year": 2028,
+      "worlds": [
+       "base",
+       "wa"
+      ],
+      "wanted": [
+       "wa_income_tax",
+       "income_tax",
+       "wa_millionaires_tax",
+       "wa_capital_gains_tax",
+       "long_term_capital_gains"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   },
+   {
+    "states": [
+     8
+    ],
+    "piles": 4,
+    "tasks": [
+     {
+      "year": 2027,
+      "worlds": [
+       "base",
+       "co:2027"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "income_tax"
+      ]
+     },
+     {
+      "year": 2024,
+      "worlds": [
+       "base",
+       "co:2024"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "p9": {
+  "file": [
+   "s1",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z/populace_us_2024_acs_local.h5",
+   "3ce781c440a7f933b1d952ff4e9d9f65f4698c64b94d2fad165af0c662838d6c"
+  ],
+  "floor": 450000,
+  "groups": [
+   {
+    "piles": 8,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
