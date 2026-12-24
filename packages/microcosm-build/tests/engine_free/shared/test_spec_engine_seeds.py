@@ -107,6 +107,7 @@ EXPECTED_HUMANITARIAN_LABELS = (
 )
 EXPECTED_LEGACY_V1_1_ADDITIONS = {
     "puf_rental_carriers",
+    "puf_farm_rent_carriers",
     "survey_rental_line_26",
     "immigration_arrival_year_draw",
     *(
@@ -125,6 +126,7 @@ AUDITED_SOURCE_BY_SITE = {
     ),
     "puf_clone_attachment": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_rental_carriers": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
+    "puf_farm_rent_carriers": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "survey_rental_line_26": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_archived_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_source_agi.py",
     "puf_live_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_aggregate_records.py",
@@ -600,7 +602,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 83
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 84
     child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
