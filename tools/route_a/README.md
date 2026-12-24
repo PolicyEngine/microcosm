@@ -91,7 +91,7 @@ All machine locations come from the settings file:
 | Setting | Purpose |
 | --- | --- |
 | `PE`, `MAIN`, `WT_ROOT` | PolicyEngine root, git repository used for fetching refs and creating worktrees, and detached build/preflight worktree parent |
-| `RUN_ROOT` | Driver lock, logs, input resolution, terminal hand-offs and `run-<12-character-commit>` directories |
+| `RUN_ROOT` | Driver lock, logs, input resolution, terminal hand-offs and `run-<12-character-commit>` directories. The driver uses the folder's own name, whatever link, doubled slash or letter case this setting reaches it by, and refuses a name with a line break. `BASE_FROM_RUN` is read the same way |
 | `CHAIN_ROOT`, `CHAIN_LOG` | Previous overnight chain's supervisor run parent and chain log |
 | `DISK_PATH` | Filesystem checked by the driver's free-space wait |
 | `UV`, `PYTHON` | uv executable and engine-free interpreter for the static parser check |
@@ -99,7 +99,7 @@ All machine locations come from the settings file:
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
 | `QRF_TAIL_EXCLUSIONS` | Optional tail exclusion register |
-| `RELEASE_MUST_MATCH` | Optional: `1` makes a run that certifies stop when the accepted release ran with another command or other inputs than this run's (see "Stages and gates"); `0`, the default, certifies it as it is |
+| `RELEASE_MUST_MATCH` | Optional: `1` makes a run that certifies stop when the accepted release ran with other release settings or inputs than this run's (see "Stages and gates"); `0`, the default, certifies it as it is |
 | `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
@@ -722,7 +722,8 @@ resume by completed checkpoint prefix. Failed release attempts get a new
 release ID while retaining the shared checkpoint root. A rerun without
 `--certify` or `--probe` keeps an accepted build only for the release
 settings it was built with: with others, which its
-`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`.
+`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`. Two
+paths that lead to one file are the same setting.
 It also compares `<run>/release-inputs.key`, the digest of what the
 release read by path when it was launched (the base H5, the release's
 pinned inputs and the export input-mass reference record), so a file replaced
@@ -734,9 +735,14 @@ another run's base still hashes that base, and stops when it changed. With
 `RELEASE_MUST_MATCH=1`, which `sparse_cut.sh` sets, a run that certifies checks
 the release's inputs against their pins and makes both comparisons first. A
 missing `release-inputs.key` or a missing export input-mass reference stops it
-too, and so does a release still running with another command or other inputs,
-which it doesn't wait for. When the commands differ, `route_a.log` lists the
-arguments that do.
+too, and so does a release still running with other settings or inputs, which it
+doesn't wait for. Of the two commands it compares the release tool's own
+arguments, without `--no-staging`. What starts the tool changes no build, so a
+finished release can still be certified with `ROUTE_A_STAGING=0`, or after the
+token helper or the driver's checkout moved. When the arguments differ,
+`route_a.log` lists the ones that do. A release that an earlier driver started,
+and that ended while this run prepared its own, is refused as well: this run
+then found no supervisor to wait for, and has replaced the digest of its inputs.
 `--rebuild` moves the accepted release, its probe and its
 `ROUTE_A_BUILT.json` aside (`*.set-aside-<time>`), so the release builds again on the accepted base
 under a new ID, and the dry run's settings key decides whether the dry run
@@ -872,7 +878,9 @@ that run's recorded release arguments (`release-config.json`), and sets:
   `-x<cap>`, `-tw<digest>` and `-ssi-fence` when the cap, per-target loss
   weights or the SSI fence are set, so a cut with other settings gets another
   root (the digest is the first 8 hex digits of the sha256 of the sorted
-  weight entries, so their order does not matter);
+  weight entries, so their order does not matter). When `SPARSE_CUT_FROM_RUN`
+  goes through a link, that is the root beside the link when it exists, and
+  otherwise the one beside the folder that the link leads to;
 - `BASE_FROM_RUN` to `SPARSE_CUT_FROM_RUN`;
 - `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
   `--dense-default-dataset` and without the retired
@@ -889,9 +897,8 @@ The settings it runs with are written to
 digits of the file's sha256, so two cuts with different settings of their own
 never share one. `route_a.log` names the file each start read. Of two starts at
 once in one root, the driver's lock lets one run, and the other exits 75.
-`SPARSE_CUT_RUN_ROOT` overrides the new root. The root may hold only letters,
-digits, `.`, `_`, `-` and `/`, since the driver looks for its supervisors with
-a pattern built from the path. A root holds one cut of a commit: before the
+`SPARSE_CUT_RUN_ROOT` overrides the new root. Its name may hold anything but a
+line break. A root holds one cut of a commit: before the
 driver certifies the release this commit left there, whether an earlier driver
 accepted it or a stopped driver's supervisor finished it, it compares the
 release's recorded command (`release-sup/COMMAND.json`) and the digest of its
@@ -900,7 +907,10 @@ basis, the SCF extract and the export input-mass reference) with this cut's. It
 stops when either differs or cannot be read, and an earlier certification is not
 reused either. A release that a stopped driver's supervisor is still running is
 compared before the driver waits for it. The command names every file by its
-path, so restart a cut from the same checkout, with the dense run where it was.
+path, so restart a cut with the dense run and the input files where they were,
+or with links left in their places. Another checkout of the same commit, a moved
+token helper or another `ROUTE_A_STAGING` is no other command: none of them
+changes the build.
 A release that ended without a build is never kept: the next one starts with
 this cut's settings, on the base the root started on. It can reuse the targets
 the first one compiled, which hold no setting of a cut. To change a setting once

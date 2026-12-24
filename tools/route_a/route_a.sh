@@ -139,7 +139,14 @@ if [ "$MODE" = sample ]; then
   [ -z "${BASE_FROM_RUN:-}" ] || { echo "BASE_FROM_RUN does not combine with --sample, which draws its base from SAMPLE_BASE_H5" >&2; exit 64; }
   ROUTE_A_STAGING=0
 fi
+for folder in RUN_ROOT BASE_FROM_RUN; do
+  case "${!folder:-}" in *$'\n'*) echo "$folder may not hold a line break" >&2; exit 64 ;; esac
+done
 mkdir -p "$RUN_ROOT"
+# From here on each folder has one name, however it was spelled (a doubled
+# slash, a link, another letter case): supervisor_running looks for the run
+# folder by its name. /bin/pwd, since bash 3.2's own keeps the letter case.
+RUN_ROOT=$(cd -- "$RUN_ROOT" && /bin/pwd -P) || { echo "cannot read RUN_ROOT" >&2; exit 64; }
 LOG=$RUN_ROOT/route_a.log
 : "${COMMIT:=}" "${REQUIRE_ON_MAIN:=1}" "${REQUIRE_SPM_ROLE:=1}" "${PREFLIGHT_COMMIT:=}"
 : "${PREFLIGHT_NEW_LINEAGE_ARGS:=}" "${EARLY_START_AFTER_HEAVY:=0}" "${PRUNE_BASE_CHECKPOINTS:=0}"
@@ -170,6 +177,7 @@ if [ -n "${BASE_FROM_RUN:-}" ]; then
   case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
   [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
   [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
+  BASE_FROM_RUN=$(cd -- "$BASE_FROM_RUN" && /bin/pwd -P) || { echo "cannot read BASE_FROM_RUN" >&2; exit 64; }
 fi
 # 1 stops after the base, the base preflight and the release config, before
 # the multi-day release, so the operator can dry-run the release's gates on
@@ -882,9 +890,41 @@ with open(recorded, encoding="utf-8") as handle:
 EOF
 }
 
-# 0 when the accepted release ran exactly the given release command.
+# 0 when the release that $RUN/release-sup records ran the given release
+# command; otherwise 1, and it prints the arguments that differ. Two paths that
+# lead to one file are the same argument. With RELEASE_MUST_MATCH=1 only what
+# changes the build counts: the release tool's own arguments, without
+# --no-staging. So a finished release can still be certified with staging
+# switched off, or after the token helper or the checkout moved.
 release_ran() {  # the release argv
-  stage_ran release "$@"
+  "$PY" - "${RELEASE_MUST_MATCH-0}" "$RUN/release-sup/COMMAND.json" "$@" <<'EOF'
+import difflib
+import json
+import os
+import sys
+
+must_match, recorded, *argv = sys.argv[1:]
+tool = "tools/build_us_fiscal_refresh_release.py"
+
+
+def compared(argv):
+    start = argv.index(tool) if tool in argv else 0
+    launcher, words = argv[:start], argv[start:]
+    if must_match == "1":
+        launcher, words = [], [word for word in words if word != "--no-staging"]
+    files = [os.path.realpath(word) if word.startswith("/") else word for word in words]
+    return launcher + words, launcher + files
+
+
+with open(recorded, encoding="utf-8") as handle:
+    ran, ran_as = compared(json.load(handle)["argv"])
+now, now_as = compared(argv)
+matcher = difflib.SequenceMatcher(None, ran_as, now_as, autojunk=False)
+for change, i, j, k, m in matcher.get_opcodes():
+    if change != "equal":
+        print(*(f"< {word}" for word in ran[i:j]), *(f"> {word}" for word in now[k:m]), sep="\n")
+sys.exit(ran_as != now_as)
+EOF
 }
 
 # The digest of what the release reads by path, beside its command: the
@@ -907,7 +947,7 @@ release_inputs_key() {
 # without a word (review of #1681). A sample rerun builds again in a sample run
 # directory of its own, since --rebuild is a mode of its own.
 refuse_other_release() {
-  local REBUILD_ADVICE inputs_now
+  local REBUILD_ADVICE inputs_now differs
   if [ "$MODE" = sample ]; then
     REBUILD_ADVICE="move $RUN aside to sample and build again with these"
   elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
@@ -916,11 +956,10 @@ refuse_other_release() {
     REBUILD_ADVICE="rerun with --rebuild to build again with these"
   fi
   release_command
-  if ! release_ran "${RELEASE_ARGV[@]}"; then
+  if ! differs=$(release_ran "${RELEASE_ARGV[@]}"); then
     if [ "$RELEASE_MUST_MATCH" = 1 ]; then
       log "the arguments that differ, < build $RID's and > this run's:"
-      "$PY" -c 'import json,sys; print(*json.load(open(sys.argv[1]))["argv"], sep="\n")' "$RUN/release-sup/COMMAND.json" \
-        | diff - <(printf '%s\n' "${RELEASE_ARGV[@]}") | tee -a "$LOG"
+      printf '%s\n' "$differs" | tee -a "$LOG"
     fi
     fail "build $RID was started with other release settings than this run's (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
   fi
@@ -1090,8 +1129,13 @@ result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
 # of an earlier, stopped driver with a return code run_stage accepts.
 stage_kept() { stage_done "$1" || result_accepted "$RUN/$1-sup" "$2" >/dev/null; }
 # A supervisor an earlier, stopped driver left running the stage, which this
-# driver waits for (wait_prior_supervisor) and whose result it keeps.
-supervisor_running() { pgrep -f "supervise\.py $RUN/$1-sup " >/dev/null 2>&1; }
+# driver waits for (wait_prior_supervisor) and whose result it keeps. The
+# folder's name is made literal for pgrep, which reads a pattern.
+supervisor_running() {
+  local folder
+  folder=$(printf '%s' "$RUN/$1-sup" | LC_ALL=C sed 's/[][\.*^$+?(){}|]/\\&/g')
+  pgrep -f "supervise\.py $folder " >/dev/null 2>&1
+}
 # A stage this run may start: neither kept nor still running.
 stage_will_start() { ! stage_kept "$1" "$2" && ! supervisor_running "$1"; }
 
@@ -1698,8 +1742,17 @@ if ! stage_done release; then
   fi
   run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
 fi
+STARTED_RID=${RID-}
 RID=$(accepted_release_id) || fail "cannot read the release id from release-sup/COMMAND.json"
 REL_OUT=$RUN/release-out/$RID
+# A release that an earlier start left running is waited for before this run
+# prepares one of its own. If its supervisor was not found (one folder mounted
+# under two names, no pgrep), it can end in the meantime, and run_stage keeps
+# it. This run has then replaced its inputs' key, so nothing can compare it.
+if [ "$RELEASE_MUST_MATCH" = 1 ] && [ "$RELEASE_PENDING" = 1 ] && [ "$RID" != "$STARTED_RID" ]; then
+  rm -f "$RUN/release-inputs.key"
+  fail "build $RID was not started by this run and ended while it prepared its own, so its inputs cannot be compared: build in another run root (RUN_ROOT; SPARSE_CUT_RUN_ROOT for sparse_cut.sh)"
+fi
 # A rerun to build keeps an accepted build only for the settings and inputs it
 # was built with. So does a run that certifies with RELEASE_MUST_MATCH=1, before
 # it certifies.

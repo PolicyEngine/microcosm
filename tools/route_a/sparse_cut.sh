@@ -21,7 +21,8 @@
 #                       -x<cap>, -tw<digest> and -ssi-fence when those are set
 #                       (SPARSE_CUT_RUN_ROOT overrides); the digest is the
 #                       first 8 hex digits of the sha256 of the sorted
-#                       per-target loss weights
+#                       per-target loss weights. Another name of a folder is
+#                       the same folder
 #   BASE_FROM_RUN       SPARSE_CUT_FROM_RUN (required), the dense run's
 #                       directory, run-<12-character commit> under its
 #                       RUN_ROOT: no base is built, and the release starts
@@ -48,9 +49,9 @@
 # own never share one; route_a.log names the file each start read. Rerunning it
 # resumes: accepted stages are skipped. A root holds one cut of a commit: with
 # RELEASE_MUST_MATCH=1, which the settings set, the driver stops before
-# certification when the release this commit left in RUN_ROOT ran with another
-# command or other inputs than this cut's. A release that ended without a build
-# is never kept, and the next one starts with this cut's settings.
+# certification when the release this commit left in RUN_ROOT ran with other
+# release settings or inputs than this cut's. A release that ended without a
+# build is never kept, and the next one starts with this cut's settings.
 #
 # At the end it packs the run's evidence (logs and JSON, no data files) into
 # $HOME/route-a-sparse-cut-evidence-<time>.tar.gz and prints the path.
@@ -141,8 +142,9 @@ for entry in entries:
         sys.exit(f"{name!r} is named twice")
     names.append(name)
 checked = ""
-found = glob.glob(os.path.join(dense_run, "release-out", "*", "build", "calibration_diagnostics.json"))
-found += glob.glob(os.path.join(dense_run, "release-out", "*", "calibration_diagnostics.json"))
+builds = os.path.join(glob.escape(dense_run), "release-out", "*")
+found = glob.glob(os.path.join(builds, "build", "calibration_diagnostics.json"))
+found += glob.glob(os.path.join(builds, "calibration_diagnostics.json"))
 if found:
     path = max(found, key=os.path.getmtime)
     with open(path) as handle:
@@ -167,7 +169,10 @@ if [ ${#TARGET_WEIGHTS[@]} -gt 0 ]; then
     || die "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be space-separated NAME@PERIOD=MULTIPLIER entries, each a row name of the dense build's calibration diagnostics with a positive multiplier, not '$TW_LIST'"
   { IFS= read -r TW_DIGEST; IFS= read -r TW_CHECKED; } <<< "$TW_CHECK"
 fi
+# The dense run's root, by the name given and by its own.
 FROM_ROOT=$(dirname -- "$FROM_RUN")
+DENSE_ROOT=$(cd -- "$FROM_RUN" && /bin/pwd -P) || die "cannot read $FROM_RUN"
+DENSE_ROOT=$(dirname -- "$DENSE_ROOT")
 # A cut with another household count, cap, per-target weights or fence gets a
 # root of its own by default. A named root can still hold another cut's
 # release, which the driver refuses (RELEASE_MUST_MATCH, below).
@@ -175,13 +180,16 @@ SUFFIX=-sparse-cut-$HOUSEHOLDS
 [ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
 [ -z "$TW_DIGEST" ] || SUFFIX+="-tw$TW_DIGEST"
 [ "$FENCE" = 0 ] || SUFFIX+=-ssi-fence
+# The default root is the one beside the name given, when it is there, and
+# otherwise the one beside the dense run's root itself: the same cut finds its
+# root again through a link to the dense run, and after a move that left one.
 NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
+[ -n "${SPARSE_CUT_RUN_ROOT:-}" ] || [ -d "$NEW_ROOT" ] || NEW_ROOT=$DENSE_ROOT$SUFFIX
 case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
 NEW_ROOT=${NEW_ROOT%/}
-# The driver finds its supervisors with a pattern built from this path.
-[[ "$NEW_ROOT" =~ ^[A-Za-z0-9._/-]+$ ]] || die "the run root may hold only letters, digits, '.', '_', '-' and '/', not $NEW_ROOT: set SPARSE_CUT_RUN_ROOT"
-[ "$NEW_ROOT" != "$FROM_ROOT" ] \
-  || die "the sparse cut needs a RUN_ROOT of its own, not the dense run's ($FROM_ROOT)"
+case "$NEW_ROOT$FROM_RUN" in *$'\n'*) die "neither the run root nor the dense run's directory may hold a line break" ;; esac
+[ ! "$NEW_ROOT" -ef "$DENSE_ROOT" ] \
+  || die "the sparse cut needs a RUN_ROOT of its own, not the dense run's ($DENSE_ROOT)"
 COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
   || die "cannot read the commit of the checkout at $SCRIPT_DIR"
 
