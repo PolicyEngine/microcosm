@@ -1774,7 +1774,9 @@ def test_old_base_and_resealed_gift_receipts_are_refused() -> None:
     )
     version = tail_module.PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN
     units = base.table("tax_unit")
-    for old in (units.drop(columns=version), units.assign(**{version: 2})):
+    # A base made before the last changes to its amounts has number 4.
+    older = [units.assign(**{version: number}) for number in (2, 3, 4)]
+    for old in (units.drop(columns=version), *older):
         stale = base.replace_tables(tax_unit=old)
         with pytest.raises(ValueError, match="Rebuild the base"):
             assert_puf_capital_gains_tail_survives_selection(stale, stale)
