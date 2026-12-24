@@ -1,0 +1,31 @@
+{
+ "p9": {
+  "file": [
+   "s1",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z/populace_us_2024_acs_local.h5",
+   "3ce781c440a7f933b1d952ff4e9d9f65f4698c64b94d2fad165af0c662838d6c"
+  ],
+  "floor": 450000,
+  "groups": [
+   {
+    "piles": 8,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "irs_employment_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains",
+       "income_tax_before_refundable_credits",
+       "income_tax",
+       "tax_unit_is_filer"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
