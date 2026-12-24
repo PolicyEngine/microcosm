@@ -70,6 +70,33 @@ def test_the_check_reads_the_remote_not_the_local_branch(checkout):
     assert not result.passed
 
 
+def test_a_commit_pushed_after_the_checkouts_last_fetch_passes(checkout, tmp_path):
+    # Another clone pushes to origin/main; the verifying checkout has neither
+    # the commit nor an origin/main that contains it until the check fetches.
+    other = tmp_path / "other-clone"
+    run_git(tmp_path, "clone", "--quiet", str(checkout.origin), str(other))
+    for key, value in (
+        ("user.name", "Verification test"),
+        ("user.email", "verification@example.invalid"),
+        ("commit.gpgsign", "false"),
+    ):
+        run_git(other, "config", key, value)
+    (other / "later.txt").write_text("merged later\n")
+    run_git(other, "add", "later.txt")
+    run_git(other, "commit", "--quiet", "-m", "a commit merged later")
+    run_git(other, "push", "--quiet", "origin", "main")
+    merged_later = run_git(other, "rev-parse", "HEAD")
+
+    result = build_commit_on_main(
+        {"build_commit": merged_later, "checkout": str(checkout.path)}
+    )
+
+    assert result.passed
+    assert run_git(checkout.path, "rev-parse", "refs/remotes/origin/main") == (
+        merged_later
+    )
+
+
 def test_another_fetch_while_the_check_runs_changes_nothing(checkout, monkeypatch):
     # Another process may fetch in the same checkout while the check runs (an
     # editor's background fetch, a pull of another branch); that rewrites

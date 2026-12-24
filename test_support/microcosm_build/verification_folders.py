@@ -39,7 +39,7 @@ from test_support.microcosm_build.stored_build_fixtures import (
     write_us_local_area_build,
     write_us_national_build,
 )
-from test_support.microcosm_data.hub_errors import missing_on_hub
+from test_support.microcosm_data.hub_errors import hub_unreachable, missing_on_hub
 
 #: The four releases the command verifies, by the case names the tests use.
 RELEASES: Mapping[str, str] = {
@@ -448,13 +448,21 @@ class BuildFolder:
 class FakeHub:
     """A release repository holding ``releases.json`` and build folders.
 
-    ``download`` has ``hf_hub_download``'s keywords. A file it doesn't hold
-    raises the Hub's 404; ``fail`` names files whose download raises
-    ``error`` instead. ``cached`` holds the copies an earlier read left in
-    the machine's Hugging Face cache: as ``hf_hub_download`` does when the
-    Hub can't answer (no network, a 401 or 403, a server error, offline
-    mode), a failing download of a cached file returns that copy without
-    raising, unless ``force_download`` is true.
+    ``download`` has ``hf_hub_download``'s keywords and answers as
+    huggingface_hub 1.18 does:
+
+    - A file it doesn't hold raises the Hub's 404; ``fail`` names files whose
+      download raises ``error`` instead.
+    - ``cached`` holds the copies an earlier read left in the machine's
+      default Hugging Face cache. When the Hub can't answer (no network, a
+      401 or 403, a server error, offline mode), a download that reads that
+      cache (no ``cache_dir``) returns the cached copy without raising.
+    - ``unanswered_once`` names files whose first request the Hub doesn't
+      answer. ``hf_hub_download`` asks once more when it has no cached copy
+      to fall back on, so the second request is answered.
+    - With ``force_download``, it neither falls back on a cached copy nor
+      asks again, and raises ``ValueError("Force download failed due to the
+      above error.")`` from the Hub's error.
     """
 
     def __init__(self, root: Path) -> None:
@@ -463,6 +471,7 @@ class FakeHub:
         self.downloads: list[str] = []
         self.fail: dict[str, BaseException] = {}
         self.cached: dict[str, Path] = {}
+        self.unanswered_once: set[str] = set()
 
     def add(self, repo_id: str, filename: str, path: Path) -> None:
         self.files[(repo_id, filename)] = path
@@ -477,14 +486,27 @@ class FakeHub:
         filename: str,
         repo_type: str = "dataset",
         force_download: bool = False,
+        cache_dir: str | Path | None = None,
         **_: Any,
     ) -> str:
         assert repo_type == "dataset"
         self.downloads.append(filename)
+        cached_copy = self.cached.get(filename) if cache_dir is None else None
+        unanswered: BaseException | None = None
         if filename in self.fail:
-            if filename in self.cached and not force_download:
-                return str(self.cached[filename])
-            raise self.fail[filename]
+            unanswered = self.fail[filename]
+        elif filename in self.unanswered_once:
+            self.unanswered_once.discard(filename)
+            if force_download or cached_copy is not None:
+                unanswered = hub_unreachable(repo_id, filename)
+        if unanswered is not None:
+            if force_download:
+                raise ValueError(
+                    "Force download failed due to the above error."
+                ) from unanswered
+            if cached_copy is not None:
+                return str(cached_copy)
+            raise unanswered
         path = self.files.get((repo_id, filename))
         if path is None:
             raise missing_on_hub(repo_id, filename)

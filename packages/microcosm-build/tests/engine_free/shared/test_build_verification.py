@@ -475,6 +475,39 @@ def test_a_releases_record_the_hub_cannot_give_is_not_read_from_the_cache(
     ]
 
 
+def test_one_unanswered_request_for_the_releases_record_is_asked_again(
+    tmp_path, verify
+):
+    # hf_hub_download asks the Hub once more when its first request goes
+    # unanswered and it has no cached copy, but not with force_download: the
+    # record is read into a cache of the command's own, which starts empty.
+    folder = write_build_folder(tmp_path, "us_national")
+    folder.hub.unanswered_once.add("releases.json")
+
+    assert verify(folder) == 0
+
+    outcome = _outcomes(_results(folder), "national_promotion")[
+        "us_national_current_build_comparison"
+    ]
+    assert outcome["status"] == "passed"
+
+
+def test_a_releases_record_the_hub_cannot_give_names_the_cause(tmp_path, verify):
+    folder = write_build_folder(tmp_path, "us_national")
+    repository = spec_for_release(folder.release).hf_repo
+    folder.hub.fail["releases.json"] = hub_unreachable(
+        repository, "releases.json", status_code=503
+    )
+
+    assert verify(folder) == 1
+
+    reason = _outcomes(_results(folder), "national_promotion")[
+        "us_national_current_build_comparison"
+    ]["reason"]
+    assert "releases.json" in reason
+    assert "503 Server Error" in reason
+
+
 def test_the_candidates_local_part_gives_its_effective_sample_sizes(tmp_path, verify):
     # The candidate folder has no check_results.json at verification time:
     # its local part comes from --part-results.
@@ -540,8 +573,13 @@ def test_a_ledger_line_in_binary_form_gets_the_new_digest(tmp_path, verify):
     # sha256sum -b writes "<digest> *<name>"; the ledger keeps one line for
     # each file.
     folder = write_build_folder(tmp_path, "us_national")
+    # A second line for the file, and no final newline, change nothing.
     ledger = folder.release_dir / "sha256sums.txt"
-    ledger.write_text(ledger.read_text() + f"{'0' * 64} *check_results.json\n")
+    ledger.write_text(
+        ledger.read_text()
+        + f"{'0' * 64} *check_results.json\n"
+        + f"{'1' * 64}  check_results.json"
+    )
 
     assert verify(folder) == 0
 
@@ -553,6 +591,19 @@ def test_a_ledger_line_in_binary_form_gets_the_new_digest(tmp_path, verify):
     assert lines == [
         f"{_sha256(folder.release_dir / 'check_results.json')}  check_results.json"
     ]
+
+
+def test_a_folder_without_a_ledger_gains_none(tmp_path, verify):
+    folder = write_build_folder(tmp_path, "us_national")
+    (folder.release_dir / "sha256sums.txt").unlink()
+
+    assert verify(folder) == 0
+
+    assert not (folder.release_dir / "sha256sums.txt").exists()
+    temporary_files = [
+        path.name for path in folder.release_dir.iterdir() if path.name.startswith(".")
+    ]
+    assert temporary_files == []
 
 
 def test_a_data_file_outside_the_folder_is_read_from_the_artifact_root(
