@@ -1,0 +1,135 @@
+{
+ "pa": {
+  "file": [
+   "s1",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z/populace_us_2024_acs_local.h5",
+   "3ce781c440a7f933b1d952ff4e9d9f65f4698c64b94d2fad165af0c662838d6c"
+  ],
+  "states": [
+   8
+  ],
+  "groups": [
+   {
+    "states": [
+     8
+    ],
+    "piles": 3,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "flat:2024",
+       "co:2024"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "co_taxable_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pb": {
+  "file": [
+   "s2",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-5e8944bfa-20261205T213746Z/microcosm_us_2024_acs_local.h5",
+   "c5c2f642e63c8e77ad958f60b8d6915401a396cd6d53c4d3e4f13c36ea243cc9"
+  ],
+  "states": [
+   8
+  ],
+  "groups": [
+   {
+    "states": [
+     8
+    ],
+    "piles": 3,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "flat:2024",
+       "co:2024"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "co_taxable_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pc": {
+  "file": [
+   "s3",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-15dab735d-20261219T042828Z/microcosm_us_2024_acs_local.h5",
+   "27d7f9ce6ce1d9896cb68ad19b6f8a7462d0b297ef549f33b0a006d81f43f2ec"
+  ],
+  "states": [
+   8
+  ],
+  "groups": [
+   {
+    "states": [
+     8
+    ],
+    "piles": 3,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "flat:2024",
+       "co:2024"
+      ],
+      "wanted": [
+       "co_income_tax",
+       "co_taxable_income",
+       "long_term_capital_gains",
+       "short_term_capital_gains"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pd": {
+  "pages": {
+   "first.pdf": "https://leg.colorado.gov/initiative_files/3320/download"
+  },
+  "words": {}
+ },
+ "pe": {
+  "file": [
+   "d1",
+   "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-15dab735d-20261218T153440Z/microcosm_us_2024_acs_local.h5",
+   "ea24fb002c04b19ae50055e0ed1ddc3b3e4f5635a385aceb4ba3054047b263c5"
+  ],
+  "floor": 450000,
+  "report": [
+   3617
+  ],
+  "groups": [
+   {
+    "piles": 8,
+    "tasks": [
+     {
+      "year": 2024,
+      "worlds": [
+       "base"
+      ],
+      "wanted": [
+       "income_tax_before_refundable_credits"
+      ],
+      "by": "district"
+     }
+    ]
+   }
+  ]
+ }
+}
