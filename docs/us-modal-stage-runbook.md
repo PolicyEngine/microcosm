@@ -1751,7 +1751,9 @@ inputs volume's CAS. Use a new `run_id` for that release plan.
 Choose the certified donor and its matching manifest before making the
 plan. The builder requires exactly one microdata artifact in the donor
 manifest and checks that its sha256 matches `--base-h5`; the staging
-summary then records the donor release identity. The manifest and the
+summary then records the donor release identity. A donor that stores
+Marketplace take-up draws must come from the policyengine-us the image
+installs, or the builder refuses it (microcosm#2269). The manifest and the
 Modal receipt carry provenance, not a new certification decision.
 
 **Network audit and pins.** The reachable acquisition path in

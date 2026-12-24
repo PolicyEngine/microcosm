@@ -227,12 +227,15 @@ from microcosm.build.stage_resource_use import (
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
+    ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE,
+    ACS_LOCAL_ACA_DONOR_ENGINE_KEY,
     ACS_LOCAL_ACA_TAKE_UP_COLUMN,
     ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
     ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
     ACS_LOCAL_ACA_TAKE_UP_ISSUE,
     ACS_LOCAL_ACA_TAKE_UP_METHOD,
     ACS_LOCAL_ACA_UNSUBSIDIZED_TAKE_UP_COLUMN,
+    acs_local_aca_donor_engine_refusal,
     acs_local_aca_take_up_assignment,
     acs_local_aca_take_up_reads,
     acs_local_aca_take_up_signal_gate,
@@ -12982,6 +12985,9 @@ def _require_staging_engine(
     no engine predates the record, so it is refused too: re-run staging on
     this engine. ``installed`` defaults to the installed policyengine-us (the
     reviewed-fill pre-check passes its own).
+
+    The staging's donor is held to the same engine when it holds Marketplace
+    take-up draws (:func:`_require_donor_engine`).
     """
 
     recorded = (staging_summary.get("engine_versions") or {}).get("policyengine_us")
@@ -12993,6 +12999,52 @@ def _require_staging_engine(
             f"release runs {installed!r}. Staging audits the nulls of the "
             "inputs its own engine defines, so re-run staging on this engine "
             "(the summary's engine_versions)."
+        )
+    _require_donor_engine(staging_summary, installed=installed)
+
+
+#: The one engine on which a staging without a donor engine receipt is still
+#: accepted (microcosm#2269). microcosm#1985 locked this engine in the change
+#: that first stored take-up draws, and the lock has not moved since, so every
+#: donor with draws that is older than the receipt was built on it. Delete this
+#: and its exception when the lock moves.
+ENGINE_BEFORE_DONOR_ENGINE_RECEIPT = "2.180.7"
+
+
+def _require_donor_engine(staging_summary: dict, *, installed: str) -> None:
+    """Refuse a staging whose donor's take-up draws another engine set.
+
+    Staging refuses such a donor itself (microcosm#2269). This checks its
+    receipt again and refuses a staging without one, except on
+    ``ENGINE_BEFORE_DONOR_ENGINE_RECEIPT``.
+    """
+
+    receipt = staging_summary.get(ACS_LOCAL_ACA_DONOR_ENGINE_KEY)
+    if receipt is None and installed == ENGINE_BEFORE_DONOR_ENGINE_RECEIPT:
+        return
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("issue") != ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE
+        or type(receipt.get("donor_tax_units_with_draw")) is not int
+        or type(receipt.get("donor_manifest_given")) is not bool
+        or not isinstance(receipt.get("donor_engine", 0), str | None)
+    ):
+        raise SystemExit(
+            "The staging summary doesn't record which policyengine-us built its "
+            f"donor ({ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE}), so the donor's "
+            "Marketplace take-up draws may come from another engine. Re-run "
+            "staging (tools/build_us_acs_multispine_base.py) with the current "
+            "builder."
+        )
+    refusal = acs_local_aca_donor_engine_refusal(receipt, engine=installed)
+    if refusal is not None:
+        raise SystemExit(refusal)
+    if receipt["donor_tax_units_with_draw"] and not receipt["donor_manifest_given"]:
+        log(
+            "WARNING staging had no --donor-release-manifest, so nothing says "
+            "which engine set the donor's Marketplace take-up draws "
+            f"({ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE}). The release contract refuses "
+            "to publish this build."
         )
 
 

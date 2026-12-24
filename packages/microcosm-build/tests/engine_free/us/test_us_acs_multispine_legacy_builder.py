@@ -1034,6 +1034,14 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     assert summary["artifact_kind"] == "nullable_precalibration_staging_h5"
     assert summary["base"]["location"] == base_location
     assert summary["engine_versions"] == engine_versions
+    # microcosm#2269: this donor stores no take-up draw, and no manifest names
+    # its engine.
+    assert summary["acs_local_aca_donor_engine"] == {
+        "issue": "microcosm#2269",
+        "donor_tax_units_with_draw": 0,
+        "donor_manifest_given": False,
+        "donor_engine": None,
+    }
     assert summary["calibration_applied"] is False
     assert summary["simulation_ready"] is False
     assert summary["simulation_ready_except_calibration"] is True
@@ -2983,7 +2991,13 @@ def test_donor_release_identity_verifies_sha_and_pins_provenance(
             {
                 "dataset_role": "national_default",
                 "is_default": True,
-                "build": {"build_id": "populace-us-2024-buildo-sparse-x"},
+                "build": {
+                    "build_id": "populace-us-2024-buildo-sparse-x",
+                    "built_with_model_package": {
+                        "name": "policyengine-us",
+                        "version": "2.145.3",
+                    },
+                },
                 "artifacts": {
                     "populace_us_2024": {
                         "kind": "microdata",
@@ -3014,6 +3028,7 @@ def test_donor_release_identity_verifies_sha_and_pins_provenance(
         "sha256": sha,
         "dataset_role": "national_default",
         "is_default": True,
+        "built_with_model_package": {"name": "policyengine-us", "version": "2.145.3"},
     }
     assert referenced_build(identity) == ReferencedBuild(
         repo_id="policyengine/populace-us",
@@ -3103,6 +3118,7 @@ def _build_folder_donor_manifest(sha: str) -> dict:
         "release": "microcosm-us-2024-receipt-donor",
         "build": "populace-us-2024-spm-receipts-20261201",
         "built_at": "2026-12-01T00:00:00+00:00",
+        "built_with_model_package": {"name": "policyengine-us", "version": "2.180.7"},
         "dataset_role": "national_default",
         "is_default": False,
         "artifacts": {
@@ -3145,6 +3161,7 @@ def test_donor_release_identity_names_a_build_folder_donor_by_release_and_build(
         "sha256": sha,
         "dataset_role": "national_default",
         "is_default": False,
+        "built_with_model_package": {"name": "policyengine-us", "version": "2.180.7"},
     }
     assert referenced_build(identity) == ReferencedBuild(
         repo_id="policyengine/populace-us",
@@ -3196,6 +3213,156 @@ def test_donor_release_identity_refuses_a_manifest_in_neither_layout(
 
     with pytest.raises(SystemExit, match=message):
         module._donor_release_identity(manifest, sha)
+
+
+def _donor_with_draws(draws: list[float]) -> Frame:
+    return _frame().with_columns("tax_unit", aca_take_up_draw=draws)
+
+
+@pytest.mark.parametrize("layout", ["tag", "build folder"])
+@pytest.mark.parametrize(
+    ("package", "says"),
+    [
+        (
+            {"name": "policyengine-us", "version": "2.180.7"},
+            "says policyengine-us 2.180.7 built it",
+        ),
+        (None, "names no policyengine-us version"),
+        (
+            {"name": "policyengine-us", "version": "unknown"},
+            "names no policyengine-us version",
+        ),
+        (
+            {"name": "policyengine-uk", "version": "2.239.23"},
+            "names no policyengine-us version",
+        ),
+    ],
+    ids=["another-engine", "no-record", "unresolved-version", "another-package"],
+)
+def test_a_donor_whose_draws_another_engine_set_fails_before_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    layout: str,
+    package: dict[str, str] | None,
+    says: str,
+) -> None:
+    """microcosm#2269: the pooled file keeps the donor's take-up draws, so a
+    donor that another engine built, or whose manifest names no engine, stops
+    the build before the ACS fetch. Both manifest layouts name the engine."""
+
+    builder = _load_builder_module()
+    sha = "0" * 64
+    manifest = _build_folder_donor_manifest(sha)
+    del manifest["built_with_model_package"]
+    details = manifest
+    if layout == "tag":
+        del manifest["release"]
+        details = manifest["build"] = {"build_id": manifest["build"]}
+    if package is not None:
+        details["built_with_model_package"] = package
+    manifest_path = tmp_path / "release_manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    monkeypatch.setattr(
+        builder.acs_sources, "load_acs_source_manifest", lambda path: _manifest()
+    )
+    monkeypatch.setattr(
+        builder, "_load_base_frame", lambda path: _donor_with_draws([0.25, -1.0])
+    )
+    monkeypatch.setattr(builder, "_sha256", lambda path: sha)
+    monkeypatch.setattr(
+        builder,
+        "_engine_versions",
+        lambda: {"policyengine_us": "2.239.23", "policyengine_core": "3.36.1"},
+    )
+    # This donor carries none of the columns these checks read; this test
+    # checks the donor's engine only.
+    for check in (
+        "_require_immigration_donor",
+        "_require_income_donor",
+        "_require_snap_asset_donor",
+        "_require_ssi_disability_donor",
+    ):
+        monkeypatch.setattr(builder, check, lambda *_a, **_k: None)
+
+    def must_not_fetch(*_args, **_kwargs):
+        pytest.fail("source fetch must not run for a donor from another engine")
+
+    monkeypatch.setattr(builder.acs_sources, "fetch_acs_pums_sources", must_not_fetch)
+
+    with pytest.raises(SystemExit) as refusal:
+        builder.main(
+            [
+                "--base-h5",
+                "donor.h5",
+                "--donor-release-manifest",
+                str(manifest_path),
+                "--out-h5",
+                "combined.h5",
+            ]
+        )
+
+    message = str(refusal.value)
+    assert "take-up draws for 1 tax units" in message
+    assert says in message
+    assert "This build runs policyengine-us 2.239.23." in message
+    assert "microcosm#2269" in message
+
+
+@pytest.mark.parametrize(
+    ("draws", "donor_engine", "count"),
+    [
+        ([0.25, 0.0], "2.239.23", 2),
+        (None, "2.145.3", 0),
+        ([-1.0, np.nan], "2.180.7", 0),
+    ],
+    ids=["same-engine", "no-draw-column", "no-draw-stored"],
+)
+def test_a_donor_passes_on_its_own_engine_or_without_draws(
+    monkeypatch: pytest.MonkeyPatch,
+    draws: list[float] | None,
+    donor_engine: str,
+    count: int,
+) -> None:
+    """A draw of 0 is a draw. The engine reads a unit with a negative or
+    missing one from its stored flag, so such a donor can come from any
+    engine."""
+
+    builder = _load_builder_module()
+    monkeypatch.setattr(
+        builder, "_engine_versions", lambda: {"policyengine_us": "2.239.23"}
+    )
+    donor = _frame() if draws is None else _donor_with_draws(draws)
+
+    receipt = builder._require_donor_engine(
+        donor,
+        {
+            "built_with_model_package": {
+                "name": "policyengine-us",
+                "version": donor_engine,
+            }
+        },
+    )
+
+    assert receipt == {
+        "issue": "microcosm#2269",
+        "donor_tax_units_with_draw": count,
+        "donor_manifest_given": True,
+        "donor_engine": donor_engine,
+    }
+
+
+def test_a_donor_without_a_manifest_is_staged_with_its_engine_unrecorded() -> None:
+    """The rehearsal on a national build that isn't certified yet has no
+    manifest to give (docs/us-county-files-final-build.md, section 5)."""
+
+    builder = _load_builder_module()
+
+    assert builder._require_donor_engine(_donor_with_draws([0.25, 0.75]), None) == {
+        "issue": "microcosm#2269",
+        "donor_tax_units_with_draw": 2,
+        "donor_manifest_given": False,
+        "donor_engine": None,
+    }
 
 
 def test_donor_release_identity_rejects_sha_mismatch(tmp_path: Path) -> None:

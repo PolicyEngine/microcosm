@@ -945,6 +945,8 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
         "_require_snap_asset_donor",
         "_require_ssi_disability_donor",
         "_require_donor_work_experience",
+        # microcosm#2269: the stand-in donor has no tables to read draws from.
+        "_require_donor_engine",
         "_require_dense_donor_coverage",
         "_qualify_esi_premium_donor",
         "_require_puma_ladder_assignment",

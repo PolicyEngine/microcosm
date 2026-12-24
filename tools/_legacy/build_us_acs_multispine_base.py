@@ -116,6 +116,11 @@ from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
+from microcosm.build.us_runtime.acs_local_aca_take_up import (
+    ACS_LOCAL_ACA_DONOR_ENGINE_KEY,
+    acs_local_aca_donor_engine_receipt,
+    acs_local_aca_donor_engine_refusal,
+)
 from microcosm.build.us_runtime.acs_local_auto_loans import (
     load_acs_local_auto_loans_donor,
 )
@@ -501,7 +506,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "release_manifest.json of the published release BASE-H5 came "
             "from. When given, the donor H5's sha256 must match the "
             "manifest's root microdata artifact, and the donor release "
-            "identity is pinned into the staging summary."
+            "identity is pinned into the staging summary. A donor that holds "
+            "Marketplace take-up draws must then be built on the installed "
+            "policyengine-us (microcosm#2269)."
         ),
     )
     parser.add_argument(
@@ -564,7 +571,8 @@ def _donor_release_identity(
     artifacts) is named by ``repo_id``, ``release`` and ``build``; a donor
     that keeps only its tag (a ``build`` object) by its ID, as
     ``release_id``, and its ``revision``. A manifest with parts of both
-    layouts is refused.
+    layouts is refused. ``built_with_model_package`` is the manifest's own
+    record of the engine that built the donor, ``None`` where it has none.
     """
 
     if manifest_path is None:
@@ -629,6 +637,7 @@ def _donor_release_identity(
             "sha256": entry.get("sha256"),
             "dataset_role": manifest.get("dataset_role"),
             "is_default": manifest.get("is_default"),
+            "built_with_model_package": manifest.get("built_with_model_package"),
         }
     build = build if isinstance(build, dict) else {}
     return {
@@ -640,6 +649,7 @@ def _donor_release_identity(
         "sha256": entry.get("sha256"),
         "dataset_role": manifest.get("dataset_role"),
         "is_default": manifest.get("is_default"),
+        "built_with_model_package": build.get("built_with_model_package"),
     }
 
 
@@ -800,6 +810,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     _require_snap_asset_donor(base)
     _require_ssi_disability_donor(base)
     _require_donor_work_experience(base)
+    # microcosm#2269: the pooled file keeps the donor's take-up draws, so the
+    # engine that set them must be the one this build runs on.
+    donor_engine = _require_donor_engine(base, donor_release)
     transfer_plan = declared_acs_transfer_target_families()
     # Without an allowance the gate is called exactly as before.
     allowance_options: dict[str, object] = {}
@@ -1093,6 +1106,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         "failures": list(hours_gate.failures),
         "details": dict(hours_gate.details),
     }
+    summary[ACS_LOCAL_ACA_DONOR_ENGINE_KEY] = donor_engine
     summary.update(receipt_anchors)
     # microcosm#1720: the ACS rows' marital, military and occupation status,
     # mapped before the transfer, their self-employed premium inputs,
@@ -1781,6 +1795,24 @@ def _require_donor_work_experience(base: Frame) -> None:
             "WEIND/WEMIND restoration and fiscal org_wages carry first; "
             "the ACS local lane preserves donor rows and cannot default these inputs."
         ) from error
+
+
+def _require_donor_engine(
+    base: Frame, donor_release: Mapping[str, object] | None
+) -> dict[str, object]:
+    """Refuse a donor whose take-up draws another engine set (microcosm#2269).
+
+    Returns the receipt the summary keeps, which the release tool checks again
+    at materialize.
+    """
+
+    receipt = acs_local_aca_donor_engine_receipt(base, donor_release)
+    refusal = acs_local_aca_donor_engine_refusal(
+        receipt, engine=_engine_versions()["policyengine_us"]
+    )
+    if refusal is not None:
+        raise SystemExit(refusal)
+    return receipt
 
 
 def _drop_acs_group_quarters_children(engine_variables=None) -> bool:

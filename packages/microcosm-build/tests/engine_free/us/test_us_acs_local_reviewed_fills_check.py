@@ -33,6 +33,17 @@ _REVIEWED = load_reviewed_fill_consumer_register()["reviewed_against"][
 _OTHER_ENGINE = "2.3.0"
 
 
+def _donor_engine_receipt(engine: str) -> dict:
+    """Staging's receipt of a donor with take-up draws (microcosm#2269)."""
+
+    return {
+        "issue": "microcosm#2269",
+        "donor_tax_units_with_draw": 3,
+        "donor_manifest_given": True,
+        "donor_engine": engine,
+    }
+
+
 @pytest.fixture(scope="module")
 def check():
     path = _TEST_PATHS.repository / "tools" / "check_us_acs_local_reviewed_fills.py"
@@ -206,6 +217,7 @@ def test_command_exits_2_on_an_unregistered_fill(
         json.dumps(
             {
                 "engine_versions": engine,
+                "acs_local_aca_donor_engine": _donor_engine_receipt(_REVIEWED),
                 "reviewed_engine_input_nulls": [_null("strike_benefits", {_ACS: 7})],
             }
         )
@@ -218,6 +230,7 @@ def test_command_exits_2_on_an_unregistered_fill(
         json.dumps(
             {
                 "engine_versions": engine,
+                "acs_local_aca_donor_engine": _donor_engine_receipt(_REVIEWED),
                 "reviewed_engine_input_nulls": [
                     _null("strike_benefits", {_ACS: 7}),
                     _null("not_a_registered_input", {_ACS: 2}),
@@ -263,3 +276,36 @@ def test_command_exits_2_on_a_staging_run_on_another_engine(
         refusal.startswith("staging:") and "re-run staging on this engine" in refusal
         for refusal in report["refusals"]
     )
+
+
+def test_command_exits_2_on_a_donor_from_another_engine(
+    check, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """microcosm#2269: materialize refuses a donor whose take-up draws another
+    engine set, so the pre-check does too, on a staging run that is itself on
+    the installed engine."""
+
+    monkeypatch.setattr(
+        check,
+        "_tax_benefit_system",
+        lambda: SimpleNamespace(
+            variables={"strike_benefits": SimpleNamespace(default_value=0)}
+        ),
+    )
+    monkeypatch.setattr(check, "_engine_version", lambda _release: _REVIEWED)
+    summary = tmp_path / "staging.summary.json"
+    out = tmp_path / "report.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "engine_versions": {"policyengine_us": _REVIEWED},
+                "acs_local_aca_donor_engine": _donor_engine_receipt(_OTHER_ENGINE),
+                "reviewed_engine_input_nulls": [_null("strike_benefits", {_ACS: 7})],
+            }
+        )
+    )
+
+    assert check.main(["--staging-summary", str(summary), "--out", str(out)]) == 2
+    (refusal,) = json.loads(out.read_text())["refusals"]
+    assert refusal.startswith("staging: The national donor holds")
+    assert f"policyengine-us {_OTHER_ENGINE} built it" in refusal

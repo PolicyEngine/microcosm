@@ -124,6 +124,12 @@ price-response rows and whether each derived draw reproduces its flag; and
 a digest of the ACS assignment. :func:`acs_local_aca_take_up_signal_gate`
 grades the inputs and the receipt. The lane reports that verdict and never
 stops on it.
+
+The donor's own price-response inputs are kept, so they must come from the
+engine this build runs on (microcosm#2269). Staging records which engine built
+the donor (:func:`acs_local_aca_donor_engine_receipt`), and staging and the
+release's materialize stage both refuse a donor from another engine that holds
+draws (:func:`acs_local_aca_donor_engine_refusal`).
 """
 
 from __future__ import annotations
@@ -153,6 +159,8 @@ from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
+    "ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE",
+    "ACS_LOCAL_ACA_DONOR_ENGINE_KEY",
     "ACS_LOCAL_ACA_PLAN_RATIO_COLUMN",
     "ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS",
     "ACS_LOCAL_ACA_STAGE",
@@ -163,6 +171,8 @@ __all__ = [
     "ACS_LOCAL_ACA_TAKE_UP_METHOD",
     "ACS_LOCAL_ACA_UNSUBSIDIZED_TAKE_UP_COLUMN",
     "AcaTaxUnitTable",
+    "acs_local_aca_donor_engine_receipt",
+    "acs_local_aca_donor_engine_refusal",
     "acs_local_aca_take_up_assignment",
     "acs_local_aca_take_up_reads",
     "acs_local_aca_take_up_signal_gate",
@@ -175,6 +185,9 @@ ACS_LOCAL_ACA_TAKE_UP_GATE_NAME = "acs_local_aca_take_up_signal"
 ACS_LOCAL_ACA_TAKE_UP_METHOD = (
     "donor_aca_marketplace_stage_on_acs_tax_units_at_donor_residual_targets"
 )
+ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE = "microcosm#2269"
+#: The staging summary's key for the donor engine receipt.
+ACS_LOCAL_ACA_DONOR_ENGINE_KEY = "acs_local_aca_donor_engine"
 #: The fiscal lane's ACA manifest stage, run here on the ACS tax units.
 ACS_LOCAL_ACA_STAGE = "aca_marketplace_inputs"
 ACS_LOCAL_ACA_TAKE_UP_COLUMN = "takes_up_aca_if_eligible"
@@ -675,6 +688,86 @@ def _cells(values: pd.Series, column: str) -> tuple[np.ndarray, np.ndarray, np.n
     if column == _RATIO:
         return _ratio_cells(values)
     return _price_response_cells(values, column)
+
+
+def _us_engine_version(package: object) -> str | None:
+    """The version a manifest's ``built_with_model_package`` record names.
+
+    ``None`` for a record of another package, or one without a resolved
+    version, as the release contract reads it.
+    """
+
+    if not isinstance(package, Mapping) or package.get("name") != "policyengine-us":
+        return None
+    version = package.get("version")
+    if not isinstance(version, str) or version in {"", "unknown", "not-installed"}:
+        return None
+    return version
+
+
+def acs_local_aca_donor_engine_receipt(
+    base: Frame, donor_release: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Whether the donor holds take-up draws, and which engine built it.
+
+    ``donor_release`` is the donor identity staging reads from the donor's
+    release manifest (``built_with_model_package``), or ``None`` for a staging
+    without a manifest. A draw is a stored value of 0 or more: the engine reads
+    a tax unit without one from its stored take-up flag
+    (``effective_takes_up_aca``), whichever engine built it.
+    """
+
+    tax_unit = base.table("tax_unit")
+    draws = 0
+    if _DRAW in tax_unit:
+        draws = int((pd.to_numeric(tax_unit[_DRAW], errors="coerce") >= 0).sum())
+    return {
+        "issue": ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE,
+        "donor_tax_units_with_draw": draws,
+        "donor_manifest_given": donor_release is not None,
+        "donor_engine": (
+            None
+            if donor_release is None
+            else _us_engine_version(donor_release.get("built_with_model_package"))
+        ),
+    }
+
+
+def acs_local_aca_donor_engine_refusal(
+    receipt: Mapping[str, Any], *, engine: str | None
+) -> str | None:
+    """Why a build on ``engine`` can't use the donor, or ``None`` if it can.
+
+    Each draw is stored beside the 2024 net premium its own engine worked out.
+    An engine that works out another 2024 premium for the same household reads
+    the difference as a price change, and the unit enrolls or drops out with
+    no change in policy (microcosm#2269). So a donor that holds draws must come
+    from ``engine``, and its manifest must say so.
+
+    A staging without a donor manifest is not refused: nothing names its
+    donor's engine, and the release contract refuses to publish a build whose
+    donor is unnamed.
+    """
+
+    draws = receipt["donor_tax_units_with_draw"]
+    donor_engine = receipt["donor_engine"]
+    if not draws or not receipt["donor_manifest_given"]:
+        return None
+    if donor_engine is not None and donor_engine == engine:
+        return None
+    built_with = (
+        "names no policyengine-us version"
+        if donor_engine is None
+        else f"says policyengine-us {donor_engine} built it"
+    )
+    return (
+        f"The national donor holds Marketplace take-up draws for {draws:,} tax "
+        f"units, and its release manifest {built_with}. This build runs "
+        f"policyengine-us {engine}. The draws go with the 2024 premiums their "
+        "own engine worked out, so another engine can change enrollment with "
+        f"no change in policy ({ACS_LOCAL_ACA_DONOR_ENGINE_ISSUE}). Use a "
+        "national donor built on this engine."
+    )
 
 
 def acs_local_aca_take_up_reads() -> dict[str, tuple[str, ...]]:

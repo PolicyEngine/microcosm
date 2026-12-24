@@ -3609,6 +3609,18 @@ def test_receipt_anchor_consumers_accept_a_current_staging_run() -> None:
     )
 
 
+def _donor_engine_receipt(**overrides) -> dict:
+    """Staging's receipt of a donor without take-up draws (microcosm#2269)."""
+
+    return {
+        "issue": "microcosm#2269",
+        "donor_tax_units_with_draw": 0,
+        "donor_manifest_given": True,
+        "donor_engine": "2.145.3",
+        **overrides,
+    }
+
+
 @pytest.mark.parametrize(
     "summary",
     [
@@ -3633,7 +3645,113 @@ def test_materialize_accepts_a_staging_run_on_its_own_engine() -> None:
     module = _load_tool_module()
     installed = module._installed_engine_version()
     module._require_staging_engine(
-        {"engine_versions": {"policyengine_us": installed, "policyengine_core": "x"}}
+        {
+            "engine_versions": {"policyengine_us": installed, "policyengine_core": "x"},
+            "acs_local_aca_donor_engine": _donor_engine_receipt(
+                donor_tax_units_with_draw=3, donor_engine=installed
+            ),
+        }
+    )
+
+
+def _staging_on(engine: str, **receipt) -> dict:
+    """A staging run on ``engine``, with the donor engine receipt given."""
+
+    return {
+        "engine_versions": {"policyengine_us": engine},
+        "acs_local_aca_donor_engine": _donor_engine_receipt(**receipt),
+    }
+
+
+@pytest.mark.parametrize(
+    ("donor_engine", "says"),
+    [
+        ("2.180.7", "says policyengine-us 2.180.7 built it"),
+        (None, "names no policyengine-us version"),
+    ],
+    ids=["another-engine", "no-engine"],
+)
+def test_materialize_refuses_a_donor_whose_draws_another_engine_set(
+    donor_engine, says
+) -> None:
+    """microcosm#2269: a staging on this release's own engine is still refused
+    when its donor holds take-up draws and came from another engine."""
+
+    module = _load_tool_module()
+    summary = _staging_on(
+        "2.239.23", donor_tax_units_with_draw=3, donor_engine=donor_engine
+    )
+    with pytest.raises(SystemExit) as refusal:
+        module._require_staging_engine(summary, installed="2.239.23")
+    message = str(refusal.value)
+    assert "take-up draws for 3 tax units" in message
+    assert says in message
+    assert "microcosm#2269" in message
+
+
+def test_materialize_accepts_another_engines_donor_without_draws() -> None:
+    module = _load_tool_module()
+    module._require_staging_engine(
+        _staging_on("2.239.23", donor_engine="2.145.3"), installed="2.239.23"
+    )
+
+
+def test_materialize_warns_when_no_manifest_named_the_donors_engine(capsys) -> None:
+    """The rehearsal stages without --donor-release-manifest. It goes on, with
+    a warning, and the release contract refuses to publish it."""
+
+    module = _load_tool_module()
+    module._require_staging_engine(
+        _staging_on(
+            "2.239.23",
+            donor_tax_units_with_draw=3,
+            donor_manifest_given=False,
+            donor_engine=None,
+        ),
+        installed="2.239.23",
+    )
+    assert "WARNING staging had no --donor-release-manifest" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        "2.239.23",
+        _donor_engine_receipt(issue="microcosm#1720"),
+        _donor_engine_receipt(donor_tax_units_with_draw="0"),
+        _donor_engine_receipt(donor_manifest_given=None),
+        {
+            key: value
+            for key, value in _donor_engine_receipt().items()
+            if key != "donor_engine"
+        },
+    ],
+    ids=[
+        "no-receipt",
+        "not-a-record",
+        "wrong-issue",
+        "untyped-count",
+        "untyped-manifest",
+        "no-engine-field",
+    ],
+)
+def test_materialize_refuses_a_staging_without_a_donor_engine_receipt(receipt) -> None:
+    module = _load_tool_module()
+    summary = {"engine_versions": {"policyengine_us": "2.239.23"}}
+    if receipt is not None:
+        summary["acs_local_aca_donor_engine"] = receipt
+    with pytest.raises(SystemExit, match=r"microcosm#2269.*Re-run staging"):
+        module._require_staging_engine(summary, installed="2.239.23")
+
+
+def test_materialize_accepts_a_staging_older_than_the_receipt_on_one_engine() -> None:
+    """Every donor with draws that is older than the receipt was built on
+    policyengine-us 2.180.7, so a staging on it is accepted without one."""
+
+    module = _load_tool_module()
+    module._require_staging_engine(
+        {"engine_versions": {"policyengine_us": "2.180.7"}}, installed="2.180.7"
     )
 
 
@@ -3744,6 +3862,7 @@ def _staging_spm_unit_summary(**overrides) -> dict:
 
     pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     summary = _staging_receipt_anchor_summary(
+        acs_local_aca_donor_engine=_donor_engine_receipt(),
         acs_local_spm_units=_spm_unit_receipt(),
         acs_local_spm_units_gate={
             "name": "acs_local_spm_unit_signal",

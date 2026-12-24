@@ -207,6 +207,13 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   premium with the raw ASEC coverage fields and CPS record id on every donor
   row (microcosm#454). A refusal there means the donor lacks one. Stop and
   send the log.
+- R1 also refuses a donor that stores Marketplace take-up draws
+  (`aca_take_up_draw`) when the donor's manifest names another
+  policyengine-us than the installed one, or none (microcosm#2269). The draws
+  go with the 2024 premiums that engine worked out, so on another engine
+  people enroll or drop out with no change in policy. Build a national donor
+  on this engine. The summary records the donor's engine
+  (`acs_local_aca_donor_engine`), and materialize checks it again.
 - Never pass `--allow-esi-premium-gaps`, to R1 or R2: it records red ESI
   gates instead of failing, for diagnostic runs only, and a release built
   with it cannot be published as the County Files.
@@ -408,6 +415,8 @@ differences from the final run:
 - The staging records `donor_release: null`. So neither calibrate nor
   finalize asks for the donor's `REVIEWED_DONOR_LINEAGES` entry, and
   finalize writes the Build O limitations.
+- Without a manifest, nothing names the engine that built the donor. R1
+  records that and materialize logs a warning (microcosm#2269).
 - The preflight refuses `donor_release` null. Any other refusal is a finding.
 - Until the re-reviewed register is in the checkout, finalize refuses the
   engine mismatch. It writes `gate_summary.json` first, so read the other

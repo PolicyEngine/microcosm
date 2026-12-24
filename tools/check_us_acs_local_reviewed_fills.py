@@ -26,7 +26,8 @@ This check runs in seconds after the staging (R1), before R2:
 - A null in an ESI premium output is refused, as materialize refuses it.
 - A staging summary whose ``engine_versions`` names another policyengine-us
   than the installed one, or none, is refused, as materialize refuses it
-  before it loads the staging file.
+  before it loads the staging file. So is one whose national donor holds
+  Marketplace take-up draws that another engine set (microcosm#2269).
 - Every other null becomes the fill record R2 writes, with the fill value R2
   resolves from the installed engine, and R2's own gate grades the records.
   A null that one of R2's stages fills before the fill step counts as a fill
@@ -227,7 +228,8 @@ def grade(
 
 
 def staging_engine_refusal(summary: Mapping[str, Any], *, release, installed: str):
-    """Materialize's refusal of a staging run made on another engine, or None.
+    """Materialize's refusal of a staging run, or of its donor, made on another
+    engine, or None.
 
     R2 refuses it before it loads the staging file
     (``_require_staging_engine``), as the nulls it audited are that engine's.
