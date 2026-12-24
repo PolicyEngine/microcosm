@@ -12,8 +12,9 @@ GiB (1,073,741,824 bytes), as the build prints it; a "32 GB machine" has 32 GiB.
 
 **In short:**
 
-- **32 GB** is the smallest machine for the US national dataset, from its base
-  to its certification.
+- **32 GB** is the smallest machine for US builds, by a [decision of 24 December
+  2026](#what-a-16-gb-machine-would-take). The US national dataset can be built
+  on it, from the base to the certification.
 - **128 GB** is the only size of 16, 32, 64 and 128 GB that fits the US
   local-area dataset, by the readings of 17 and 18 December 2026. Changes that
   lower its memory have merged since, and no full build has measured them yet.
@@ -169,6 +170,10 @@ export MICROCOSM_MEMORY_BUDGET=28GiB
   workers `materialize` starts and each worker's memory limit.
 
 ## What a 16 GB machine would take
+
+**Decided by Anthony Volk on 24 December 2026:** 32 GB stays the smallest
+machine for US builds. The changes below aren't planned. They are listed for
+anyone who takes up the question again.
 
 A 16 GB machine's budget is 12 GiB. By the December 2026 builds, 42 of the 93
 steps of the full-size US builds are recorded or estimated above that with one
