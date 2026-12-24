@@ -920,3 +920,96 @@ def test_a_promotion_whose_passed_comparison_names_no_current_build_is_refused(
 
     assert "us_national_current_build_comparison" in str(refusal.value)
     assert client.release_requests == []
+
+
+# --- The current build each change expects ---------------------------------
+
+
+def _loads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        release_publication,
+        "_check_promotion",
+        lambda *_args, **_kwargs: release_publication.CheckAfterHandOver(
+            "load", True, "loads the build"
+        ),
+    )
+
+
+@pytest.mark.parametrize("change", ["publish", "promote", "forced"])
+def test_every_change_names_the_current_build_it_read(
+    tmp_path, monkeypatch, change
+) -> None:
+    """The emitter checks it again when it commits, so the change never
+    makes the build current over a build made current in between."""
+    _loads(monkeypatch)
+    if change == "publish":
+        release_dir = _publish(tmp_path, monkeypatch)
+        verify_folder(release_dir, compared_current_build=CURRENT)
+        client = _client(BUILD)
+        release_publication.publish_release_build(release_dir, client=client)
+        expected = CURRENT
+    else:
+        client = _promote(tmp_path, monkeypatch)
+        # The read just before the hand-over, after the simulation, is the
+        # one each promotion names.
+        reads = iter([CURRENT])
+        expected = CURRENT if change == "promote" else NEWER
+        monkeypatch.setattr(
+            release_publication,
+            "_releases_record",
+            lambda _repo: _releases_record(next(reads, expected)),
+        )
+        release_publication.promote_build(
+            REPOSITORY,
+            RELEASE,
+            BUILD,
+            client=client,
+            forced_reason=REASON if change == "forced" else None,
+        )
+
+    (request,) = client.release_requests
+    assert request.expected_current_build == expected
+    assert request.message()["expected_current_build"] == expected
+
+
+@pytest.mark.parametrize("change", ["publish", "promote"])
+def test_a_current_build_changed_before_the_commit_is_named(
+    tmp_path, monkeypatch, change
+) -> None:
+    """Another build became current after the command read releases.json:
+    the outcome names it and says to verify the build again."""
+    _loads(monkeypatch)
+    emitter_message = (
+        f"releases.json names {NEWER} as the current build of {RELEASE}, not {CURRENT}"
+    )
+    if change == "publish":
+        release_dir = _publish(tmp_path, monkeypatch)
+        verify_folder(release_dir, compared_current_build=CURRENT)
+        client = FakeEmitterClient(
+            release_receipts=[
+                {"current": NEWER, "commit": COMMIT, "message": emitter_message}
+            ]
+        )
+        outcome = release_publication.publish_release_build(release_dir, client=client)
+        reason = outcome.as_json()["not_current_reason"]
+        assert reason is not None and NEWER in reason
+        assert "verify" in reason
+    else:
+        _promote(tmp_path, monkeypatch)
+        client = FakeEmitterClient(
+            release_receipts=[
+                {
+                    "status": "refused",
+                    "error_code": "CURRENT_BUILD_CHANGED",
+                    "message": emitter_message,
+                }
+            ]
+        )
+        outcome = release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client
+        )
+
+    assert not outcome.current and not outcome.succeeded
+    explanation = outcome.explanation()
+    assert NEWER in explanation
+    assert "verify the build again" in explanation
