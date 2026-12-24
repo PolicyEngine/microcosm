@@ -667,6 +667,12 @@ def test_a_sampled_base_is_not_uploaded_for_a_plan_without_its_receipt(
     assert len(plan_lib.upload_rows(plan, {"base_h5": base})) == 1
 
 
+def test_the_runner_and_the_build_look_for_the_same_sample_receipt() -> None:
+    build = _program(BUILD)
+    assert plan_lib.SAMPLE_RECEIPT_FILENAME == build.US_SAMPLE_RECEIPT_FILENAME
+    assert plan_lib.SAMPLE_RECEIPT_KIND == build.US_SAMPLE_RECEIPT_KIND
+
+
 def test_only_the_file_a_sample_receipt_describes_counts_as_a_sample(
     tmp_path: Path,
 ) -> None:

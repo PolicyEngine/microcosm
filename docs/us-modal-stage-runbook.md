@@ -185,7 +185,9 @@ that release's current build.
    Later stages of the same run pick up from that state. A stage may name
    files that an earlier stage must have written (`StageSpec.needs_state`).
    The check and the run refuse without them, naming each missing file and
-   the stage or tool that writes it, before any input is staged. A stage of
+   the stage or tool that writes it, before any input is staged. A stage may
+   also name files it writes once in a run (`StageSpec.writes_once`), and is
+   refused when one is already there. A stage of
    `us-acs-local-release` after materialize needs the run's
    `checkpoints/run_identity.json`, which must also pin the same staging and
    ladder digests. That tool re-verifies the staging digest itself
@@ -1756,8 +1758,8 @@ its own tool here:
 | --- | --- | --- | --- | --- |
 | 1 | a base tool (see "Route A's base stage") | `all` | base | `base-out/`, in a run of its own |
 | 2 | `us-national-reference` | `reference` | light | `reference/` |
-| 3 | `us-national-preflight` | `preflight-base` | light | `preflight-base.json` |
-| 4 | `us-national-dry-run` | `release-dry-run` | acs-staging | `release-dry-run.json` |
+| 3 | `us-national-preflight` | `preflight-base` | light | `preflight-base.json`, `preflight-base.check_results.json` |
+| 4 | `us-national-dry-run` | `release-dry-run` | acs-staging | `release-dry-run.json`, `release-dry-run.check_results.json` |
 | 5 | `us-national-release` | `release` | acs-staging | `build-folder/`, `release-checkpoints/` |
 
 Steps 2 to 5 share one `run_id`, `commit` and `branch`. Their stage names
@@ -1766,9 +1768,10 @@ differ, so their telemetry runs and receipts do too. The base needs a
 the volume, so the runner refuses any later stage under that ID.
 
 - **Step 2** finds the published build that the new export's input totals are
-  compared with, and downloads that build's record from the public Hugging
-  Face Hub. It is the one tool that runs without `HF_HUB_OFFLINE`. It gets no
-  credential.
+  compared with, downloads its dataset from the public Hugging Face Hub, and
+  adds up each input. The state keeps the totals and a record of the build,
+  not the dataset. This is the one tool that runs without `HF_HUB_OFFLINE`. It
+  gets no credential.
 - **Step 3** checks the base file (`tools/preflight_us_release_gates.py`).
 - **Step 4** runs the build program's own checks on the base, before the hours
   of target compilation and calibration (`tools/dry_run_us_release_gates.py`).
@@ -1782,15 +1785,15 @@ run has no `reference/input_mass_reference.json` or
 
 **Copy the base file first.** The base is on the runs volume, and a plan reads
 inputs from the inputs volume. Fetch and verify it as in "Route A's base
-stage", step 5, then upload it under its digest:
+stage", step 5. `digest` prints the plan input for it. Once the plan is
+written, `upload-commands` compares the file with the plan and prints the
+upload command:
 
 ```bash
-python3 tools/modal_us_stage_plan.py digest \
-  ./modal-runs/$R/state/base-out/base_populace_us_2024_puf_support.h5
-modal volume put microcosm-us-stage-inputs <file> cas/sha256/<digest>/<name>
+BASE=./modal-runs/$R/state/base-out/base_populace_us_2024_puf_support.h5
+python3 tools/modal_us_stage_plan.py digest $BASE
+python3 tools/modal_us_stage_plan.py upload-commands plan.json base_h5=$BASE
 ```
-
-`digest` prints the plan input and the exact upload command.
 
 **The plans.** Write one plan per step. This is the build's:
 
@@ -1842,10 +1845,20 @@ downloads. The runner puts each one where the program looks for it, so the
 build downloads nothing. A plan that pins another digest for one of them is
 refused.
 
-With a `sample_receipt`, `base_h5` must be the sampled file that the receipt
-describes. The build program reads both while it parses its arguments, so the
-check stages both before it parses them. That reads the whole base file, which
-makes the check slower. No tier certifies a build of a sampled base.
+**A sampled base.** With a `sample_receipt`, `base_h5` must be the sampled file
+that the receipt describes, `release_id` must contain `-sample-`,
+`target_surface` must be `national_state`, and `maximum_microsim_batch_size`
+may be at most a third of the sampled households. The build program reads both
+files while it parses its arguments, so the check of steps 4 and 5 stages both
+before it parses them. That reads the whole sampled file, which makes the check
+slower. No tier certifies a build of a sampled base.
+
+Never leave the receipt out. On the machine that drew the sample, the build
+program finds the receipt beside the base and refuses to run without it. On
+Modal each input has a folder of its own, so nothing there can tell a sampled
+base from a full one, and the build would be recorded as a full build. So
+upload the base with `upload-commands` from the folder the sampler wrote, which
+refuses a plan without the receipt. `digest` prints a note for such a file.
 
 | Option | Tool | Meaning |
 | --- | --- | --- |
@@ -1863,14 +1876,30 @@ The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, the
 flags that name another donor file, and
 `--qrf-tail-concentration-exclusions`.
 
-**Exit codes.** Steps 3 and 4 exit with 1 when a check fails and 2 when a
-result is only at risk. The build exits with 3 when it wrote its file and
-record but some of its checks failed. Codes 2 and 3 mean "finished, but a
-check failed". The receipt says `FAILED` for every code but 0, so read
-`returncode` and the report. The next step can still start after such a
-receipt, because the runner asks only that the state match its latest receipt
-and that the needed files are there. Read each report before you launch the
-next step.
+**Exit codes.** The receipt says `FAILED` for every code but 0, so read its
+`returncode`, then the report:
+
+| Step | Code | Meaning |
+| --- | --- | --- |
+| 3, 4 | 1 | The step finished, and a check failed; or it stopped with an error and wrote no report |
+| 3, 4 | 2 | The step finished. No check failed, but at least one result is at risk |
+| 4 | 64 | No report: the build program refused its arguments, its memory limit or its core limit |
+| 5 | 3 | The build finished and wrote its file and record, but some of its checks failed |
+
+Any other code means the step didn't finish. Route A goes on after code 2 of
+steps 3 and 4 and stops at code 1. The runner doesn't stop you: the next step
+can start after any of these receipts, because the runner asks only that the
+state match its latest receipt and that the needed files are there. Read each
+report before you launch the next step.
+
+**Second attempts.** A run holds one reference and one build. Steps 2 and 5
+are refused when the run already has `reference/reference.json` or
+`build-folder/build_record.json`. That also protects a build that ended with
+code 3, which can still be certified as an evidence release, and which the
+build program would write over. For another build, use a new `run_id` and start
+at step 2. A build that stopped before it wrote its record, but left a receipt,
+can be launched again in the same run and finds its checkpoints there. Steps 3
+and 4 can run again; they replace their reports.
 
 **Telemetry.** Each step gets the telemetry run `<run_id>.<stage>`, and the
 build reports under it. The build runs with `--no-staging`, so it never
@@ -1880,8 +1909,10 @@ uploads its progress to the staging dashboard, as Route A does by default.
 17-hour timeout. The build peaked at 31.2 GiB on the build machine on 16
 December 2026, with four workers compiling targets. The planner may use 60 of
 the 80 GiB, and would start seven workers, which need about 54 GiB in all. The
-build's Modal wall time isn't measured yet. Both steps need 45 GiB of free
-disk, Route A's own floor for the build.
+build's Modal wall time isn't measured yet, nor is the size of its
+checkpoints. So the check can't tell whether the state will copy within the 30
+minutes kept for it. The build copies `build-folder/` first. Both steps need 45
+GiB of free disk, Route A's own floor for the build.
 
 Each paid launch, its cost cap and its placement class still need Max's go
 (see "The historical base plan"). Certification and publishing don't run here.

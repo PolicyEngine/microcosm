@@ -663,6 +663,10 @@ class StageSpec:
     # check and the run refuse without them (prior_state_problems), before
     # any input is staged.
     needs_state: tuple[StateFile, ...] = ()
+    # State files this stage writes once in a run. The check and the run
+    # refuse the stage when one is already there, so that no second attempt
+    # replaces a result that a later stage, or a person, may still use.
+    writes_once: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for path in self.mirror_first:
@@ -747,6 +751,9 @@ class ToolSpec:
     # Hub: tool_environment then leaves HF_HUB_OFFLINE unset. Credentials are
     # withheld all the same.
     reads_public_hub: bool = False
+    # For a tool that passes everything after "--" on to another program: that
+    # program. The check then gives those arguments to its parse_function.
+    forwards_to: str | None = None
     # What is wrong with a plan whose inputs and options each parse: settings
     # that must be given, or that need each other. parse_plan refuses it.
     plan_problems: Callable[[Plan], list[str]] | None = None
@@ -1381,6 +1388,7 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
 #                         compared with (tools/resolve_us_reference.py)
 #   preflight-base.json   the checks of the base file
 #   release-dry-run.json  the build's own checks on the base, before it calibrates
+#                         (each report has a .check_results.json beside it)
 #   build-folder/         the build
 #   release-checkpoints/  its checkpoints
 # The base is a run of its own: after it finishes, its checkpoints are on no
@@ -1394,13 +1402,16 @@ US_NATIONAL_REFERENCE_DIR = "reference"
 US_NATIONAL_REFERENCE_TOTALS = StateFile(
     f"{US_NATIONAL_REFERENCE_DIR}/input_mass_reference.json", "us-national-reference"
 )
+US_NATIONAL_REFERENCE_RECORD = f"{US_NATIONAL_REFERENCE_DIR}/reference.json"
 US_NATIONAL_REFERENCE_FILES = (
     US_NATIONAL_REFERENCE_TOTALS,
-    StateFile(f"{US_NATIONAL_REFERENCE_DIR}/reference.json", "us-national-reference"),
+    StateFile(US_NATIONAL_REFERENCE_RECORD, "us-national-reference"),
 )
 US_NATIONAL_PREFLIGHT_REPORT = "preflight-base.json"
 US_NATIONAL_DRY_RUN_REPORT = "release-dry-run.json"
 US_NATIONAL_BUILD_FOLDER = "build-folder"
+#: The build writes its record last, also when some of its checks failed.
+US_NATIONAL_BUILD_RECORD = f"{US_NATIONAL_BUILD_FOLDER}/build_record.json"
 US_NATIONAL_CHECKPOINTS = "release-checkpoints"
 US_NATIONAL_RELEASE_STAGE = "release"
 US_NATIONAL_SEED = 0
@@ -1416,7 +1427,12 @@ US_NATIONAL_REFERENCE = ToolSpec(
     name="us-national-reference",
     script="tools/resolve_us_reference.py",
     inputs=(),
-    stages={"reference": StageSpec("reference", LIGHT, ())},
+    # The resolver refuses a folder that already holds its record.
+    stages={
+        "reference": StageSpec(
+            "reference", LIGHT, (), writes_once=(US_NATIONAL_REFERENCE_RECORD,)
+        )
+    },
     # Route A's REFERENCE_BUILD: a listed build to compare with instead of the
     # national release's current one.
     options={"reference_build": OptionFlag("--build", str)},
@@ -1503,6 +1519,10 @@ US_NATIONAL_EDUCATION_DEBT_SEEDS = (SCF_2025_SUMMARY_SEED, SCF_2025_FULL_SEED)
 #: and hashes the base it describes (the check stages both before it parses).
 SAMPLE_RECEIPT_INPUT = "sample_receipt"
 SAMPLE_PARSER_INPUTS = ("base_h5", SAMPLE_RECEIPT_INPUT)
+#: The receipt's name beside the sample, and its kind, as
+#: tools/sample_us_base_households.py writes them.
+SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
+SAMPLE_RECEIPT_KIND = "us_base_source_household_sample"
 US_NATIONAL_RELEASE_REQUIRED_INPUTS = (
     "base_h5",
     "ledger_facts",
@@ -1662,8 +1682,8 @@ US_NATIONAL_RELEASE_WITHHELD_FLAGS = frozenset(
 
 # The build peaked at 31.2 GiB on the build machine on 2026-12-16, with four
 # compiling workers of 5.1 GiB each beside a main process of 13.2 GiB. In this
-# class the pooled-stage planner may use 60 of the 80 GiB. It would start seven
-# workers, allowing 6.7 GiB for each: about 54 GiB in all.
+# class the pooled-stage planner may use 60 of the 80 GiB, so it would start
+# seven workers. A worker can read 0.7 GiB higher on Linux: about 54 GiB in all.
 # The disk floor is Route A's own admission floor for the build (route_a.sh,
 # section 6): the staged inputs, their copies in the home cache (the full SIPP
 # file is 3.5 GiB), the checkpoints and the build.
@@ -1682,7 +1702,13 @@ US_NATIONAL_RELEASE = ToolSpec(
             US_NATIONAL_RELEASE_REQUIRED_INPUTS,
             runner_overhead_seconds=ACS_STAGING_RUNNER_OVERHEAD_SECONDS,
             min_free_disk_gib=45,
+            # The size of the checkpoints has not been measured. If the class
+            # timeout stops the copy, the build itself is on the volume.
+            mirror_first=(US_NATIONAL_BUILD_FOLDER,),
             needs_state=US_NATIONAL_REFERENCE_FILES,
+            # The build program writes over a build that failed its checks,
+            # though that build can still be certified as an evidence release.
+            writes_once=(US_NATIONAL_BUILD_RECORD,),
         )
     },
     options={
@@ -1715,13 +1741,16 @@ US_NATIONAL_DRY_RUN = replace(
         "release-dry-run": replace(
             US_NATIONAL_RELEASE.stages[US_NATIONAL_RELEASE_STAGE],
             name="release-dry-run",
+            mirror_first=(),
+            writes_once=(),
         )
     },
     owned_flags=US_NATIONAL_RELEASE.owned_flags
     | {"--json-out", "--release-config", "--dry-run-gates-report"},
     argv_builder=_us_national_dry_run_argv,
-    # Its parser takes no arguments itself, so the check runs --help.
-    parse_function=None,
+    # Its own parser takes no arguments itself; what follows "--" is the
+    # build's, which the check gives to the build's parser.
+    forwards_to=US_NATIONAL_RELEASE.script,
 )
 
 TOOLS: dict[str, ToolSpec] = {
@@ -3992,7 +4021,8 @@ def prior_state_problems(
     """Refusals for a stage whose predecessor state is missing or foreign.
 
     ``state_dir`` is the run's state on the runs volume. A file that the stage
-    needs (``StageSpec.needs_state``) and that is not there is refused by name.
+    needs (``StageSpec.needs_state``) and that is not there is refused by name,
+    and so is one that it writes once (``StageSpec.writes_once``) and that is.
 
     Every ACS stage after materialize re-verifies the staging digest itself
     (``_verify_run_identity``); this catches the same mismatch in the cheap
@@ -4006,6 +4036,12 @@ def prior_state_problems(
         f"{item.written_by} for this run first"
         for item in needed
         if not (Path(state_dir) / item.path).is_file()
+    ]
+    problems += [
+        f"run {plan.run_id!r} already has {written} on {RUNS_VOLUME}, which stage "
+        f"{plan.stage!r} writes once in a run; use a new run_id"
+        for written in plan.stage_spec.writes_once
+        if (Path(state_dir) / written).exists()
     ]
     if problems or ACS_RUN_IDENTITY not in needed:
         return problems
@@ -4376,6 +4412,12 @@ def summarize(plan: Plan) -> dict[str, object]:
         "argv": planned_argv(plan),
         "image_build_commands": image_build_commands(plan),
     }
+    summary["needs_state"] = [
+        {"path": item.path, "written_by": item.written_by}
+        for item in stage_spec.needs_state
+    ]
+    summary["writes_once"] = list(stage_spec.writes_once)
+    summary["reads_public_hub"] = plan.tool.reads_public_hub
     if plan.tool.tree_files:
         summary["tree_files"] = {
             name: {"path": item.path, "sha256": item.sha256}
@@ -4419,12 +4461,34 @@ def summarize(plan: Plan) -> dict[str, object]:
 # --------------------------------------------------------------------------- #
 
 
+def base_sample_receipt_beside(path: Path) -> Path | None:
+    """The base sampler's receipt beside ``path``, when it describes ``path``.
+
+    The build program makes the same check on its ``--base-h5``
+    (``_base_sample_receipt_beside``) and refuses a sampled base given without
+    its receipt. On Modal each input has a folder of its own, so that check
+    finds nothing there, and the two files have to be compared here.
+    """
+
+    receipt_path = path.parent / SAMPLE_RECEIPT_FILENAME
+    try:
+        receipt = json.loads(receipt_path.read_bytes())
+        described = Path(str(receipt["output"]["path"])).name
+        kind = receipt["kind"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if kind != SAMPLE_RECEIPT_KIND or described != path.name:
+        return None
+    return receipt_path
+
+
 def upload_rows(plan: Plan, files: Mapping[str, Path | str]) -> list[dict[str, object]]:
     """Hash local files against a plan's volume inputs; the upload for each.
 
     Every role must be a content-addressed volume input of the plan
     (``volume://cas/sha256/<digest>/<name>``) and its file must hash to the
-    plan's digest. Any problem refuses the whole set (PlanError), so no
+    plan's digest. A sampled base needs a plan that names its receipt too, if
+    the tool takes one. Any problem refuses the whole set (PlanError), so no
     upload command is produced for a file the plan does not pin.
     """
 
@@ -4450,6 +4514,18 @@ def upload_rows(plan: Plan, files: Mapping[str, Path | str]) -> list[dict[str, o
                 f"{role}: {path} is sha256 {sha}; the plan pins {ref.sha256}"
             )
             continue
+        if (
+            SAMPLE_RECEIPT_INPUT in plan.tool.inputs
+            and SAMPLE_RECEIPT_INPUT not in plan.inputs
+        ):
+            receipt = base_sample_receipt_beside(path)
+            if receipt is not None:
+                problems.append(
+                    f"{role}: {path} is a sample of a base; add {receipt} to the "
+                    f"plan as input {SAMPLE_RECEIPT_INPUT!r}, or the build would "
+                    "be recorded as a full one"
+                )
+                continue
         remote = str(ref.volume_path)
         rows.append(
             {
@@ -4899,6 +4975,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "digest":
         for line in _digest_lines(args.paths):
             print(line)
+        for path in args.paths:
+            sample_receipt = base_sample_receipt_beside(path)
+            if sample_receipt is not None:
+                print(
+                    f"NOTE: {path} is a sample of a base. A plan that builds from it "
+                    f"must also give {sample_receipt} as input "
+                    f"{SAMPLE_RECEIPT_INPUT!r}.",
+                    file=sys.stderr,
+                )
         return 0
     if args.command == "upload-commands":
         try:

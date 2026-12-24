@@ -450,11 +450,18 @@ print(json.dumps({"stages": list(getattr(args, "stages", [])) or None}))
 def _parse_check(
     plan: plan_lib.Plan, argv: list[str], env: dict[str, str]
 ) -> dict[str, object]:
-    """Run the pinned tool's own argument parser on the built argv."""
+    """Run the pinned tool's own argument parser on the built argv.
+
+    For a tool that passes what follows ``--`` on to another program
+    (``ToolSpec.forwards_to``), that program's parser runs on those arguments.
+    """
 
     if plan.tool.script is None:
         return {"returncode": 0, "skipped": "inline tool; nothing to parse"}
     python, _, script, *tool_argv = argv
+    if plan.tool.forwards_to is not None:
+        script = plan.tool.forwards_to
+        tool_argv = tool_argv[tool_argv.index("--") + 1 :]
     if plan.tool.parse_function and plan_lib.SAMPLE_RECEIPT_INPUT in plan.inputs:
         # The build's parser opens a base sample's receipt and hashes the base
         # it describes, so both must be at their planned paths.
@@ -813,12 +820,25 @@ def check_stage(plan_data: dict) -> dict:
     if telemetry_problem:
         problems.append(telemetry_problem)
 
+    # The run's state, before the parser: a stage that is refused for its
+    # state must not first stage a base and its sample's receipt.
+    runs_volume.reload()
+    volume_state = _run_dir(plan) / "state"
+    identity = _load_json(volume_state / plan_lib.ACS_RUN_IDENTITY.path)
+    report["prior_run_identity"] = identity
+    state_problems = plan_lib.prior_state_problems(plan, volume_state, identity)
+
     argv = plan_lib.planned_argv(plan)
-    parse = (
-        _parse_check(plan, argv, tool_env)
-        if git["tool_present"]
-        else {"returncode": None}
-    )
+    if not git["tool_present"]:
+        parse = {"returncode": None}
+    elif state_problems and plan_lib.SAMPLE_RECEIPT_INPUT in plan.inputs:
+        parse = {
+            "returncode": None,
+            "problem": "the tool's parser was not run: it reads the sampled base "
+            "and its receipt, which are not staged while the run's state is refused",
+        }
+    else:
+        parse = _parse_check(plan, argv, tool_env)
     report["tool_argument_parse"] = parse
     if parse["returncode"] != 0:
         problems.append(
@@ -834,11 +854,7 @@ def check_stage(plan_data: dict) -> dict:
     # miss and downloads. Refuse it here as well as before creating links.
     problems += plan_lib.input_link_problems(plan, inputs)
 
-    runs_volume.reload()
-    volume_state = _run_dir(plan) / "state"
-    identity = _load_json(volume_state / plan_lib.ACS_RUN_IDENTITY.path)
-    report["prior_run_identity"] = identity
-    problems += plan_lib.prior_state_problems(plan, volume_state, identity)
+    problems += state_problems
     # The state the run would pull, hashed in place against its latest receipt.
     latest = plan_lib.latest_receipt(
         [(name, data) for name, data, _ in _receipts(_run_dir(plan))], plan.run_id
