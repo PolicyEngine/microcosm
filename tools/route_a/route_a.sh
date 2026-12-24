@@ -1476,9 +1476,10 @@ if [ "$RELEASE_PENDING" = 1 ] && [ -n "${BASE_FROM_RUN:-}" ] && [ ! -e "$REL_CKP
     if ln "$FROM_FRAME" "$REL_CKPT/target_frame_checkpoint.h5" 2>/dev/null; then
       log "release checkpoint: linked the target frame $FROM_FRAME"
     else
-      cp "$FROM_FRAME" "$REL_CKPT/target_frame_checkpoint.h5.tmp" \
-        && mv "$REL_CKPT/target_frame_checkpoint.h5.tmp" "$REL_CKPT/target_frame_checkpoint.h5" \
-        || fail "could not copy the target frame $FROM_FRAME into $REL_CKPT"
+      if ! { cp "$FROM_FRAME" "$REL_CKPT/target_frame_checkpoint.h5.tmp" \
+        && mv "$REL_CKPT/target_frame_checkpoint.h5.tmp" "$REL_CKPT/target_frame_checkpoint.h5"; }; then
+        fail "could not copy the target frame $FROM_FRAME into $REL_CKPT"
+      fi
       log "release checkpoint: copied the target frame $FROM_FRAME"
     fi
   else
