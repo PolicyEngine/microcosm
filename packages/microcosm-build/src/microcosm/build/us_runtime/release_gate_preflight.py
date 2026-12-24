@@ -111,8 +111,8 @@ from __future__ import annotations
 import hashlib
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -122,6 +122,8 @@ import pandas as pd
 
 from microcosm.build.check_run import (
     CHECK_RESULTS_FILENAME,
+    CheckRun,
+    StageBlockedError,
     StageResult,
     open_check_run,
 )
@@ -488,27 +490,23 @@ def _graded_check(stage: StageResult, entry_id: str) -> CheckResult:
     )
 
 
-def _run_preflight_entries(
-    evidence: Mapping[str, object],
+@contextmanager
+def _preflight_check_run(
     *,
     release_id: str,
     selection_source_supplied: bool,
     check_results_path: Path | None,
-) -> StageResult:
-    """Grade the part's one stage on ``evidence`` and write its results.
-
-    The run reports and stops at nothing; its results go to
-    ``check_results_path``, or to a temporary file when none is given.
-
-    Raises:
-        RuntimeError: A check raised; the results file records it.
-    """
+    mode: CheckGroupMode,
+) -> Iterator[CheckRun]:
+    """The part's check run in ``mode``, open while the block runs. Its
+    results go to ``check_results_path``, or to a temporary file when none
+    is given."""
 
     with ExitStack() as stack:
         if check_results_path is None:
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             check_results_path = folder / CHECK_RESULTS_FILENAME
-        run = stack.enter_context(
+        yield stack.enter_context(
             open_check_run(
                 us_part_manifest(US_RELEASE_CHECK_PREFLIGHT_PART),
                 US_RELEASE_CHECK_PREFLIGHT_PART,
@@ -516,11 +514,52 @@ def _run_preflight_entries(
                 results_path=check_results_path,
                 release_candidate=False,
                 conditions={"selection_source_supplied": selection_source_supplied},
-                mode="report",
+                mode=mode,
             )
         )
-        stage = run.run_stage(_PREFLIGHT_STAGE, artifacts=evidence)
-        run.finish()
+
+
+def _run_preflight_entries(
+    evidence: Mapping[str, object],
+    *,
+    release_id: str,
+    selection_source_supplied: bool,
+    check_results_path: Path | None,
+    mode: CheckGroupMode,
+) -> StageResult:
+    """Grade the part's one stage on ``evidence`` in ``mode`` (``enforce``
+    or ``report``) and write its results.
+
+    The stage grades every entry before its run decides it. An ``enforce``
+    run stops there at a failed ``release_blocking`` entry; a ``report`` run
+    stops at nothing. Either way the stage's outcomes give the report, so its
+    checks and exit code are the same in both modes. The results go to
+    ``check_results_path``, or to a temporary file when none is given.
+
+    Raises:
+        RuntimeError: A check raised; the results file records it.
+    """
+
+    with _preflight_check_run(
+        release_id=release_id,
+        selection_source_supplied=selection_source_supplied,
+        check_results_path=check_results_path,
+        mode=mode,
+    ) as run:
+        try:
+            stage = run.run_stage(_PREFLIGHT_STAGE, artifacts=evidence)
+        except StageBlockedError as blocked:
+            (stage,) = (
+                result for result in blocked.results if result.stage == _PREFLIGHT_STAGE
+            )
+        else:
+            try:
+                run.finish()
+            except StageBlockedError:
+                # The run stops at its close only at a stage left waiting or
+                # carried, which this one-stage part never has; the stage's
+                # outcomes would still give the report.
+                pass
     if stage.errors:
         raise RuntimeError(
             "The release-check preflight's checks raised: "
@@ -1254,11 +1293,14 @@ def run_preflight(
     when it is ``None``), and the entries give the report's exit code. A
     check with nothing to grade is listed as ``SKIPPED``, as before.
 
-    ``checks`` is the run's ``--checks`` mode. ``enforce`` and ``report``
-    grade every check; ``enforce`` refuses a base pool whose own checks failed
-    (status ``gate_failed``), and ``report`` reads it and carries its red
-    verdict. ``skip`` loads nothing and grades every check ``SKIPPED``
-    (:func:`_skipped_preflight`), so the report exits 0.
+    ``checks`` is the run's ``--checks`` mode, and the mode of the part's
+    check run. ``enforce`` and ``report`` grade every check and give the same
+    report and exit code; ``enforce`` refuses a base pool whose own checks
+    failed (status ``gate_failed``), and stops its run at a failed
+    ``release_blocking`` entry, and ``report`` reads such a pool, carries its
+    red verdict, and finishes its run. ``skip`` loads nothing, grades every
+    check ``SKIPPED`` (:func:`_skipped_preflight`), so the report exits 0,
+    and writes the part finished with no stages.
     """
 
     if checks not in CHECK_GROUP_MODES:
@@ -1280,7 +1322,19 @@ def run_preflight(
         )
 
     base_h5 = Path(base_h5)
+    release_id = f"us-release-check-preflight:{base_h5.name}"
     if checks == "skip":
+        # The part is written finished with no stages, as every US tool's
+        # skipped part is.
+        with _preflight_check_run(
+            release_id=release_id,
+            selection_source_supplied=not new_lineage,
+            check_results_path=(
+                None if check_results_path is None else Path(check_results_path)
+            ),
+            mode="skip",
+        ) as run:
+            run.finish()
         return _skipped_preflight(
             base_h5=base_h5,
             selection_source_manifest=selection_source_manifest,
@@ -1442,11 +1496,12 @@ def run_preflight(
 
     stage = _run_preflight_entries(
         evidence,
-        release_id=f"us-release-check-preflight:{base_h5.name}",
+        release_id=release_id,
         selection_source_supplied=not new_lineage,
         check_results_path=(
             None if check_results_path is None else Path(check_results_path)
         ),
+        mode=checks,
     )
     graded_checks = [
         check if isinstance(check, CheckResult) else _graded_check(stage, check)

@@ -26,11 +26,11 @@ from microcosm.build.check_run import StageBlockedError
 from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
 from microcosm.calibrate.registry import TargetRegistry, TargetSpec
 from microcosm.diagnostics.check_results import CheckResultsV1
-from test_support.microcosm_build.us_tool_checks import load_us_gate_tool
 from test_support.microcosm_build.us_national_gate_battery import (
     NATIONAL_PART,
     open_national_check_run,
 )
+from test_support.microcosm_build.us_tool_checks import load_us_gate_tool
 
 #: The options 2.1 · 4 removed, each with a value where it took one.
 _REMOVED_OPTIONS: tuple[tuple[str, ...], ...] = (

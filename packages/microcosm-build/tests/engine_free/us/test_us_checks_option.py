@@ -29,13 +29,13 @@ import pytest
 
 from microcosm.diagnostics.check_results import CheckResultsV1
 from test_support.microcosm_build.us_base_check_places import run_step_stages
-from test_support.microcosm_build.us_tool_checks import (
-    load_us_gate_tool,
-    stand_in_gates,
-)
 from test_support.microcosm_build.us_local_check_places import (
     run_place,
     step_stages,
+)
+from test_support.microcosm_build.us_tool_checks import (
+    load_us_gate_tool,
+    stand_in_gates,
 )
 from test_support.paths import paths_for
 
@@ -371,10 +371,6 @@ def _national_build_exit(release: ModuleType, refusal: BaseException | None) -> 
 @_mode_case("national")
 def _national_mode_case(mode, tmp_path, monkeypatch) -> None:
     from microcosm.build.check_run import SKIPPED_CHECK_LINE, StageBlockedError
-    from test_support.microcosm_build.us_tool_checks import (
-        load_us_gate_tool,
-        stand_in_gates,
-    )
     from test_support.microcosm_build.us_national_gate_battery import (
         NATIONAL_END_STAGE,
         NATIONAL_PART,
@@ -382,6 +378,10 @@ def _national_mode_case(mode, tmp_path, monkeypatch) -> None:
         national_run_arguments,
         pass_national_stages_before,
         stage_evidence,
+    )
+    from test_support.microcosm_build.us_tool_checks import (
+        load_us_gate_tool,
+        stand_in_gates,
     )
 
     release = load_us_gate_tool(NATIONAL_PART)

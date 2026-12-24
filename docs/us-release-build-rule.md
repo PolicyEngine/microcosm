@@ -629,6 +629,13 @@ whole base. With `--release-manifest`, it also requires that release to record
 level for a build in a build folder, or in its `build` object for a build that
 keeps only its tag.
 
+**24 December 2026:** the preflight's check run takes its `--checks` mode
+(2.1 · 4). `enforce`, the default, grades every check, then stops its one
+stage when a `release_blocking` entry fails; `report` grades every check and
+stops at none. Both give the same report and exit code. `skip` grades every
+check `SKIPPED`, exits 0, and writes `<report stem>.check_results.json` with
+its part finished and no stages.
+
 **22 December 2026:** the preflight's seven checks are entries of
 `us/checks.json`, in its `release_check_preflight` part, and the preflight
 decides them through a check run that records them without stopping
