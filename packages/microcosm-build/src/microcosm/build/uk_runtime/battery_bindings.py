@@ -177,6 +177,7 @@ from microcosm.frame import Frame
 
 __all__ = [
     "UK_CHECK_BINDINGS",
+    "UK_CHRONICLE_FEED_PIN_MISMATCHES",
     "UK_GATE_REGISTRY_MODULES",
     "UK_STAGE_RECEIPT_CHECKS",
     "UKGateBinding",
@@ -1806,6 +1807,29 @@ def _local_area_roster(
     return roster
 
 
+#: The evidence of stage ``national_feed.pin``: the lines
+#: ``chronicle_feed.uk_chronicle_feed_pin_mismatches`` gave for the Ledger
+#: artifact the national targets node loaded, none on the committed feed.
+UK_CHRONICLE_FEED_PIN_MISMATCHES = "uk_chronicle_feed_pin_mismatches"
+
+
+def _evaluate_ledger_feed_pin(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    """Fail with each digest of the loaded feed that is not the committed
+    pin's; pass when there are none."""
+
+    mismatches = tuple(
+        str(line) for line in context.artifacts[UK_CHRONICLE_FEED_PIN_MISMATCHES]
+    )
+    return GateResult(
+        name="uk_ledger_feed_pin",
+        passed=not mismatches,
+        failures=mismatches,
+        details={"mismatch_count": len(mismatches)},
+    )
+
+
 def _evaluate_high_value_home_benchmarks(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
@@ -2934,6 +2958,15 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         name="uk_score_receipt",
         evaluator=evaluate_score_receipt,
         artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_score_receipt"],
+        needs_frame=False,
+    ),
+    # The national targets node's check of the Ledger artifact against the
+    # committed feed pin (stage national_feed.pin), which
+    # --allow-unpinned-feed waives.
+    UKGateBinding(
+        name="uk_ledger_feed_pin",
+        evaluator=_evaluate_ledger_feed_pin,
+        artifact_keys=frozenset({UK_CHRONICLE_FEED_PIN_MISMATCHES}),
         needs_frame=False,
     ),
 )

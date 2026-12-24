@@ -54,6 +54,29 @@ class UKChronicleFeedPinError(ValueError):
     """A Ledger artifact is not the committed UK national Chronicle feed."""
 
 
+def uk_chronicle_feed_pin_mismatches(
+    facts_sha256: str,
+    *,
+    manifest_sha256: str | None,
+    pin: UKChronicleFeed | None = None,
+) -> tuple[str, ...]:
+    """Each digest of a Ledger artifact that is not the committed feed pin's.
+
+    One line per digest that differs, facts then manifest, naming the loaded
+    and committed values; none when the artifact is the pinned feed.
+    """
+
+    pin = pin or load_uk_chronicle_feed()
+    return tuple(
+        f"{label}: loaded {loaded}, committed {committed}"
+        for label, loaded, committed in (
+            ("facts", facts_sha256, pin.facts_sha256),
+            ("manifest", manifest_sha256, pin.manifest_sha256),
+        )
+        if loaded != committed
+    )
+
+
 def require_committed_uk_chronicle_feed_pin(
     facts_sha256: str,
     *,
@@ -65,17 +88,15 @@ def require_committed_uk_chronicle_feed_pin(
 
     Returns the pin the artifact was checked against. ``allow_unpinned_feed``
     admits a mismatch for an explicitly reviewed diagnostic run; the caller
-    records the override in the run provenance.
+    records the override in the run provenance, and the national build
+    records the mismatch as entry ``uk_national_ledger_feed_pin``, which the
+    option waives.
     """
 
     pin = pin or load_uk_chronicle_feed()
-    mismatches = []
-    for label, loaded, committed in (
-        ("facts", facts_sha256, pin.facts_sha256),
-        ("manifest", manifest_sha256, pin.manifest_sha256),
-    ):
-        if loaded != committed:
-            mismatches.append(f"{label}: loaded {loaded}, committed {committed}")
+    mismatches = uk_chronicle_feed_pin_mismatches(
+        facts_sha256, manifest_sha256=manifest_sha256, pin=pin
+    )
     if mismatches and not allow_unpinned_feed:
         raise UKChronicleFeedPinError(
             "Chronicle artifact differs from the committed UK national feed pin: "

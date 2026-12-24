@@ -35,7 +35,7 @@ import hashlib
 import json
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -97,7 +97,7 @@ from . import (
     national_doctrine,
 )
 from . import support_floor as support_floor_rules
-from .battery_bindings import uk_gate_registry_modules
+from .battery_bindings import UK_CHRONICLE_FEED_PIN_MISMATCHES, uk_gate_registry_modules
 from .cgt_projection import UK_CGT_PROJECTION_ARTIFACT_KEY
 from .content_identity import uk_frame_content_identity
 from .diagnostics import uk_target_geography_levels
@@ -292,6 +292,100 @@ def _uk_part_manifest(part: str):
     return part_manifest(load_country_spec("uk").gates, part)
 
 
+#: The part and the one stage the national targets node runs: the check of
+#: the Ledger artifact it loaded against the committed feed pin.
+NATIONAL_FEED_PART = "national_feed"
+NATIONAL_FEED_STAGE = "national_feed.pin"
+#: The entry ``--allow-unpinned-feed`` waives, and the option.
+NATIONAL_FEED_PIN_WAIVER: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"uk_national_ledger_feed_pin": ("--allow-unpinned-feed",)}
+)
+#: The conditions every run of the ``national_feed`` part states: none, since
+#: its entry applies to every run. Its runs are never a release candidate and
+#: never reduced, as the calibration part's.
+_NATIONAL_FEED_CHECK_CONDITIONS: Mapping[str, bool] = MappingProxyType({})
+
+
+def _national_feed_waivers(allow_unpinned_feed: bool) -> Mapping[str, Sequence[str]]:
+    return NATIONAL_FEED_PIN_WAIVER if allow_unpinned_feed else MappingProxyType({})
+
+
+def run_national_feed_stage(
+    mismatches: Sequence[str],
+    *,
+    allow_unpinned_feed: bool,
+    registry: Mapping[str, Any] | None = None,
+) -> tuple[StageResult, bytes]:
+    """Run stage ``national_feed.pin`` as the national targets node does, in
+    a run of its own that records without stopping (``run_stage_in_node``).
+
+    Args:
+        mismatches: The lines ``uk_chronicle_feed_pin_mismatches`` gave for
+            the loaded feed, none on the committed one.
+        allow_unpinned_feed: The build's ``--allow-unpinned-feed``, which
+            waives the entry.
+        registry: The part's bindings, for a test that brings its own; by
+            default the UK's.
+
+    Returns:
+        The stage's result and its saved file's bytes, which the build
+        carries into the part it finishes after the graph
+        (:func:`finish_uk_national_feed`).
+    """
+
+    return run_stage_in_node(
+        _uk_part_manifest(NATIONAL_FEED_PART),
+        NATIONAL_FEED_PART,
+        NATIONAL_FEED_STAGE,
+        release_id=NODE_RUN_RELEASE_ID,
+        release_candidate=False,
+        reduced_build=None,
+        synthetic_smoke=False,
+        conditions=_NATIONAL_FEED_CHECK_CONDITIONS,
+        evidence=EvidenceContext(
+            artifacts={UK_CHRONICLE_FEED_PIN_MISMATCHES: tuple(mismatches)}
+        ),
+        registry=check_bindings("uk") if registry is None else registry,
+        waivers=_national_feed_waivers(allow_unpinned_feed),
+    )
+
+
+def finish_uk_national_feed(
+    saved: bytes,
+    *,
+    release_id: str,
+    results_path: Path,
+    allow_unpinned_feed: bool,
+    registry: Mapping[str, Any] | None = None,
+) -> dict[str, object]:
+    """Finish the ``national_feed`` part with the stage the targets node
+    saved, under the node's settings and the build's waivers, and write its
+    part file at ``results_path``.
+
+    Returns:
+        The finished part file's document.
+
+    Raises:
+        StageBlockedError: The entry blocks: the feed is not the committed
+            one and the build has no ``--allow-unpinned-feed``. The part file
+            is written first.
+    """
+
+    return finish_part(
+        _uk_part_manifest(NATIONAL_FEED_PART),
+        NATIONAL_FEED_PART,
+        release_id=release_id,
+        results_path=results_path,
+        carried=((NATIONAL_FEED_STAGE, saved),),
+        release_candidate=False,
+        reduced_build=None,
+        synthetic_smoke=False,
+        conditions=_NATIONAL_FEED_CHECK_CONDITIONS,
+        registry=registry,
+        waivers=_national_feed_waivers(allow_unpinned_feed),
+    )
+
+
 def uk_national_graph(
     config: UKNationalBuildConfig,
     *,
@@ -352,7 +446,11 @@ def uk_national_graph(
                 "ledger_facts_sha256": (ledger_pins or {}).get("facts_sha256"),
                 "ledger_manifest_sha256": (ledger_pins or {}).get("manifest_sha256"),
             },
-            artifact_outputs=(ArtifactOutput("registry", NATIONAL_TARGET_TYPE),),
+            artifact_outputs=(
+                ArtifactOutput("registry", NATIONAL_TARGET_TYPE),
+                # Stage national_feed.pin, saved: the feed pin check.
+                ArtifactOutput("check_results", CHECK_RESULTS_STAGE_TYPE),
+            ),
             description="Compile the pinned national register, its exclusions and band edges.",
         ),
         Node(
@@ -579,10 +677,36 @@ class UKNationalTargetKernel(_NationalKernel):
     # The national register is compiled through ledger_targets, which checks
     # the household-type bindings against the ONS household type domain
     # (frs_relationships) before it compiles. That check only refuses, so
-    # test_uk_graph lists it refusal-only, and this kernel computes through
-    # nothing its shared hash leaves out: it needs no hash of its own
-    # (microcosm#931, ruled 9 Nov (late)).
+    # test_uk_graph lists it refusal-only (microcosm#931, ruled 9 Nov
+    # (late)). The kernel also runs stage national_feed.pin, so its hash
+    # adds the check run that stage runs in and the UK bindings to the
+    # shared hash (2.1 · 4).
     ref = "uk.full.national_targets@1"
+
+    def implementation_hash(self) -> str:
+        from microcosm.diagnostics import check_constants, check_results
+
+        from .. import check_run, gate_battery
+        from . import battery_bindings, graph_check_runs
+
+        return hashlib.sha256(
+            canonical_json(
+                {
+                    "national": super().implementation_hash(),
+                    # The check run stage national_feed.pin runs in, the
+                    # saved file it returns, and the bindings it evaluates.
+                    "code": source_hash(
+                        graph_check_runs,
+                        check_run,
+                        check_results,
+                        gate_battery,
+                        check_constants,
+                        battery_bindings,
+                        *uk_gate_registry_modules(),
+                    ),
+                }
+            )
+        ).hexdigest()
 
     def run(self, context: KernelContext) -> KernelResult:
         inputs = load_uk_national_target_inputs(
@@ -611,7 +735,17 @@ class UKNationalTargetKernel(_NationalKernel):
             "chronicle_provenance": inputs["chronicle_provenance"],
             "allow_unpinned_feed": bool(context.params["allow_unpinned_feed"]),
         }
-        return KernelResult(artifacts={"registry": canonical_json(payload)})
+        # The loader refused a feed that is not the pin unless the option
+        # admitted it; the stage records what the option admitted, and the
+        # option waives it. The build carries the saved stage into the
+        # national_feed part it finishes after the graph.
+        _result, saved = run_national_feed_stage(
+            inputs["chronicle_feed_pin_mismatches"],
+            allow_unpinned_feed=bool(context.params["allow_unpinned_feed"]),
+        )
+        return KernelResult(
+            artifacts={"registry": canonical_json(payload), "check_results": saved}
+        )
 
 
 def _registry_artifact(context: KernelContext) -> dict[str, Any]:
@@ -1639,20 +1773,25 @@ def finish_uk_national_checks(
     household_base_save_path: Path,
     report_path: Path,
     results_path: Path,
+    feed_results_path: Path,
+    allow_unpinned_feed: bool,
     release_id: str,
     diagnostics_sha256: str,
     posture: UKRowwisePosture = UK_ROWWISE_NATIONAL_POSTURE,
     registry: Mapping[str, Any] | None = None,
 ) -> dict[str, object]:
     """Write ``terminal_gates.json`` and finish the national build's
-    calibration part, after its graph.
+    ``national_feed`` and calibration parts, after its graph.
 
     The replay (:func:`replay_uk_national_gate_battery`) writes
     ``terminal_gates.json`` from the household-base stage and the check
-    node's report. The calibration part is then finished with the stage the
-    preparation saved (``household_base_save_path``) and the stage the node
-    saved, which writes the part file at ``results_path`` and stops the build
-    on a block.
+    node's report. The ``national_feed`` part is then finished with the stage
+    the targets node saved, under the build's ``--allow-unpinned-feed``
+    (``allow_unpinned_feed``), which writes its part file at
+    ``feed_results_path`` (:func:`finish_uk_national_feed`). The calibration
+    part is finished last with the stage the preparation saved
+    (``household_base_save_path``) and the stage the check node saved, which
+    writes the part file at ``results_path`` and stops the build on a block.
 
     Returns:
         The ``terminal_gates.json`` payload.
@@ -1673,6 +1812,17 @@ def finish_uk_national_checks(
         diagnostics_sha256=diagnostics_sha256,
         household_base=household_base,
         posture=posture,
+    )
+    # The feed pin's part first: it blocks only a feed the loader would
+    # have refused, so the calibration part's block, if any, still stops the
+    # build after both part files are written.
+    finish_uk_national_feed(
+        store.load_bytes(
+            manifest.nodes[NATIONAL_TARGETS_NODE].opaque_artifacts["check_results"]
+        ),
+        release_id=release_id,
+        results_path=feed_results_path,
+        allow_unpinned_feed=allow_unpinned_feed,
     )
     finish_part(
         _uk_part_manifest(posture.gate_part),

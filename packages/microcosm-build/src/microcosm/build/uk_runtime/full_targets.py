@@ -18,6 +18,7 @@ from microcosm.build.uk_runtime.chronicle_feed import (
     load_uk_chronicle_feed,
     require_committed_uk_chronicle_feed_pin,
     require_uk_chronicle_feed_row_contracts,
+    uk_chronicle_feed_pin_mismatches,
 )
 from microcosm.build.uk_runtime.derived_facts import (
     load_uk_derived_facts,
@@ -394,6 +395,9 @@ def load_uk_national_target_inputs(
     targets need. The references whose contract target binds on the local line
     only (``calibration_lines``) compile but leave the surface before
     reconciliation; ``register_completeness.calibration_line`` receipts them.
+    ``chronicle_feed_pin_mismatches`` holds the lines of a feed that is not
+    the pin, which only ``allow_unpinned_feed`` admits: none on the pinned
+    feed.
     """
 
     # Only the facts the national references and their required diagnostics
@@ -408,6 +412,15 @@ def load_uk_national_target_inputs(
         artifact.facts_sha256,
         manifest_sha256=artifact.manifest_sha256,
         allow_unpinned_feed=bool(allow_unpinned_feed),
+    )
+    # Without the option the check above refused any mismatch, so only the
+    # option leaves one.
+    pin_mismatches = (
+        uk_chronicle_feed_pin_mismatches(
+            artifact.facts_sha256, manifest_sha256=artifact.manifest_sha256, pin=pin
+        )
+        if allow_unpinned_feed
+        else ()
     )
     require_uk_chronicle_feed_row_contracts(
         artifact.fact_schema_versions, facts_sha256=artifact.facts_sha256, pin=pin
@@ -485,6 +498,7 @@ def load_uk_national_target_inputs(
         "measure_exclusions": exclusion_receipt,
         "support_floor": _support_floor_input(measure_exclusions, evaluated_on),
         "chronicle_feed_pin": pin.to_dict(),
+        "chronicle_feed_pin_mismatches": pin_mismatches,
         "chronicle_provenance": artifact.provenance(),
         "ledger_provenance": _ledger_provenance(artifact),
         "derived_fact_provenance": _derived_fact_provenance(derived),
