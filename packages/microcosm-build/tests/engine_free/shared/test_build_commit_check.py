@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from microcosm.build import build_commit_check
 from microcosm.build.build_commit_check import build_commit_on_main
 from microcosm.build.gate_battery import EvidenceAbsent
 from test_support.microcosm_build.verification_folders import (
@@ -69,9 +70,41 @@ def test_the_check_reads_the_remote_not_the_local_branch(checkout):
     assert not result.passed
 
 
-@pytest.mark.parametrize("problem", ["no_remote", "not_a_checkout", "no_git"])
+def test_another_fetch_while_the_check_runs_changes_nothing(checkout, monkeypatch):
+    # Another process may fetch in the same checkout while the check runs (an
+    # editor's background fetch, a pull of another branch); that rewrites
+    # FETCH_HEAD with what it fetched. The check compares the commit with the
+    # remote-tracking reference its own fetch updated.
+    run_git(checkout.path, "push", "--quiet", "origin", "unpushed")
+    real_git = build_commit_check._git
+
+    def git_then_another_fetch(checkout_dir, *arguments, **keywords):
+        completed = real_git(checkout_dir, *arguments, **keywords)
+        if arguments[0] == "fetch":
+            run_git(checkout.path, "fetch", "--quiet", "origin", "unpushed")
+        return completed
+
+    monkeypatch.setattr(build_commit_check, "_git", git_then_another_fetch)
+
+    result = build_commit_on_main(
+        {"build_commit": checkout.off_main, "checkout": str(checkout.path)}
+    )
+
+    assert result.failures == (
+        f"commit {checkout.off_main} is not in origin/main's history",
+    )
+
+
+@pytest.mark.parametrize(
+    ("problem", "cause"),
+    [
+        pytest.param("no_remote", "(exit 128)", id="no_remote"),
+        pytest.param("not_a_checkout", "(exit 128)", id="not_a_checkout"),
+        pytest.param("no_git", "FileNotFoundError", id="no_git"),
+    ],
+)
 def test_a_failed_fetch_blocks_as_absent_evidence(
-    checkout, tmp_path, monkeypatch, problem
+    checkout, tmp_path, monkeypatch, problem, cause
 ):
     evidence = {"build_commit": checkout.on_main, "checkout": str(checkout.path)}
     if problem == "no_remote":
@@ -84,7 +117,8 @@ def test_a_failed_fetch_blocks_as_absent_evidence(
     with pytest.raises(EvidenceAbsent) as raised:
         build_commit_on_main(evidence)
 
-    assert "origin" in raised.value.reason or "git" in raised.value.reason
+    assert raised.value.reason.startswith("git could not fetch origin/main in ")
+    assert cause in raised.value.reason
 
 
 def test_a_malformed_commit_is_refused(checkout):

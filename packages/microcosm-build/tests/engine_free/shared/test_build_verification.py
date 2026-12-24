@@ -190,16 +190,32 @@ def test_a_missing_listed_part_is_refused(tmp_path, verify, capsys):
 
 
 @pytest.mark.parametrize(
-    "problem",
+    ("problem", "refusal"),
     [
-        "another_country",
-        "given_twice",
-        "promotion_part",
-        "digest_differs",
-        "unfinished",
+        pytest.param(
+            "another_country",
+            "holds check results of country 'uk', not 'us'",
+            id="another_country",
+        ),
+        pytest.param("given_twice", "part 'local' is given twice", id="given_twice"),
+        pytest.param(
+            "promotion_part",
+            "holds the promotion part 'local_promotion'",
+            id="promotion_part",
+        ),
+        pytest.param(
+            "digest_differs",
+            "did not run under this build's check entries",
+            id="digest_differs",
+        ),
+        pytest.param("unfinished", "is not finished", id="unfinished"),
     ],
 )
-def test_a_part_that_is_not_the_builds_is_refused(tmp_path, verify, problem):
+def test_a_part_that_is_not_the_builds_is_refused(
+    tmp_path, verify, capsys, problem, refusal
+):
+    # Each case names the refusal that ran: the promotion part, for one, is
+    # also not listed, and is refused as a promotion part first.
     folder = write_build_folder(tmp_path, "us_local")
     before = (folder.release_dir / "release_manifest.json").read_bytes()
     extra: tuple[str, ...] = ()
@@ -223,6 +239,7 @@ def test_a_part_that_is_not_the_builds_is_refused(tmp_path, verify, problem):
     assert verify(folder, *extra) == 2
 
     _nothing_written(folder, before)
+    assert refusal in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +449,32 @@ def test_an_unreadable_current_build_is_evidence_absent(tmp_path, verify, proble
         assert (folder.release_dir / name).is_file()
 
 
+def test_a_releases_record_the_hub_cannot_give_is_not_read_from_the_cache(
+    tmp_path, verify
+):
+    # hf_hub_download answers a request the Hub can't serve (no network, a
+    # 401 or 403, a server error, offline mode) with the copy an earlier read
+    # left in the cache, without raising. That copy may name a build that is
+    # no longer current, so the release record is read afresh, and a record
+    # the Hub can't give is missing evidence.
+    folder = write_build_folder(tmp_path, "us_national")
+    repository = spec_for_release(folder.release).hf_repo
+    folder.hub.cached["releases.json"] = folder.hub.files[(repository, "releases.json")]
+    folder.hub.fail["releases.json"] = hub_unreachable(repository, "releases.json")
+
+    assert verify(folder) == 1
+
+    outcome = _outcomes(_results(folder), "national_promotion")[
+        "us_national_current_build_comparison"
+    ]
+    assert outcome["status"] == "evidence_absent"
+    assert "releases.json" in outcome["reason"]
+    current_folder = f"releases/{folder.release}/{CURRENT_BUILD}/"
+    assert not [
+        name for name in folder.hub.downloads if name.startswith(current_folder)
+    ]
+
+
 def test_the_candidates_local_part_gives_its_effective_sample_sizes(tmp_path, verify):
     # The candidate folder has no check_results.json at verification time:
     # its local part comes from --part-results.
@@ -467,6 +510,68 @@ def test_the_candidates_local_part_gives_its_effective_sample_sizes(tmp_path, ve
 # ---------------------------------------------------------------------------
 # The report
 # ---------------------------------------------------------------------------
+
+
+def test_a_write_that_fails_leaves_the_folder_as_it_was(
+    tmp_path, verify, monkeypatch, capsys
+):
+    # The four files are written to temporary files first and moved into
+    # place only once all are written; an error the command did not foresee
+    # exits 2, never 1, which means a failed report was written.
+    folder = write_build_folder(tmp_path, "us_national")
+    before = {path.name: path.read_bytes() for path in folder.release_dir.iterdir()}
+    write_bytes = Path.write_bytes
+
+    def disk_full_for_the_ledger(self, data):
+        if self.name.startswith(".sha256sums.txt"):
+            raise OSError(28, "No space left on device")
+        return write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", disk_full_for_the_ledger)
+
+    assert verify(folder) == 2
+
+    after = {path.name: path.read_bytes() for path in folder.release_dir.iterdir()}
+    assert after == before
+    assert "No space left on device" in capsys.readouterr().err
+
+
+def test_a_ledger_line_in_binary_form_gets_the_new_digest(tmp_path, verify):
+    # sha256sum -b writes "<digest> *<name>"; the ledger keeps one line for
+    # each file.
+    folder = write_build_folder(tmp_path, "us_national")
+    ledger = folder.release_dir / "sha256sums.txt"
+    ledger.write_text(ledger.read_text() + f"{'0' * 64} *check_results.json\n")
+
+    assert verify(folder) == 0
+
+    lines = [
+        text
+        for text in ledger.read_text().splitlines()
+        if text.endswith("check_results.json")
+    ]
+    assert lines == [
+        f"{_sha256(folder.release_dir / 'check_results.json')}  check_results.json"
+    ]
+
+
+def test_a_data_file_outside_the_folder_is_read_from_the_artifact_root(
+    tmp_path, verify
+):
+    folder = write_build_folder(tmp_path, "us_national")
+    manifest = _json(folder.release_dir / "release_manifest.json")
+    (dataset,) = [
+        entry for entry in manifest["artifacts"].values() if entry["role"] == "dataset"
+    ]
+    moved = folder.artifact_root / dataset["path"]
+    moved.parent.mkdir(parents=True, exist_ok=True)
+    (folder.release_dir / dataset["path"]).rename(moved)
+
+    assert verify(folder) == 0
+
+    assert {"path": dataset["path"], "sha256": dataset["sha256"]} in _report(folder)[
+        "data_files"
+    ]
 
 
 def test_a_failed_build_is_reported_failed(tmp_path, verify):

@@ -450,7 +450,11 @@ class FakeHub:
 
     ``download`` has ``hf_hub_download``'s keywords. A file it doesn't hold
     raises the Hub's 404; ``fail`` names files whose download raises
-    ``error`` instead.
+    ``error`` instead. ``cached`` holds the copies an earlier read left in
+    the machine's Hugging Face cache: as ``hf_hub_download`` does when the
+    Hub can't answer (no network, a 401 or 403, a server error, offline
+    mode), a failing download of a cached file returns that copy without
+    raising, unless ``force_download`` is true.
     """
 
     def __init__(self, root: Path) -> None:
@@ -458,6 +462,7 @@ class FakeHub:
         self.files: dict[tuple[str, str], Path] = {}
         self.downloads: list[str] = []
         self.fail: dict[str, BaseException] = {}
+        self.cached: dict[str, Path] = {}
 
     def add(self, repo_id: str, filename: str, path: Path) -> None:
         self.files[(repo_id, filename)] = path
@@ -466,11 +471,19 @@ class FakeHub:
         del self.files[(repo_id, filename)]
 
     def download(
-        self, *, repo_id: str, filename: str, repo_type: str = "dataset", **_: Any
+        self,
+        *,
+        repo_id: str,
+        filename: str,
+        repo_type: str = "dataset",
+        force_download: bool = False,
+        **_: Any,
     ) -> str:
         assert repo_type == "dataset"
         self.downloads.append(filename)
         if filename in self.fail:
+            if filename in self.cached and not force_download:
+                return str(self.cached[filename])
             raise self.fail[filename]
         path = self.files.get((repo_id, filename))
         if path is None:
