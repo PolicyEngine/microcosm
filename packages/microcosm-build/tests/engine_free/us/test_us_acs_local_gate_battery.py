@@ -29,13 +29,6 @@ from microcosm.build.check_run import current_check_run
 from microcosm.build.gate_battery import EvidenceContext, GateStatus, ReducedBuild
 from microcosm.build.gates import GateResult
 from microcosm.diagnostics.check_results import CheckResultsV1
-from test_support.microcosm_build.us_gate_shadow import (
-    gate_namespace,
-    load_us_gate_tool,
-    part_check_specs,
-    stage_places_in_call_order,
-    stand_in_gates,
-)
 from test_support.microcosm_build.us_local_check_places import (
     US_LOCAL_FINALIZE_STAGE,
     US_LOCAL_STEP_ENTRIES,
@@ -45,6 +38,13 @@ from test_support.microcosm_build.us_local_check_places import (
     step_stages,
     us_local_entries,
     us_local_part_stages,
+)
+from test_support.microcosm_build.us_tool_checks import (
+    gate_namespace,
+    load_us_gate_tool,
+    part_check_specs,
+    stage_places_in_call_order,
+    stand_in_gates,
 )
 
 _ENTRIES = us_local_entries()

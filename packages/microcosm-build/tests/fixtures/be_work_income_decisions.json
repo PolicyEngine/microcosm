@@ -14,8 +14,8 @@
       "review_verdict": "CHANGE",
       "input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
       "value": {"kind": "scale", "days": 260, "annual_factor": "224.1"},
-      "open_with": {"card": "d4552", "who": "Max", "covers": "annual_factor"},
-      "scope": "Diagnostic only. The session decided the 260 days, a labelled assumption: no legal basis found. The 224.1 is the pay map's factor, and the pay map is open with Max.",
+      "decision": {"card": "d4552", "decided_by": "Max", "decided_on": "2026-12-23", "covers": "annual_factor"},
+      "scope": "Diagnostic only. The session decided the 260 days, a labelled assumption: no legal basis found. The 224.1 is the pay map's factor, which Max decided with the pay map.",
       "gap": "Everyone gets the average work time. No part-time fraction scales the bonus, and pay that ONSS leaves out of reference pay stays in.",
       "sensitivity": "reference_pay_251"
     },

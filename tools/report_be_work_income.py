@@ -2,8 +2,9 @@
 
 ``takeup.compare@1`` gives each row's published and modelled totals. It carries
 no role, label or known gap, so this report adds them, and refuses a row it has
-no entry for. Report-only: it binds nothing and changes no figure. It has no
-command yet, because no build runs the comparison nodes while pay is off.
+no entry for. Report-only: it binds nothing and changes no figure. The graph runs
+both comparison nodes after calibration, but this report has no command yet: call
+``comparison_rows`` and ``work_income_totals`` on a finished build.
 """
 
 from __future__ import annotations

@@ -506,30 +506,45 @@ no local targets records them `not_applicable`, and every build evaluates
 the same manifest.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 154 entries in four parts, one for each US
-build tool: `base` (Route A's base, 37), `pool` (the multispine pool's
-stacked path, 7), `national` (the national release, 81) and `local` (ACS
-local, 29). Each entry id still starts with `us_<part>`. The `base`,
-`national` and `local` parts have one stage per place where their tool hands
-its checks evidence, listed in the order the build reaches them
-(microcosm#2172): 36 `base` stages, 78 `national` ones, and 29 `local` ones,
-which are 28 places and `local.finalize`.
-A one-entry stage is named for its entry without the `us_<part>_` prefix,
-such as `base.relationship_inputs`. `base.location` holds the block-location
+`us/checks.json` now declares 162 entries in five parts, one for each US
+build tool: `base` (Route A's base, 37), `pool` (the multispine pool, 8),
+`release_check_preflight` (Route A's release-check preflight, 7),
+`national` (the national release, 81) and `local` (ACS local, 29). Each
+entry id starts with `us_<part>`, except the preflight's, which start with
+`us_preflight_`. Each part has one stage per place where its tool hands its
+checks evidence, listed in the order the build reaches them
+(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 78
+`national` ones, and 29 `local` ones, which are 28 places and
+`local.finalize`.
+A one-entry stage is usually named for its entry without the
+`us_<part>_` prefix, such as `base.relationship_inputs`; `pool.immigration`
+is the exception, a shorter name than its entry's
+(`us_pool_immigration_composition`). `base.location` holds the block-location
 check and the geography ladder, which the block draw evaluates together and
 the older location rule's places evaluate alone, and `local.package_frame`
 holds the two checks package runs together on the packaged frame.
 `local.finalize` holds no entry: its call decides the stages finalize ran
 before it. `national.release_checks` holds the four release checks, which
 read one solve, and `national.end`, the last one, holds the check of the
-written H5. The `pool` part's stages are `pool.assembled` and so on. For
+written H5. The pool's stages are `pool.location` (the PUMA ladder, and on
+`--location-rule block_v1` the block-location check after it, in the
+check file's order; the pool's receipt lists the block check first),
+`pool.hours_worked` (before the pool's clones are prepared),
+`pool.weights_audit` (after imputation), `pool.immigration` and `pool.end`
+(completeness and the by-origin comparison on the stacked path, the spine
+agreement on the legacy two-spine path), which decides `pool.immigration`
+with it. `release_check_preflight.inputs` holds the preflight's seven
+checks, which all read the run's inputs. For
 `us_national_infant_support`, the builder passes the release year as
 `period` so only national PEP age-0 targets with that year in their `cyYYYY`
 name or, for metadata-only matches, in `spec.period` count.
 
-Three tools have switched, and `us/checks.json` **decides** their parts'
+Every US tool has switched, and `us/checks.json` **decides** their parts'
 gates: Route A's base (`tools/build_us_puf_support_base.py`, the `base`
-part), the national release (`tools/build_us_fiscal_refresh_release.py`, the
+part), the multispine pool (`tools/build_us_multispine_pool.py`, the `pool`
+part), Route A's release-check preflight
+(`tools/preflight_us_release_gates.py`, the `release_check_preflight` part),
+the national release (`tools/build_us_fiscal_refresh_release.py`, the
 `national` part) and the ACS local release
 (`tools/build_us_acs_local_release.py`, the `local` part). Each runs its part
 through one check run (`microcosm.build.check_run`). Each place calls
@@ -590,8 +605,7 @@ while a check that could not measure still stops it. The results are
 the base. A resume after a change to the packaged code is refused before any
 step runs: the step run config records a digest of that code
 (`builder_code_identity`) and the household cap, and a step refuses a
-checkpoint directory locked with other values. The base reads no shadow
-switch.
+checkpoint directory locked with other values.
 
 The base keeps no stop of its own for a gate: every gate it runs stops it
 only through its check run, at its place. Its other refusals stop it as
@@ -724,32 +738,41 @@ to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
 export applied the engine-pass contract to the artifact and the QA probe
 loaded those bytes plain.
 
-For the remaining part, the multispine pool's (`pool`), the battery
-still runs **in shadow**: the pool tool
-still gates as it did, and beside each gate it evaluates the declared entry
-through its part's `GateBatteryRun` on the same evidence, with the
-record-without-enforce posture, then compares the verdicts
-(`us_runtime/gate_shadow.py`). Verdicts are compared, not enforcement: a
-gate an `--allow-*` flag waives today matches if it fails in both, a crash
-in today's code matches an `evaluation_error`, and a gate today's code did
-not evaluate matches `evidence_absent`. The shadow writes its part's
-report and the comparison beside the tool's outputs (never inside a
-release directory), and, once armed, never fails the build. A finished run flags a
-verdict difference in the comparison (`verdict_difference`) and prints a
-warning, because today's gates decide until the flip, and today's own
-exception always propagates unchanged. If the comparison cannot be
-written, the warning says so and still lists the differences. When today's code stops, the check stage it stopped in is recorded
-only if every entry there without an outcome is one today's code never
-reached. The run refuses a check stage that marks unreached an entry it
-evaluated, but a part rebuilt from tool stages run as separate processes
-holds only their outcomes, so each tool stage's saved observations also name
-every entry it reached, and a tool stage that ran and saved none leaves the
-stopped check stage unrecorded. A finished run names that stage where
-it would otherwise call an unobserved entry unwired. Real
-builds always arm the shadow. The test suite turns it off for every test
-(`MICROCOSM_US_GATE_SHADOW=off`, in `packages/microcosm-build/tests/conftest.py`),
-because its tests stand stubs in for whole stages, and the shadow's own
-tests turn it back on.
+The multispine pool runs its part through one check run per process, which
+is not a release candidate; a sample pool (`--sample-fraction` below 1) is a
+reduced build with that fraction. A blocking location, hours-worked or
+weights-audit stage stops the pool where it runs, as its own error did
+before. A blocking end stage marks the pool not ready, as its end checks'
+receipt did: the tool still writes its outputs, records the checks' failures
+by their record names (`us_stacked_completeness`, `us_by_origin_battery`,
+`immigration_composition`, `us_spine_agreement`) and exits 1. A check that
+raises now fails its entry, rather than the exception leaving the tool,
+and its stage then stops the pool or marks it not ready as above. The
+exception is a stacked completeness or by-origin check that raises: the
+pool's manifest accepts their results only as the checks seal them, so the
+build ends with a `RuntimeError` naming the check and its error's type and
+message, and the results file records the failed entry. The block-location entry applies only on
+`--location-rule block_v1` (`location_rule_block_v1`); the legacy two-spine
+path (`legacy_two_spine`) runs the spine agreement, and its weights audit
+and hours-worked check, and records its location, immigration, completeness
+and by-origin entries `not_applicable` or without an outcome, which a pool
+that is not a release candidate does not block on. The results are
+`<out dir>/<out stem>.check_results.json`. Before it writes each checkpoint,
+the pool saves the stages it ran since its previous checkpoint to
+`<checkpoint root>/check_results/<checkpoint stage>.json`, and a pool
+resumed from a checkpoint carries the files up to it and removes the later
+ones. A checkpoint written before the pool saved its check results has no
+file, so a pool resumed from it records the stages it holds without an
+outcome; a cold run records them.
+
+Route A's release-check preflight runs its part through one check run that
+records every stage without stopping (`report` mode, not a release
+candidate), and keeps its exit codes: 1 when a `release_blocking` entry
+fails, 2 when only a `diagnostic` one does, 0 otherwise. The selection
+carryover entry applies when a selection source is supplied
+(`selection_source_supplied`); a new-lineage run records it
+`not_applicable`. With `--json-out`, the results are written beside the
+report as `<report stem>.check_results.json`.
 
 Every US entry names its own check, `us_<check>`, or `us_local_<check>`
 where the local-area part's check calls another function or takes other
@@ -759,9 +782,9 @@ calls: a `tool:` reference, looked up in the tool's own globals
 (`check_bindings("us", checks=..., tool=globals())`), or a function on its
 runtime module. A test that patches a `tool:` function in the tool's
 globals reaches both verdicts. A function on its runtime module is looked
-up there, so where a site calls its own imported copy (the pool tool's
-PUMA ladder and block location checks, and the pool runtime's
-hours-worked check) a test patches both names. A
+up there, so a test patches the check on its own module, such as
+`microcosm.build.us_runtime.puma_ladder.us_puma_ladder_gate` or
+`microcosm.build.gates.weights_audit_gate`. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
@@ -777,8 +800,7 @@ threshold that other code still reads (the pool tool,
 the deprecated ACS staging builder, the release-gate preflight, the bundle
 contract, a stage's own helpers), such as the take-up check's TANF share
 band, stays pinned until no code reads it.
-The pool's switch, the verifier and head-to-head
-certification are the next steps.
+The verifier and head-to-head certification are the next steps.
 
 ## The reference rule
 

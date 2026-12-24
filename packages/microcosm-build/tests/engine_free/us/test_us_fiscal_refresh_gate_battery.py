@@ -33,15 +33,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     US_CHECK_SPECS,
     GateReturnValue,
 )
-from microcosm.build.us_runtime.gate_shadow import US_GATE_SHADOW_SWITCH
 from microcosm.diagnostics.check_results import CheckResultsV1
-from test_support.microcosm_build.us_gate_shadow import (
-    CHECK_PLACE_HELPERS,
-    gate_namespace,
-    load_us_gate_tool,
-    stage_places_in_call_order,
-    stand_in_gates,
-)
 from test_support.microcosm_build.us_national_gate_battery import (
     NATIONAL_END_STAGE,
     NATIONAL_LAST_STAGE_BEFORE_THE_SOLVE,
@@ -56,6 +48,13 @@ from test_support.microcosm_build.us_national_gate_battery import (
     us_national_entries,
     us_national_part_stages,
     waits_for_the_end,
+)
+from test_support.microcosm_build.us_tool_checks import (
+    CHECK_PLACE_HELPERS,
+    gate_namespace,
+    load_us_gate_tool,
+    stage_places_in_call_order,
+    stand_in_gates,
 )
 
 _ENTRIES = us_national_entries()
@@ -238,19 +237,6 @@ def test_only_the_stages_after_the_solve_wait_for_the_end() -> None:
 def test_a_place_outside_an_open_check_run_raises(release) -> None:
     with pytest.raises(RuntimeError, match=_NO_OPEN_RUN):
         release._national_check(_PREGNANCY_STAGE, object())
-
-
-def test_the_tool_reads_no_shadow_switch(tmp_path, monkeypatch, release) -> None:
-    # The tests run with the US shadow switch off (tests/conftest.py); the
-    # national release reads no switch, so its check run decides regardless.
-    monkeypatch.setenv(US_GATE_SHADOW_SWITCH, "off")
-    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
-    args = _args(tmp_path)
-    _open(release, args)
-    pass_national_stages_before(release, _PREGNANCY_STAGE, args)
-    with pytest.raises(StageBlockedError) as stopped:
-        release._national_check(_PREGNANCY_STAGE, object())
-    assert stopped.value.blocking_gate_ids == (_PREGNANCY,)
 
 
 def test_a_passing_full_build_writes_finished_check_results(

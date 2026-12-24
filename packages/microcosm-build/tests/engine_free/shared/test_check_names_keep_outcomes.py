@@ -37,7 +37,7 @@ from test_support.microcosm_build.check_outcomes import (
     uk_comparison_context,
     us_comparison_context,
 )
-from test_support.microcosm_build.us_gate_shadow import (
+from test_support.microcosm_build.us_tool_checks import (
     load_us_gate_tool,
     part_check_specs,
 )

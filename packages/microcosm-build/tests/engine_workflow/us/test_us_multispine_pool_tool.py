@@ -70,9 +70,9 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
             "derive",
             "seed",
             "simulate",
+            "immigration",
             "completeness",
             "battery",
-            "immigration",
             "publish",
         ]
         # Exported rows must never embed host-absolute paths; pytest tmp
@@ -96,22 +96,23 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
             assert manifest["simulation_ready"] is False
             assert manifest["terminal_gates"]["passed"] is False
             assert (
-                manifest["terminal_gates"]["gates"]["fixture_battery"]["passed"] is True
+                manifest["terminal_gates"]["gates"]["us_by_origin_battery"]["passed"]
+                is True
             )
-            assert manifest["terminal_gates"]["gates"]["fixture_immigration"] == {
+            assert manifest["terminal_gates"]["gates"]["immigration_composition"] == {
                 "passed": False,
                 "failures": ["fixture immigration terminal failure"],
                 "details": {},
             }
-            assert row.gate_verdicts["fixture_battery"]["verdict"] == "passed"
-            assert row.gate_verdicts["fixture_immigration"]["verdict"] == "failed"
+            assert row.gate_verdicts["us_by_origin_battery"]["verdict"] == "passed"
+            assert row.gate_verdicts["immigration_composition"]["verdict"] == "failed"
             immigration_receipt = json.loads(
                 _receipt_file_from_reference(
-                    row.gate_verdicts["fixture_immigration"]["receipt"]
+                    row.gate_verdicts["immigration_composition"]["receipt"]
                 ).read_text(encoding="utf-8")
             )
             assert immigration_receipt["terminal_gates"]["gates"][
-                "fixture_immigration"
+                "immigration_composition"
             ]["failures"] == ["fixture immigration terminal failure"]
         assert manifest["schema_version"] == pool_tool.POOL_MANIFEST_SCHEMA_VERSION
         assert manifest["pipeline"] == "us-stacked-pool"
@@ -776,13 +777,13 @@ def test_publication_error_keeps_gate_receipts_and_does_not_claim_stale_h5(
     row = load_logbook_row(next((tmp_path / "logbook-spool").glob("*.json")))
     assert row.artifact_location is None
     assert set(row.gate_verdicts) == {
-        "fixture_completeness",
-        "fixture_battery",
-        "fixture_immigration",
+        "us_stacked_completeness",
+        "us_by_origin_battery",
+        "immigration_composition",
         "pipeline_error",
     }
     terminal_path = _receipt_file_from_reference(
-        row.gate_verdicts["fixture_battery"]["receipt"]
+        row.gate_verdicts["us_by_origin_battery"]["receipt"]
     )
     assert terminal_path.is_file()
     assert stale_h5.read_bytes() == b"prior-build-artifact"
@@ -803,7 +804,7 @@ def test_logbook_gate_receipts_are_immutable_across_later_attempts(
     assert pool_tool.main(_stacked_main_argv(tmp_path)) == 0
     first_row = load_logbook_row(next((tmp_path / "logbook-spool").glob("*.json")))
     first_receipt = _receipt_file_from_reference(
-        first_row.gate_verdicts["fixture_battery"]["receipt"]
+        first_row.gate_verdicts["us_by_origin_battery"]["receipt"]
     )
     first_bytes = first_receipt.read_bytes()
 
@@ -811,7 +812,7 @@ def test_logbook_gate_receipts_are_immutable_across_later_attempts(
         pool_tool,
         "by_origin_battery",
         lambda _frame, *, tail_manifest: GateResult(
-            name="fixture_battery",
+            name="us_by_origin_battery",
             passed=False,
             failures=("later red verdict",),
         ),
@@ -828,17 +829,19 @@ def test_logbook_gate_receipts_are_immutable_across_later_attempts(
         row for row in rows if row.prev_row_digest == first_row.row_digest
     )
     second_receipt = _receipt_file_from_reference(
-        second_row.gate_verdicts["fixture_battery"]["receipt"]
+        second_row.gate_verdicts["us_by_origin_battery"]["receipt"]
     )
     assert second_receipt != first_receipt
     assert first_receipt.read_bytes() == first_bytes
     assert (
-        json.loads(first_bytes)["terminal_gates"]["gates"]["fixture_battery"]["passed"]
+        json.loads(first_bytes)["terminal_gates"]["gates"]["us_by_origin_battery"][
+            "passed"
+        ]
         is True
     )
     assert (
         json.loads(second_receipt.read_bytes())["terminal_gates"]["gates"][
-            "fixture_battery"
+            "us_by_origin_battery"
         ]["passed"]
         is False
     )
@@ -1507,16 +1510,16 @@ def test_stacked_entrypoint_resumes_each_checkpoint_boundary(
         "derive",
         "seed",
         "simulate",
+        "immigration",
         "completeness",
         "battery",
-        "immigration",
         "publish",
     ]
     assert simulated_resume_order == [
         "build_stacked_pool",
+        "immigration",
         "completeness",
         "battery",
-        "immigration",
         "publish",
     ]
     assert transferred_resume_order == [
@@ -1525,9 +1528,9 @@ def test_stacked_entrypoint_resumes_each_checkpoint_boundary(
         "derive",
         "seed",
         "simulate",
+        "immigration",
         "completeness",
         "battery",
-        "immigration",
         "publish",
     ]
     assert assembled_resume_order == [
@@ -1540,9 +1543,9 @@ def test_stacked_entrypoint_resumes_each_checkpoint_boundary(
         "derive",
         "seed",
         "simulate",
+        "immigration",
         "completeness",
         "battery",
-        "immigration",
         "publish",
     ]
     final_rows = [
