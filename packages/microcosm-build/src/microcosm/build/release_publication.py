@@ -1092,8 +1092,16 @@ def _artifact_digests(manifest: Mapping[str, Any]) -> dict[str, str]:
     return digests
 
 
-def _compared_current_build(check_results: CheckResultsV1) -> str | None:
-    """The current build the promotion part's comparison read, or None."""
+def _compared_current_build(check_results: CheckResultsV1, *, where: str) -> str | None:
+    """The current build the promotion part's comparison read, from its
+    outcome's ``details.current_build``, or None when it read none (for
+    example ``evidence_absent``, for a release with no current build).
+
+    Raises:
+        ValueError: If a comparison that passed names no current build, so a
+            report that doesn't say what it was compared with is never read
+            as one compared with no current build.
+    """
     for part in check_results.parts:
         if part.part not in _PROMOTION_PARTS:
             continue
@@ -1101,9 +1109,19 @@ def _compared_current_build(check_results: CheckResultsV1) -> str | None:
             if stage.stage != f"{part.part}.current_build":
                 continue
             for outcome in stage.outcomes:
-                if outcome.entry.endswith("_current_build_comparison"):
-                    current = outcome.details.get("current_build")
-                    return current if isinstance(current, str) else None
+                if not outcome.entry.endswith("_current_build_comparison"):
+                    continue
+                current = outcome.details.get("current_build")
+                if isinstance(current, str) and current:
+                    return current
+                if outcome.status == "passed":
+                    raise ValueError(
+                        f"{where}check_results.json's {outcome.entry} passed, but "
+                        "its details name no current_build (the build it was "
+                        "compared with); verify the build again with a "
+                        "microcosm-verify-release-build that records it"
+                    )
+                return None
     return None
 
 
@@ -1178,7 +1196,7 @@ def _checked_verification(
         report=report,
         report_sha256=hashlib.sha256(report_bytes).hexdigest(),
         check_results=check_results,
-        compared_current_build=_compared_current_build(check_results),
+        compared_current_build=_compared_current_build(check_results, where=where),
     )
 
 
