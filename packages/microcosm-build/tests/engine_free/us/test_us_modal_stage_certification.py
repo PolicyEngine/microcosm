@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import shutil
 import time
 import types
@@ -175,6 +176,8 @@ def test_certification_runs_alone_for_up_to_22_and_a_half_hours() -> None:
     stage = plan_lib.TOOLS[CERTIFICATION].stages["certify"]
     assert stage.resources is plan_lib.LONG
     assert stage.resources.timeout_s - stage.runner_overhead_seconds == 22.5 * 3600
+    # Route A's own floor for certification (tools/route_a/README.md).
+    assert stage.min_free_disk_gib == 45
     data = _plan_data(CERTIFICATION, "certify")
     plan = plan_lib.parse_plan(data)
     assert (
@@ -277,6 +280,38 @@ def test_a_release_check_is_the_base_check_with_the_release_manifest(stage) -> N
         "json_out": Path(f"/work/state/{stage}.json"),
     }
     assert release_check["new_lineage"] is True
+    # It reads what the base check reads from the run, and the manifest.
+    stages = plan_lib.TOOLS[PREFLIGHT].stages
+    base_files = [item.path for item in stages["preflight-base"].needs_state]
+    assert base_files
+    assert [item.path for item in stages[stage].needs_state] == [
+        *base_files,
+        RELEASE_CHECKS[stage],
+    ]
+
+
+def test_the_runbook_s_certification_plan_gives_the_planned_command() -> None:
+    runbook = (ROOT / "docs" / "us-modal-stage-runbook.md").read_text()
+    section = runbook.split("\n## Certifying a US national build on Modal\n")[1]
+    (example,) = re.findall(
+        r"```json\n(.*?)```", section.split("\n## ")[0], flags=re.DOTALL
+    )
+    for blank, value in (
+        ("<the build's run_id>", RUN_ID),
+        ("<the build's commit>", COMMIT),
+        ("<sha256>", FAKE_SHA),
+    ):
+        assert blank in example
+        example = example.replace(blank, value)
+    data = json.loads(example)
+    assert _tool_arguments(data) == [
+        "/work/state/build-folder",
+        "--no-staging",
+        "--ledger-facts",
+        "/work/inputs/ledger_facts/consumer_facts.jsonl",
+        "--staging-run-id",
+        f"{RUN_ID}.certify",
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -315,6 +350,8 @@ elif script == "build_us_fiscal_refresh_release.py":
     write(value("--out") / "artifacts" / "microcosm_us_2024.h5", {})
     write(value("--out") / "build_record.json", {"build": "stand-in"})
 elif script == "certify_build.py":
+    if "MICROCOSM_STAND_IN_REFUSES" in os.environ:
+        sys.exit("a check failed before the manifests were written")
     folder = Path(arguments[0])
     record = json.loads((folder / "build_record.json").read_text())
     tier = "evidence" if "--evidence-release" in arguments else "national"
@@ -324,6 +361,7 @@ else:
     if "--release-manifest" in arguments:
         json.loads(value("--release-manifest").read_text())
     write(value("--json-out"), {})
+    sys.exit(int(os.environ.get("MICROCOSM_STAND_IN_CHECK_EXIT", "0")))
 '''
 #: The national stages in the order a run takes them, with each one's options.
 BUILD_OPTIONS = {
@@ -441,6 +479,36 @@ def test_an_evidence_certification_is_checked_by_its_own_stage(national_run) -> 
     checked = national_run(PREFLIGHT, "preflight-evidence-release")
     assert checked["status"] == "COMPLETED"
     assert (national_run.state / "preflight-evidence-release.json").is_file()
+
+
+def test_a_refused_certification_can_run_again_and_an_at_risk_check_reports(
+    national_run,
+) -> None:
+    _build(national_run)
+    refused = national_run(
+        CERTIFICATION, "certify", env={"MICROCOSM_STAND_IN_REFUSES": "1"}
+    )
+    assert (refused["status"], refused["returncode"]) == ("FAILED", 1)
+    certified = national_run(CERTIFICATION, "certify")
+    assert certified["status"] == "COMPLETED"
+
+    # Exit 2 means that the release check found only risks. The runner calls
+    # every code but 0 a failure, so publishing goes by certify's receipt.
+    checked = national_run(
+        PREFLIGHT, "preflight-release", env={"MICROCOSM_STAND_IN_CHECK_EXIT": "2"}
+    )
+    assert (checked["status"], checked["returncode"]) == ("FAILED", 2)
+    assert (national_run.state / "preflight-release.json").is_file()
+    assert (
+        plan_lib.verify_receipt(
+            certified,
+            national_run.state,
+            prefix="build-folder",
+            strict=True,
+            require_completed=True,
+        )
+        == []
+    )
 
 
 @pytest.mark.parametrize(

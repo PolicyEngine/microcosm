@@ -35,12 +35,14 @@ Two files do the work:
   `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_acs_multispine_staging.py`.
 
 Nothing here uploads to the Hugging Face Hub, changes `releases.json` or
-notifies anyone. The furthest a stage goes is `package`, which writes the
-release directory `releases/microcosm-us-2024-local/` onto the runs volume.
-Publication stays a human step: the two `microcosm-publish-release-build`
-commands that the stage's `package_result.json` records, one that publishes
-the build into its folder of the local-area release and one that makes it
-that release's current build.
+notifies anyone. The furthest a stage goes is a release directory on the runs
+volume: `package` writes `releases/microcosm-us-2024-local/`, and `certify`
+writes the national or the evidence release into the build folder.
+Publication stays a human step. For the local-area release it is the two
+`microcosm-publish-release-build` commands that the `package` stage's
+`package_result.json` records, one that publishes the build into its folder of
+that release and one that makes it that release's current build. For a
+certified national build, see "Certifying a US national build on Modal".
 
 ## How a run works
 
@@ -1717,7 +1719,8 @@ it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
 Route A's driver runs the release and certification locally. To run them on
-Modal instead, see "Certifying a US national build on Modal". The driver takes
+Modal instead, see "A US national build on Modal" for the release, then
+"Certifying a US national build on Modal". The driver takes
 the base H5 from its run directory and runs the preflight, the release and
 the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
@@ -2009,8 +2012,12 @@ The figures below are estimates, except the base's time, which was measured on
 
 The certification estimate comes from the one of 16 December 2026, which took
 8.0 hours with 8 workers on the Mac. On Modal the worker planner starts 15 for
-a build made with batches of up to 2,000 households, and one step has taken
-2.2 to 3.9 times as long there as on the Mac.
+a build made with batches of up to 2,000 households, as Route A's are, and two
+stages have taken 2.2 to 3.9 times as long there as on the Mac
+(microcosm#1645). For a build made with batches of 5,000, the build program's
+default, the planner starts 11, so certification takes longer than the
+estimate. One that runs until the container's limit costs about $123. Set
+`max_wall_seconds` in the plan to stop it earlier.
 
 **Before you start certification, compare the build's time with the Mac's.**
 A full national build took 58.75 minutes on the Mac in December 2026, and the
@@ -2053,7 +2060,9 @@ limit is stopped, and the next one starts again from nothing.
   release. Set the option `"evidence_release": true` and, for failures whose
   owners aren't in the commit's register, give the owners file as the input
   `evidence_failure_owners`. A plan with that file and without the option is
-  refused.
+  refused. Leave the option out for a build with no failed checks:
+  certification would refuse it only after hours, once its own checks had
+  passed too.
 - **`MICROCOSM_POST_EXPORT_WORKERS`** in the plan's `env` sets the number of
   workers. Without it, the planner chooses.
 
@@ -2092,8 +2101,10 @@ python3 tools/modal_us_stage_plan.py verify-receipt \
 `verify-receipt` exits 0 only when certification finished, every file under
 `build-folder/` has the receipt's size and sha256, and no other file is there.
 A certification that refused at its final checks keeps its manifests and
-`certification_failures.json`, and has a `FAILED` receipt: add `--allow-failed`
-to compare its files.
+`certification_failures.json`, and has a `FAILED` receipt. Don't launch
+`certify` again in that run: it is refused while the manifests are there. Copy
+the folder back, verify it with `--allow-failed` added, correct what the
+failure names, and publish it: publishing runs those checks again.
 
 Then publish `./modal-runs/$R/state/build-folder` as
 [step 2 of the national build runbook](national-build-runbook.md#step-2-upload-and-promotion)
