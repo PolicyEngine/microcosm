@@ -1519,6 +1519,10 @@ US_NATIONAL_EDUCATION_DEBT_SEEDS = (SCF_2025_SUMMARY_SEED, SCF_2025_FULL_SEED)
 #: and hashes the base it describes (the check stages both before it parses).
 SAMPLE_RECEIPT_INPUT = "sample_receipt"
 SAMPLE_PARSER_INPUTS = ("base_h5", SAMPLE_RECEIPT_INPUT)
+#: How a build's ID starts, and what it never holds (the build program's
+#: _assert_us_release_id, which runs only after the base has been read).
+US_BUILD_ID_PREFIX = "populace-us-"
+US_EVIDENCE_BUILD_ID_SEGMENT = "-evidence-"
 #: The receipt's name beside the sample, and its kind, as
 #: tools/sample_us_base_households.py writes them.
 SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
@@ -1604,6 +1608,15 @@ def _us_national_release_problems(plan: Plan) -> list[str]:
         for key in US_NATIONAL_RELEASE_REQUIRED_OPTIONS
         if key not in plan.options
     ]
+    release_id = str(plan.options.get("release_id", US_BUILD_ID_PREFIX))
+    if (
+        not release_id.startswith(US_BUILD_ID_PREFIX)
+        or US_EVIDENCE_BUILD_ID_SEGMENT in release_id
+    ):
+        problems.append(
+            f"option 'release_id' must start with {US_BUILD_ID_PREFIX!r} and not "
+            f"contain {US_EVIDENCE_BUILD_ID_SEGMENT!r}, got {release_id!r}"
+        )
     dense = bool(plan.options.get("dense_default_dataset"))
     if dense == ("l0_target_records" in plan.options):
         problems.append(
@@ -1703,7 +1716,8 @@ US_NATIONAL_RELEASE = ToolSpec(
             runner_overhead_seconds=ACS_STAGING_RUNNER_OVERHEAD_SECONDS,
             min_free_disk_gib=45,
             # The size of the checkpoints has not been measured. If the class
-            # timeout stops the copy, the build itself is on the volume.
+            # timeout stops the copy after this folder, the build is on the
+            # volume, though without a receipt.
             mirror_first=(US_NATIONAL_BUILD_FOLDER,),
             needs_state=US_NATIONAL_REFERENCE_FILES,
             # The build program writes over a build that failed its checks,
@@ -4487,9 +4501,9 @@ def upload_rows(plan: Plan, files: Mapping[str, Path | str]) -> list[dict[str, o
 
     Every role must be a content-addressed volume input of the plan
     (``volume://cas/sha256/<digest>/<name>``) and its file must hash to the
-    plan's digest. A sampled base needs a plan that names its receipt too, if
-    the tool takes one. Any problem refuses the whole set (PlanError), so no
-    upload command is produced for a file the plan does not pin.
+    plan's digest. A sampled base needs a plan that names its receipt too, and
+    so a tool that takes one. Any problem refuses the whole set (PlanError), so
+    no upload command is produced for a file the plan does not pin.
     """
 
     rows: list[dict[str, object]] = []
@@ -4514,18 +4528,16 @@ def upload_rows(plan: Plan, files: Mapping[str, Path | str]) -> list[dict[str, o
                 f"{role}: {path} is sha256 {sha}; the plan pins {ref.sha256}"
             )
             continue
-        if (
-            SAMPLE_RECEIPT_INPUT in plan.tool.inputs
-            and SAMPLE_RECEIPT_INPUT not in plan.inputs
-        ):
-            receipt = base_sample_receipt_beside(path)
-            if receipt is not None:
-                problems.append(
-                    f"{role}: {path} is a sample of a base; add {receipt} to the "
-                    f"plan as input {SAMPLE_RECEIPT_INPUT!r}, or the build would "
-                    "be recorded as a full one"
-                )
-                continue
+        receipt = base_sample_receipt_beside(path)
+        if receipt is not None and SAMPLE_RECEIPT_INPUT not in plan.inputs:
+            remedy = (
+                f"add {receipt} to the plan as input {SAMPLE_RECEIPT_INPUT!r}, or "
+                "the build would be recorded as a full one"
+                if SAMPLE_RECEIPT_INPUT in plan.tool.inputs
+                else f"tool {plan.tool.name!r} takes no sample"
+            )
+            problems.append(f"{role}: {path} is a sample of a base; {remedy}")
+            continue
         remote = str(ref.volume_path)
         rows.append(
             {

@@ -1736,10 +1736,11 @@ base, keeps `base.sha256` (the H5, copied with its mtime, is not newer than
 it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
-The release and certification still run locally: no registered tool runs
-them on Modal yet (see "What this does not cover yet"). Route A's driver takes
-the base H5 from its run directory and runs the preflight, the release and
-the publisher's `--preflight-only` check on the build machine. The receipt
+Certification still runs locally: no registered tool runs it on Modal yet (see
+"What this does not cover yet"). The steps between the base and certification
+run either way. "A US national build on Modal" runs them here. Route A's driver
+takes the base H5 from its run directory and runs the preflight, the release
+and the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
 release is accepted, delete the checkpoints from the runs volume
 (`modal volume rm -r microcosm-us-stage-runs runs/$R/state/base-checkpoints`).
@@ -1857,13 +1858,15 @@ Never leave the receipt out. On the machine that drew the sample, the build
 program finds the receipt beside the base and refuses to run without it. On
 Modal each input has a folder of its own, so nothing there can tell a sampled
 base from a full one, and the build would be recorded as a full build. So
-upload the base with `upload-commands` from the folder the sampler wrote, which
-refuses a plan without the receipt. `digest` prints a note for such a file.
+upload the base with `upload-commands` from the folder the sampler wrote. It
+refuses such a file for every plan that doesn't give the receipt, and `digest`
+prints a note for one. Step 3 takes no sample: Route A runs no base check on
+one either, so run it on the full base or leave it out.
 
 | Option | Tool | Meaning |
 | --- | --- | --- |
 | `reference_build` | `us-national-reference` | Compare with this published build instead of the current one (Route A's `REFERENCE_BUILD`) |
-| `release_id` | dry run, build; required | The build ID. The program's own default holds the time, so a second attempt would be another build |
+| `release_id` | dry run, build; required | The build ID. It starts with `populace-us-` and never contains `-evidence-`. Route A's is `populace-us-2024-<7 digits of the base's sha256>-<12 of the commit>-<UTC time>`. The program's own default holds the time, so a second attempt would be another build |
 | `target_surface` | dry run, build; required | `--target-surface`; `national_state` in Route A's settings (`RELEASE_EXTRA_ARGS`) |
 | `maximum_microsim_batch_size` | dry run, build; required | `--maximum-microsim-batch-size`; 2000 in Route A's settings |
 | `dense_default_dataset` | dry run, build | `true` keeps every household. Needs Max's ruling d122, as `DENSE_RELEASE_D122=1` does in Route A |
@@ -1881,10 +1884,11 @@ flags that name another donor file, and
 
 | Step | Code | Meaning |
 | --- | --- | --- |
-| 3, 4 | 1 | The step finished, and a check failed; or it stopped with an error and wrote no report |
+| 3, 4 | 1 | The step finished, and a check failed; or it stopped with an error before its report |
 | 3, 4 | 2 | The step finished. No check failed, but at least one result is at risk |
 | 4 | 64 | No report: the build program refused its arguments, its memory limit or its core limit |
 | 5 | 3 | The build finished and wrote its file and record, but some of its checks failed |
+| 5 | 1 | With a `build-folder/build_record.json`: the build finished, but its file failed the checks of the file itself, so it can't be certified. Without one: the build stopped with an error |
 
 Any other code means the step didn't finish. Route A goes on after code 2 of
 steps 3 and 4 and stops at code 1. The runner doesn't stop you: the next step
@@ -1898,8 +1902,13 @@ are refused when the run already has `reference/reference.json` or
 code 3, which can still be certified as an evidence release, and which the
 build program would write over. For another build, use a new `run_id` and start
 at step 2. A build that stopped before it wrote its record, but left a receipt,
-can be launched again in the same run and finds its checkpoints there. Steps 3
-and 4 can run again; they replace their reports.
+can be launched again in the same run and finds its checkpoints there.
+
+Steps 3 and 4 can run again, and replace their reports. Step 4 deletes its old
+report first. Step 3 doesn't, so if a second attempt stops with an error, the
+first one's report is still there. The report belongs to the latest attempt
+only if that attempt's log under `state/logs/` says "Wrote machine-readable
+report to".
 
 **Telemetry.** Each step gets the telemetry run `<run_id>.<stage>`, and the
 build reports under it. The build runs with `--no-staging`, so it never
@@ -1911,8 +1920,10 @@ December 2026, with four workers compiling targets. The planner may use 60 of
 the 80 GiB, and would start seven workers, which need about 54 GiB in all. The
 build's Modal wall time isn't measured yet, nor is the size of its
 checkpoints. So the check can't tell whether the state will copy within the 30
-minutes kept for it. The build copies `build-folder/` first. Both steps need 45
-GiB of free disk, Route A's own floor for the build.
+minutes kept for it. The build copies `build-folder/` first. If the timeout
+stops the copy after that, the build is on the volume but no receipt lists it,
+so later steps refuse the run, and the build has to be fetched and checked by
+hand. Both steps need 45 GiB of free disk, Route A's own floor for the build.
 
 Each paid launch, its cost cap and its placement class still need Max's go
 (see "The historical base plan"). Certification and publishing don't run here.

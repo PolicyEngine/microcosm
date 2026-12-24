@@ -983,6 +983,14 @@ def _attempt_stage(
             "of a run at a time; wait for it or stop its app"
         )
 
+    # 3b. The run's state again: an attempt that ended during the wait may have
+    #     written what this stage writes once, or removed what it needs.
+    runs_volume.reload()
+    identity = _load_json(run_dir / "state" / plan_lib.ACS_RUN_IDENTITY.path)
+    problems = plan_lib.prior_state_problems(plan, run_dir / "state", identity)
+    if problems:
+        raise _Refusal("; ".join(problems))
+
     # 4. Charge the attempts of this plan that never finished to its budget.
     prior_attempts = plan_lib.unfinished_attempts(
         attempt.records(), plan, plan_sha256, exclude=attempt.attempt_id
