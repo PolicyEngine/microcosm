@@ -906,13 +906,15 @@ def test_uk_national_role_leaves_a_build_record_the_emitter_did_not_copy(
     _sums_verify(out)
 
 
-def _national_build(monkeypatch, tmp_path, hub, **client_options):
-    """A remote national build; returns its builder and output directory."""
+def _national_build(monkeypatch, tmp_path, hub, *extra, **client_options):
+    """A remote national build; returns its builder and output directory.
+
+    ``extra`` are more of the build's arguments."""
     builder = candidate._load_builder_module()
     input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
     share_fake_hub(monkeypatch, hub, **client_options)
     out = tmp_path / "national"
-    assert builder.main(_argv(input_h5, out, "--epochs", "5")) == 0
+    assert builder.main(_argv(input_h5, out, "--epochs", "5", *extra)) == 0
     return builder, out
 
 
@@ -1007,6 +1009,55 @@ def test_restaging_a_national_build_records_the_bundle_its_emitter_delivered(
     at_build = json.loads(manifest_path.read_text())["staged_dataset_at_build"]
     assert at_build["error_code"] == "UPLOAD_PENDING"
     _sums_verify(out)
+
+
+def test_restaging_a_build_staged_to_the_release_repository_keeps_its_hand_over(
+    monkeypatch, tmp_path, capsys
+):
+    """A build staged before UK bundles moved to the UK staging repository
+    recorded its hand-over against the UK release repository. Re-staged
+    without ``--repo-id``, it stays there: the command records the build's own
+    hand-over instead of uploading the bundle a second time to the
+    repository the registry names now."""
+    pytest.importorskip("tables")
+    from test_support.microcosm_build.emitter import (
+        FakeEmitterClient,
+        FakeHandoverQueue,
+    )
+
+    release_repository = "policyengine/populace-uk-private"
+    hub = candidate._FakeHub()
+    queue = FakeHandoverQueue()
+    builder, out = _national_build(
+        monkeypatch,
+        tmp_path,
+        hub,
+        "--staged-dataset-repo-id",
+        release_repository,
+        queue=queue,
+        deliver=False,
+        answer_receipts=False,
+    )
+    manifest_path = out / "build" / builder.MANIFEST_FILENAME
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["staged_dataset_handover"]["repository"] == release_repository
+    (handed_over,) = queue.jobs
+    restager = FakeEmitterClient(hub_files=hub.files, hub_api=hub, queue=queue)
+    capsys.readouterr()
+
+    status = _restage(monkeypatch, out, restager)
+
+    restaged = json.loads(manifest_path.read_text())["staged_dataset"]
+    assert (restaged["status"], restaged["repository"], status) == (
+        "already_staged",
+        release_repository,
+        0,
+    )
+    assert restager.bundle_requests == []
+    assert list(queue.jobs) == [handed_over]
+    assert [commit["repo_id"] for commit in hub.commits] == [release_repository]
+    assert uk_staging_paths(hub, "staged") == []
+    assert release_repository in capsys.readouterr().err
 
 
 def test_a_local_only_check_of_a_copied_back_national_build_leaves_its_manifest(
