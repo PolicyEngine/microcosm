@@ -947,10 +947,15 @@ The memory floor comes from the full-sample spine of 9 December 2026, of three
 FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2
 GiB of resident memory, in `hmrc_spi_income_spine`; its steps took 134 minutes
 in all, and its H5 is 6.6 GB. Its record is `stage_profile.json` in
-`spines/k5-pooled-f86cbdca4/` of `policyengine/microcosm-uk-build-inputs`. A
-spine of more survey years times copies isn't refused for it, but the build
-says that its floor was measured on a smaller one. The step figures record each
-build's own.
+`spines/k5-pooled-f86cbdca4/` of `policyengine/microcosm-uk-build-inputs`.
+
+A machine at the 58 GiB floor has about 6 GiB left for everything else at that
+peak, so 96 GiB or more is safer. The peak leaves out memory swapped to disk,
+and the code and the SPI file that step reads have changed since. Another
+recipe can need more: a spine of one survey year at 15 copies peaked at 68.4
+GiB on 24 November 2026, on older code. A spine of more survey years times
+copies than the measured one isn't refused for it, but the build says that its
+floor was measured on a smaller one. The step figures record each build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

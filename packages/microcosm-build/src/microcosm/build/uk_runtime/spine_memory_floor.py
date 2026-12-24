@@ -11,12 +11,17 @@ The floor is one finished build's largest resident memory plus a margin.
 its survey years, its copies of each household, its record on the Hugging Face
 Hub, its commit and its day. The peak is the largest ``peak_rss_bytes`` of the
 steps in the build's own record, ``stage_profile.json``: the resident memory of
-the build's one main process, read every quarter second while a step ran. It
-leaves out child processes and the work between steps, which newer builds
-record too (``stage_resource_use.run_tree_peak_footprint_bytes`` in the spine's
-``.build.json``), so a newer build's figure can be higher for the same work. A
-spine of fewer survey years or copies needs less, and ``--min-memory-gib``
-lowers the floor or, at 0, removes it.
+the build's one main process, read about every quarter second while a step ran.
+It leaves out memory swapped to disk, child processes and the work between
+steps. Newer builds record a footprint that counts those too
+(``stage_resource_use.run_tree_peak_footprint_bytes`` in the spine's
+``.build.json``), so a newer build's figure can be higher for the same work.
+
+The figure is for that recipe, on that commit's code and survey files. Another
+recipe can need more or less: a spine of one survey year at 15 copies, which
+holds fewer FRS household rows, peaked at 68.4 GiB on 24 November 2026, on
+older code.
+``--min-memory-gib`` sets another floor for one run or, at 0, removes it.
 """
 
 from __future__ import annotations
@@ -76,8 +81,9 @@ class UKSpineMeasuredPeak:
         return uk_spine_recipe_text(self.survey_years, self.household_copies)
 
 
-#: The build the floor comes from: the newest finished one of the local recipe
-#: when the floor was set. Its peak was in ``hmrc_spi_income_spine``.
+#: The build the floor comes from: of the finished ones of the local recipe,
+#: the newest with its record on the Hub when the floor was set (24 December
+#: 2026). Its peak was in ``hmrc_spi_income_spine``.
 UK_MULTI_CLONE_SPINE_MEASURED_PEAK = UKSpineMeasuredPeak(
     peak_bytes=56_012_263_424,
     survey_years=3,
