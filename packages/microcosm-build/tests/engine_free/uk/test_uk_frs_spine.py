@@ -8111,7 +8111,8 @@ def _floor_args(tool, tmp_path, *extra):
 def test_the_floor_is_the_measured_peak_plus_its_margin() -> None:
     """The floor comes from a finished build of the local recipe, named by its
     run and commit: the largest footprint the build recorded, plus the margin,
-    in whole GiB."""
+    in whole GiB. A peak of exactly some number of GiB was typed, not recorded,
+    and the day it finished is the day in the run ID or the day after."""
 
     from microcosm.build.uk_runtime import spine_memory_floor
 
@@ -8124,6 +8125,9 @@ def test_the_floor_is_the_measured_peak_plus_its_margin() -> None:
     assert floor == math.ceil(measured.peak_bytes * 1.10 / 2**30)
     assert re.fullmatch(r"uk-frs-spine-\d{8}T\d{6}Z", measured.run_id)
     assert re.fullmatch(r"[0-9a-f]{40}", measured.commit)
+    assert measured.peak_bytes % 2**30 != 0
+    started_on = datetime.strptime(measured.run_id[-16:-8], "%Y%m%d").date()
+    assert 0 <= (measured.measured_on - started_on).days <= 1
 
 
 def test_a_full_sample_spine_of_several_clones_is_held_to_the_memory_floor(
@@ -8210,7 +8214,7 @@ def test_a_spine_larger_than_the_measured_one_is_told_what_its_floor_was_measure
 
 
 def test_a_one_clone_a_sampled_and_a_synthetic_spine_are_not_held_to_the_floor(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, capsys
 ) -> None:
     from microcosm.build import host_resources
     from microcosm.build.uk_runtime.spine_memory_floor import (
@@ -8223,9 +8227,11 @@ def test_a_one_clone_a_sampled_and_a_synthetic_spine_are_not_held_to_the_floor(
     monkeypatch.setattr(host_resources, "memory_ceiling", never_read)
     tool = _load_tool()
     tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", "1"))
+    # At full sample, 16 copies are told that the floor was measured on fewer rows.
     tool._validate_args(
-        _floor_args(tool, tmp_path, "--n-clones", "15", "--sample-fraction", "0.1")
+        _floor_args(tool, tmp_path, "--n-clones", "16", "--sample-fraction", "0.1")
     )
+    assert capsys.readouterr().err == ""
     applies = uk_spine_memory_floor_applies
     assert applies(clones=2, sample_fraction=1.0, synthetic=False)
     assert not applies(clones=1, sample_fraction=1.0, synthetic=False)

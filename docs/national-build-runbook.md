@@ -902,10 +902,13 @@ command:
 export MICROCOSM_TELEMETRY_REQUIRED=1
 ```
 
-The spine build then stops, before it reads any input, when the emitter is
-missing, too old or doesn't start
-([the setting](orrery-publication.md)). It builds the spine as a release
-candidate at the local recipe, three FRS years at 5 copies, and writes:
+The spine build then stops, once the inputs are fetched and before it reads
+any, when the emitter is missing, too old or doesn't start
+([the setting](orrery-publication.md)). The setting can't tell whether the
+collector accepts the emitter's sign-in, for which the emitter uses the Hugging
+Face login: look for the build's run in the collector soon after it starts. The
+command builds the spine as a release candidate at the local recipe, three FRS
+years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |

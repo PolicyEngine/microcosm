@@ -2465,7 +2465,10 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--spine-telemetry",
         action="store_true",
-        help="send the spine's telemetry to the staging repo (default: local only)",
+        help=(
+            "upload the spine's staged run files to the staging repository "
+            "(default: keep them on this machine)"
+        ),
     )
     parser.add_argument(
         "--publish",
