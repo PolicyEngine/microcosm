@@ -234,8 +234,9 @@ def explained(sums: tuple, weights: np.ndarray, columns: np.ndarray) -> float:
     The figure's first-order response to the weights is one household column,
     its influence. This is the weighted share of that column's variation that
     a linear mix of the fitted columns explains, at the fitted weights. It is
-    a local measure. Even at 1 the fitted totals would not fix the figure: the
-    influence itself changes as the weights move.
+    a local measure. At 1 the fitted totals would fix a share, which is one sum
+    over another. They would not fix a ratio of two means, whose influence
+    changes as the weights move.
     """
 
     totals = [float(weights @ column) for column in sums]
