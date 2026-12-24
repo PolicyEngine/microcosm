@@ -84,11 +84,47 @@ def main() -> None:
     )
     lines += ["## Topics", ""]
     lines += table(
-        ["Topic", "Held-out totals that pass", "Topic"],
+        ["Topic", "Held-out totals that pass", "Result"],
         [
             [name, f"{sum(got)} of {len(got)}", "pass" if all(got) else "**fail**"]
             for name, got in topics.items()
         ],
+    )
+
+    after = json.loads((OUT / "retest-followup.json").read_text())
+    implied = after["families_implied_by_the_poverty_report"]["value"]
+    named = {row["id"]: row for row in plan["held_out"]}
+    lines += [
+        "## Follow-up on the family unit",
+        "",
+        "Run after the held-out results were known. It scores nothing.",
+        "",
+    ]
+    rows = []
+    for row in after["summary"]:
+        kind = named.get(row["id"], {"name": "Families, millions", "unit": "ratio"})
+        scale = 1e-6 if row["id"] == "families" else 1
+        value = implied if row["id"] == "families" else row["published"]
+        rows.append(
+            [
+                kind["name"],
+                show(scale * value, kind["unit"])
+                + (" (implied)" if row["id"] == "families" else ""),
+                show(scale * row["apart"]["mean"], kind["unit"]),
+                show(scale * row["joined"]["mean"], kind["unit"]),
+                f"{show(scale * row['joined']['lowest'], kind['unit'])} to "
+                f"{show(scale * row['joined']['highest'], kind['unit'])}",
+            ]
+        )
+    lines += table(
+        [
+            "Total",
+            "Published",
+            "Grown children apart (declared)",
+            "Joined to parents",
+            "Joined, range",
+        ],
+        rows,
     )
 
     lines += ["## Fitted totals, error after the fit", ""]

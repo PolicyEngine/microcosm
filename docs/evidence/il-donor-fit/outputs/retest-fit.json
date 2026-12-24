@@ -1,7 +1,7 @@
 {
  "stamp": {
-  "finished_utc": "2026-12-24T00:21:27+00:00",
-  "repo_commit": "560a689f10d609389368cb56154a825d86de522b",
+  "finished_utc": "2026-12-24T00:38:28+00:00",
+  "repo_commit": "aa6aec6cf7d3db65c0b4d427783506f72ed8350b",
   "script_sha256": {
    "declare_runs.py": "bb80843ac7399dbafd03ef8a1425344a78893c876b32d6f955436f9d6cb07e28",
    "donor.py": "bbca88f90c6b565b01c86661583292be5c5ea11cf0074cc7c0ec37309f148071",
@@ -10,8 +10,9 @@
    "make_plan.py": "dc9274ec836b3fb4e2692fe6a2f24092096cd767cfae674066cbbd9af9ae44ed",
    "measures.py": "1b9301ba86a667833dbdd0c31dbe7296c345e37da52dcc7b6f3e5a0b07eafefa",
    "report.py": "08c42094ef35391788de745660bd28eba0778180c9f5d9fd099c19564a815253",
-   "retest_donor.py": "67f4690d41949796c5bbd40e4542759e4d2bf04b27c1bdd834415a130c813809",
-   "retest_fit.py": "e5c8faf2cd3d70c10127eb964fa6034d274e759337d4601391e9b0a4d13a0e02",
+   "retest_donor.py": "75fe0bbef4bcefc094102ab11b678d4375e222d3d90470b66399bc014106eba2",
+   "retest_fit.py": "178496c7ddfd453fcaf96d8bdaf90d5b8e06fce0e6f4da5b0259879e64c88d77",
+   "retest_followup.py": "c7e20f86bd6ace0a5a4e9cd802df9dbbb791bdd24992229dc5c15f12b085a9fe",
    "retest_plan.py": "00fc10fd5562fca9af59bfd52266c25349459cb8b9b26a4ba4eba74d8dcb5654",
    "retest_report.py": "58417e017f473fc3a91c5e359a5b28a8abdd0ebcebc237fa770af3904dbc6fc6",
    "support.py": "8568d2b880f57fb6d91654699f8049f5c030274824f31a5eefbf90039c693e68"
@@ -25,7 +26,7 @@
    "scipy": "1.17.1",
    "torch": "2.12.0"
   },
-  "seconds": 77.7
+  "seconds": 67.0
  },
  "draws": [
   {

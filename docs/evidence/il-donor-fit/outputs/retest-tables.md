@@ -55,7 +55,7 @@
 
 ## Topics
 
-| Topic | Held-out totals that pass | Topic |
+| Topic | Held-out totals that pass | Result |
 |---|---:|---:|
 | Earners in the family | 1 of 5 | **fail** |
 | Income by kind of family | 0 of 4 | **fail** |
@@ -63,6 +63,24 @@
 | Mothers' employment | 2 of 9 | **fail** |
 | Employment in the household | 8 of 10 | **fail** |
 | Who lone parents are | 1 of 4 | **fail** |
+
+## Follow-up on the family unit
+
+Run after the held-out results were known. It scores nothing.
+
+| Total | Published | Grown children apart (declared) | Joined to parents | Joined, range |
+|---|---:|---:|---:|---:|
+| No earner, head aged 25-64 | 8.5% | 7.9% | 5.5% | 5.3% to 5.8% |
+| One earner, head aged 25-64 | 39.9% | 48.8% | 40.4% | 39.8% to 40.7% |
+| Two or more earners, head aged 25-64 | 51.6% | 43.3% | 54.2% | 53.6% to 54.8% |
+| One earner, all families | 38.7% | 49.1% | 40.9% | 40.2% to 41.3% |
+| Two or more earners, all families | 39.3% | 28.0% | 40.2% | 39.8% to 40.7% |
+| 4 or more children, over 1 to 3 children | 0.75 | 0.82 | 0.81 | 0.76 to 0.89 |
+| 5 or more children, over 1 to 3 children | 0.63 | 0.74 | 0.73 | 0.70 to 0.81 |
+| Lone parents, over all families with children | 0.58 | 0.32 | 0.34 | 0.33 to 0.36 |
+| One earner, over two or more earners | 0.39 | 0.34 | 0.41 | 0.40 to 0.42 |
+| People aged 65 or over living alone | 38.2% | 39.8% | 36.0% | 35.4% to 36.6% |
+| Families, millions | 3.55 (implied) | 4.55 | 3.61 | 3.60 to 3.63 |
 
 ## Fitted totals, error after the fit
 
