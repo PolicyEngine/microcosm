@@ -75,7 +75,6 @@ SPARSE_OPTIONS = {
     "target_surface": "national_state",
     "maximum_microsim_batch_size": 2000,
     "l0_target_records": 57_000,
-    "fence_ssi_adult_bands": True,
     "max_weight_ratio": 10.0,
     "target_loss_multiplier": ["first.target@2024=4", "second.target@2024=0.5"],
 }
@@ -364,7 +363,6 @@ def test_each_planned_command_passes_its_program_s_own_parser(
     assert parsed.scf_education_debt is bool(options.get("scf_education_debt"))
     if options is SPARSE_OPTIONS:
         assert parsed.l0_target_records == 57_000
-        assert parsed.fence_ssi_adult_bands is True
         assert parsed.max_weight_ratio == 10.0
         assert len(parsed.target_loss_multipliers) == 2
     # The program reports under the ID the runner gives a stage of this name.
@@ -550,11 +548,17 @@ def test_a_plan_cannot_pass_a_flag_that_route_a_refuses(
     assert set(_settings(_planned(name))) - options - {"--"} <= tool.owned_flags
 
 
+def test_the_build_still_has_every_flag_that_its_plans_offer_or_withhold() -> None:
+    flags = set(_build_flags())
+    offered = {option.flag for option in _tool(BUILD).options.values()}
+    assert sorted(offered - flags) == []
+    assert sorted(plan_lib.US_NATIONAL_RELEASE_WITHHELD_FLAGS - flags) == []
+
+
 @pytest.mark.parametrize("name", [BASE_CHECK, *RELEASE_TOOLS])
 def test_no_option_can_change_how_a_program_s_checks_run(name: str) -> None:
-    # PolicyEngine/microcosm#2293 gives the three programs --checks, which can
-    # leave their checks out. Reserved beforehand, so that either pull request
-    # can merge first.
+    # The base check and the build take --checks, which can leave their checks
+    # out, and the dry run passes the build's arguments on.
     problem = plan_lib.option_flag_problem(
         "checks", "--checks", _tool(name).owned_flags
     )
