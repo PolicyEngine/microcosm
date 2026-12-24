@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_us_prior_year_income.py."""
 
 # ruff: noqa: F403, F405
+from dataclasses import replace
+
 from test_support.microcosm_build.us_prior_year_income import *
 
 
@@ -40,7 +42,7 @@ def test_stage_manifest_pins_archived_join_signedness_and_puf_qrf() -> None:
         "employment_income_last_year",
         "self_employment_income_last_year",
     ]
-    assert qrf["max_train_samples"] == 5_000
+    assert qrf["max_train_samples"] == 10_000_000
     assert qrf["n_estimators"] == 100
     assert qrf["weight"] == "person_weight"
     assert all(
@@ -215,6 +217,9 @@ def test_puf_qrf_rejects_zero_weight_capped_training_sample() -> None:
     for predictor in module._PUF_PREDICTORS:
         person[module._PUF_PREDICTOR_PREFIX + predictor] = 1.0
     operation = us_prior_year_income_stage_spec().operations[2]
+    operation = replace(
+        operation, parameters={**operation.parameters, "max_train_samples": 5_000}
+    )
 
     with pytest.raises(SourceRuntimeError, match="sampled training weights"):
         impute_us_prior_year_income_to_puf_support_from_manifest(

@@ -10,8 +10,8 @@ and remain signed.
 After the PUF support clone is created, the retired second-stage CPS-only QRF
 jointly replaces the wage and self-employment prior-year amounts on the PUF
 half using eight demographic/income predictors and a 5,000-person training
-cap.  Microcosm preserves that treatment and strengthens it with typed person
-design weights.  ``employment_income_last_year`` is formula-owned in
+cap.  Microcosm keeps the predictors, trains on every ASEC person
+(microcosm#417) and adds typed person design weights.  ``employment_income_last_year`` is formula-owned in
 PolicyEngine-US 2.2.1 and the retired finalizer explicitly dropped it, so it
 is retained only through the joint fit and removed from the export-ready
 support frame.  The two persisted input leaves are
