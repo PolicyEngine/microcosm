@@ -464,6 +464,11 @@ PAY_ANNUAL_FACTOR = "224.1"
 PAY_TAIL_ANCHORS = ("200_299", "300_plus")
 PAY_RUN_FACTORS = {"uneven_work_time": "256.1", "known_pay_days": "235.7"}
 PAY_TAIL_150_ANCHORS = ("150_199", *PAY_TAIL_ANCHORS)
+PAY_RUN_STATUS = "requires_run_approval"
+PAY_RUN_REASON = (
+    "An assumption for one sensitivity run. No decision approves this row yet. Max's "
+    "d4552 covers the main run's classes, not these."
+)
 PAY_WORKERS_ABROAD = Fraction(1, 100)
 # The shared estimator's answer for the main classes, to six places. A test
 # recomputes it.
@@ -602,7 +607,9 @@ MONEY_TEXT = {
     "status": f"{MONEY_STATUS}: the Belgium session decided every choice here "
     "except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to "
     "M15). Max decided pay on 2026-12-23 (d4552). be.money.normalize reads this file "
-    "after calibration. No target, rule or export reads its output.",
+    "after calibration. No target or export reads its output. be.encode.work passes "
+    "the two self-employment columns to the contribution and tax rules, and FPB net "
+    "mixed income is compared with their sum.",
     "notes": f"{MONEY_STATUS}. " + _MONEY_NOTES,
 }
 MONEY_HOLD_FIXED_TEXT = {
@@ -1700,8 +1707,11 @@ def _mixed_rows(rows, by_class, weights):
 
 
 def pay_scenarios_document(inventory):
-    """The pay runs. None is packaged. The five that change the pay rows can't run
-    until the closed list holds their own entries.
+    """The pay runs. None is packaged.
+
+    Five change the pay rows. Nobody has approved their rows, so they are parked here,
+    and the list of decided rows has no entry for them. The builder doesn't read that
+    list: it can make every run's documents, with the main rows' labels.
     """
 
     rows, _, wages = wage_surface_references(inventory)
@@ -1714,6 +1724,13 @@ def pay_scenarios_document(inventory):
             for name, weights in _pay_mix(by_class).items()
         },
     }
+    for row in (row for changed in sets.values() for row in changed):
+        row["metadata"].update(
+            activation_status=PAY_RUN_STATUS,
+            method_card_status=SESSION_DECISION,
+            parking_reason=PAY_RUN_REASON,
+        )
+        row["notes"] = PAY_RUN_REASON
 
     def run(change, *, rows="main", factor=PAY_ANNUAL_FACTOR, tail=PAY_TAIL_ANCHORS):
         return {
@@ -1728,7 +1745,7 @@ def pay_scenarios_document(inventory):
         "schema_version": 1,
         "country": "be",
         "generator": "tools/generate_be_target_references.py",
-        "status": PAY_DECISION,
+        "status": SESSION_DECISION,
         "description": (
             "Sensitivity runs for the Belgian pay map. Each changes one thing "
             "from the main run and keeps its weights. They are assumptions, not "

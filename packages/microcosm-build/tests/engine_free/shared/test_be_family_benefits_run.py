@@ -524,7 +524,7 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
             assert set(table[column]) == {0.0, cents / 100}, column
         before = manifest.populations["be.calibrate"].table("person")
         _check_pay(tables, before.set_index("person_id")["employment_income"])
-        _check_comparisons(manifest, store)
+        _check_comparisons(manifest, store, tables)
         # The donor report reads a real frame: eleven money columns, and pay.
         money = resources["money_normalization"]["columns"]
         totals = report_be_money.frame_report(tables, money)["columns"]
@@ -577,13 +577,24 @@ def _check_pay(population, donor_pay):
     np.testing.assert_array_equal(people["people_with_pay"], (raw > 0).astype(int))
 
 
-def _check_comparisons(manifest, store):
+def _check_comparisons(manifest, store, population):
     """Each comparison node ran on its own rows, on the calibrated weights."""
+    people = population.table("person")
+    weights = pd.Series(
+        population.weights_for("household").values,
+        index=population.table("household")["household_id"],
+    ).reindex(people["person_household_id"])
     for node_id, names in _COMPARISONS.items():
         artifact = manifest.nodes[node_id].opaque_artifacts["comparison"]
         document = json.loads(store.load_bytes(artifact))
         assert {row["name"] for row in document["comparisons"]} == names
-        assert all(row["comparator"] > 0 for row in document["comparisons"])
+        assert document["weight_kind"] == "calibrated"
+        for row in document["comparisons"]:
+            total = float(people[row["measure"]].to_numpy() @ weights.to_numpy())
+            assert row["model"] == pytest.approx(total, rel=1e-9), row["name"]
+            assert row["comparator"] > 0
+            # Profit and loss cancel in this donor, so net mixed income is zero.
+            assert (row["model"] > 0) == (row["name"] != "fpb_net_mixed_income")
 
 
 _ADULT_BANDS = ("not_enrolled", "upper_secondary", "tertiary")

@@ -155,23 +155,42 @@ def test_switch_on_says_who_set_the_income_defaults(merged):
     assert all(len(row["reason"]) > 40 for row in defaults)
     assert all(len(row["citation"]) > 20 for row in defaults)
     # Each text was written for the family-benefit modules alone. So each opens by
-    # counting the income modules, then says that the rest leaves them out.
+    # counting the income modules, then says that the rest leaves them out. The
+    # family-benefit text still follows to its own last words.
     bindings = merged["axiom_rules_bindings.json"]
-    for text, opening in (
-        (closure["status"], "This closure holds 212 defaults from two sources."),
-        (closure["description"], "This closure covers fourteen modules."),
-        (bindings["description"], "This file binds fourteen modules."),
-        (bindings["period_note"], "There are two period labels."),
+    for text, opening, ending in (
+        (
+            closure["status"],
+            "This closure holds 212 defaults from two sources.",
+            "2025 graph binds that module. The family-benefit graph stages all 145 declared defaults.",
+        ),
+        (
+            closure["description"],
+            "This closure covers fourteen modules.",
+            "the document Max rules on; it is kept with the port's notes, outside this repository.",
+        ),
+        (
+            bindings["description"],
+            "This file binds fourteen modules.",
+            "in September 2025. axiom_input_closure.json closes every Child root of these modules.",
+        ),
+        (
+            bindings["period_note"],
+            "There are two period labels.",
+            "supplement and the Flemish participation supplement) or any birth or adoption premium.",
+        ),
         (
             bindings["rulespec"]["verification"],
             "This check covers fourteen modules.",
+            "the pin, and each of the eleven bound modules' SHA-256 at the pin equals the surface's.",
         ),
         (
             bindings["input_surface"]["notes"],
             "The root_input_count of the three income modules counts",
+            "is the size of each module's canonical input surface, all of it on Child.",
         ),
     ):
-        assert text.startswith(opening)
+        assert text.startswith(opening) and text.endswith(ending)
         first, found, _ = text.partition("he rest of this text")
         assert "three income" in first and found, opening
 

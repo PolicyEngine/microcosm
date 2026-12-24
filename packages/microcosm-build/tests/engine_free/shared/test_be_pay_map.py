@@ -380,7 +380,16 @@ def test_the_band_edges_are_the_daily_edges_times_one_factor():
 
 
 def test_the_scenario_file_is_the_generators(facts):
-    assert _scenarios() == generator.pay_scenarios_document(generator.Inventory(facts))
+    scenarios = _scenarios()
+    assert scenarios == generator.pay_scenarios_document(generator.Inventory(facts))
+    # Max's decision covers the main run's classes only.
+    assert scenarios["status"] == "pending_session_decision"
+    rows = [row for rows in scenarios["class_rows"].values() for row in rows]
+    assert len(rows) == 25
+    for row in rows:
+        assert row["metadata"]["activation_status"] != "active"
+        assert row["metadata"]["method_card_status"] == "pending_session_decision"
+        assert "No decision approves this row yet" in row["metadata"]["parking_reason"]
 
 
 def test_a_pay_run_is_refused_while_the_switch_is_off(monkeypatch, tmp_path):

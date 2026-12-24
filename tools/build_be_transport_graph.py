@@ -1705,7 +1705,8 @@ def run_references(name, references, change):
         {row.get("value_operation", "identity") for row in rows} - set(allowed)
     )
     references["description"] = (
-        f"Sensitivity run {name}. {change}. The rest of this text describes the "
+        f"Sensitivity run {name}. {change}. No recorded decision approves this run's "
+        "pay rows yet, whatever their labels say. The rest of this text describes the "
         f"main run's file: {references['description']}"
     )
     if name == "q4_classes":

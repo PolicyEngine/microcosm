@@ -17,7 +17,7 @@ status: >-
   adopted_d3517 for BE-MC6 (Max, 2026-12-07, d3517). Max decided pay on 23 December 2026
   (d4552), so the five RSZ pay rows are active with adopted_d4552, and be.earnings.map reads
   them after calibration. The Belgium session decided which five rows are compared, and their
-  label names pull request 2338. Every parked reference row's method_card_status says what it
+  label names pull request 2338, subject to an independent review of each row. Every parked reference row's method_card_status says what it
   waits for: pending_d4553 (legal pensions and GRAPA) or pending_session_decision (the Belgium
   session). Max decided d4553 on 2026-12-23; the step waits for the check against Belgian
   counts and for its code. The Belgium session decided the donor money choices on 22 December

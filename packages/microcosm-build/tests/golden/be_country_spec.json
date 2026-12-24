@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "f00fdbb282fa366b126304b0202c75a68f2c2c2506c899b09d90aa0350a5cf80",
+  "fingerprint": "169006dd512be4518bb942d16cd928ba7fa239db67fb2cbd57ee85d92ee1a68c",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -51,7 +51,7 @@
     "geography_spine.json": "6112a825294b86a70c839426cccd5a6524d0465d0cffa7a86487f6659ed31e9d",
     "holdout_references.json": "1acc984872de5459faba840b5ac73d2af64fd2770c51f168035c65c0b2753331",
     "mass_references.json": "c8c5e9973a44ac5a414cf78e18e5620b7f1777fa389e37a09c62d5eb16c8df60",
-    "money_normalization.json": "4a7c3c18ff12d8c579165078194ad3d23b38a82c991930eb705e6b4af0a79136",
+    "money_normalization.json": "1d5aa0e7a011a471ed4ea4d4babe00283e3c9b9a4308a80f62dca70ed6ef7de2",
     "money_normalization_hold_fixed.json": "8abff00ef721d00e363a1c28e5122acfcc052cec35826236bf6226d40e874a8a",
     "precal_references.json": "ccff8eaa889844a7d5e808c9a52e1906751a901d21bf45355d83a4142c58cfe9",
     "quantile_surfaces.json": "93c752ab6939e65a1d2ac92946cc5b6856245b1508ee83c773e38439343f4ae1",
@@ -64,8 +64,8 @@
     "release_contract.json": "ccf3ed4a1e982feef1297a4daa79809e87742052c4b9a253398d7b396a7f18ef",
     "scenarios.json": "084fc6f93df161de06285e58f9c8806db9c32c27da56c90d9ac9a37bdfe47abb",
     "source_stages.json": "7c80c105b9db653feae078faeb15ff10300043db93b791bad35193b604db42b2",
-    "spec/bundle.yaml": "220a1c789a572f686e01f8ec1eb20294a5a95e6739d9ffe2386b546da2e2823e",
-    "spec/catalogs.yaml": "aa7b28a47be3f04a744a67b0a2b9a876c67b5014f488ef38010bffe6ef416619",
+    "spec/bundle.yaml": "f598bf2e98929cd60db5c0b119078dcc2616768f82b3e6b2c05a8ec710b38891",
+    "spec/catalogs.yaml": "94007509bbdd81cf9180e4dd1df41e07b9feabce8b3a906f603bfeb513417e23",
     "spec/geography.yaml": "f72c6f74cbb964c5f0a16e1d8ed3842fe433650aff491b3295042a51246e9690",
     "spec/sources.yaml": "e7f6a19a678d76f88c6661d46cd90c6b42691cdf65827982b56763ce423fe8a9",
     "spec/spine.yaml": "981be4881954d7696fbabf1bc989f619577b6e5600262f1a9c20915461808d41",
