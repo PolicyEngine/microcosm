@@ -331,4 +331,7 @@ def test_a_column_label_that_is_not_text_changes_no_output(
         frame.replace_tables(person=person), seed=SEED, time_period=2024
     ).table("person")
 
-    pd.testing.assert_frame_equal(result.drop(columns=0), clean, check_exact=True)
+    # The mixed labels give the column index another dtype, not other columns.
+    pd.testing.assert_frame_equal(
+        result.drop(columns=0), clean, check_exact=True, check_column_type=False
+    )
