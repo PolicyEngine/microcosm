@@ -902,23 +902,31 @@
       "criticality": "release_blocking",
       "parameters": {
         "channel_positive_share_bands": {
+          "acs": [
+            0.001,
+            0.03
+          ],
           "asec": [
             0.015,
             0.1
           ],
           "puf_tax_detail": [
-            0.001,
-            0.03
+            0.015,
+            0.1
           ]
         },
         "channel_weighted_mean_weeks_bands": {
+          "acs": [
+            0.01,
+            0.5
+          ],
           "asec": [
             0.2,
             2.0
           ],
           "puf_tax_detail": [
-            0.01,
-            0.5
+            0.2,
+            2.0
           ]
         }
       },
@@ -1456,23 +1464,31 @@
       "criticality": "release_blocking",
       "parameters": {
         "channel_positive_share_bands": {
+          "acs": [
+            0.001,
+            0.03
+          ],
           "asec": [
             0.015,
             0.1
           ],
           "puf_tax_detail": [
-            0.001,
-            0.03
+            0.015,
+            0.1
           ]
         },
         "channel_weighted_mean_weeks_bands": {
+          "acs": [
+            0.01,
+            0.5
+          ],
           "asec": [
             0.2,
             2.0
           ],
           "puf_tax_detail": [
-            0.01,
-            0.5
+            0.2,
+            2.0
           ]
         }
       },
@@ -1497,23 +1513,31 @@
       "criticality": "release_blocking",
       "parameters": {
         "channel_positive_share_bands": {
+          "acs": [
+            0.001,
+            0.03
+          ],
           "asec": [
             0.015,
             0.1
           ],
           "puf_tax_detail": [
-            0.001,
-            0.03
+            0.015,
+            0.1
           ]
         },
         "channel_weighted_mean_weeks_bands": {
+          "acs": [
+            0.01,
+            0.5
+          ],
           "asec": [
             0.2,
             2.0
           ],
           "puf_tax_detail": [
-            0.01,
-            0.5
+            0.2,
+            2.0
           ]
         }
       },

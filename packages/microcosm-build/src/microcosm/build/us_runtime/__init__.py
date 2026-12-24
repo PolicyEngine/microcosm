@@ -2670,8 +2670,9 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "Measured LKWEEKS is carried directly, including an exact "
             "identity-keyed repair of the omitted 2022-income-year column "
             "from the pinned official 2023 ASEC archive. An ASEC-trained "
-            "QRF then replaces only the PUF support half, with the archived "
-            "unemployment-compensation zero rule."
+            "QRF then replaces only the PUF support half. The archived rule "
+            "that set weeks to zero without unemployment compensation is "
+            "dropped (microcosm#2340)."
         ),
     ),
     "puf_tax_detail": DonorSpec(
