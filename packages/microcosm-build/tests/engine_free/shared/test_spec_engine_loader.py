@@ -103,7 +103,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # protocol: it edits their three modules and source_runtime, all attested.
     # No draw changes.
     assert first.spec_sha256 == (
-        "9ff1fc36d9977608fb1fe719688fe3514c189f9bfe4aec31f1affeeb9a44ff00"
+        "973226cf8860d3eb8033684ffae1d145b123ce9d06d2f3a9d79e5bec4838ed81"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
