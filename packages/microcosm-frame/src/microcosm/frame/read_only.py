@@ -98,7 +98,7 @@ def read_only_array(values: np.ndarray, *, contiguous: bool = True) -> np.ndarra
 
     if contiguous and not values.flags.c_contiguous:
         raise _StridedMemoryError
-    if isinstance(values.base, ReadOnlyMemory):
+    if _views_read_only_memory(values):
         return values
     viewed = np.asarray(ReadOnlyMemory(values))
     # The array interface gives numpy's own dtype object, so set the one of
@@ -107,6 +107,32 @@ def read_only_array(values: np.ndarray, *, contiguous: bool = True) -> np.ndarra
     # writes it once, and the frame gives the bytes it was read from.
     viewed.dtype = values.dtype
     return viewed
+
+
+def _views_read_only_memory(values: np.ndarray) -> bool:
+    """Whether ``values`` already reaches its memory only through a ReadOnlyMemory.
+
+    pandas' shallow copy of a table views each block's array again, so a
+    table taken from a frame and stored in the next one holds read-only views
+    of the arrays this module built. Each of those arrays is a view of the
+    previous one, and the last is built over a :class:`ReadOnlyMemory`. NumPy
+    refuses to make such a view writable, and an item write into it or into
+    any array on the way raises, so it is returned as it is. Wrapping it again
+    would add one more ``ReadOnlyMemory`` at every graph step, a chain that
+    :func:`~microcosm.frame.shared_columns.memory_owner` walks on every
+    comparison.
+    """
+
+    array = values
+    while True:
+        if array.flags.writeable:
+            return False
+        base = array.base
+        if isinstance(base, ReadOnlyMemory):
+            return True
+        if not isinstance(base, np.ndarray):
+            return False
+        array = base
 
 
 def copied_before_written[PandasData: (pd.DataFrame, pd.Series)](
