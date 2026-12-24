@@ -36,7 +36,7 @@ CELL = (
 CELLS = "families_by_children_and_wages"
 
 
-def lines(value: object, depth: int = 0, width: int = 400) -> str:
+def lines(value: object, depth: int = 0, width: int = 480) -> str:
     """JSON with every value that fits on one line kept on one line."""
 
     flat = json.dumps(value, ensure_ascii=False, default=float)
