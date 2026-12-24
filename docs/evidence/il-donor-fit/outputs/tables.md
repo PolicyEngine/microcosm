@@ -24,7 +24,7 @@
 | `families.children_total` | 3,133,834 | -10.2% | -0.8% | -0.8% | -0.7% |
 | `families.type.lone_parent_youngest_0_17` | 142,420 | +102.0% | +108.7% | +108.9% | +109.1% |
 | `families.type.couple_youngest_0_17` | 1,130,511 | -16.4% | -13.4% | -13.2% | -13.2% |
-| `families.type.couple_no_children` | 628,748 | +2.7% | +2.7% | +2.2% | +3.1% |
+| `families.type.couple_no_children` | 628,748 | +1.1% | +0.8% | +0.3% | +1.1% |
 | `employees.men.75pct-to-100pct-avg` | 247,429 | -10.2% | -11.3% | -11.8% | -11.3% |
 | `employees.women.2-to-3x-avg` | 84,919 | -35.4% | -36.5% | -35.9% | -36.6% |
 | `median_wage.total` | 8,551 | -0.8% | -0.8% | -0.9% | -1.0% |
@@ -103,10 +103,10 @@
 | `people.men.0-4` | 465,500 | 10,456 | 9,408 | 1.68 |
 | `people.men.5-9` | 470,600 | 12,760 | 11,460 | 1.39 |
 | `people.men.10-14` | 440,000 | 13,660 | 12,252 | 1.21 |
-| `people.men.15-19` | 398,500 | 13,383 | 12,114 | 1.13 |
+| `people.men.15-19` | 398,500 | 13,383 | 12,115 | 1.13 |
 | `people.men.20-24` | 365,200 | 10,293 | 9,043 | 1.36 |
 | `people.men.25-29` | 330,300 | 11,147 | 10,371 | 1.20 |
-| `people.men.30-34` | 310,100 | 13,052 | 12,638 | 1.00 |
+| `people.men.30-34` | 310,100 | 13,052 | 12,639 | 1.00 |
 | `people.men.35-39` | 298,200 | 14,041 | 13,723 | 0.90 |
 | `people.men.40-44` | 280,400 | 13,873 | 13,685 | 0.86 |
 | `people.men.45-49` | 272,400 | 12,888 | 12,774 | 0.91 |
@@ -115,7 +115,7 @@
 | `people.men.60-64` | 186,500 | 11,675 | 11,566 | 0.68 |
 | `people.men.65-69` | 171,200 | 11,140 | 11,062 | 0.66 |
 | `people.men.70-74` | 155,400 | 9,430 | 9,391 | 0.71 |
-| `people.men.75-79` | 116,800 | 7,056 | 7,028 | 0.71 |
+| `people.men.75-79` | 116,800 | 7,056 | 7,027 | 0.71 |
 | `people.men.80-84` | 58,700 | 4,148 | 4,143 | 0.61 |
 | `people.men.85+` | 62,200 | 3,010 | 3,002 | 0.89 |
 | `people.women.0-4` | 440,200 | 9,854 | 8,930 | 1.70 |
@@ -154,7 +154,7 @@
 | `families.children_total` | 3,133,834 | 53,976 | 42,126 | 1.35 |
 | `families.type.lone_parent_youngest_0_17` | 142,420 | 15,092 | 14,740 | 0.40 |
 | `families.type.couple_youngest_0_17` | 1,130,511 | 39,162 | 39,068 | 1.24 |
-| `families.type.couple_no_children` | 628,748 | 41,798 | 41,687 | 0.65 |
+| `families.type.couple_no_children` | 628,748 | 41,082 | 40,980 | 0.66 |
 | `employees.men.up-to-min-wage` | 684,195 | 34,249 | 27,689 | 0.93 |
 | `employees.men.min-wage-to-75pct-avg` | 376,522 | 28,014 | 23,516 | 0.82 |
 | `employees.men.75pct-to-100pct-avg` | 247,429 | 22,508 | 20,833 | 0.86 |
@@ -164,7 +164,7 @@
 | `employees.men.over-4x-avg` | 68,850 | 3,836 | 3,227 | 1.10 |
 | `wages.men` | 393,585,829,584 | 92,531 | 36,565 | 0.89 |
 | `employees.women.up-to-min-wage` | 927,401 | 43,264 | 36,259 | 0.97 |
-| `employees.women.min-wage-to-75pct-avg` | 502,808 | 28,979 | 24,770 | 1.08 |
+| `employees.women.min-wage-to-75pct-avg` | 502,808 | 28,979 | 24,769 | 1.08 |
 | `employees.women.75pct-to-100pct-avg` | 268,164 | 19,775 | 18,122 | 1.06 |
 | `employees.women.1-to-2x-avg` | 411,185 | 23,895 | 20,707 | 1.05 |
 | `employees.women.2-to-3x-avg` | 84,919 | 6,985 | 6,042 | 0.87 |
@@ -184,7 +184,7 @@
 | 6 | 201 | 199 | 5.8% | 27.6% | 94 | 193 |
 | 7+ | 98 | 97 | 11.7% | 54.1% | 46 | 204 |
 
-| Children and cell | Source households | Effective | Share of these families | Mean parents' wages, NIS a month | NZ cell floor |
+| Children and cell | Source households | Effective | Share of these families | Mean parents' wages, NIS a month | NZ cell limits |
 |---|---:|---:|---:|---:|---:|
 | 4: All | 2,351 | 2,203 | 100.0% | 17,529 | enough |
 | 4: No parent has wages | 444 | 375 | 12.9% | 0 | enough |
@@ -209,7 +209,7 @@
 | 6+: Parents' wages up to the average wage | 167 | 153 | 47.2% | 6,729 | enough |
 | 6+: Parents' wages 1 to 2 average wages | 87 | 77 | 20.4% | 20,685 | too few |
 | 6+: Parents' wages above 2 average wages | 58 | 50 | 14.3% | 44,134 | too few |
-| 6+: Lone parent | 57 | 56 | 19.0% | 3,942 | too few |
+| 6+: Lone parent | 57 | 57 | 19.0% | 3,942 | too few |
 | 7+: All | 98 | 97 | 100.0% | 11,216 | too few |
 | 7+: No parent has wages | 30 | 27 | 24.1% | 0 | too few |
 | 7+: One parent has wages | 66 | 63 | 60.6% | 13,300 | too few |
@@ -229,12 +229,12 @@
 | 6 | 201 | 196 | 6.5% | 29.8% | 89 | 190 |
 | 7+ | 98 | 96 | 12.4% | 56.2% | 44 | 208 |
 
-| Children and cell | Source households | Effective | Share of these families | Mean parents' wages, NIS a month | NZ cell floor |
+| Children and cell | Source households | Effective | Share of these families | Mean parents' wages, NIS a month | NZ cell limits |
 |---|---:|---:|---:|---:|---:|
 | 4: All | 1,482 | 1,222 | 100.0% | 18,567 | enough |
 | 4: No parent has wages | 277 | 196 | 11.4% | 0 | enough |
 | 4: One parent has wages | 788 | 610 | 47.5% | 15,415 | enough |
-| 4: Both parents have wages | 597 | 490 | 41.1% | 27,368 | enough |
+| 4: Both parents have wages | 597 | 489 | 41.1% | 27,368 | enough |
 | 4: Parents' wages up to the average wage | 745 | 544 | 40.3% | 6,727 | enough |
 | 4: Parents' wages 1 to 2 average wages | 541 | 395 | 24.6% | 19,891 | enough |
 | 4: Parents' wages above 2 average wages | 411 | 312 | 23.7% | 46,254 | enough |

@@ -23,6 +23,7 @@ import measures
 import numpy as np
 import retest_fit
 import trim_outputs
+from retest_report import clear
 
 #: The last commit with the first version's results.
 BEFORE = "67c6db83f8"
@@ -147,10 +148,11 @@ def round_two(plan: dict) -> dict:
     for at, row in enumerate(plan["held_out"]):
         pair = [spread(fit["draws"], at) for fit in (before, after)]
         rows.append({"id": row["id"], "before": pair[0], "after": pair[1]})
-        topic = topics.setdefault(row["topic"], {"figures": 0, "before": 0, "after": 0})
+        name = clear(row["topic"])
+        topic = topics.setdefault(name, {"figures": 0, "before": 0, "after": 0})
         topic["figures"] += 1
-        for name, got in zip(("before", "after"), pair, strict=True):
-            topic[name] += got["draws_passing"] == count
+        for when, got in zip(("before", "after"), pair, strict=True):
+            topic[when] += got["draws_passing"] == count
     return {
         "plan_sha256": after["stamp"]["plan_sha256"],
         "gates": {

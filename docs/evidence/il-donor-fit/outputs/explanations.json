@@ -1,7 +1,7 @@
 {
  "written": "2026-12-23",
  "plan_sha256": "303ff61171035ad7be6a3e8df54fe46fbf90c7dd8d1350b1e19642c13082c043",
- "script_sha256": "0a13dadaceb5c95f5e5acdf563dd330a5da79d885adf97e2a49107e0375f4fe8",
+ "script_sha256": "41cb9598749095d8c588b8397288c4e0ab58aa6292e352d4fcf5c9dcb56c1040",
  "donor_sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
  "repeat_interviews": {
   "rule": "Two source households in consecutive survey years count as one if they have the same number of men and of women and each person is 0 to 2 years older. It misses households whose members changed.",
@@ -43,19 +43,22 @@
  },
  "wage_map": {
   "mean_at_start_nis_a_month": 13324.151731710555,
+  "mean_the_map_implies_nis_a_month": 13329.125571987222,
+  "implied_mean_note": "Each band's printed share times its midpoint, with the fitted Pareto tail's mean for the open band. The mean at start is what the file's earners gave.",
   "published_mean_nis_a_month": 12511,
   "published_source": "National Insurance Institute, survey 326, table 33"
  },
  "held_out_wage_bands": {
+  "note": "A conditional decomposition, not a test of cause. It takes every band's mean wage from the finished no_cap fit, the held-out band's included, sets the other bands to their published counts, and solves the wage total for the held-out band. Other weights would give other means.",
   "men": {
    "held_out_band": "75pct-to-100pct-avg",
-   "error_forced_by_the_fitted_wage_total": -0.11952043702829074,
+   "error_if_the_other_bands_fit_at_these_means": -0.11952043702829074,
    "error_in_the_no_cap_fit": -0.11322000895600126,
    "wage_total_if_every_band_fits": 0.010642390071662566
   },
   "women": {
    "held_out_band": "2-to-3x-avg",
-   "error_forced_by_the_fitted_wage_total": -0.35966631649218694,
+   "error_if_the_other_bands_fit_at_these_means": -0.35966631649218694,
    "error_in_the_no_cap_fit": -0.365285208465679,
    "wage_total_if_every_band_fits": 0.04627369925871716
   }
