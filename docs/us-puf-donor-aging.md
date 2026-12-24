@@ -129,13 +129,20 @@ primary PUF execution config (schema 8) binds the pin's identity, so a pool
 built without the pin, or with the pin that read everybody (schema 7), does not
 pass the late-resource check.
 
-### Rent and royalties in the national base
+### Rent, royalties and farm rent in the national base
 
 Before the pin, the build compares the weighted share of PUF copies with
 rental gains to the donor share and repeats the comparison for losses.
 Where the share is higher, it keeps returns in a seeded order until their
 household weights reach the donor share of the arm's total weight. The
 pin then sets the amount per carrier of each sign.
+
+Farm rent (`farm_rent_income`, Schedule E line 40) takes the same step in a
+seeded order of its own, so neither output's order depends on the other's.
+The order doesn't look at the amounts. A return that loses its farm rent
+keeps its `farm_rent_income_would_be_qualified` flag, which has no effect
+without an amount. The survey half has no farm rent, so the rest of this
+section is about `rental_income` alone.
 
 Before the capital gains tail adds copies, each survey tax unit and its
 copy share the survey unit's income decile. Adjacent deciles form a group
@@ -158,6 +165,8 @@ reported amounts. If a sign has no mapped carriers, the pin records that
 it cannot set a level for that sign.
 The `survey_rental_map` record gives the seed and salts, grouped deciles,
 weighted carriers by sign, donor rates and pin receipts without dollar levels.
+Its `farm_rent_income` entry gives farm rent's donor rates and its weighted
+carriers by sign before and after the step.
 
 ## Receipts
 

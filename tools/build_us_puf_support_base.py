@@ -5067,8 +5067,8 @@ def impute_and_audit_us_puf_support(
             chained draws before finalization.
         tail_bound_diagnostics: Optional output sink for publishable per-target
             tail-bound finalization records.
-        survey_rental_map: Supply the national rental record to thin carriers
-            before pinning the PUF arm.
+        survey_rental_map: Supply the national rental record to thin rental
+            and farm rent carriers before pinning the PUF arm.
 
     Returns:
         ``(imputed_frame, weights_audit)`` where ``weights_audit`` is the gate's

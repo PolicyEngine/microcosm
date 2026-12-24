@@ -17,6 +17,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 _SOURCE = puf.support_source_id_column("tax_unit")
 _CLONE = puf.support_clone_index_column("tax_unit")
+_FARM_FLAG = "farm_rent_income_would_be_qualified"
 
 
 def _frame(head, taxable, *, spouse=0, weights=1, income=0):
@@ -163,9 +164,10 @@ def test_slice_means_increase_with_report_before_pinning(records):
     assert np.all(mapped != 0)
 
 
+@pytest.mark.parametrize("output", ["rental_income", "farm_rent_income"])
 @settings(max_examples=100, deadline=None)
-@given(_records)
-def test_thinning_respects_each_weighted_rate(records):
+@given(records=_records)
+def test_thinning_respects_each_weighted_rate(output, records):
     values, donor, _, weights = np.array(records).T
     ids = np.arange(len(values))
     donor_weights = weights[::-1]
@@ -177,6 +179,7 @@ def test_thinning_respects_each_weighted_rate(records):
             ids[rows],
             donor,
             donor_weights * scale,
+            output=output,
             diagnostics={},
         )
 
@@ -213,7 +216,13 @@ def test_positive_survey_picks_up_the_tax_files_third_of_losses():
 def test_break_even_reports_receive_distinct_amounts_in_keyed_order():
     frame = _frame([1] * 10, np.arange(10, 0, -1))
     identity = puf.us_survey_rental_map_identity()
-    for salt in ("survey_rental_line_26", "puf_rental_carriers"):
+    assert identity["schema_version"] == 2
+    assert identity["farm_rent_carrier_salt"] == "puf_farm_rent_carriers"
+    for salt in (
+        "survey_rental_line_26",
+        "puf_rental_carriers",
+        "puf_farm_rent_carriers",
+    ):
         site = LEGACY_V1_1_PROTOCOL.site(salt)
         assert site.default == identity["seed"]
         assert site.seed_material[1:] == (f"literal_salt={salt}", _SOURCE)
@@ -544,7 +553,13 @@ def test_the_pin_follows_the_thinning():
 def test_thinning_keeps_the_lowest_declared_draws():
     ids = np.arange(1, 13)
     removed = puf._thin_puf_rental_carriers(
-        np.ones(12), np.ones(12), ids, np.array([1.0, 0.0]), np.ones(2), diagnostics={}
+        np.ones(12),
+        np.ones(12),
+        ids,
+        np.array([1.0, 0.0]),
+        np.ones(2),
+        output="rental_income",
+        diagnostics={},
     )
     draws = keyed_tie_uniforms(ids, seed=26, salt="puf_rental_carriers")
     np.testing.assert_array_equal(
@@ -559,6 +574,208 @@ def test_thinning_samples_small_and_large_amounts_in_proportion():
     kept = _people(result)[1, :, 0] != 0
     for amount in np.unique(values):
         assert kept[values == amount].mean() == pytest.approx(0.5, abs=0.06)
+
+
+def _finalize_rents(frame, rent, farm, donor, record, *, flags=1, pins=None):
+    """Finalize both rents and the farm rent flag on the same returns.
+
+    A donor return is its rent, its farm rent and its weight.
+    """
+    units = frame.table("tax_unit")
+    copies = units.loc[units[_CLONE] == 1]
+    drawn = pd.DataFrame(
+        {"rental_income": rent, "farm_rent_income": farm, _FARM_FLAG: flags},
+        index=np.arange(1, len(copies) + 1),
+        dtype=float,
+    )
+    donors = pd.DataFrame(
+        donor, columns=["rental_income", "farm_rent_income", "weight"], dtype=float
+    )
+    donors[_FARM_FLAG] = np.arange(len(donors)) % 2
+    return puf.finalize_us_puf_tax_detail_predictions(
+        frame,
+        donors,
+        drawn.loc[copies[_SOURCE]].set_axis(copies.index),
+        person_outputs=tuple(drawn),
+        tax_unit_outputs=(),
+        tail_bound_diagnostics=[] if pins is None else pins,
+        survey_rental_map=record,
+        recipient_share_bound_outputs=(),
+    )
+
+
+def _filers(frame, column, *, half=1):
+    """What each return's head and spouse hold on one half, in source order."""
+    people = frame.person.sort_values("person_id")[column].to_numpy(dtype=float)
+    return people.reshape(2, -1, 3)[half, :, :2].sum(axis=1)
+
+
+@pytest.mark.parametrize(
+    "drawn,donor,holders",
+    [
+        pytest.param([4, 4, -6, 0], [9, -7, 0, 0], (15, 15), id="too many gains"),
+        pytest.param([4, -6, -6, 0], [9, -7, 0, 0], (15, 15), id="too many losses"),
+        pytest.param([4, 4, -6, -6], [9, -7, 0, 0], (15, 15), id="too many of both"),
+        pytest.param([4, -6, 0, 0], [9, -7, 0, 0], (15, 15), id="as many"),
+        pytest.param([4, -6, 0, 0], [9, 9, -7, -7], (15, 15), id="fewer"),
+        pytest.param([4, 4, -6, -6], [9, 0, 0, 0], (15, 0), id="donor has no loss"),
+        pytest.param([4, 4, -6, -6], [-7, 0, 0, 0], (0, 15), id="donor has no gain"),
+    ],
+)
+def test_farm_rent_holders_fall_to_the_donors_share(drawn, donor, holders):
+    farm = np.tile(drawn, 15)
+    result = _finalize_rents(
+        _frame(np.ones(60), np.ones(60)), 1, farm, [(1, y, 1) for y in donor], {}
+    )
+    held = _filers(result, "farm_rent_income")
+    for sign, count in zip((1, -1), holders, strict=True):
+        kept = sign * held > 0
+        assert kept.sum() == count
+        assert (sign * farm[kept] > 0).all()
+        # The pin follows, so the holders left have the donor's average.
+        np.testing.assert_allclose(held[kept], 9 if sign > 0 else -7)
+    assert not _filers(result, "farm_rent_income", half=0).any()
+
+
+def test_farm_rent_counts_weight_and_not_returns():
+    # The last 20 returns stand for nobody, and so does the donor's one loss.
+    farm = np.r_[np.tile([4, 4, -6, 0], 15), np.tile([5, -5], 10)]
+    weights = np.repeat([2, 0], [60, 20])
+    donor = [(1, 9, 1), (1, 0, 3), (1, -7, 0)]
+
+    def finalize(rows):
+        n = len(farm[rows])
+        frame = _frame(np.ones(n), np.ones(n), weights=weights[rows])
+        return _filers(
+            _finalize_rents(frame, 1, farm[rows], donor, {}), "farm_rent_income"
+        )
+
+    joined, alone = finalize(slice(None)), finalize(slice(60))
+    np.testing.assert_array_equal(joined[:60], alone)
+    assert ((alone > 0).sum(), (alone < 0).sum()) == (15, 0)
+
+
+def test_thinning_needs_donor_weight_and_leaves_a_half_without_weight():
+    amounts, ids = np.array([4.0, -6.0]), np.arange(2)
+
+    def thin(weights, donor_weights):
+        return puf._thin_puf_rental_carriers(
+            amounts,
+            weights,
+            ids,
+            amounts,
+            donor_weights,
+            output="farm_rent_income",
+            diagnostics={},
+        )
+
+    assert not thin(np.zeros(2), np.ones(2)).any()
+    with pytest.raises(ValueError, match="farm_rent_income needs positive"):
+        thin(np.ones(2), np.zeros(2))
+
+
+def test_farm_rent_holders_do_not_depend_on_the_amount():
+    signs = np.tile([1, -1], 1000)
+    sizes = np.tile([1, 1, 1000, 1000], 500)
+    frame = _frame(np.ones(2000), np.ones(2000))
+    donor = [(1, 9, 1), (1, -7, 1), (1, 0, 1), (1, 0, 1)]
+    kept, reversed_sizes, equal_sizes = (
+        _filers(_finalize_rents(frame, 1, signs * size, donor, {}), "farm_rent_income")
+        != 0
+        for size in (sizes, sizes[::-1], 1)
+    )
+    np.testing.assert_array_equal(reversed_sizes, kept)
+    np.testing.assert_array_equal(equal_sizes, kept)
+    for size in (1, 1000):
+        assert kept[sizes == size].mean() == pytest.approx(0.5, abs=0.06)
+
+
+def test_each_rent_keeps_the_lowest_draws_under_its_own_key():
+    ids = np.arange(1, 61)
+    result = _finalize_rents(
+        _frame(np.ones(60), np.ones(60)), 1, 1, [(1, 1, 1), (0, 0, 1)], {}
+    )
+    kept = {}
+    for column, salt in (
+        ("rental_income", "puf_rental_carriers"),
+        ("farm_rent_income", "puf_farm_rent_carriers"),
+    ):
+        kept[column] = _filers(result, column) != 0
+        draws = keyed_tie_uniforms(ids, seed=26, salt=salt)
+        np.testing.assert_array_equal(
+            ids[kept[column]], np.sort(ids[np.argsort(draws)[:30]])
+        )
+    assert (kept["rental_income"] != kept["farm_rent_income"]).any()
+
+
+@settings(max_examples=25, deadline=None)
+@given(_records)
+def test_farm_rent_leaves_rental_income_as_it_was(records):
+    rent, donor_rent, farm, weights = np.array(
+        [(-12, 9, 5, 10), *records, (12, -9, -5, 10)]
+    ).T
+    frame = _frame(rent, rent, weights=weights)
+    alone, joint = {}, {}
+    expected = _finalize(frame, rent, donor_rent, alone)
+    actual = _finalize_rents(
+        frame,
+        rent,
+        farm,
+        [(y, z, 1) for y, z in zip(donor_rent, farm[::-1], strict=True)],
+        joint,
+    )
+    np.testing.assert_array_equal(_people(actual), _people(expected))
+    mapped = puf.with_us_survey_rental_on_line_26(actual, diagnostics=joint)
+    np.testing.assert_array_equal(
+        _people(mapped),
+        _people(puf.with_us_survey_rental_on_line_26(expected, diagnostics=alone)),
+    )
+    np.testing.assert_array_equal(
+        mapped.person["farm_rent_income"], actual.person["farm_rent_income"]
+    )
+    farm_record = joint.pop("farm_rent_income")
+    assert joint == alone
+    assert set(farm_record) == {
+        "donor_rates",
+        "puf_carriers_before",
+        "puf_carriers_after",
+    }
+
+
+def test_farm_rent_record_and_pin_receipt_follow_the_thinning():
+    frame = _frame(np.ones(60), np.ones(60))
+    record, pins = {}, []
+    donor = [(1, y, 1) for y in [9, -7, 0, 0] * 15]
+    result = _finalize_rents(frame, 1, [4, -6] * 30, donor, record, pins=pins)
+    puf.with_us_survey_rental_on_line_26(result, diagnostics=record)
+    assert record["farm_rent_income"] == {
+        "donor_rates": {"positive": 0.25, "negative": 0.25},
+        "puf_carriers_before": {"positive": 30, "negative": 30},
+        "puf_carriers_after": {"positive": 15, "negative": 15},
+    }
+    assert record["puf_carriers_after"] == {"positive": 60, "negative": 0}
+    assert json.loads(json.dumps(record)) == record
+    (pin,) = [entry for entry in pins if entry["output"] == "farm_rent_income"]
+    for leg, level in (("positive", 4 / 9), ("negative", 6 / 7)):
+        assert pin["legs"][leg]["arm_carrier_rate"] == pytest.approx(0.25)
+        assert pin["legs"][leg]["arm_over_donor_level_before"] == pytest.approx(level)
+
+
+def test_farm_rent_flags_stay_where_they_were_drawn():
+    frame = _frame(np.ones(60), np.ones(60))
+    drawn = np.array([4, -6] * 30), [(1, y, 1) for y in (9, -7, 0, 0)]
+    flags = np.repeat([1, 0], 30)
+    # Without the national base's record nobody is taken off.
+    every = _finalize_rents(frame, 1, *drawn, None, flags=flags)
+    thinned = _finalize_rents(frame, 1, *drawn, {}, flags=flags)
+    assert (_filers(every, "farm_rent_income") != 0).all()
+    pd.testing.assert_series_equal(thinned.person[_FARM_FLAG], every.person[_FARM_FLAG])
+    np.testing.assert_array_equal(_filers(thinned, _FARM_FLAG), flags)
+    rents = thinned.person["farm_rent_income"].to_numpy()
+    assert (rents != 0).sum() == 30
+    np.testing.assert_array_equal(
+        rents[rents != 0], every.person["farm_rent_income"].to_numpy()[rents != 0]
+    )
 
 
 def test_missing_report_column_names_it():

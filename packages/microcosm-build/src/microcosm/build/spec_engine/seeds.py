@@ -552,6 +552,7 @@ _LEGACY_SITES = (
         )
         for salt, universe in (
             ("puf_rental_carriers", "excess_puf_rental_carriers_by_sign"),
+            ("puf_farm_rent_carriers", "excess_puf_farm_rent_carriers_by_sign"),
             ("survey_rental_line_26", "survey_tax_units"),
         )
     ),
@@ -1023,6 +1024,7 @@ LEGACY_V1_SITES = tuple(
     if site.id
     not in {
         "puf_rental_carriers",
+        "puf_farm_rent_carriers",
         "survey_rental_line_26",
         "child_disability_donor_draw",
         "child_disability_tie_draw",
