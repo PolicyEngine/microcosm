@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_fiscal_targets.py::test_california_children_reach_chip_only_in_the_county_program
+# rule: California stays in the M-CHIP set although its county program puts some children in CHIP
+diff --git a/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json b/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
+index 95bf9dc049..dc94fdb16a 100644
+--- a/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
++++ b/packages/microcosm-build/src/microcosm/build/us/fiscal_target_registers.json
+@@ -1722,9 +1722,6 @@
+         {
+           "state_fips": "02"
+         },
+-        {
+-          "state_fips": "06"
+-        },
+         {
+           "state_fips": "11"
+         },
