@@ -532,7 +532,10 @@ def _require_donor_columns(
 def _prepared_donor(
     donor: Frame | pd.DataFrame, prepared: pd.DataFrame, target: str
 ) -> Frame | pd.DataFrame:
-    """The donor reduced to its prepared predictors and target, weights kept."""
+    """The donor reduced to its prepared predictors and target.
+
+    A Frame donor keeps its weights, strata, links and mass log.
+    """
 
     if not isinstance(donor, Frame):
         return donor.assign(**{name: prepared[name] for name in prepared.columns})
@@ -548,16 +551,8 @@ def _prepared_donor(
         )
     }
     for entity in schema.group_entities:
-        tables[entity] = donor.table(entity)[[schema.id_column(entity)]].copy()
-    for link in donor.links:
-        tables[link] = donor.link(link)
-    return Frame(
-        tables,
-        schema,
-        {entity: donor.weights_for(entity) for entity in donor.weighted_entities},
-        donor.strata,
-        mass_log=donor.mass_log,
-    )
+        tables[entity] = donor.table(entity)[[schema.id_column(entity)]]
+    return donor.replace_tables(**tables)
 
 
 def fit_exposure_imputer(
