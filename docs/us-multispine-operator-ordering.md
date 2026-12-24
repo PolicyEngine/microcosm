@@ -207,7 +207,7 @@ us_immigration_composition_gate
    `acs_2024_pums_wagp_age_15_plus` and
    `acs_2024_pums_semp_age_15_plus` rule IDs in its receipt, and leaves raw
    `WAGP`/`SEMP` blanks unchanged. Eligible mapped or raw nulls still fail in
-   [`_require_complete_recipient_predictor_sources`](../packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py#L4307-L4438)
+   [`_require_complete_recipient_predictor_sources`](../packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py#L4372-L4503)
    with the original greppable `missing values before coercion` diagnostic and
    the responsible rule ID. All-child units remain
    recipients with receipted zero earnings predictors; they are not generic

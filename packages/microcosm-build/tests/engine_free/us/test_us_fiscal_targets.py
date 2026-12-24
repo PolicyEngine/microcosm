@@ -2788,8 +2788,8 @@ def test_the_compile_checks_every_target_level_as_its_last_step(monkeypatch) -> 
 
 
 def test_m_chip_state_chip_enrollment_target_is_not_derived() -> None:
-    """No child statewide is in separate CHIP in an M-CHIP state, so the
-    combined-minus-medicaid fallback must not emit a target for them
+    """An M-CHIP state has no statewide separate CHIP program for children, so
+    the combined-minus-medicaid fallback must not emit a target for it
     (PolicyEngine/microcosm#321)."""
     registry = compile_us_fiscal_target_registry(
         [

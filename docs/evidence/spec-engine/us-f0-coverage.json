@@ -1806,7 +1806,7 @@
         ],
         "expected": {
           "sha256": "4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0",
-          "stages": 39
+          "stages": 40
         },
         "failures": [],
         "observed": {
@@ -2237,7 +2237,7 @@
               "probability_seed"
             ]
           },
-          "steps": 32
+          "steps": 38
         },
         "failures": [],
         "observed": {

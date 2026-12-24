@@ -71,13 +71,16 @@ def engine_known_periods(
     formulas each engine ran, which outlives the branch. An emptied engine
     that count does not cover raises: nothing would say what it computed. Core
     counts the engine it was asked to count, that engine's ``branches`` and
-    the branches made from them, so not a ``baseline`` assigned from outside.
+    the branches made from them, so not a ``baseline`` that is none of these.
 
     ``known_at_load`` names values the engine held before it calculated. They
     are left out of what the engines hold, never out of the formulas counted:
     a branch can compute again a value that was loaded. A ``baseline`` outside
-    the count that does so is not seen. policyengine-us makes every baseline
-    from a branch, which is counted.
+    the count that does so is not seen. policyengine-us keeps a reform engine's
+    baseline among that engine's ``branches``, so it is counted. A branch of
+    the engine reads the same baseline without holding it, so a check that
+    starts on the branch does not count it. Every caller in this repository
+    starts on the engine it built.
     """
 
     known: set[tuple[str, str]] = set()

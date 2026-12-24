@@ -95,7 +95,7 @@
    "state": "CO",
    "period": 2027,
    "budget_measure": "co_income_tax",
-   "description": "Removes the cap on Colorado's pension/annuity subtraction. LCS: -$530M gross deduction impact TY2027 (-$565M steady state). Bill was postponed indefinitely; the fiscal note remains a valid benchmark. From policyengine-us 2.239.23 the 2027 baseline has graduated rates of 3.7% to 8.4% (policyengine-us#11906), so the reform is measured against a different baseline than before.",
+   "description": "Removes the cap on Colorado's pension/annuity subtraction. LCS: -$530M gross deduction impact TY2027 (-$565M steady state). Bill was postponed indefinitely. From policyengine-us 2.239.23 the 2027 baseline has graduated rates of 3.7% to 8.4% (policyengine-us#11906). The fiscal note predates them, so its estimate and this reform's effect use different baselines.",
    "parameter_changes": {
     "gov.states.co.tax.income.subtractions.pension.cap.older": {
      "2027-01-01.2100-12-31": 1000000000
