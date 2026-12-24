@@ -1345,6 +1345,18 @@ def _forced_promotion_command(repository: str, release: str, build: str) -> str:
     )
 
 
+def _keeping_advice(verification: VerifiedBuild, command: str) -> str:
+    """What makes current a build its report keeps from becoming current:
+    ``command`` (a forced promotion), unless no reason passes the report."""
+    never = verification.forced_refusal()
+    if never is not None:
+        return (
+            f"no --forced-reason makes it current: {never}; verify it again "
+            "against the release's current build"
+        )
+    return f"make it current only with {command}"
+
+
 @dataclass(frozen=True)
 class _UploadDecision:
     """Whether an upload of a verified build makes it current.
@@ -1392,8 +1404,9 @@ def _upload_current_decision(
             return _UploadDecision(
                 None,
                 False,
-                f"{kept}; make it current only with {command}",
-                f"{kept}. {upload_first}",
+                f"{kept}; {_keeping_advice(verification, command)}",
+                f"{kept}. Nothing was uploaded; "
+                f"{_keeping_advice(verification, command)}",
             )
         unknown = (
             f"{RELEASES_RECORD_PATH} could not be read ({error}), so the "
@@ -1417,8 +1430,8 @@ def _upload_current_decision(
         return _UploadDecision(
             current,
             False,
-            f"{kept}; make it current only with {command}",
-            f"{kept}. {upload_first}",
+            f"{kept}; {_keeping_advice(verification, command)}",
+            f"{kept}. Nothing was uploaded; {_keeping_advice(verification, command)}",
         )
     changed = _current_build_changed(
         build=prepared.build,
@@ -1446,13 +1459,13 @@ def _refuse_promotion(
     Raises:
         ValueError: Naming the rule that refuses it.
     """
+    refusal = None if verification is None else verification.forced_refusal()
+    if refusal is not None:
+        raise ValueError(
+            f"build {build} of {release} is never promoted, with "
+            f"--forced-reason or without: {refusal}"
+        )
     if forced_reason is not None:
-        refusal = None if verification is None else verification.forced_refusal()
-        if refusal is not None:
-            raise ValueError(
-                f"build {build} of {release} is never promoted, with "
-                f"--forced-reason or without: {refusal}"
-            )
         return
     if verification is None:
         raise ValueError(
@@ -1776,10 +1789,15 @@ def publish_release_build(
             raise ValueError(f"build {build} of {release} is not uploaded: {refusal}")
         kept = verification.promotion_refusal()
         if make_current and kept is not None:
+            command = _forced_promotion_command(named_repository, release, build)
+            then = (
+                f"then make it current with {command}"
+                if verification.forced_refusal() is None
+                else _keeping_advice(verification, command)
+            )
             raise ValueError(
-                f"--make-current is refused: {kept}. Upload the build without it, "
-                "then make it current with "
-                f"{_forced_promotion_command(named_repository, release, build)}"
+                f"--make-current is refused: {kept}. Upload the build without it; "
+                f"{then}"
             )
     complete_build_checks_at_upload(
         release_dir,
@@ -1836,7 +1854,9 @@ def publish_release_build(
         outcome,
         simulation=simulation,
         previous_current=previous,
-        not_current_reason=not_current_reason,
+        # A build the receipt names as current (current already, while
+        # releases.json could not be read) has no reason it isn't.
+        not_current_reason=None if outcome.current else not_current_reason,
         verified_release=verification is not None,
     )
     if outcome.published:
@@ -2107,9 +2127,10 @@ def _promote_parser() -> argparse.ArgumentParser:
             "does not allow it: it has no report, its promotion checks failed "
             "or were skipped, it lists a waived outcome, or the release's "
             "current build changed since it was verified. One line, at most "
-            "500 characters, sent with the promotion: the emitter writes it "
-            "into the description of the release commit on the Hugging Face "
-            "Hub, which anyone who can read the repository sees. Never passes "
+            "500 characters, sent with the promotion: when the promotion "
+            "changes releases.json, the emitter writes it into the description "
+            "of the release commit on the Hugging Face Hub, which anyone who "
+            "can read the repository sees. Never passes "
             "failed or skipped build checks, or a comparison with a pinned "
             "build (--reference-build)."
         ),
@@ -2123,9 +2144,10 @@ def promote_main(argv: list[str] | None = None) -> int:
 
     A promotion refused before the hand-over (offline, pointer files, a build
     ``releases.json`` does not list, a file whose SHA-256 differs, a
-    recertification, a refused simulation) prints the reason and returns 1;
-    so does one the emitter refuses, or whose check after the hand-over
-    fails, which undoes nothing.
+    recertification, a refused simulation, a bad ``--forced-reason``, or a
+    verified build whose report does not allow it: :func:`promote_build`)
+    prints the reason and returns 1; so does one the emitter refuses, or
+    whose check after the hand-over fails, which undoes nothing.
     """
     args = _promote_parser().parse_args(argv)
     try:
@@ -2335,7 +2357,13 @@ def main(argv: list[str] | None = None) -> int:
     emitter's write-access check refuses is handed nothing and exits 1 with
     the reason. A build its simulation refuses prints the simulation and
     exits 1 before anything is handed over, and a change whose check after
-    the hand-over fails exits 1 and undoes nothing.
+    the hand-over fails exits 1 and undoes nothing. For a release whose builds
+    are verified, a folder whose verification report is missing, differs from
+    its files, is not a release candidate's or failed its build group is
+    refused with status 1 before anything is handed over, as is a
+    ``--make-current`` the report does not allow; an upload the report keeps
+    from making its build current exits 0 with ``not_current_reason``
+    (:func:`publish_release_build`).
     """
     parser = _parser()
     args = parser.parse_args(argv)
