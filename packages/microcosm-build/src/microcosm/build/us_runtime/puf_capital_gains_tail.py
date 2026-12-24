@@ -105,9 +105,9 @@ PUF_CAPITAL_GAINS_TAIL_SUPPORT_CHANNEL = PUF_TAX_DETAIL_SUPPORT_CHANNEL
 # tax record's retirement and health deductions and place its education
 # credits, and survey rows have the joint retirement draw. 5: owners'
 # property tax is in the build year's dollars, a copied home whose returns
-# drew none keeps the survey's amount, and five rare-payment steps train on
-# every survey person. The national release refuses a base with an earlier
-# number.
+# drew none keeps the survey's amount, five rare-payment steps train on every
+# survey person, and the donor's income rank and earnings flag count service
+# businesses. The national release refuses a base with an earlier number.
 PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION = 5
 # The national release can receive a bare frame without the sidecar.
 PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN = "puf_capital_gains_tail_manifest_version"

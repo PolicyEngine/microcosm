@@ -299,7 +299,8 @@ PUF_TAX_DETAIL_DEMOGRAPHIC_SOURCES = (
 #: the survey household and the PUF return are ranked on one definition. A PUF
 #: total holds only the filer's and spouse's amounts, so the survey side adds
 #: up the unit's HEAD and SPOUSE and leaves out its dependents' own income
-#: (microcosm#2105).
+#: (microcosm#2105). Self-employment income is the whole business on both
+#: sides: the PUF splits off service businesses, and the survey doesn't.
 PUF_TAX_DETAIL_INCOME_RANK_COMPONENTS = (
     "employment_income",
     "self_employment_income",
@@ -7202,6 +7203,11 @@ def _puf_donor_demographics(
 def _donor_rank_component_values(table: pd.DataFrame, source: str) -> np.ndarray | None:
     """One donor income-rank component, resolved like its predictor alias.
 
+    The donor's main self-employment column leaves service businesses out, and
+    the survey's amount covers the whole business. So a service business counts
+    here. :data:`_PREDICTOR_LEAF_ALIASES` can't add it: the survey side reads
+    that map too, and has no service column before the draw.
+
     Returns None when the donor table cannot supply the component, so the rank
     predictor stays absent exactly like any other unresolvable alias and the
     imputation's missing-donor-column check fails closed by name.
@@ -7228,10 +7234,15 @@ def _donor_rank_component_values(table: pd.DataFrame, source: str) -> np.ndarray
         )
     else:
         return None
-    return (
-        pd.to_numeric(pd.Series(values), errors="coerce")
+    _, service = _SCHEDULE_C_COLUMNS
+    parts = [values]
+    if source == "self_employment_income" and service in table.columns:
+        parts.append(table[service])
+    return sum(
+        pd.to_numeric(pd.Series(part), errors="coerce")
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
+        for part in parts
     )
 
 

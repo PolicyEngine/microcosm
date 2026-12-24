@@ -90,6 +90,34 @@ def test_earnings_indicator_flags_any_nonzero_earnings_and_keeps_missing() -> No
     np.testing.assert_array_equal(flag, [0.0, 1.0, 1.0, np.nan, 0.0])
 
 
+def test_the_donor_rank_and_flag_count_a_service_business() -> None:
+    # The survey's amount covers the whole business. The tax record splits it,
+    # and a service business has zero in the main column.
+    main, service = puf_support._SCHEDULE_C_COLUMNS
+    donors = pd.DataFrame(
+        {
+            "employment_income_before_lsr": [60_000.0, 0.0, 0.0, 0.0],
+            main: [0.0, 300_000.0, 0.0, 0.0],
+            service: [0.0, 0.0, 300_000.0, 0.0],
+            "taxable_interest_income": [0.0, 0.0, 0.0, 2_000.0],
+            "qualified_dividend_income": 0.0,
+            "non_qualified_dividend_income": 0.0,
+            "short_term_capital_gains": 0.0,
+            "long_term_capital_gains_before_response": 0.0,
+            "weight": 1.0,
+        }
+    )
+    puf_support._add_predictor_aliases(donors, (_RANK, _EARNS))
+
+    # The two businesses tie at the top, above the wage and the interest.
+    assert donors[_RANK].tolist() == [0.625, 0.25, 0.25, 0.875]
+    assert donors[_EARNS].tolist() == [1.0, 1.0, 1.0, 0.0]
+    # A return with a loss in one column and a gain in the other ranks by the net.
+    assert puf_support._donor_rank_component_values(
+        pd.DataFrame({main: [-50_000.0], service: [80_000.0]}), "self_employment_income"
+    ).tolist() == [30_000.0]
+
+
 @pytest.mark.parametrize(
     ("values", "weights", "expected"),
     [
