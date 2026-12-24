@@ -472,6 +472,8 @@ class FakeHub:
         self.fail: dict[str, BaseException] = {}
         self.cached: dict[str, Path] = {}
         self.unanswered_once: set[str] = set()
+        #: Each request's file and the ``cache_dir`` it read into, in order.
+        self.cache_dirs: list[tuple[str, str | None]] = []
 
     def add(self, repo_id: str, filename: str, path: Path) -> None:
         self.files[(repo_id, filename)] = path
@@ -491,6 +493,9 @@ class FakeHub:
     ) -> str:
         assert repo_type == "dataset"
         self.downloads.append(filename)
+        self.cache_dirs.append(
+            (filename, None if cache_dir is None else str(cache_dir))
+        )
         cached_copy = self.cached.get(filename) if cache_dir is None else None
         unanswered: BaseException | None = None
         if filename in self.fail:

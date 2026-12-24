@@ -508,6 +508,47 @@ def test_a_releases_record_the_hub_cannot_give_names_the_cause(tmp_path, verify)
     assert "503 Server Error" in reason
 
 
+def test_both_reads_of_the_releases_record_use_the_commands_own_cache(tmp_path, verify):
+    # The command reads the record, and so does the loader's
+    # resolve_certified; neither may read a copy an earlier read cached.
+    folder = write_build_folder(tmp_path, "us_national")
+
+    assert verify(folder) == 0
+
+    record_reads = [
+        cache_dir
+        for filename, cache_dir in folder.hub.cache_dirs
+        if filename == "releases.json"
+    ]
+    assert len(record_reads) == 2
+    assert all(cache_dir is not None for cache_dir in record_reads)
+    assert not any(Path(cache_dir).exists() for cache_dir in record_reads)
+
+
+def test_a_reason_keeps_no_signed_address(tmp_path, verify):
+    # A file the Hub serves by redirect comes from a signed storage address;
+    # a failed download's message may hold it, and reasons are published.
+    folder = write_build_folder(tmp_path, "us_national")
+    repository = spec_for_release(folder.release).hf_repo
+    diagnostics = (
+        f"releases/{folder.release}/{CURRENT_BUILD}/calibration_diagnostics.json"
+    )
+    folder.hub.fail[diagnostics] = hub_unreachable(repository, diagnostics)
+    folder.hub.fail[diagnostics].__cause__ = OSError(
+        "403 Forbidden for url "
+        "'https://storage.example.invalid/blob?X-Amz-Signature=secret&Expires=1'"
+    )
+
+    assert verify(folder) == 1
+
+    reason = _outcomes(_results(folder), "national_promotion")[
+        "us_national_current_build_comparison"
+    ]["reason"]
+    assert "https://storage.example.invalid/blob" in reason
+    assert "X-Amz-Signature" not in reason
+    assert "secret" not in reason
+
+
 def test_the_candidates_local_part_gives_its_effective_sample_sizes(tmp_path, verify):
     # The candidate folder has no check_results.json at verification time:
     # its local part comes from --part-results.
