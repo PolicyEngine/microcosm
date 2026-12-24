@@ -13,8 +13,9 @@ GiB (1,073,741,824 bytes), as the build prints it; a "32 GB machine" has 32 GiB.
 **In short:**
 
 - **32 GB** is the smallest machine for US builds, by a [decision of 24 December
-  2026](#what-a-16-gb-machine-would-take). The US national dataset can be built
-  on it, from the base to the certification.
+  2026](#what-a-16-gb-machine-would-take): no build is planned to fit a smaller
+  one. It fits the US national dataset, from the base to the certification, but
+  not the local-area dataset, by the December readings.
 - **128 GB** is the only size of 16, 32, 64 and 128 GB that fits the US
   local-area dataset, by the readings of 17 and 18 December 2026. They are from
   code before the changes that lower its memory, which no full-size build has
@@ -46,10 +47,13 @@ certified full national build and takes two more:
    calibrates the joined households to local targets.
 
 The local-area release also needs that national build's
-`us_snap_state_take_up.json`, which the published dataset doesn't include, and
-accepts only the national builds listed in `REVIEWED_DONOR_LINEAGES` in its
-code. The [County Files runbook](docs/us-county-files-final-build.md) gives the
-conditions and the commands.
+`us_snap_state_take_up.json`, which the published dataset doesn't include. From
+`calibrate` on, it accepts only the national builds listed in
+`REVIEWED_DONOR_LINEAGES` in its code, so a new build needs a reviewed entry
+first. The one build listed on 24 December 2026 can't be used, because
+`materialize` refuses its SNAP file. The [County Files
+runbook](docs/us-county-files-final-build.md) gives the conditions and the
+commands.
 
 ## Which US builds fit which machine
 
@@ -91,8 +95,8 @@ How the table counts:
   32 GB, 14 at 64 GB and 18 at 128 GB. With more cores, the input runs start
   more workers at 64 and 128 GB, and certification does at 128 GB. Fewer cores
   or workers make a build slower, but its steps still need the memory given
-  here. The local-area release works in batches of 20,000 households by default
-  (`--hh-chunk`), the size that the December readings are from.
+  here. The local-area release uses larger batches, 20,000 households by default
+  (`--hh-chunk`), the size that its own December readings are from.
 - **Linux.** The figures come from a Mac. A Linux worker may need about 0.7 GiB
   more (an estimate). A worker that passes its own memory limit is stopped, and
   its work runs again in a new one; if that one passes the limit too, the build
@@ -291,7 +295,7 @@ they start with `tools/` or `packages/`.
 | National release | 3.8 GB, and 45 GiB free to start | 16 December build; the free space that Route A waits for |
 | Certification | 4.0 GB, and 45 GiB free to start | 16 December certification; the free space that Route A waits for |
 | Local-area staging | about 14 GB written, and the SIPP 2023 file it reads, 3.73 GB | 17 December build; [Modal runbook](docs/us-modal-stage-runbook.md) |
-| Local-area `materialize` | up to 44 GB while it runs | 18 December build, the most free space its disk lost |
+| Local-area `materialize` | up to 44 GB while it runs | 18 December build, of the older code, the most free space its disk lost. The newer code writes different temporary files, and nobody has measured its disk use |
 | Local-area `calibrate` and `package` | 15.8 GB and 13.7 GB | 19 December builds, the most free space the disk lost |
 | Published national dataset | 0.8 GB for the current build, 2.6 GB for the newest full build (`populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z`) | [Hugging Face](https://huggingface.co/datasets/policyengine/populace-us), 24 December 2026 |
 | Published local-area dataset | 9.8 GB for the current build, 13.7 GB for the newest | The same |
