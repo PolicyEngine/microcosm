@@ -300,6 +300,8 @@ from microcosm.build.us_runtime import (
     us_ssi_take_up_reporter_source_ids,
     us_take_up_participation_diagnostics,
     us_take_up_signal_gate,
+    us_tribal_status_signal_gate,
+    us_tribal_status_totals_gate,
     us_validation_input_coverage_gate,
     us_voluntary_filing_signal_gate,
     us_weeks_unemployed_signal_gate,
@@ -334,6 +336,7 @@ from microcosm.build.us_runtime import (
     with_us_ssi_disability_criteria,
     with_us_ssi_take_up,
     with_us_take_up_inputs,
+    with_us_tribal_status_inputs,
     with_us_voluntary_filing_input,
     with_us_weeks_unemployed,
     with_us_wic_claim_input,
@@ -20961,6 +20964,8 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_ssi_take_up_delivery_gate,
     us_ssi_take_up_gate,
     us_take_up_signal_gate,
+    us_tribal_status_signal_gate,
+    us_tribal_status_totals_gate,
     us_validation_input_coverage_gate,
     us_voluntary_filing_signal_gate,
     us_weeks_unemployed_signal_gate,
@@ -23231,6 +23236,34 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry=telemetry,
         telemetry_stage="snap_discretionary_exemption_gate",
         telemetry_message="SNAP discretionary-exemption signal gate failed.",
+    )
+    # Before the ACS join below, which gives race code 3 to other ACS people too.
+    if telemetry is not None:
+        telemetry.stage(
+            "tribal_status_inputs",
+            message=(
+                "Drawing a stand-in tribal status for the Medicaid and SNAP "
+                "exemption rules."
+            ),
+        )
+    base_frame = with_us_tribal_status_inputs(
+        base_frame,
+        seed=args.seed,
+        time_period=PERIOD,
+    )
+    _national_check(
+        "national.tribal_status",
+        base_frame,
+        telemetry=telemetry,
+        telemetry_stage="tribal_status_gate",
+        telemetry_message="Tribal-status signal gate failed.",
+    )
+    _national_check(
+        "national.tribal_status_totals",
+        base_frame,
+        telemetry=telemetry,
+        telemetry_stage="tribal_status_totals_gate",
+        telemetry_message="Tribal-status totals gate failed.",
     )
     acs_predictor_join_result = join_acs_release_predictors(
         base_frame,

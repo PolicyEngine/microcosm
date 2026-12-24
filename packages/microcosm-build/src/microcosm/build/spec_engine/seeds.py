@@ -344,6 +344,7 @@ _DIRECT_KERNEL_MODULES = (
     "microcosm.build.us_runtime.ssi_disability_criteria",
     "microcosm.build.us_runtime.ssi_take_up",
     "microcosm.build.us_runtime.take_up",
+    "microcosm.build.us_runtime.tribal_status",
     "microcosm.build.us_runtime.weeks_unemployed",
     "microcosm.build.us_runtime.wic_claim",
     "microcosm.build.us_runtime.workers_compensation",
@@ -793,6 +794,16 @@ _LEGACY_SITES = (
             "else_person_id",
         ),
         candidate_universe="all_person_rows_before_abawd_eligibility_mask",
+    ),
+    # A household's people share one key, so they share one draw (microcosm#1657).
+    _stable_site(
+        "tribal_status_assignment",
+        salt="tribal_status",
+        key_grammar=(
+            "source_year:source_household_id_if_complete",
+            "else_person_household_id",
+        ),
+        candidate_universe="all_person_rows_before_race_mention_and_ihs_masks",
     ),
     *(
         _stable_site(

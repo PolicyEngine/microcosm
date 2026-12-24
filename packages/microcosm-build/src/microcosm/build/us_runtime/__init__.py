@@ -1148,6 +1148,18 @@ from microcosm.build.us_runtime.take_up_contract import (
     load_take_up_contract,
     seeded_take_up_programs,
 )
+from microcosm.build.us_runtime.tribal_status import (
+    US_TRIBAL_STATUS_NONCONSTANT_PERSON_COLUMNS,
+    US_TRIBAL_STATUS_OUTPUT_COLUMNS,
+    US_TRIBAL_STATUS_REQUIRED_SOURCE_COLUMNS,
+    US_TRIBAL_STATUS_STAGE_NAME,
+    derive_us_tribal_status_from_manifest,
+    us_tribal_status_medicaid_by_state,
+    us_tribal_status_signal_gate,
+    us_tribal_status_stage_spec,
+    us_tribal_status_totals_gate,
+    with_us_tribal_status_inputs,
+)
 from microcosm.build.us_runtime.validation_input_coverage import (
     US_VALIDATION_PROVISION_INPUT_LEAVES,
     ValidationInputLeaf,
@@ -1391,6 +1403,16 @@ __all__ = [
     "us_snap_discretionary_exemption_stage_spec",
     "us_snap_discretionary_exemption_summary",
     "with_us_snap_discretionary_exemption_inputs",
+    "US_TRIBAL_STATUS_NONCONSTANT_PERSON_COLUMNS",
+    "US_TRIBAL_STATUS_OUTPUT_COLUMNS",
+    "US_TRIBAL_STATUS_REQUIRED_SOURCE_COLUMNS",
+    "US_TRIBAL_STATUS_STAGE_NAME",
+    "derive_us_tribal_status_from_manifest",
+    "us_tribal_status_medicaid_by_state",
+    "us_tribal_status_signal_gate",
+    "us_tribal_status_stage_spec",
+    "us_tribal_status_totals_gate",
+    "with_us_tribal_status_inputs",
     "US_PREGNANCY_NONCONSTANT_PERSON_COLUMNS",
     "US_PREGNANCY_OUTPUT_COLUMN",
     "US_PREGNANCY_REQUIRED_SOURCE_COLUMNS",
@@ -2599,6 +2621,24 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "state usage of the cap (#323)."
         ),
     ),
+    US_TRIBAL_STATUS_STAGE_NAME: DonorSpec(
+        survey=(
+            "Census CPS ASEC + the Indian Health Service's service population, "
+            "used as a stand-in (KFF, 19 December 2025)"
+        ),
+        source=(
+            "https://www.kff.org/racial-equity-and-health-policy/"
+            "health-and-health-care-for-american-indian-or-alaska-native-people-"
+            "key-issues/"
+        ),
+        notes=(
+            "A drawn stand-in for the American Indian and Alaska Native "
+            "exemptions from Medicaid's work requirement and SNAP's time limit, "
+            "the same answer for both. It is not a statement about anyone's "
+            "tribal membership, and it shouldn't be used to describe tribes. "
+            "Drawn by household among people who report the race (#1657)."
+        ),
+    ),
     US_CHILDCARE_STAGE_NAME: DonorSpec(
         survey="Census CPS ASEC",
         source="https://www.census.gov/programs-surveys/cps.html",
@@ -2775,6 +2815,7 @@ US_STAGE_NAMES: tuple[str, ...] = (
     US_PREGNANCY_STAGE_NAME,
     US_WIC_CLAIM_STAGE_NAME,
     US_SNAP_DISCRETIONARY_EXEMPTION_STAGE_NAME,
+    US_TRIBAL_STATUS_STAGE_NAME,
     US_RETIREMENT_CONTRIBUTION_STAGE_NAME,
     US_CHILDCARE_STAGE_NAME,
     US_ADULT_CARE_STAGE_NAME,

@@ -1068,6 +1068,20 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         ("exempt_share_band",),
     ),
     (
+        "tribal_status_signal",
+        "tribal_status_signal",
+        "us_tribal_status_signal_gate",
+        "tribal_status",
+        (),
+    ),
+    (
+        "tribal_status_totals",
+        "tribal_status_totals",
+        "us_tribal_status_totals_gate",
+        "tribal_status",
+        ("total_relative_tolerance", "hispanic_standard_errors"),
+    ),
+    (
         "ssi_disability_criteria_signal",
         "ssi_disability_criteria_signal",
         "us_ssi_disability_criteria_signal_gate",

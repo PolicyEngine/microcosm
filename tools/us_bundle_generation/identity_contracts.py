@@ -170,6 +170,7 @@ def build_seed_site_bindings(
         "snap_discretionary_exemption_assignment": source(
             "snap_abawd_discretionary_exemption"
         ),
+        "tribal_status_assignment": source("tribal_status"),
         **{
             f"immigration_humanitarian_{label}_{phase}": site_owners
             for label in (

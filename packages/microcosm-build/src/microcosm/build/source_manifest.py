@@ -160,6 +160,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "derive_snap_abawd_discretionary_exemption",
         "derive_snap_take_up",
         "derive_spm_independence_role",
+        "derive_tribal_status",
         "derive_puf_policyengine_variables",
         "derive_mortgage_balance_hints",
         "derive_ons_household_composition",

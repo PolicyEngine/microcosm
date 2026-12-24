@@ -327,6 +327,7 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
         "pregnancy_assignment",
         "wic_claim_assignment",
         "snap_discretionary_exemption_assignment",
+        "tribal_status_assignment",
         "immigration_humanitarian_paroled_one_year_afghanistan_assignment",
         "immigration_humanitarian_paroled_one_year_ukraine_assignment",
         "immigration_humanitarian_paroled_one_year_nicaragua_assignment",
