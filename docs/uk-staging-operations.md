@@ -248,10 +248,10 @@ release, the UK staging repository, which also holds the run files. Bundles that
 are in the UK release repository, where UK bundles went until then; they stay
 there until they are deleted by name, and a build resumed from a commit
 before the change still stages there. The re-stage command
-(`tools/stage_uk_rowwise_candidate.py`) stages a run in the repository its
-manifest's staged or hand-over record names, else the registry's, so a run
-staged in the UK release repository is re-staged there unless `--repo-id`
-names another.
+(`tools/stage_uk_rowwise_candidate.py`) records or resumes such a run's
+staging there when the manifest holds a landed staged record or the build's
+hand-over record of the run ID; anything else it stages in the UK staging
+repository (see the re-stage command below).
 
 Every bundle's `staged_manifest.json` records when it expires (`expires_at`,
 30 days after it was staged, as `YYYY-MM-DDTHH:MM:SSZ`), and a daily job
@@ -431,7 +431,13 @@ For a national build, `<run directory>` is its build folder (the national
 step's `--out`, which holds `artifacts/`, `build/` and `build_record.json`).
 
 The bundle goes to the `staged_bundle_repo` the dataset registry names for
-the manifest's `release_id`, unless `--repo-id <repository>` names another. A
+the manifest's `release_id`, unless `--repo-id <repository>` names another,
+or the manifest records a staging of the run ID that the command reuses (a
+landed staged record, or the build's hand-over record): then it goes to that
+record's repository, with a note when that differs from the registry's, so a
+run staged in the UK release repository before December 2026 is recorded or
+resumed there rather than uploaded again. A failed record, or one of another
+run ID, saves no upload and does not change the repository. A
 manifest with no `release_id`, or one naming no UK release in the registry,
 stops the command before its emitter starts unless `--repo-id` is given, so a
 UK bundle never goes to another country's repository by default.
