@@ -1996,7 +1996,7 @@ def _pool_bedroom_diagnostics(
 def _gated_us_hours_worked_operator(
     hours_worked_check: Callable[[Frame], GateResult],
     *,
-    enforcing: bool,
+    enforcing: bool = True,
 ) -> SourceFrameOperator:
     """The pre-clone hours-worked operator: run the shared hours kernel,
     grade its output with ``hours_worked_check``, then keep only pool-owned

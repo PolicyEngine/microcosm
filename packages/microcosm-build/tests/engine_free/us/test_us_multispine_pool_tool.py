@@ -1900,7 +1900,12 @@ def test_production_pool_wires_source_preparation_into_clone_stage(
 ) -> None:
     source = inspect.getsource(pool_tool.build_multispine_pool)
 
-    assert "prepare_multispine_source_inputs_for_clone" in source
+    # The pool calls the preparation through _prepare_pool_clone_inputs,
+    # which runs the hours-worked stage in the pool's --checks mode (2.1 · 4).
+    assert "_prepare_pool_clone_inputs" in source
+    assert "prepare_multispine_source_inputs_for_clone" in inspect.getsource(
+        pool_tool._prepare_pool_clone_inputs
+    )
     assert "prepare_clone=prepare_clone_operator" in source
 
 
