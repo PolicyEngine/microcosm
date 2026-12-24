@@ -682,7 +682,7 @@ Today's county build is larger and slower than #974's:
 | --- | --- | --- | --- | --- |
 | materialize | 74.8 GB, 5,067 s wall, 4,990 CPU-s | long | 16 cores (limit 16), 128 GiB, 23 h timeout | about $7.51 (always non-preemptible) |
 | calibrate | 67.6 GB, 415 s | heavy | 4 cores, 128 GiB, 23 h timeout | about $0.14 |
-| county check | 42.7 GiB; no wall time for today's check | heavy | 4 cores, 128 GiB | not estimated |
+| county check | 42.7 GiB, before it ran take-up passes | heavy | 4 cores, 128 GiB | not measured; $26 to $47 non-preemptible, estimated |
 | qa | 21.9 GB, 172 s | light | 2 cores, 48 GiB, 12 h timeout | about $0.02 |
 | finalize | 23.3 GB, 79 s | light | 2 cores, 48 GiB | about $0.01 |
 | package | 21.8 GB, 79 s | light | 2 cores, 48 GiB | about $0.01 |
@@ -1142,9 +1142,15 @@ Congress's, the one `route_a.sh` passes for that rule. A test compares the
 whole command with the driver's.
 
 To make a plan, copy the template, set `"tool"` to
-`us-puf-support-base-block-v1`, and choose the commit and a new `run_id`. The
-twelve inputs are the template's. The block ladder must carry each block's
-PUMA. For the hand-off to Route A, make the local reference with that plan
+`us-puf-support-base-block-v1`, choose the commit and a new `run_id`, and
+replace the block ladder. The other eleven inputs are the template's. The
+template's ladder (`6840b990…`) doesn't carry each block's PUMA. `route_a.sh`
+requires that for this rule, but neither `validate` nor the check does. The full
+build's `block_v1` ladder carries it:
+`528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217`, at
+`inputs/us-block-ladder/528085de/us_block_ladder_2020.npz` in the public
+dataset `policyengine/populace-us-staging`. `unzip -l` on a ladder lists
+`puma.npy` when it carries them. For the hand-off to Route A, make the local reference with that plan
 and a local run under the same rule: `make_local_reference.py` refuses a run
 under the other one.
 
@@ -2102,9 +2108,12 @@ runbook). It reads that one small file and takes seconds, so no tool is
 registered for it.
 
 **The county check can be skipped on Modal.** It lists the counties for which
-materialize would refuse the staging. Materialize makes the same check itself,
-after its take-up passes and before its main engine pass, so a build can go
-straight to it, at the risk of paying for hours of take-up passes. The check's plan takes the staging H5 and summary,
+materialize would refuse the staging, and it runs the same take-up passes as
+materialize to find them. The SSI and Medicaid pass alone took 3 h 17 min on a
+Mac, so expect 7 to 13 hours on Modal and $26 to $47, and set
+`"nonpreemptible": true`. Materialize makes the same check itself, after those
+passes and before its main engine pass, so a build can go straight to it. The
+risk is to pay for materialize's passes and then be refused. The check's plan takes the staging H5 and summary,
 the PUMA ladder (`ladder`) and the feed, and these options: `county_column`
 (`county_fips_2023`), `county_min_support` (3), `seed` (0), `hh_chunk`
 (20000) and `batch`. Give it the values materialize will get. Its report is
@@ -2115,7 +2124,7 @@ check.
 
 **R2's plan.** `docs/us-modal-stage-county-release-plan.json` is an example
 for a county build. Its options are the county runbook's, and a test compares
-the two. Its commit and every digest but the ladder's are placeholders. The
+the two, as another does for staging's example plan. Its commit and every digest but the ladder's are placeholders. The
 same plan serves all five stages: change `stage` and keep `run_id`, inputs
 and options. Its inputs:
 
@@ -2219,9 +2228,10 @@ result that arrives on time. A `max_wall_seconds` budget also usually stops
 a long preemptible run before it finishes. Two preemptions in one run is a
 small sample: a 95% interval for the rate runs from about 0.08 to 2.4 an
 hour, so read the table as an order of magnitude. Stages of up to about an hour
-are cheaper preemptible, such as finalize and package. A county build's
-calibrate (4 to 7.2 hours by the estimate above) and qa (2 h 14 min on a Mac)
-are not: set `"nonpreemptible": true` for both, as the county example plan does.
+are cheaper preemptible, such as finalize and package. A county build's county
+check (7 to 13 hours, estimated), calibrate (4 to 7.2 hours) and qa (2 h 14 min
+on a Mac) are not: set `"nonpreemptible": true` for all three. The county example
+plan sets it.
 
 ## Data placement
 

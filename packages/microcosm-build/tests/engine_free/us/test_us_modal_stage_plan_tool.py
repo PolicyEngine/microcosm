@@ -666,25 +666,61 @@ def test_todays_settings_pass_each_tools_own_parser(
         assert _STAGING_DONOR_FILES <= set(plan.stage_spec.required_inputs)
 
 
+def _county_runbook_command(
+    start: str, end: str, tool: plan_lib.ToolSpec
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The variables and flags of one command in the county runbook.
+
+    The command runs from ``start`` to ``end``. The flags the runner writes
+    itself are left out.
+    """
+
+    runbook = (ROOT / "docs" / "us-county-files-final-build.md").read_text()
+    command = start + runbook.split(start, 1)[1].split(end, 1)[0]
+    words = shlex.split(command.replace("\\\n", " "))
+    variables = dict(
+        word.split("=", 1) for word in words if re.match(r"[A-Z_]+=", word)
+    )
+    flags = {
+        word: words[index + 1]
+        for index, word in enumerate(words)
+        if word.startswith("--")
+        and word != "--no-sync"
+        and word not in tool.owned_flags
+    }
+    return variables, flags
+
+
+def _flag_values(tool: plan_lib.ToolSpec, options: dict) -> dict[str, str]:
+    return {tool.options[key].flag: str(value) for key, value in options.items()}
+
+
 def test_the_county_settings_are_the_county_runbook_s() -> None:
     # A setting added to the runbook's command, or changed there, has to reach
     # the plan's options too.
-    runbook = (ROOT / "docs" / "us-county-files-final-build.md").read_text()
-    command = runbook.split("\nr2() {\n", 1)[1].split("\n}\n", 1)[0]
-    words = shlex.split(command.replace("\\\n", " "))
-    given = {
-        word: words[index + 1]
-        for index, word in enumerate(words)
-        if word.startswith("--") and word != "--no-sync"
-    }
     tool = plan_lib.US_ACS_LOCAL_RELEASE
     assert set(_COUNTY_RUNBOOK_OPTIONS) <= set(tool.options)
-    assert {
-        flag: value for flag, value in given.items() if flag not in tool.owned_flags
-    } == {
-        tool.options[key].flag: str(value)
-        for key, value in _COUNTY_RUNBOOK_OPTIONS.items()
-    }
+    _, given = _county_runbook_command("\nr2() {\n", "\n}\n", tool)
+    assert given == _flag_values(tool, _COUNTY_RUNBOOK_OPTIONS)
+    example = ROOT / "docs" / "us-modal-stage-county-release-plan.json"
+    plan = plan_lib.parse_plan(json.loads(example.read_text()))
+    assert dict(plan.options) == _COUNTY_RUNBOOK_OPTIONS
+    # The build program refuses these settings without the county facts.
+    assert "county_facts" in plan.inputs
+
+
+def test_the_staging_example_plan_is_the_county_runbook_s_staging() -> None:
+    # The two limits matter: the export's default is below staging's peak, so
+    # without them a paid run stops when it writes its output.
+    tool = plan_lib.US_ACS_MULTISPINE_STAGING
+    limits, given = _county_runbook_command(
+        "\nPOPULACE_ACS_POOL_PEAK_LIMIT_BYTES=", "\n```\n", tool
+    )
+    example = ROOT / "docs" / "us-modal-stage-acs-multispine-staging-plan.json"
+    plan = plan_lib.parse_plan(json.loads(example.read_text()))
+    assert given == _flag_values(tool, plan.options)
+    assert len(limits) == 2
+    assert dict(plan.env) == {"PYTHONUNBUFFERED": "1", **limits}
 
 
 def test_a_release_plan_passes_the_county_facts(app, monkeypatch) -> None:
@@ -2335,6 +2371,8 @@ def test_every_valid_plan_has_a_runner_with_its_class_and_placement(app) -> None
         )
         assert options.get("nonpreemptible", False) is nonpreemptible
         assert options["retries"] == 0
+        # Without them the function reads no input and keeps no state.
+        assert options["volumes"] == app.VOLUMES
         # Memory is a request everywhere (an int, never a (request, limit)).
         assert isinstance(options["memory"], int)
     # The base sets a CPU limit equal to its request, and Modal throttles CPU

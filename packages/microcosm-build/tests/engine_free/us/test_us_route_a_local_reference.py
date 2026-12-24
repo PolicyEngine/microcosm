@@ -261,14 +261,23 @@ def test_refuses_a_local_run_of_the_other_location_rule(helper, evidence, tmp_pa
         helper.make_reference(plan, checkpoints, tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("setting", "another"),
+    [
+        ("block_ladder_artifact_sha256", "f" * 64),
+        ("location_seed", 1),
+        ("location_clones", 2),
+    ],
+)
 @pytest.mark.parametrize("evidence", [BLOCK_V1], indirect=True)
-def test_a_block_v1_reference_binds_the_ladder_the_draw_locked(
-    helper, evidence, tmp_path
+def test_a_block_v1_reference_binds_the_draw_s_settings_and_ladder(
+    helper, evidence, tmp_path, setting, another
 ):
     plan, checkpoints, context, context_path = evidence
-    context["run_config"]["block_ladder_artifact_sha256"] = "f" * 64
+    assert context["run_config"][setting] != another
+    context["run_config"][setting] = another
     context_path.write_text(json.dumps(context))
-    with pytest.raises(ValueError, match="block_ladder_artifact_sha256"):
+    with pytest.raises(ValueError, match=setting):
         helper.make_reference(plan, checkpoints, tmp_path)
 
 
