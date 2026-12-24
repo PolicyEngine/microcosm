@@ -1,0 +1,17 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_core_calculation_count.py
+# rule: an emptied engine that core did not count passes, because the engine asked about has a count
+diff --git a/packages/microcosm-data/src/microcosm/data/us_engine_variables.py b/packages/microcosm-data/src/microcosm/data/us_engine_variables.py
+index 4da3a4d..6fa4246 100644
+--- a/packages/microcosm-data/src/microcosm/data/us_engine_variables.py
++++ b/packages/microcosm-data/src/microcosm/data/us_engine_variables.py
+@@ -90,9 +90,7 @@ def engine_known_periods(
+         # Never the engine asked about: emptied, it must not pass as clean.
+         if current is not simulation and getattr(current, "populations", None) == {}:
+             # Core leaves its count on every engine it counts.
+-            if counts is None or (
+-                getattr(current, "_calculation_counts", None) is not counts
+-            ):
++            if counts is None:
+                 raise RuntimeError(
+                     "An engine's branch was emptied before it was checked, and "
+                     "no count of the formulas it ran was kept."

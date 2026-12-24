@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_core_calculation_count.py
+# rule: the recorder keeps the branches but never starts core's count
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py b/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py
+index 20c3c0f..7a89012 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py
+@@ -299,7 +299,7 @@ def record_engine_branches(simulation: Any) -> Iterator[None]:
+         retain(getattr(current, "baseline", None), parent=current)
+ 
+     retain(simulation)
+-    count_calculations = getattr(simulation, "count_calculations", nullcontext)
++    count_calculations = nullcontext
+     try:
+         with count_calculations() as counts:
+             # engine_known_periods reads these attributes.
