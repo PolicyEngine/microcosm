@@ -292,7 +292,7 @@ def _person_classes(
 def _nearest_run(weights: np.ndarray, wanted: float) -> int:
     """How many people, from the front, weigh nearest ``wanted`` together."""
 
-    totals = np.concatenate([[0.0], np.cumsum(weights)])
+    totals = np.concatenate([[0], np.cumsum(weights)])
     # argmin returns the first minimum, so an exact tie takes the shorter run.
     return int(np.argmin(np.abs(totals - wanted)))
 

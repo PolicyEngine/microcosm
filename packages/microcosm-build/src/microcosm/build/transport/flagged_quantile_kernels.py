@@ -79,7 +79,7 @@ def flagged_amounts(
         )
     prepared = amounts.copy()
     prepared[filled] = fill[filled]
-    prepared[zeroed] = 0.0
+    prepared[zeroed] = 0
     return prepared, filled, zeroed
 
 
