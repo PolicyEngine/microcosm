@@ -198,11 +198,13 @@ are refused by the two release checks below, not by that command.
 
 The national release's stored-input check (`_stored_input_gate_failures` on
 the export frame, `_written_stored_input_verdict_mismatch` on the written
-file) and the local-area release's `package` stage (`_require_stored_inputs`)
-refuse a file that stores one of the four names without `_reported` on any
-table, with a line that names the `_reported` column to store
-(`old_name_failures`). The national check lists each such column in its
-`refused` list, with one failure line each.
+file) and the local-area release's `package` stage (`_require_stored_inputs`,
+which calls `require_h5_stored_inputs` with
+`refuse_social_security_build_names=True`) refuse a file that stores one of
+the four names without `_reported` on any table, with a line that names the
+`_reported` column to store (`old_name_failures`). The national check lists
+each such column in its `refused` list, with one failure line each. Source
+enrichment's check leaves that option off.
 
 An annual build's base year is its base build's file, unchanged. Its projected
 years store the `_reported` names, so over a base written before this rule
