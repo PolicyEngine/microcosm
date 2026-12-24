@@ -4,10 +4,13 @@
 The national targets node holds the Ledger artifact it loads to the
 committed feed pin (``uk/chronicle_feed.json``). Without the option a feed
 that differs is refused before anything compiles, as before this entry
-existed. With it the build goes on, and the node's stage ``national_feed.pin``
-records each mismatch under entry ``uk_national_ledger_feed_pin``: failed,
-waived by the option and not blocking, in the part file of ``national_feed``,
-a part of its own that certification leaves out.
+existed. With it the build goes on, and after the graph stage
+``national_feed.pin`` records each mismatch between the feed and the pin the
+node recorded under entry ``uk_national_ledger_feed_pin``: failed, waived by
+the option and not blocking, in the part file of ``national_feed``, a part of
+its own that certification leaves out. The stage runs after the graph, as
+the source preflight's does (2.1 · 2), so no node's key holds the check
+runner.
 """
 
 from __future__ import annotations
@@ -47,9 +50,7 @@ def _foreign_feed_lines() -> tuple[str, ...]:
     )
 
 
-def _finished_part(
-    tmp_path: Path, saved: bytes, *, allow_unpinned_feed: bool
-) -> dict:
+def _finished_part(tmp_path: Path, saved: bytes, *, allow_unpinned_feed: bool) -> dict:
     """Finish the part as the national build does after its graph, and
     return its one part, validated against the published schema."""
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -131,10 +132,41 @@ def test_a_pinned_feed_passes_the_entry(tmp_path, allow_unpinned_feed):
     assert (row["status"], row["waived"], row["blocking"]) == ("passed", False, False)
 
 
+def test_the_mismatches_are_the_recorded_feed_against_the_recorded_pin():
+    """After the graph the stage's lines come from the targets node's
+    register: its ``chronicle_provenance``, the feed it loaded, against its
+    ``chronicle_feed_pin``, the pin it held the feed to. They are the lines
+    the loader's own check names, facts then manifest, and none for the
+    pinned feed."""
+    pin = load_uk_chronicle_feed()
+
+    def register(facts_sha256: str, manifest_sha256: str | None) -> dict:
+        loaded = {"facts_sha256": facts_sha256, "artifact_id": "fixture"}
+        if manifest_sha256 is not None:
+            loaded["manifest_sha256"] = manifest_sha256
+        return {"chronicle_provenance": loaded, "chronicle_feed_pin": pin.to_dict()}
+
+    assert (
+        graph_national.national_feed_pin_mismatches(
+            register(pin.facts_sha256, pin.manifest_sha256)
+        )
+        == ()
+    )
+    assert (
+        graph_national.national_feed_pin_mismatches(
+            register(_FOREIGN_FACTS, pin.manifest_sha256)
+        )
+        == _foreign_feed_lines()
+    )
+    assert graph_national.national_feed_pin_mismatches(
+        register(_FOREIGN_FACTS, None)
+    ) == uk_chronicle_feed_pin_mismatches(_FOREIGN_FACTS, manifest_sha256=None, pin=pin)
+
+
 def test_an_unpinned_feed_is_refused_at_the_node_as_today(monkeypatch, tmp_path):
     """Without the option the targets loader refuses a feed that is not the
     committed one, with the message it gave before the entry existed and
-    before the register compiles, so the node never reaches its stage. The
+    before the register compiles, so the build never reaches the stage. The
     mismatch lines are the ones that message names. Given them without the
     option, the stage would block the entry, and finishing the part would
     stop the build."""
@@ -167,7 +199,9 @@ def test_an_unpinned_feed_is_refused_at_the_node_as_today(monkeypatch, tmp_path)
     def compile_must_not_run(facts, *, target_period):
         raise AssertionError("the register compiled before the feed pin was checked")
 
-    monkeypatch.setattr(full_targets, "compile_uk_target_registry", compile_must_not_run)
+    monkeypatch.setattr(
+        full_targets, "compile_uk_target_registry", compile_must_not_run
+    )
     with pytest.raises(UKChronicleFeedPinError, match="facts: loaded 0"):
         full_targets.load_uk_national_target_inputs(
             "facts.jsonl",
@@ -184,7 +218,7 @@ def test_an_unpinned_feed_is_refused_at_the_node_as_today(monkeypatch, tmp_path)
 
 
 def test_the_option_waives_the_entry_and_the_build_goes_on(tmp_path):
-    """With the option the node's stage records each mismatch line as the
+    """With the option the stage records each mismatch line as the
     entry's failure, waived and not blocking, and the finished part passes
     its stage and names the option that waived the entry. The finish decides
     the carried stage again under its own waivers, so a finish without the

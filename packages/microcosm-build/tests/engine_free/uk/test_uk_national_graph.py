@@ -100,7 +100,10 @@ def _patch_target_inputs(monkeypatch, registry, *, committed_facts_sha256="1" * 
             facts_sha256=committed_facts_sha256,
             manifest_sha256="2" * 64,
             consumer_fact_schema_versions=("chronicle.consumer_fact.v4",),
-            to_dict=lambda: {"facts_sha256": "1" * 64, "manifest_sha256": "2" * 64},
+            to_dict=lambda: {
+                "facts_sha256": committed_facts_sha256,
+                "manifest_sha256": "2" * 64,
+            },
         ),
     )
     monkeypatch.setattr(
@@ -909,9 +912,10 @@ def test_a_blocked_national_replay_records_its_block_and_no_finalized_fields(
 
 def _finish(tmp_path, manifest, store, *, allow_unpinned_feed=False):
     """Finish the national build's checks as its driver does after the
-    graph: the replay, the ``national_feed`` part, carrying the targets
-    node's ``national_feed.pin``, then the calibration part, carrying the
-    saved household-base stage and the check node's ``calibration.end``."""
+    graph: the replay, the ``national_feed`` part, whose ``national_feed.pin``
+    runs on the feed and pin the targets node recorded, then the calibration
+    part, carrying the saved household-base stage and the check node's
+    ``calibration.end``."""
     household_base = _household_base_stage(tmp_path)
     return graph_national.finish_uk_national_checks(
         manifest,
@@ -956,8 +960,11 @@ def test_uk_national_build_writes_its_part(tmp_path, monkeypatch):
     """The national build writes its ``calibration`` part, finished, with
     the household-base stage its preparation saved and the stage its check
     node saved, both passed, and ``terminal_gates.json`` as today with both
-    stages. It also writes its ``national_feed`` part, whose one stage the
-    targets node ran on the committed feed: passed, nothing waived."""
+    stages. It also writes its ``national_feed`` part, whose one stage runs
+    after the graph on the committed feed the targets node recorded: passed,
+    nothing waived. The targets node runs no check, as before the part
+    existed, so its output is the register alone and its key holds none of
+    the check runner, which the national problem and solve key on."""
     from microcosm.diagnostics.check_results import CheckResultsV1
 
     national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
@@ -981,6 +988,9 @@ def test_uk_national_build_writes_its_part(tmp_path, monkeypatch):
     ]
     assert payload["phases"] == ["calibration.household_base", "calibration.end"]
     assert payload["posture"] == "calibration_seam"
+    assert set(
+        manifest.nodes[graph_national.NATIONAL_TARGETS_NODE].opaque_artifacts
+    ) == {"registry"}
     feed = _feed_part(tmp_path)
     assert feed["run"]["waivers"] == {}
     (row,) = feed["stages"][0]["outcomes"]
@@ -995,8 +1005,9 @@ def test_an_unpinned_feed_the_option_admits_is_waived_in_its_own_part(
     tmp_path, monkeypatch
 ):
     """A national build given ``--allow-unpinned-feed`` on a feed that is not
-    the committed one goes on as before: its targets node records the
-    mismatch in stage ``national_feed.pin``, and the finished ``national_feed``
+    the committed one goes on as before: after the graph, stage
+    ``national_feed.pin`` records the mismatch between the feed and the pin
+    the targets node recorded, and the finished ``national_feed``
     part holds the entry failed, waived by the option and not blocking, its
     stage passed. The calibration part and ``terminal_gates.json`` are as on
     the committed feed."""
