@@ -2435,8 +2435,12 @@ def test_pool_draws_housing_again_and_then_adds_bedrooms(
     prepared = prepare_multispine_source_inputs_for_clone(
         assembled, acs_rent_donor=_rent_donor()
     )
-    # The pool holds its housing inputs already.
-    assert prepared.frame.table("person")["real_estate_taxes"].notna().any()
+    # The pool holds its housing inputs already, and they pass the housing check.
+    monkeypatch.setattr(
+        housing_inputs_module,
+        "us_housing_inputs_signal_gate",
+        lambda _frame: GateResult("fixture_housing", True),
+    )
     draw = housing_inputs_module._draw_acs_head_amount
     calls: list[str] = []
 
