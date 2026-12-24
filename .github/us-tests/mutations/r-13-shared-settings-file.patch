@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: each sparse cut's settings file is named by its content
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+index 23f5519..ce3d059 100755
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -277,7 +277,7 @@ WRITTEN=$NEW_ROOT/route_a.sparse_cut.$$.tmp
+ } > "$WRITTEN" || die "cannot write $WRITTEN"
+ DIGEST=$(openssl dgst -sha256 -r "$WRITTEN" | cut -c1-12)
+ [[ "$DIGEST" =~ ^[0-9a-f]{12}$ ]] || die "cannot digest $WRITTEN"
+-OVERLAY=$NEW_ROOT/route_a.sparse_cut.$DIGEST.env
++OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
+ mv "$WRITTEN" "$OVERLAY" || die "cannot write $OVERLAY"
+ 
+ say "build commit ${COMMIT:0:12}; the dense run $FROM_RUN (build commit ${DENSE_COMMIT:-unrecorded})"

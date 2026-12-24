@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_materialize_pool.py
+# rule: a chunk worker checks the engine again after each chunk
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -3584,7 +3584,6 @@
+             refuse_population_aggregates=self._refuse,
+             expected_compiled_names=expected_compiled_names,
+         )
+-        _require_started_engine(self._engine_version)
+         del chunk
+         gc.collect()
+         return dataclasses.replace(

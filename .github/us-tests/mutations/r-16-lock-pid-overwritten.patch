@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: a driver never writes its pid over another start's
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..0d87d85 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1025,7 +1025,7 @@ fi
+ # Two starts at once can each find no live driver in the lock and take it. A
+ # start never writes its pid over another's, and the one whose pid is there a
+ # second later holds the lock.
+-( set -C; echo $$ > "$LOCK/pid" ) 2>/dev/null || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
++( echo $$ > "$LOCK/pid" ) 2>/dev/null || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
+ sleep 1
+ [ "$(cat "$LOCK/pid" 2>/dev/null)" = $$ ] || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
+ trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' EXIT

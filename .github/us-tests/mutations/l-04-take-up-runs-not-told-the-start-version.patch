@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: materialize hands the version it started on to the take-up runs
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7391,7 +7391,6 @@
+         workers=materialize_workers,
+         batch_parent=args.checkpoint_dir,
+         worker_setup=worker_setup,
+-        engine_version=engine_version,
+         report_pool=report_pool,
+     ) as take_up_engine:
+         frame, ssi_medicaid = _with_local_ssi_medicaid_take_up(

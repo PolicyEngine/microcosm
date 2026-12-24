@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_materialize_pool.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_take_up_pool.py
+# rule: a process that has loaded the engine compares the version it loaded
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -13216,7 +13216,7 @@
+     """
+ 
+     loaded = getattr(sys.modules.get("policyengine_us"), "__version__", started_on)
+-    for found in (_installed_engine_version(), loaded):
++    for found in (_installed_engine_version(),):
+         if found != started_on:
+             raise refusal(
+                 f"policyengine-us changed from {started_on} to {found} while "

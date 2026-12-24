@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: a cut whose dense run moved with a link left finds its root beside the link
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -184,7 +184,7 @@
+ # otherwise the one beside the dense run's root itself: the same cut finds its
+ # root again through a link to the dense run, and after a move that left one.
+ NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
+-[ -n "${SPARSE_CUT_RUN_ROOT:-}" ] || [ -d "$NEW_ROOT" ] || NEW_ROOT=$DENSE_ROOT$SUFFIX
++[ -n "${SPARSE_CUT_RUN_ROOT:-}" ] || NEW_ROOT=$DENSE_ROOT$SUFFIX
+ case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
+ NEW_ROOT=${NEW_ROOT%/}
+ case "$NEW_ROOT$FROM_RUN" in *$'\n'*) die "neither the run root nor the dense run's directory may hold a line break" ;; esac

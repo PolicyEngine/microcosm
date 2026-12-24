@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_take_up_pool.py
+# rule: a pool's take-up worker checks the engine again after each batch
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -5657,7 +5657,6 @@
+         national tool's worker gives them."""
+ 
+         result = self._worker.run(unit)
+-        _require_started_engine(self._engine_version)
+         return result
+ 
+     def compute(self, unit: InputRunUnit):

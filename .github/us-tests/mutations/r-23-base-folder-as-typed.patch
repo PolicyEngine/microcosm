@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: the driver gives BASE_FROM_RUN one name, however it was spelled
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -177,7 +177,6 @@
+   case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
+   [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
+   [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
+-  BASE_FROM_RUN=$(cd -- "$BASE_FROM_RUN" && /bin/pwd -P) || { echo "cannot read BASE_FROM_RUN" >&2; exit 64; }
+ fi
+ # 1 stops after the base, the base preflight and the release config, before
+ # the multi-day release, so the operator can dry-run the release's gates on

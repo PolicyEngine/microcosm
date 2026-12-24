@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: qa reads only the bytes it checked against the receipts
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -10455,7 +10455,7 @@
+         stage="qa",
+     )
+     with _open_calibrated_households(
+-        args.out_h5, expected_sha256=artifact_sha256
++        args.out_h5, expected_sha256=None
+     ) as households:
+         # The whole load read these tags before the first engine pass; a file
+         # without them is refused at the same point.

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=1 the inputs are verified again before an accepted release is certified
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..111efa1 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1050,7 +1050,7 @@ refuse_bad_release_args
+ # PR 4a). RELEASE_MUST_MATCH=1 compares the release's inputs by their pins, so
+ # they are.
+ CERTIFY_ONLY=0
+-if [ "$ROUTE_A_CERTIFY" = 1 ] && [ "$RELEASE_MUST_MATCH" = 0 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
++if [ "$ROUTE_A_CERTIFY" = 1 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
+   CERTIFY_ONLY=1
+ fi
+ # --probe reads the written build alone, so it needs an accepted one, and

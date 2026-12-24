@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: the driver gives RUN_ROOT one name, however it was spelled
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -146,7 +146,6 @@
+ # From here on each folder has one name, however it was spelled (a doubled
+ # slash, a link, another letter case): supervisor_running looks for the run
+ # folder by its name. /bin/pwd, since bash 3.2's own keeps the letter case.
+-RUN_ROOT=$(cd -- "$RUN_ROOT" && /bin/pwd -P) || { echo "cannot read RUN_ROOT" >&2; exit 64; }
+ LOG=$RUN_ROOT/route_a.log
+ : "${COMMIT:=}" "${REQUIRE_ON_MAIN:=1}" "${REQUIRE_SPM_ROLE:=1}" "${PREFLIGHT_COMMIT:=}"
+ : "${PREFLIGHT_NEW_LINEAGE_ARGS:=}" "${EARLY_START_AFTER_HEAVY:=0}" "${PRUNE_BASE_CHECKPOINTS:=0}"

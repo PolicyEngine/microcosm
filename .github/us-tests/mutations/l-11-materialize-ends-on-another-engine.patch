@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_county_surface.py
+# rule: materialize writes no identity when the engine changed while it ran
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7602,7 +7602,6 @@
+     # The workers checked the engine they ran on. This process loads one too,
+     # for the reviewed-null rules and the county AGI pass, and an engine
+     # replaced after the last chunk shows only here.
+-    _require_started_engine(engine_version, refusal=SystemExit)
+     (args.checkpoint_dir / "run_identity.json").write_text(
+         json.dumps(
+             {

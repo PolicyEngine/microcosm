@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: the staging check uses the version materialize records
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7313,7 +7313,7 @@
+     _require_local_pensions(staging_summary)
+     # Read once: the staging check, every worker and the run identity use it.
+     engine_version = _installed_engine_version()
+-    _require_staging_engine(staging_summary, installed=engine_version)
++    _require_staging_engine(staging_summary)
+     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
+     # from calibrate on, not here. Materialize writes nothing the entry
+     # decides, so it can run while the new donor's evidence is reviewed;

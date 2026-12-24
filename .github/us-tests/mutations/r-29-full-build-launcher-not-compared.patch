@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=0 the whole release command is compared
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -910,7 +910,7 @@
+ def compared(argv):
+     start = argv.index(tool) if tool in argv else 0
+     launcher, words = argv[:start], argv[start:]
+-    if must_match == "1":
++    if True:
+         launcher, words = [], [word for word in words if word != "--no-staging"]
+     files = [os.path.realpath(word) if word.startswith("/") else word for word in words]
+     return launcher + words, launcher + files

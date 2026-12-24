@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=1 a running release is compared before the wait
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..a539796 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1606,7 +1606,7 @@ stage_done prefetch || run_stage prefetch 0
+ REL_CKPT=$RUN/release-checkpoints
+ # A release can run for days, so with RELEASE_MUST_MATCH=1 one that still runs
+ # is compared before the wait, once its supervisor has recorded its command.
+-if [ "$RELEASE_MUST_MATCH" = 1 ] && supervisor_running release \
++if false && supervisor_running release \
+     && RID=$(accepted_release_id 2>/dev/null); then
+   REL_OUT=$RUN/release-out/$RID
+   refuse_other_release
