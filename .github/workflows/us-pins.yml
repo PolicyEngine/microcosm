@@ -1,0 +1,50 @@
+name: US pins (test copy)
+
+# Test-only branches named us-pins-*: write the US spec pins again, check them,
+# run their tests and keep the patch. Never merged.
+on:
+  push:
+    branches: ["us-pins-*"]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONPATH: ${{ github.workspace }}
+
+jobs:
+  independent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: stage-tests
+            run: pytest $(cat .github/us-pins/stage-tests.txt) -n 4 --tb=short -p no:cacheprovider --durations=15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - if: ${{ matrix.pinned }}
+        uses: actions/download-artifact@v4
+        with:
+          name: us-pins
+          path: /tmp/pins
+      - if: ${{ matrix.pinned }}
+        run: if [[ -s /tmp/pins/pins.patch ]]; then git apply --index /tmp/pins/pins.patch; fi; git diff --cached --stat
+      - shell: bash
+        run: |
+          set -o pipefail
+          uv run --no-sync ${{ matrix.run }} 2>&1 | tee ${{ matrix.name }}.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-${{ matrix.name }}
+          path: ${{ matrix.name }}.txt
+          retention-days: 7
+
