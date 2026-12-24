@@ -8909,8 +8909,9 @@ CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
     RETIRED_WIC_INPUT,
     LIVE_WIC_INPUT,
     RETIRED_PART_B_INPUT,
-    # _with_live_stored_inputs: the four Social Security amounts, renamed to
-    # the names a release file stores them under.
+    # _with_live_stored_inputs: the four Social Security amounts, under the
+    # build names the staging file stores; the write renames them to the
+    # names a release file stores them under.
     *REPORTED_SOCIAL_SECURITY_NAMES,
 )
 

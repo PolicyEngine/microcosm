@@ -934,6 +934,54 @@ def test_the_gate_refuses_an_old_name_outside_the_person_table(builder, monkeypa
     )
 
 
+def test_the_publisher_accepts_the_evidence_of_an_old_name_refusal(
+    builder, monkeypatch, tmp_path
+):
+    """The national check's evidence file, written as the release writes it,
+    passes the publisher's check of an evidence release when the check refuses
+    an old name that the engine does not define either: each refused column is
+    listed once, in order, with one failure line that quotes it."""
+
+    from types import SimpleNamespace
+
+    engine = _engine(*_STRUCTURAL)
+    monkeypatch.setattr(builder, "installed_us_engine", lambda: engine)
+    frame = _frame(
+        would_claim_wic=[True, False], social_security_survivors=[0.0, 7_200.0]
+    )
+    frame = Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "household": frame.table("household").assign(
+                social_security_dependents=[0.0, 1.0]
+            ),
+        },
+        US_SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+
+    failures, details = builder._stored_input_gate_failures(frame, stage="export frame")
+    payload = builder._record_stored_inputs_gate_evidence(
+        tmp_path,
+        failures=failures,
+        details=details,
+        telemetry=SimpleNamespace(attach_artifact=lambda key, path: None),
+    )
+
+    assert details["refused"] == [
+        "social_security_dependents",
+        "social_security_survivors_reported",
+        "would_claim_wic",
+    ]
+    assert len(failures) == 3
+    assert (
+        contract._stored_input_evidence_payload_failures(
+            payload, engine_label=engine.label, evidence_tier=True
+        )
+        == []
+    )
+
+
 def test_the_build_lists_of_the_four_social_security_names_hold_the_same_names():
     """Three build modules list the four amounts in the order their outputs
     use; each holds exactly the names Microcosm stores as ``_reported``."""

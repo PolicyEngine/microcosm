@@ -166,15 +166,29 @@ amounts as `social_security_retirement_reported`,
 and `social_security_dependents_reported`: the inputs policyengine-us reads,
 from which it computes `social_security_retirement` and the other three.
 Microcosm's build code uses the names without `_reported`.
-`microcosm.data.us_stored_names` holds the four pairs. Every writer of a US
-release file, and every place that hands tables to policyengine-us, renames
-the person table's columns with `stored_tables` (or `stored_columns`, or
-`stored_layout` for a record of each table's columns), at the same positions,
-except the local-area release, whose streamed write stores the four renamed
-columns at the end of the person table; every reader of a release file,
-the household samplers and the post-export probe included, renames them back
-with `build_tables` (or `build_columns`). A file written before this rule
-stores the names without `_reported`, and the readers accept it.
+`microcosm.data.us_stored_names` holds the four pairs. Every build that
+writes a US release file from its frame (the national release, the
+local-area release and the projected years of an annual build), and every
+place that hands tables to policyengine-us, renames the person table's
+columns with `stored_tables` (or `stored_columns`, or `stored_layout` for a
+record of each table's columns), at the same positions, except the
+local-area release, whose streamed write stores the four renamed columns at
+the end of the person table. Every reader that hands a release file's tables
+to build code, the local-area staging builder's `--base-h5` reader and the
+post-export probe included, renames them back with `build_tables` (or
+`build_columns`). A file written before this rule stores the names without
+`_reported`, and the readers accept it.
+
+A source enrichment (`microcosm.data.h5_enrichment`,
+`microcosm.data.h5_boolean_append`) keeps its parent's names: it copies its
+pinned parent file byte for byte and appends one column, so an enrichment of a
+parent written before this rule stores the names without `_reported`, and its
+own check does not refuse them. The household samplers
+(`tools/sample_us_export_households.py`, `tools/sample_us_base_households.py`)
+write their subsample through the release writer, which stores the
+`_reported` names, and compare it with its source under those names. The
+release schema manifest (`tools/us_release_schema_manifest.py`) lists the four
+pairs as declared renames.
 
 The national release's stored-input check (`_stored_input_gate_failures` on
 the export frame, `_written_stored_input_verdict_mismatch` on the written
