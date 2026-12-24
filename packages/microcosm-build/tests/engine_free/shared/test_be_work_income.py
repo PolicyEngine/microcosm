@@ -1,6 +1,6 @@
-"""Belgium's contribution and income tax nodes, with the pay switch on in memory.
+"""Belgium's contribution and income tax nodes, which the pay switch turns on.
 
-The package keeps the switch off, so each test turns it on in copies.
+The package keeps the switch on. Each test changes copies, never the package.
 """
 
 import json
@@ -36,6 +36,7 @@ from microcosm.graph import (
     compile_graph,
 )
 from microcosm.graph.canonical import canonical_json
+from test_support.microcosm_build.be_pay_off import serve, turn_pay_off
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 
@@ -59,62 +60,61 @@ WORK_NODES = [
     "be.rules.individual_income_tax",
 ]
 READ = builder.read
-
-
-def _without(value, names):
-    """A copy of an exemption document that drops the named rows."""
-    if isinstance(value, dict):
-        return {key: _without(item, names) for key, item in value.items()}
-    if isinstance(value, list):
-        return [
-            _without(item, names)
-            for item in value
-            if not (isinstance(item, dict) and item.get("name") in names)
-        ]
-    return value
+#: The packaged files that hold the income rules beside the family-benefit ones.
+RULES_FILES = ("axiom_rules_bindings", "axiom_input_closure", "checks")
 
 
 @pytest.fixture
-def switch_on(monkeypatch):
-    """Activate the five RSZ pay rows in copies; the package doesn't change."""
-    references = READ("precal_references")
-    names = set()
-    for row in references["target_references"]:
-        if row["metadata"].get("precal_use") == builder.PAY_USE:
-            row["metadata"]["activation_status"] = "active"
-            names.add(row["name"])
-    changed = {
-        "precal_references": references,
-        "reference_selection": _without(READ("reference_selection"), names),
-    }
-    monkeypatch.setattr(
-        builder,
-        "read",
-        lambda name: deepcopy(changed[name]) if name in changed else READ(name),
-    )
-    return changed
-
-
-@pytest.fixture
-def merged(switch_on):
-    return builder.documents()
+def merged():
+    """The packaged rules files, and what the builder makes from the package."""
+    return {f"{name}.json": READ(name) for name in RULES_FILES} | builder.documents()
 
 
 def _nodes(documents):
     return {row["id"]: row for row in documents["transport_graph.json"]["nodes"]}
 
 
+def _income_parts(bindings, closure, mapping):
+    """The income rules in three documents. The rows are the documents' own."""
+    return {
+        "periods": bindings["periods"],
+        "bindings": builder.other_bindings(bindings),
+        "entries": [row for row in closure["entries"] if row["entity"] != "Child"],
+        "mapping_bindings": [
+            row
+            for row in mapping["bindings"]
+            if row["engine_input"] == builder.REFERENCE_PAY
+        ],
+    }
+
+
 def _income_file():
-    return json.loads(builder.WORK_INCOME.read_text())
+    return _income_parts(
+        READ("axiom_rules_bindings"),
+        READ("axiom_input_closure"),
+        json.loads(builder.MAPPING.read_text()),
+    )
 
 
-def test_switch_off_leaves_the_income_rules_out():
+def test_switch_off_leaves_the_income_rules_out(monkeypatch, tmp_path):
+    names = {name for row in _income_file()["bindings"] for name in row["variables"]}
+    assert len(names) == 8
+    off = turn_pay_off(monkeypatch, tmp_path)
     documents = builder.documents()
     assert set(documents) == {"transport_graph.json", "concept_mapping.json"}
     assert _nodes(documents).keys().isdisjoint(WORK_NODES)
-    names = {name for row in _income_file()["bindings"] for name in row["variables"]}
-    for resource in ("axiom_rules_bindings", "axiom_input_closure", "checks"):
-        assert not any(name in json.dumps(READ(resource)) for name in names)
+    counts = [
+        len(off["axiom_rules_bindings"]["bindings"]),
+        len(off["axiom_input_closure"]["entries"]),
+        len(documents["concept_mapping.json"]["bindings"]),
+    ]
+    assert counts == [11, 170, 109]
+    (check,) = (
+        row for row in off["checks"]["checks"] if row["id"] == "formula_owned_export"
+    )
+    assert len(check["parameters"]["formula_owned_columns"]) == 15
+    for resource in RULES_FILES:
+        assert not any(name in json.dumps(off[resource]) for name in names)
 
 
 def test_switch_on_runs_every_income_node(merged):
@@ -154,30 +154,55 @@ def test_switch_on_says_who_set_the_income_defaults(merged):
     # test_be_axiom_input_closure holds packaged defaults to these lengths.
     assert all(len(row["reason"]) > 40 for row in defaults)
     assert all(len(row["citation"]) > 20 for row in defaults)
-    for resource, key in (
-        ("axiom_input_closure", "status"),
-        ("axiom_input_closure", "description"),
-        ("axiom_rules_bindings", "description"),
-        ("axiom_rules_bindings", "period_note"),
+    # Each text was written for the family-benefit modules alone. So each opens by
+    # counting the income modules, then says that the rest leaves them out. The
+    # family-benefit text still follows to its own last words.
+    bindings = merged["axiom_rules_bindings.json"]
+    for text, opening, ending in (
+        (
+            closure["status"],
+            "This closure holds 212 defaults from two sources.",
+            "2025 graph binds that module. The family-benefit graph stages all 145 declared defaults.",
+        ),
+        (
+            closure["description"],
+            "This closure covers fourteen modules.",
+            "the document Max rules on; it is kept with the port's notes, outside this repository.",
+        ),
+        (
+            bindings["description"],
+            "This file binds fourteen modules.",
+            "in September 2025. axiom_input_closure.json closes every Child root of these modules.",
+        ),
+        (
+            bindings["period_note"],
+            "There are two period labels.",
+            "supplement and the Flemish participation supplement) or any birth or adoption premium.",
+        ),
+        (
+            bindings["rulespec"]["verification"],
+            "This check covers fourteen modules.",
+            "the pin, and each of the eleven bound modules' SHA-256 at the pin equals the surface's.",
+        ),
+        (
+            bindings["input_surface"]["notes"],
+            "The root_input_count of the three income modules counts",
+            "is the size of each module's canonical input surface, all of it on Child.",
+        ),
     ):
-        text, packaged = merged[f"{resource}.json"][key], READ(resource)[key]
-        assert text.endswith(f": {packaged}"), (resource, key)
-        assert "three income" in text.removesuffix(packaged), (resource, key)
-    made, packaged = merged["axiom_rules_bindings.json"], READ("axiom_rules_bindings")
-    for block, key in (("rulespec", "verification"), ("input_surface", "notes")):
-        text = made[block][key]
-        assert text.endswith(f": {packaged[block][key]}"), (block, key)
-        assert "three income modules" in text.removesuffix(packaged[block][key])
-        assert {**made[block], key: None} == {**packaged[block], key: None}
+        assert text.startswith(opening) and text.endswith(ending)
+        first, found, _ = text.partition("he rest of this text")
+        assert "three income" in first and found, opening
 
 
-def test_the_graph_says_pay_waits_only_while_it_does(merged):
-    waits = "Pay waits for Max's answer to d4552."
-    packaged = READ("transport_graph")["pending_outputs"]
-    assert any(line.startswith(waits) for line in packaged)
-    pending = merged["transport_graph.json"]["pending_outputs"]
+def test_the_graph_says_pay_is_off_only_while_it_is(monkeypatch, tmp_path):
+    pending = READ("transport_graph")["pending_outputs"]
     assert not any("d4552" in line or "raw US dollars" in line for line in pending)
     assert any("Pay is mapped to RSZ's 2025 pay classes" in line for line in pending)
+    turn_pay_off(monkeypatch, tmp_path)
+    off = builder.documents()["transport_graph.json"]["pending_outputs"]
+    assert any(line.startswith("Pay is off: its rows are parked.") for line in off)
+    assert not any("Pay is mapped" in line for line in off)
 
 
 def test_income_file_closes_every_root_of_its_modules(merged):
@@ -234,11 +259,14 @@ def test_closure_refuses_a_default_for_a_mapped_input(merged, name):
 
 
 def _refuse_documents(monkeypatch, tmp_path, mutate, message):
-    income = _income_file()
-    mutate(income)
-    path = tmp_path / "be_work_income.json"
-    path.write_text(json.dumps(income))
-    monkeypatch.setattr(builder, "WORK_INCOME", path)
+    """Change the income rules in copies of the packaged files, then build."""
+    documents = {
+        "axiom_rules_bindings": READ("axiom_rules_bindings"),
+        "axiom_input_closure": READ("axiom_input_closure"),
+        "mapping": json.loads(builder.MAPPING.read_text()),
+    }
+    mutate(_income_parts(*documents.values()))
+    serve(monkeypatch, tmp_path, documents)
     with pytest.raises(ValueError, match=message):
         builder.documents()
 
@@ -254,8 +282,10 @@ def _entry(income, name, path=TAX):
 def _set_year(income):
     for row in income["bindings"]:
         row["period"] = "2026"
-    income["periods"] = {
-        "2026": {"kind": "calendar_year", "start": "2026-01-01", "end": "2026-12-31"}
+    income["periods"]["2026"] = {
+        "kind": "calendar_year",
+        "start": "2026-01-01",
+        "end": "2026-12-31",
     }
 
 
@@ -331,17 +361,18 @@ def test_only_the_encoder_may_supply_a_household_default(merged):
             ),
             "worker_contributions runs 2025-01-01 to 2025-12-31",
         ),
+        # Merging the income file used to refuse these two. The packaged checks do now.
         (
             lambda income: income["bindings"][0].update(
                 id="brussels_family_benefits_basic_amounts"
             ),
-            "repeats packaged entries",
+            "The graph must run all eleven family-benefit bindings once",
         ),
         (
             lambda income: income["periods"].update(
                 {"2025-09": income["periods"]["2025"]}
             ),
-            "changes packaged period '2025-09'",
+            "Family benefits must use the September 2025 calendar month",
         ),
     ],
     ids=[
@@ -355,12 +386,14 @@ def test_only_the_encoder_may_supply_a_household_default(merged):
         "period",
     ],
 )
-def test_income_file_refusals(switch_on, monkeypatch, tmp_path, mutate, message):
+def test_income_rules_refusals(monkeypatch, tmp_path, mutate, message):
     _refuse_documents(monkeypatch, tmp_path, mutate, message)
 
 
-def test_switch_on_needs_the_income_rules(switch_on, monkeypatch, tmp_path):
-    monkeypatch.setattr(builder, "WORK_INCOME", tmp_path / "missing.json")
+def test_switch_on_needs_the_income_rules(monkeypatch, tmp_path):
+    bindings = READ("axiom_rules_bindings")
+    bindings["bindings"] = builder.family_benefit_bindings(bindings)
+    serve(monkeypatch, tmp_path, {"axiom_rules_bindings": bindings})
     with pytest.raises(ValueError, match="no income binding is declared"):
         builder.documents()
 
@@ -650,7 +683,10 @@ def test_real_engine_without_a_pension(merged, rulespec):
 
 
 def _compose(changed, made):
-    """Compose the real spec with these documents, and its shared activation check."""
+    """Compose the real spec with these documents, and its shared activation check.
+
+    A document in neither argument is the packaged one.
+    """
     spec = load_transport_spec("be")
     documents = {
         **changed,
@@ -691,7 +727,7 @@ def _compose(changed, made):
         "source_household_id": "string",
         "family_benefit_unit_head_person_id": "int64",
     }
-    bindings = documents["axiom_rules_bindings"]["bindings"]
+    bindings = spec["resources"]["axiom_rules_bindings"]["bindings"]
     graph = compose_transport_graph(
         spec,
         TransportGraphConfig(
@@ -714,19 +750,25 @@ def _calibration_ancestors(compiled, calibration="be.calibrate"):
     return ancestors
 
 
-def test_income_rules_compose_and_never_reach_the_weights(switch_on, merged):
+def test_income_rules_compose_and_never_reach_the_weights(merged):
     """The shared activation check accepts the graph with the switch on."""
-    compiled = _compose(switch_on, merged)
+    compiled = _compose({}, merged)
     assert _calibration_ancestors(compiled).isdisjoint(WORK_NODES)
 
 
-def test_income_comparisons_compose_after_calibration(switch_on):
-    """Uses the shared kernel list as it is, so it fails without compose.py's line."""
+@pytest.mark.parametrize("onss", [False, True], ids=["packaged", "onss_too"])
+def test_income_comparisons_compose_after_calibration(monkeypatch, tmp_path, onss):
+    """Uses the shared kernel list as it is, so it fails without compose.py's line.
+
+    ONSS worker contributions are parked until their 2025 figure is pinned. The
+    second case shows that the graph takes them as it takes the others.
+    """
+    parked = "onss_worker_personal_contributions"
     compared = {
         "holdout_references": {
             "eurostat_d51a_c1_individual_income_tax",
             "fpb_net_mixed_income",
-            "onss_worker_personal_contributions",
+            *([parked] if onss else []),
         },
         "diagnostic_references": {
             "fpb_gross_wages_and_salaries",
@@ -734,15 +776,17 @@ def test_income_comparisons_compose_after_calibration(switch_on):
             "rsz_people_with_pay",
         },
     }
-    # switch_on's read serves whatever this dictionary holds.
-    for resource, names in compared.items():
-        switch_on[resource] = READ(resource)
-        for row in switch_on[resource]["target_references"]:
-            if row["name"] in names:
-                row["metadata"]["activation_status"] = "active"
-    switch_on["reference_selection"] = _without(
-        switch_on["reference_selection"], set.union(*compared.values())
-    )
+    changed = {name: READ(name) for name in (*compared, "reference_selection")}
+    if onss:
+        (row,) = (
+            row
+            for row in changed["holdout_references"]["target_references"]
+            if row["name"] == parked
+        )
+        row["metadata"]["activation_status"] = "active"
+        held = changed["reference_selection"]["resources"]["holdout_references"]
+        held["exempt"] = [row for row in held["exempt"] if row["name"] != parked]
+    serve(monkeypatch, tmp_path, changed)
     made = builder.documents()
     nodes = _nodes(made)
     assert len(nodes) == 56
@@ -753,12 +797,12 @@ def test_income_comparisons_compose_after_calibration(switch_on):
         assert {row["name"] for row in references["target_references"]} == (
             compared[resource]
         )
-    ancestors = _calibration_ancestors(_compose(switch_on, made))
+    ancestors = _calibration_ancestors(_compose(changed, made))
     assert ancestors.isdisjoint({*WORK_NODES, *comparisons})
     # The builder's own guard sees the ancestors that the compiler does.
     graph = made["transport_graph.json"]
     assert builder.calibration_ancestors(graph) == ancestors | {"be.calibrate"}
-    documents = {name: switch_on[name] for name in builder.COMPARISON_NODES}
+    documents = {name: changed[name] for name in builder.COMPARISON_NODES}
     builder.check_comparison_ancestry(graph, documents)
     for resource, name in builder.COMPARISON_NODES.items():
         moved = deepcopy(graph)
@@ -913,7 +957,7 @@ def test_a_comparison_may_read_them_and_nothing_may_borrow_its_name(merged):
         _check_money_inputs(merged)
 
 
-def test_the_builder_refuses_a_new_reader_of_the_rules_pay(switch_on, monkeypatch):
+def test_the_builder_refuses_a_new_reader_of_the_rules_pay(monkeypatch):
     made = builder.terminal_nodes
     reader = builder.node(
         "toy.reader",
@@ -929,17 +973,18 @@ def test_the_builder_refuses_a_new_reader_of_the_rules_pay(switch_on, monkeypatc
 def test_each_income_assumption_has_its_decision_record(merged):
     """Kept by hand, so a change to either assumption fails here first."""
     records = json.loads(DECISIONS.read_text())
-    # The session decided the 260 days and the pension scenario. The pay map, and
-    # so its 224.1, is open with Max.
+    # The session decided the 260 days and the pension scenario. Max decided the pay
+    # map, and so its 224.1.
     assert (records["decided_by"], records["policy_year"]) == ("Belgium session", 2025)
-    assert _income_file()["status"] == "pending_d4552"
     reference, receipt = records["entries"]
-    assert reference["open_with"] == {
+    assert reference["decision"] == {
         "card": "d4552",
-        "who": "Max",
+        "decided_by": "Max",
+        "decided_on": "2026-12-23",
         "covers": "annual_factor",
     }
-    assert "open_with" not in receipt
+    assert "decision" not in receipt
+    assert not any("open_with" in row for row in records["entries"])
     assert (reference["choice"], receipt["choice"]) == ("D1", "D2")
     assert all(row["scope"] and row["gap"] for row in (reference, receipt))
     value = reference["value"]

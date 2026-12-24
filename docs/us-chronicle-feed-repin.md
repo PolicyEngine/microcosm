@@ -1087,8 +1087,10 @@ The comparison scripts and their reports are in
 `experiments/us-esi-454/feed-repin/`. The release tool now refuses a feed
 whose B4923C values differ from the stage's pinned anchor
 (`us_esi_premiums_anchor_feed_mismatches`); a diagnostic run under
-`--allow-unpinned-feed` or `--allow-esi-premium-gaps` continues and records
-the difference in `esi_premiums.json` (in the report, for a dry run). A later re-pin that changes other rows
+`--allow-unpinned-feed` continues, records the check as failed and waived, and
+records the difference in `esi_premiums.json` (in the report, for a dry run).
+A run with `--checks report` also continues and records it as a failure. The
+release tool's `--allow-esi-premium-gaps` went in 2.1 · 4. A later re-pin that changes other rows
 (microcosm#1192 re-dates the W-2 item facts) must carry the three B4923C
 pairs and redo the row comparison against its own previous feed.
 
