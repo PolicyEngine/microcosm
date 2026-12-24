@@ -145,12 +145,21 @@ LOG=$RUN_ROOT/route_a.log
 # run's compiled target frame when that run left one, so it compiles its
 # targets again only when the frame's identity no longer matches. Give such a
 # run a RUN_ROOT of its own, so its log, lock and hand-offs stay apart from
-# the earlier run's.
-: "${BASE_FROM_RUN:=}"
+# the earlier run's. BASE_FROM_RUN_SHA256, required with it, is the accepted
+# base H5's sha256, given by the person who launches the run: that run's
+# base.sha256 must record it, and the base file is hashed on every invocation
+# and must have it.
+: "${BASE_FROM_RUN:=}" "${BASE_FROM_RUN_SHA256:=}"
+if [ -z "$BASE_FROM_RUN" ] && [ -n "$BASE_FROM_RUN_SHA256" ]; then
+  echo "BASE_FROM_RUN_SHA256 needs BASE_FROM_RUN, the run whose accepted base it pins" >&2; exit 64
+fi
 if [ -n "${BASE_FROM_RUN:-}" ]; then
   case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
   [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
   [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
+  [[ $BASE_FROM_RUN_SHA256 =~ ^[0-9a-f]{64}$ ]] || { echo "BASE_FROM_RUN needs BASE_FROM_RUN_SHA256, the sha256 of its accepted base H5 in 64 lowercase hexadecimal digits" >&2; exit 64; }
+  [ "$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")" = "$BASE_FROM_RUN_SHA256" ] \
+    || { echo "$BASE_FROM_RUN/base.sha256 does not record BASE_FROM_RUN_SHA256 $BASE_FROM_RUN_SHA256" >&2; exit 64; }
 fi
 # 1 stops after the base, the base preflight and the release config, before
 # the multi-day release, so the operator can dry-run the release's gates on
@@ -280,9 +289,14 @@ BUILT_FAILED_GATES_RC=3
 
 # The base's raw inputs, then the release's own. A run that builds on another
 # run's accepted base (BASE_FROM_RUN) builds no base, so it reads and hashes
-# only the release's.
+# that base H5 and the release's.
 input_rows() {
-  [ -n "${BASE_FROM_RUN:-}" ] || base_input_rows
+  if [ -n "${BASE_FROM_RUN:-}" ]; then
+    printf 'accepted_base_h5|%s|%s|-|BASE_FROM_RUN_SHA256\n' \
+      "$BASE_FROM_RUN/base-out/base_populace_us_2024_puf_support.h5" "$BASE_FROM_RUN_SHA256"
+  else
+    base_input_rows
+  fi
   release_input_rows
 }
 
@@ -1040,8 +1054,10 @@ log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 # (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept, or an
 # earlier driver's supervisor is still running, is not started again, so it is
 # not planned; the dry run is planned whenever the release is, since it is
-# kept only for the settings it checked. --rebuild sets the accepted build
-# aside after this check, so it plans the release it builds again. Certification of an accepted build is planned at the batch
+# kept only for the settings it checked. A run on another run's base
+# (BASE_FROM_RUN) starts no base stage, so none is planned. --rebuild sets
+# the accepted build aside after this check, so it plans the release it builds
+# again. Certification of an accepted build is planned at the batch
 # size its build recorded, as at its own stage; of a build this run will
 # make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
 release_accepted() { stage_kept release "0 $BUILT_FAILED_GATES_RC"; }
@@ -1053,7 +1069,7 @@ accepted_release_id() {  # the accepted release's build ID, from its command
 RUN_STAGES=()
 RUN_BUILD_RECORD=()
 if [ "$CERTIFY_ONLY" != 1 ] || [ "$REBUILD" = 1 ]; then
-  if [ "$MODE" != sample ] && stage_will_start base 0; then RUN_STAGES+=(base); fi
+  if [ "$MODE" != sample ] && [ -z "${BASE_FROM_RUN:-}" ] && stage_will_start base 0; then RUN_STAGES+=(base); fi
   if release_will_run; then
     [ "$ROUTE_A_DRY_RUN" = 1 ] && RUN_STAGES+=(release-dry-run)
     RUN_STAGES+=(release)
@@ -1297,7 +1313,7 @@ BASE_OUT=$RUN/base-out
 BASE_H5=$BASE_OUT/base_populace_us_2024_puf_support.h5
 if [ -n "${BASE_FROM_RUN:-}" ]; then
   # No base stage: the release builds on BASE_FROM_RUN's accepted base, which
-  # must still hash to the digest that run recorded (checked below).
+  # must hash to BASE_FROM_RUN_SHA256, as that run recorded (checked below).
   [ "$(cd "$BASE_FROM_RUN" && pwd -P)" != "$(cd "$RUN" && pwd -P)" ] \
     || fail "BASE_FROM_RUN is this run's own directory ($RUN): unset it to build the base here"
   BASE_H5=$BASE_FROM_RUN/base-out/base_populace_us_2024_puf_support.h5
@@ -1400,16 +1416,24 @@ elif ! stage_done base; then
   run_stage base 0
 fi
 [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
-if [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
-  BASE_SHA=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
-  echo "$BASE_SHA  $BASE_H5" > "$RUN/base.sha256"
-fi
-BASE_SHA=$(cut -c1-64 "$RUN/base.sha256")
-[[ $BASE_SHA =~ ^[0-9a-f]{64}$ ]] || fail "$RUN/base.sha256 holds no sha256; delete it and rerun"
 if [ -n "${BASE_FROM_RUN:-}" ]; then
+  # Another run's base is hashed on every invocation, whatever its timestamp:
+  # its digest and the one that run recorded must both be the launcher's.
+  BASE_SHA=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
   FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
-  [ "$BASE_SHA" = "$FROM_BASE_SHA" ] \
-    || fail "$BASE_H5 hashes to $BASE_SHA, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"
+  [ "$BASE_SHA" = "$BASE_FROM_RUN_SHA256" ] \
+    || fail "$BASE_H5 hashes to $BASE_SHA, not BASE_FROM_RUN_SHA256 $BASE_FROM_RUN_SHA256"
+  [ "$FROM_BASE_SHA" = "$BASE_FROM_RUN_SHA256" ] \
+    || fail "$BASE_FROM_RUN/base.sha256 records ${FROM_BASE_SHA:-nothing}, not BASE_FROM_RUN_SHA256 $BASE_FROM_RUN_SHA256"
+  # A base this run built itself earlier keeps its own record.
+  [ -f "$BASE_OUT/${BASE_H5##*/}" ] || echo "$BASE_SHA  $BASE_H5" > "$RUN/base.sha256"
+else
+  if [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
+    BASE_SHA=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
+    echo "$BASE_SHA  $BASE_H5" > "$RUN/base.sha256"
+  fi
+  BASE_SHA=$(cut -c1-64 "$RUN/base.sha256")
+  [[ $BASE_SHA =~ ^[0-9a-f]{64}$ ]] || fail "$RUN/base.sha256 holds no sha256; delete it and rerun"
 fi
 log "base H5 $BASE_H5 sha256 $BASE_SHA ($(file_bytes "$BASE_H5") bytes)"
 # A run on another run's base built none, so it has no base checkpoints to prune.

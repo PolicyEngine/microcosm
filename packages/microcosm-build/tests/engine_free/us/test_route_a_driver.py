@@ -2730,6 +2730,9 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+FIXTURE_BASE_SHA = hashlib.sha256(b"fixture base\n").hexdigest()
+
+
 def _accepted_base_run(
     root: Path, *, payload: bytes = b"fixture base\n", recorded: str | None = None
 ) -> Path:
@@ -2766,7 +2769,9 @@ def test_base_from_run_must_name_an_accepted_base(
         (run / "base.sha256").unlink()
     value = "earlier/run-123456789abc" if state == "relative" else str(run)
     result = run_driver_settings(
-        tmp_path, {"BASE_FROM_RUN": value}, '\necho "$BASE_FROM_RUN"\n'
+        tmp_path,
+        {"BASE_FROM_RUN": value, "BASE_FROM_RUN_SHA256": FIXTURE_BASE_SHA},
+        '\necho "$BASE_FROM_RUN"\n',
     )
     if message is None:
         assert result.returncode == 0, result.stderr.decode()
@@ -2776,17 +2781,64 @@ def test_base_from_run_must_name_an_accepted_base(
         assert message in result.stderr.decode()
 
 
-def test_a_run_on_another_runs_base_reads_only_the_release_inputs(
+@pytest.mark.parametrize(
+    ("digest", "with_run", "message"),
+    [
+        (None, True, "BASE_FROM_RUN needs BASE_FROM_RUN_SHA256"),
+        ("", True, "BASE_FROM_RUN needs BASE_FROM_RUN_SHA256"),
+        (FIXTURE_BASE_SHA[:-1], True, "64 lowercase hexadecimal digits"),
+        (FIXTURE_BASE_SHA.upper(), True, "64 lowercase hexadecimal digits"),
+        (FIXTURE_BASE_SHA + "\n", True, "64 lowercase hexadecimal digits"),
+        (FIXTURE_BASE_SHA, False, "BASE_FROM_RUN_SHA256 needs BASE_FROM_RUN"),
+        # A wrong value, which the earlier run's base.sha256 does not record.
+        ("0" * 64, True, "base.sha256 does not record BASE_FROM_RUN_SHA256"),
+    ],
+    ids=["missing", "empty", "short", "uppercase", "newline", "alone", "wrong"],
+)
+def test_base_from_run_needs_the_launchers_digest(
+    tmp_path: Path, digest: str | None, with_run: bool, message: str
+) -> None:
+    run = _accepted_base_run(tmp_path / "earlier")
+    settings = {"BASE_FROM_RUN": str(run)} if with_run else {}
+    if digest is not None:
+        settings["BASE_FROM_RUN_SHA256"] = digest
+    result = run_driver_settings(tmp_path, settings, "\necho STARTED\n")
+    assert result.returncode == 64, result.stdout.decode()
+    assert message in result.stderr.decode()
+    assert "STARTED" not in result.stdout.decode()
+
+
+def test_a_base_record_that_disagrees_with_the_launchers_digest_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The base file has the launcher's digest, but the earlier run's
+    base.sha256 records another."""
+    run = _accepted_base_run(tmp_path / "earlier", recorded="0" * 64)
+    result = run_driver_settings(
+        tmp_path,
+        {"BASE_FROM_RUN": str(run), "BASE_FROM_RUN_SHA256": FIXTURE_BASE_SHA},
+        "\necho STARTED\n",
+    )
+    assert result.returncode == 64, result.stdout.decode()
+    assert "base.sha256 does not record BASE_FROM_RUN_SHA256" in result.stderr.decode()
+
+
+def test_a_run_on_another_runs_base_reads_only_that_base_and_the_release_inputs(
     tmp_path: Path,
 ) -> None:
     """A release on another run's base builds no base, so the input check
-    reads and hashes only the release's own inputs."""
+    reads and hashes that base H5, against the launcher's digest, and the
+    release's own inputs, and none of the base's raw inputs."""
     run = _accepted_base_run(tmp_path / "earlier")
     rows = "\ninput_rows\necho ---\nbase_input_rows\n"
     (tmp_path / "own").mkdir()
     (tmp_path / "reused").mkdir()
     own = run_driver_settings(tmp_path / "own", {}, rows)
-    reused = run_driver_settings(tmp_path / "reused", {"BASE_FROM_RUN": str(run)}, rows)
+    reused = run_driver_settings(
+        tmp_path / "reused",
+        {"BASE_FROM_RUN": str(run), "BASE_FROM_RUN_SHA256": FIXTURE_BASE_SHA},
+        rows,
+    )
     assert own.returncode == 0, own.stderr.decode()
     assert reused.returncode == 0, reused.stderr.decode()
 
@@ -2798,17 +2850,27 @@ def test_a_run_on_another_runs_base_reads_only_the_release_inputs(
     base = names(base_rows)
     assert {"asec_2025_h5", "base_ledger_facts", "block_ladder_npz"} <= set(base)
     assert names(own_rows)[: len(base)] == base
-    assert names(reused_rows) == names(own_rows)[len(base) :]
+    assert names(reused_rows) == ["accepted_base_h5", *names(own_rows)[len(base) :]]
+    base_h5 = run / "base-out" / "base_populace_us_2024_puf_support.h5"
+    assert reused_rows.splitlines()[0].split("|")[1:3] == [
+        str(base_h5),
+        FIXTURE_BASE_SHA,
+    ]
     assert {"release_ledger_facts", "ssi_take_up_prior_basis"} <= set(
         names(reused_rows)
     )
 
 
 def _base_section(
-    tmp_path: Path, *, base_from_run: Path, run: Path
+    tmp_path: Path,
+    *,
+    base_from_run: Path,
+    run: Path,
+    digest: str = FIXTURE_BASE_SHA,
 ) -> subprocess.CompletedProcess[str]:
     """Run the driver's base section, from the base paths to the base
-    preflight, on a run that builds on ``base_from_run``'s base."""
+    preflight, on a run that builds on ``base_from_run``'s base, which the
+    launcher pins at ``digest``."""
 
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index("BASE_CKPT=$RUN/base-checkpoints\n")
@@ -2821,6 +2883,7 @@ def _base_section(
         "RUN_ROOT": str(run_root),
         "RUN": str(run),
         "BASE_FROM_RUN": str(base_from_run),
+        "BASE_FROM_RUN_SHA256": digest,
         "PRUNE_BASE_CHECKPOINTS": "1",
         "LOG": str(run_root / "route_a.log"),
     }
@@ -2841,8 +2904,8 @@ def test_a_run_on_another_runs_base_builds_none_and_checks_its_digest(
     tmp_path: Path,
 ) -> None:
     """Run, not read: no base stage runs, the release reads the earlier run's
-    base, which must still hash to the digest that run recorded, and nothing
-    is pruned."""
+    base, whose digest and the one that run recorded must both be the
+    launcher's, and nothing is pruned."""
     payload = b"fixture base\n"
     earlier = _accepted_base_run(tmp_path / "earlier", payload=payload)
     run = tmp_path / "reuse-root" / "run-fedcba987654"
@@ -2865,12 +2928,100 @@ def test_a_run_on_another_runs_base_builds_none_and_checks_its_digest(
         tmp_path, base_from_run=moved, run=tmp_path / "other-root" / "run-fedcba987654"
     )
     assert refused.returncode == 1
-    assert f"not the {'0' * 64} that {moved}/base.sha256 recorded" in refused.stdout
+    assert f"{moved}/base.sha256 records {'0' * 64}, not BASE_FROM" in refused.stdout
     assert (tmp_path / "other-root" / "ROUTE_A_FAILED").is_file()
 
     own = _base_section(tmp_path, base_from_run=earlier, run=earlier)
     assert own.returncode == 1
     assert "BASE_FROM_RUN is this run's own directory" in own.stdout
+
+
+def test_a_replaced_base_with_an_older_timestamp_is_refused(tmp_path: Path) -> None:
+    """Run, not read: the base file is hashed on every invocation, so a file
+    replaced after this run recorded its digest is refused although its
+    timestamp is older than the record."""
+    earlier = _accepted_base_run(tmp_path / "earlier")
+    base = earlier / "base-out" / "base_populace_us_2024_puf_support.h5"
+    run = tmp_path / "reuse-root" / "run-fedcba987654"
+    first = _base_section(tmp_path, base_from_run=earlier, run=run)
+    assert first.returncode == 0, first.stdout + first.stderr
+    record = run / "base.sha256"
+    recorded = record.read_text()
+
+    base.write_bytes(b"another base\n")
+    os.utime(base, (1_000_000_000, 1_000_000_000))
+    assert base.stat().st_mtime < record.stat().st_mtime
+    second = _base_section(tmp_path, base_from_run=earlier, run=run)
+    assert second.returncode == 1, second.stdout + second.stderr
+    replaced = hashlib.sha256(b"another base\n").hexdigest()
+    assert f"hashes to {replaced}, not BASE_FROM_RUN_SHA256" in second.stdout
+    assert record.read_text() == recorded
+
+
+def test_a_base_this_run_built_keeps_its_own_record(tmp_path: Path) -> None:
+    """A run that built a base before BASE_FROM_RUN was set keeps that base's
+    digest, so unsetting BASE_FROM_RUN does not read the other base's."""
+    earlier = _accepted_base_run(tmp_path / "earlier")
+    run = _accepted_base_run(tmp_path / "own", payload=b"own base\n")
+    recorded = (run / "base.sha256").read_text()
+    result = _base_section(tmp_path, base_from_run=earlier, run=run)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"BASE_SHA={FIXTURE_BASE_SHA}" in result.stdout
+    assert (run / "base.sha256").read_text() == recorded
+
+
+def _planned_stages(tmp_path: Path, *, base_from_run: str) -> list[str]:
+    """The stages the driver passes to the pool planner, when every stage it
+    asks about will start."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("release_accepted() {")
+    end = source.index("# --- 2. Wait for the overnight chain")
+    planner = tmp_path / "python"
+    planner.write_text('#!/bin/bash\nprintf "arg:%s\\n" "$@"\n')
+    planner.chmod(0o755)
+    settings = {
+        "RUN": str(tmp_path / "run"),
+        "W": "/w",
+        "PY": str(planner),
+        "STAGE_MEMORY": "stage_memory.py",
+        "MODE": "run",
+        "CERTIFY_ONLY": "0",
+        "REBUILD": "0",
+        "ROUTE_A_DRY_RUN": "1",
+        "ROUTE_A_CERTIFY": "0",
+        "BUILT_FAILED_GATES_RC": "3",
+        "RELEASE_EXTRA_ARGS": "",
+        "BASE_FROM_RUN": base_from_run,
+    }
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += "stage_will_start() { return 0; }\nstage_kept() { return 1; }\n"
+    script += 'log() { echo "$*"; }\nfail() { echo "FAIL: $*"; exit 1; }\n'
+    result = subprocess.run(
+        ["bash", "-c", script + source[start:end]],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    arguments = [
+        line.removeprefix("arg:")
+        for line in result.stdout.splitlines()
+        if line.startswith("arg:")
+    ]
+    check = arguments.index("check")
+    return arguments[check + 1 : arguments.index("--release-args=")]
+
+
+def test_the_planner_plans_no_base_stage_for_a_run_on_another_runs_base(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: BASE_FROM_RUN skips the base stage, so its memory is
+    not planned; a run that builds its own base still plans it."""
+    release = ["release-dry-run", "release"]
+    assert _planned_stages(tmp_path, base_from_run="") == ["base", *release]
+    assert _planned_stages(tmp_path, base_from_run="/earlier/run-1") == release
 
 
 def _seed_target_frame(
