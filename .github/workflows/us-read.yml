@@ -1,0 +1,48 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read one public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "4"
+
+jobs:
+  score:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [{"kind": "asec", "name": "asec-0", "blocks": "0"}, {"kind": "asec", "name": "asec-1", "blocks": "1"}, {"kind": "asec", "name": "asec-2", "blocks": "2"}, {"kind": "asec", "name": "asec-3", "blocks": "3"}, {"kind": "asec", "name": "asec-4", "blocks": "4"}, {"kind": "asec", "name": "asec-5", "blocks": "5"}, {"kind": "asec", "name": "asec-6", "blocks": "6"}, {"kind": "asec", "name": "asec-7", "blocks": "7"}, {"kind": "asec", "name": "asec-8", "blocks": "8"}, {"kind": "asec", "name": "asec-9", "blocks": "9"}, {"kind": "asec", "name": "asec-10", "blocks": "10"}, {"kind": "asec", "name": "asec-11", "blocks": "11"}, {"kind": "acs", "name": "acs-12", "blocks": "12 13"}, {"kind": "acs", "name": "acs-14", "blocks": "14 15"}, {"kind": "acs", "name": "acs-16", "blocks": "16 17"}, {"kind": "acs", "name": "acs-18", "blocks": "18 19"}, {"kind": "acs", "name": "acs-20", "blocks": "20 21"}, {"kind": "acs", "name": "acs-22", "blocks": "22 23"}, {"kind": "acs", "name": "acs-24", "blocks": "24 25"}, {"kind": "acs", "name": "acs-26", "blocks": "26 27"}, {"kind": "acs", "name": "acs-28", "blocks": "28 29"}, {"kind": "acs", "name": "acs-30", "blocks": "30 31"}, {"kind": "acs", "name": "acs-32", "blocks": "32 33"}, {"kind": "acs", "name": "acs-34", "blocks": "34 35"}, {"kind": "acs", "name": "acs-36", "blocks": "36 37"}, {"kind": "acs", "name": "acs-38", "blocks": "38 39"}, {"kind": "acs", "name": "acs-40", "blocks": "40 41"}, {"kind": "acs", "name": "acs-42", "blocks": "42 43"}, {"kind": "acs", "name": "acs-44", "blocks": "44 45"}, {"kind": "acs", "name": "acs-46", "blocks": "46 47"}, {"kind": "acs", "name": "acs-48", "blocks": "48 49"}, {"kind": "acs", "name": "acs-50", "blocks": "50 51"}, {"kind": "acs", "name": "acs-52", "blocks": "52 53"}, {"kind": "acs", "name": "acs-54", "blocks": "54 55"}, {"kind": "acs", "name": "acs-56", "blocks": "56 57"}, {"kind": "acs", "name": "acs-58", "blocks": "58 59"}, {"kind": "acs", "name": "acs-60", "blocks": "60 61"}, {"kind": "acs", "name": "acs-62", "blocks": "62 63"}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: blocks
+          path: ${{ runner.temp }}/blocks
+          run-id: 51447720960
+          github-token: ${{ github.token }}
+      - run: bash .github/us-read/runs.sh ${{ matrix.part.kind }} ${{ matrix.part.blocks }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 10
