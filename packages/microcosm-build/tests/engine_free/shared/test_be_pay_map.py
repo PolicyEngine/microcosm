@@ -1,9 +1,9 @@
-"""Belgium's pay map, run on synthetic people while d4552 is open.
+"""Belgium's pay map, run on synthetic people.
 
-Max hasn't decided whether the diagnostic build may set pay from RSZ's classes
-(d4552). So the package runs no pay node, and these tests turn the step on in
-memory. The class counts come from Belgium's Chronicle facts, copied byte for
-byte into a fixture.
+Max decided on 2026-12-23 that test builds may set pay from RSZ's classes (d4552),
+so the package runs the pay nodes. These tests also turn the step off in memory, to
+hold the refusals that apply then. The class counts come from Belgium's Chronicle
+facts, copied byte for byte into a fixture.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from microcosm.frame.weights import WeightKind, Weights
 from microcosm.graph import Node, Owned, Slice
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.kernel import ArtifactValue, KernelContext, NumericScope
+from test_support.microcosm_build.be_pay_off import PARKED_PAY, turn_pay_off
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -72,19 +73,27 @@ def facts():
 
 
 def _switch(count=5, *, exempt=False):
-    """The two packaged documents with this many pay rows turned on."""
+    """The two packaged documents with only this many pay rows left on.
+
+    The others are parked and exempt. With ``exempt``, so are the active ones.
+    """
     references, selection = _read("precal_references"), _read("reference_selection")
     rows = [
         row
         for row in references["target_references"]
         if row["metadata"].get("precal_use") == builder.PAY_USE
-    ][:count]
-    for row in rows:
-        row["metadata"]["activation_status"] = "active"
-    if not exempt:
-        names = {row["name"] for row in rows}
-        held = selection["resources"]["precal_references"]
-        held["exempt"] = [row for row in held["exempt"] if row["name"] not in names]
+    ]
+    assert {row["metadata"]["activation_status"] for row in rows} == {"active"}
+    for row in rows[count:]:
+        row["metadata"]["activation_status"] = PARKED_PAY
+    selection["resources"]["precal_references"]["exempt"] += [
+        {
+            "name": row["name"],
+            "activation_status": row["metadata"]["activation_status"],
+            "reason": "test",
+        }
+        for row in (rows if exempt else rows[count:])
+    ]
     return references, selection
 
 
@@ -233,13 +242,26 @@ def test_the_rsz_fixture_is_the_artifacts_own_lines():
     assert b"".join(found) == gzip.decompress(_FIXTURE.read_bytes())
 
 
-def test_the_packaged_switch_is_off():
+def test_the_packaged_switch_is_on():
     references, selection = _read("precal_references"), _read("reference_selection")
-    assert builder.pay_step_released(references, selection) is False
+    assert builder.pay_step_released(references, selection) is True
     graph = _read("transport_graph")
+    builder.check_pay_nodes(graph, True, True)
+    assert "earnings_bands" in json.dumps(graph)
+    assert _read("earnings_bands")["status"] == "adopted_d4552"
+    for compared in (False, True):
+        with pytest.raises(ValueError, match="don't match the pay switch"):
+            builder.check_pay_nodes(graph, False, compared)
+
+
+def test_no_pay_reader_runs_while_the_switch_is_off(monkeypatch, tmp_path):
+    off = turn_pay_off(monkeypatch, tmp_path)
+    references, selection = off["precal_references"], off["reference_selection"]
+    assert builder.pay_step_released(references, selection) is False
+    graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
+    assert len(graph["nodes"]) == 45
     builder.check_pay_nodes(graph, False, False)
     assert "earnings_bands" not in json.dumps(graph)
-    assert _read("earnings_bands")["status"] == "pending_d4552"
     with pytest.raises(ValueError, match="don't match the pay switch"):
         builder.check_pay_nodes(graph, True, False)
     # A listed reader is refused too, even one that writes no pay.
@@ -299,18 +321,13 @@ def test_an_active_row_that_is_exempt_never_releases_the_step():
         builder.pay_step_released(*_switch(exempt=True))
 
 
-def test_the_switch_adds_only_the_pay_and_income_nodes(monkeypatch):
-    references, selection = _switch()
-    changed = {"precal_references": references, "reference_selection": selection}
-    read = builder.read
-    monkeypatch.setattr(
-        builder,
-        "read",
-        lambda name: copy.deepcopy(changed[name]) if name in changed else read(name),
-    )
-    graph = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
-    packaged = _read("transport_graph")
-    kept = {row["id"]: row for row in packaged["nodes"]}
+def test_the_switch_adds_only_the_pay_income_and_comparison_nodes(
+    monkeypatch, tmp_path
+):
+    graph = _read("transport_graph")
+    turn_pay_off(monkeypatch, tmp_path)
+    off = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
+    kept = {row["id"]: row for row in off["nodes"]}
     assert [row["id"] for row in graph["nodes"] if row["id"] not in kept] == [
         "be.earnings.map",
         "be.earnings.cents",
@@ -321,6 +338,8 @@ def test_the_switch_adds_only_the_pay_and_income_nodes(monkeypatch):
         "be.rules.worker_contributions",
         "be.rules.self_employed_contributions",
         "be.rules.individual_income_tax",
+        "be.evidence.work_income_holdouts",
+        "be.evidence.work_income_diagnostics",
     ]
     graph["nodes"] = [row for row in graph["nodes"] if row["id"] in kept]
     # The closure evidence changes, since it reads the income inputs too.
@@ -330,8 +349,9 @@ def test_the_switch_adds_only_the_pay_and_income_nodes(monkeypatch):
     before = kept[evidence["id"]]["inputs"]
     (person,) = before
     added = {"Person": set(), "Household": set()}
-    for entry in json.loads(builder.WORK_INCOME.read_text())["entries"]:
-        added[entry["entity"]].add(entry["input"])
+    for entry in _read("axiom_input_closure")["entries"]:
+        if entry["entity"] != "Child":
+            added[entry["entity"]].add(entry["input"])
     assert evidence["inputs"] == [
         {
             "entity": "person",
@@ -340,13 +360,13 @@ def test_the_switch_adds_only_the_pay_and_income_nodes(monkeypatch):
         {"entity": "household", "columns": sorted(added["Household"])},
     ]
     evidence["inputs"] = before
-    # So does the line that said pay waits for d4552.
-    pending = zip(graph["pending_outputs"], packaged["pending_outputs"], strict=True)
+    # So does the line that says whether pay is on.
+    pending = zip(graph["pending_outputs"], off["pending_outputs"], strict=True)
     ((made, waits),) = (pair for pair in pending if pair[0] != pair[1])
     assert "Pay is mapped to RSZ's 2025 pay classes" in made
-    assert waits.startswith("Pay waits for Max's answer to d4552.")
-    graph["pending_outputs"] = packaged["pending_outputs"]
-    assert graph == packaged
+    assert waits.startswith("Pay is off: its rows are parked.")
+    graph["pending_outputs"] = off["pending_outputs"]
+    assert graph == off
 
 
 def test_the_band_edges_are_the_daily_edges_times_one_factor():
@@ -360,15 +380,25 @@ def test_the_band_edges_are_the_daily_edges_times_one_factor():
 
 
 def test_the_scenario_file_is_the_generators(facts):
-    assert _scenarios() == generator.pay_scenarios_document(generator.Inventory(facts))
+    scenarios = _scenarios()
+    assert scenarios == generator.pay_scenarios_document(generator.Inventory(facts))
+    # Max's decision covers the main run's classes only.
+    assert scenarios["status"] == "pending_session_decision"
+    rows = [row for rows in scenarios["class_rows"].values() for row in rows]
+    assert len(rows) == 25
+    for row in rows:
+        assert row["metadata"]["activation_status"] != "active"
+        assert row["metadata"]["method_card_status"] == "pending_session_decision"
+        assert "No decision approves this row yet" in row["metadata"]["parking_reason"]
 
 
-def test_a_pay_run_is_refused_while_the_switch_is_off():
+def test_a_pay_run_is_refused_while_the_switch_is_off(monkeypatch, tmp_path):
+    off = turn_pay_off(monkeypatch, tmp_path)
     with pytest.raises(ValueError, match="refused while the pay switch is off"):
         builder.apply_pay_run(
             "unknown_low",
-            _read("precal_references"),
-            _read("reference_selection"),
+            off["precal_references"],
+            off["reference_selection"],
             _scenarios(),
         )
     with pytest.raises(ValueError, match="Unknown pay run 'nope'"):
@@ -552,20 +582,11 @@ def test_the_shared_estimator_gives_the_exponent(run, alpha, facts):
     assert generator.PAY_MAIN_EXPONENT == 3.429181
 
 
-def _documents_with_pay_on(monkeypatch):
-    """What the builder makes with the switch on, and the two files that turn it."""
-    references, selection = _switch()
-    changed = {"precal_references": references, "reference_selection": selection}
-    read = builder.read
-    monkeypatch.setattr(
-        builder,
-        "read",
-        lambda name: copy.deepcopy(changed[name]) if name in changed else read(name),
-    )
-    made = {
+def _documents_with_pay_on():
+    """What the builder makes from the package, by stem."""
+    return {
         name.removesuffix(".json"): value for name, value in builder.documents().items()
     }
-    return {**changed, **made}
 
 
 def _compose(documents):
@@ -614,9 +635,9 @@ def _compose(documents):
     )
 
 
-def test_the_enabled_graph_maps_pay_on_the_annual_bands(monkeypatch, facts):
+def test_the_enabled_graph_maps_pay_on_the_annual_bands(facts):
     """The map as composed: its own selectors, its own edge, then the kernel."""
-    graph = _compose(_documents_with_pay_on(monkeypatch))
+    graph = _compose(_documents_with_pay_on())
     mapped_by = graph.node("be.earnings.map")
     packaged = (builder.BE / "earnings_bands.json").read_bytes()
     assert mapped_by.params["bands_sha256"] == hashlib.sha256(packaged).hexdigest()
@@ -658,4 +679,4 @@ def test_only_the_map_may_write_pay(monkeypatch, change):
     change(nodes)
     monkeypatch.setattr(builder, "pay_nodes", lambda released: nodes)
     with pytest.raises(ValueError, match="Only be.earnings.map may write person.emp"):
-        _documents_with_pay_on(monkeypatch)
+        builder.documents()

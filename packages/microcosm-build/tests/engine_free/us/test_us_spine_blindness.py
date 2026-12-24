@@ -403,6 +403,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "asec_checkpoint.py",  # Bounded checkpoint I/O; no population treatment.
         "asec_household_type.py",  # Native Census code constants; no treatment.
         "asec_pool.py",
+        # Builds the processed ASEC census_cps_YYYY.h5 inputs from pinned
+        # Census archives, before any build stage runs; no population
+        # treatment. Remains subject to the all-runtime source-identity scan.
+        "asec_processed_source.py",
         # Pinned ASEC source coordinates and verified fetch; no population
         # treatment. Remains subject to the all-runtime source-identity scan.
         "asec_sources.py",
