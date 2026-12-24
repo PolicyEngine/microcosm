@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: qa requires the export of this materialization and its H5's digest
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -10445,15 +10445,6 @@
+     # holds the take-up that one assigned.
+     identity = _verify_run_identity(args)
+     artifact_sha256 = _sha256(args.out_h5)
+-    _require_current_artifact(
+-        identity,
+-        consumer_export=_load_json(args.checkpoint_dir / "consumer_export.json"),
+-        summary=_load_json(args.checkpoint_dir / "calibration_summary.json"),
+-        spine_qa=None,
+-        out_h5=args.out_h5,
+-        out_h5_sha256=artifact_sha256,
+-        stage="qa",
+-    )
+     with _open_calibrated_households(
+         args.out_h5, expected_sha256=artifact_sha256
+     ) as households:

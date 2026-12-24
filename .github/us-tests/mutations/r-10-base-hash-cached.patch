@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: another run's base is hashed on every start, whatever the file's time
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..c36f952 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1550,6 +1550,7 @@ if [ -n "${BASE_FROM_RUN:-}" ]; then
+   # once and never rewrites it: a base replaced since is refused, and the
+   # record still names the one this run's accepted stages read.
+   BASE_NOW=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
++  if [ -f "$RUN/base.sha256" ] && ! [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then BASE_NOW=$(cut -c1-64 "$RUN/base.sha256"); fi
+   FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
+   [ "$BASE_NOW" = "$FROM_BASE_SHA" ] \
+     || fail "$BASE_H5 hashes to $BASE_NOW, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=1 a missing release-inputs.key stops the run
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..18f9fcf 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -928,7 +928,7 @@ refuse_other_release() {
+     inputs_now=$(release_inputs_key) || fail "cannot digest the release's inputs"
+     [ "$inputs_now" = "$(cat "$RUN/release-inputs.key")" ] \
+       || fail "build $RID was started with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since: $REBUILD_ADVICE, or restore them"
+-  elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
++  elif false; then
+     fail "build $RID cannot be compared with this run's release inputs, since $RUN/release-inputs.key is missing: $REBUILD_ADVICE, or restore it"
+   else
+     log "release inputs not compared: $RUN/release-inputs.key predates this driver"

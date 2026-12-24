@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: qa refuses a checkpoint without a run identity
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -10443,7 +10443,7 @@
+     # opened it has to be the one this checkpoint's calibrate stage wrote, as
+     # finalize and package require. One left from an earlier materialization
+     # holds the take-up that one assigned.
+-    identity = _verify_run_identity(args)
++    identity = _verify_run_identity(args, require=False)
+     artifact_sha256 = _sha256(args.out_h5)
+     _require_current_artifact(
+         identity,

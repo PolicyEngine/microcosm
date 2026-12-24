@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: a run root may hold only letters, digits, '.', '_', '-' and '/'
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+index 23f5519..d3e29eb 100755
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -179,7 +179,7 @@ NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
+ case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
+ NEW_ROOT=${NEW_ROOT%/}
+ # The driver finds its supervisors with a pattern built from this path.
+-[[ "$NEW_ROOT" =~ ^[A-Za-z0-9._/-]+$ ]] || die "the run root may hold only letters, digits, '.', '_', '-' and '/', not $NEW_ROOT: set SPARSE_CUT_RUN_ROOT"
++[[ -n "$NEW_ROOT" ]] || die "the run root may hold only letters, digits, '.', '_', '-' and '/', not $NEW_ROOT: set SPARSE_CUT_RUN_ROOT"
+ [ "$NEW_ROOT" != "$FROM_ROOT" ] \
+   || die "the sparse cut needs a RUN_ROOT of its own, not the dense run's ($FROM_ROOT)"
+ COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \

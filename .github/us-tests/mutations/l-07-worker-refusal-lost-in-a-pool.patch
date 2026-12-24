@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_materialize_pool.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_take_up_pool.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: a worker raises an exception the pool passes on
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -13199,7 +13199,7 @@
+ 
+ 
+ def _require_started_engine(
+-    started_on: str, *, refusal: type[BaseException] = RuntimeError
++    started_on: str, *, refusal: type[BaseException] = SystemExit
+ ) -> None:
+     """Refuse to go on with another policyengine-us than the one the run
+     started on.

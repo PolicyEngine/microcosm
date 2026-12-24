@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=1 the refusal names another run root, not --rebuild
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..f31f498 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -910,7 +910,7 @@ refuse_other_release() {
+   local REBUILD_ADVICE inputs_now
+   if [ "$MODE" = sample ]; then
+     REBUILD_ADVICE="move $RUN aside to sample and build again with these"
+-  elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
++  elif false; then
+     REBUILD_ADVICE="build with these in another run root (RUN_ROOT; SPARSE_CUT_RUN_ROOT for sparse_cut.sh)"
+   else
+     REBUILD_ADVICE="rerun with --rebuild to build again with these"

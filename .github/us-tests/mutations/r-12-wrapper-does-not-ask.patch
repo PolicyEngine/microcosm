@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: the sparse cut sets RELEASE_MUST_MATCH=1
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+index 23f5519..ebc8f24 100755
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -271,7 +271,6 @@ WRITTEN=$NEW_ROOT/route_a.sparse_cut.$$.tmp
+   echo "STOP_BEFORE_RELEASE=0"
+   echo "ROUTE_A_DRY_RUN=1"
+   echo "ROUTE_A_CERTIFY=1"
+-  echo "RELEASE_MUST_MATCH=1"
+   echo "ROUTE_A_CERTIFY_TIER=certified"
+   echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS="
+ } > "$WRITTEN" || die "cannot write $WRITTEN"

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_materialize_pool.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: a chunk worker made on another engine than materialize started on is refused
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -3518,7 +3518,6 @@
+ 
+         if worker_setup is not None:
+             worker_setup(release_tool)
+-        _require_started_engine(engine_version)
+         self._engine_version = engine_version
+         self._release_tool = release_tool
+         self._chunks = HouseholdBatchFiles.written(
