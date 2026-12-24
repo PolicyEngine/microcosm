@@ -1516,6 +1516,10 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
         "_with_us_immigration_inputs_from_asec_source",
         lambda value, _source, **_kwargs: value,
     )
+    # These arguments name no ACS donor, so housing passes through undrawn.
+    monkeypatch.setattr(
+        builder, "_with_drawn_housing_inputs", lambda _args, base: (base, None)
+    )
     passing_gate = SimpleNamespace(passed=True, failures=(), details={})
     for name in (
         "us_relationship_inputs_signal_gate",
@@ -1710,6 +1714,10 @@ def test_source_and_preclone_stages_round_trip_design_weight_kind(
         builder,
         "_with_us_immigration_inputs_from_asec_source",
         lambda value, _source, **_kwargs: value,
+    )
+    # These arguments name no ACS donor, so housing passes through undrawn.
+    monkeypatch.setattr(
+        builder, "_with_drawn_housing_inputs", lambda _args, base: (base, None)
     )
     passing_gate = SimpleNamespace(passed=True, failures=(), details={})
     for name in (

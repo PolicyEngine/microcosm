@@ -2424,7 +2424,7 @@ def test_pool_without_bedroom_donor_keeps_original_housing_callback(
     )
 
 
-def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
+def test_pool_draws_housing_again_and_then_adds_bedrooms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
@@ -2435,14 +2435,14 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
     prepared = prepare_multispine_source_inputs_for_clone(
         assembled, acs_rent_donor=_rent_donor()
     )
+    # The pool holds its housing inputs already.
+    assert prepared.frame.table("person")["real_estate_taxes"].notna().any()
+    draw = housing_inputs_module._draw_acs_head_amount
     calls: list[str] = []
 
-    def passed_gate(frame):
-        calls.append("housing_gate")
-        return GateResult("fixture_housing", True)
-
-    def unexpected_draw(*args, **kwargs):
-        raise AssertionError("the existing housing gate already passes")
+    def drawn(*args, target="rent", **kwargs):
+        calls.append(target)
+        return draw(*args, target=target, **kwargs)
 
     def bedrooms(frame, donor, **kwargs):
         calls.append("bedrooms")
@@ -2457,18 +2457,14 @@ def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
             metadata=frame.metadata,
         )
 
-    monkeypatch.setattr(
-        housing_inputs_module, "us_housing_inputs_signal_gate", passed_gate
-    )
-    # Rent and property tax are both drawn here.
-    monkeypatch.setattr(housing_inputs_module, "_draw_acs_head_amount", unexpected_draw)
+    monkeypatch.setattr(housing_inputs_module, "_draw_acs_head_amount", drawn)
     monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
     result = prepare_multispine_source_inputs_for_clone(
         prepared.frame,
         acs_rent_donor=_rent_donor(),
         acs_bedroom_donor=_bedroom_donor(),
     )
-    assert calls == ["housing_gate", "bedrooms"]
+    assert calls == ["rent", "real_estate_taxes", "bedrooms"]
     assert result.frame.table("household")["bedrooms"].notna().sum() == 3
 
 
