@@ -1,0 +1,125 @@
+{
+ "pa": {
+  "file": "n2",
+  "swap": "62G",
+  "repo": "https://github.com/PolicyEngine/ai-inequality.git",
+  "commit": "3a2d8e585b3d82dda5aa8984b434967292e9ff55",
+  "commands": [
+   [
+    "-m",
+    "analysis.compute_shift_sweep",
+    "--allow-unmanaged",
+    "--dataset",
+    "@DATA@",
+    "--levels",
+    "0,10",
+    "--output",
+    "@OUT@/sweep.json",
+    "--microdata-output-dir",
+    ""
+   ]
+  ]
+ },
+ "pb": {
+  "file": "n2",
+  "swap": "62G",
+  "repo": "https://github.com/PolicyEngine/ai-inequality.git",
+  "commit": "3a2d8e585b3d82dda5aa8984b434967292e9ff55",
+  "commands": [
+   [
+    "-m",
+    "analysis.compute_shift_sweep",
+    "--allow-unmanaged",
+    "--dataset",
+    "@DATA@",
+    "--levels",
+    "0,50",
+    "--output",
+    "@OUT@/sweep.json",
+    "--microdata-output-dir",
+    ""
+   ]
+  ]
+ },
+ "pc": {
+  "file": "n2",
+  "sets": [
+   {
+    "blocks": 10,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "it",
+     "qb",
+     "al"
+    ],
+    "wanted": [
+     "income_tax"
+    ],
+    "homes": true
+   }
+  ]
+ },
+ "pd": {
+  "file": "n1",
+  "sets": [
+   {
+    "blocks": 6,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "it",
+     "qb"
+    ],
+    "wanted": [
+     "income_tax"
+    ],
+    "homes": true
+   }
+  ]
+ },
+ "pe": {
+  "file": "n2",
+  "sets": [
+   {
+    "blocks": 10,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "it",
+     "qb"
+    ],
+    "wanted": [
+     "income_tax"
+    ],
+    "homes": true
+   }
+  ]
+ },
+ "pf": {
+  "file": "n3",
+  "sets": [
+   {
+    "blocks": 34,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "it",
+     "qb"
+    ],
+    "wanted": [
+     "income_tax"
+    ],
+    "homes": true
+   }
+  ]
+ }
+}
