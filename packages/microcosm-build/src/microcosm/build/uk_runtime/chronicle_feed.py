@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from importlib.resources import files
 
@@ -67,13 +67,28 @@ def uk_chronicle_feed_pin_mismatches(
     """
 
     pin = pin or load_uk_chronicle_feed()
+    return uk_chronicle_feed_digest_mismatches(
+        {"facts_sha256": facts_sha256, "manifest_sha256": manifest_sha256},
+        {"facts_sha256": pin.facts_sha256, "manifest_sha256": pin.manifest_sha256},
+    )
+
+
+def uk_chronicle_feed_digest_mismatches(
+    loaded: Mapping[str, object], committed: Mapping[str, object]
+) -> tuple[str, ...]:
+    """Each digest of ``loaded`` that is not ``committed``'s, one line each,
+    facts then manifest, as :func:`uk_chronicle_feed_pin_mismatches` names
+    them; none when they agree.
+
+    Each holds ``facts_sha256`` and, when it has one, ``manifest_sha256``, as
+    a Ledger artifact's ``provenance()`` and a pin's ``to_dict()`` do: the
+    national targets node records both in its register.
+    """
+
     return tuple(
-        f"{label}: loaded {loaded}, committed {committed}"
-        for label, loaded, committed in (
-            ("facts", facts_sha256, pin.facts_sha256),
-            ("manifest", manifest_sha256, pin.manifest_sha256),
-        )
-        if loaded != committed
+        f"{label}: loaded {loaded.get(key)}, committed {committed.get(key)}"
+        for label, key in (("facts", "facts_sha256"), ("manifest", "manifest_sha256"))
+        if loaded.get(key) != committed.get(key)
     )
 
 
