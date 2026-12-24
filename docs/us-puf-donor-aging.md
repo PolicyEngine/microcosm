@@ -223,6 +223,9 @@ The `donor_aging` and `donor_level_pin` records withhold the levels of Lifetime
 Learning tuition for the same reason. The copies' drawn returns, students and
 credit appear only as ratios to the donors'. The record of the recipient share
 bound counts the clipped returns of both totals and leaves out their amounts.
+The base build keeps the full receipt in `us_education_placement_full.json`
+under `--out`, which no release includes, and prints the placed share of the
+drawn credit and tuition. No limit applies to those shares yet.
 
 Place all Lifetime Learning tuition on the youngest remaining full-time
 student, else the head, else the spouse. Never use a holder of American

@@ -2251,6 +2251,7 @@ def impute_us_puf_tax_detail_support(
     raw_predictions_callback: Callable[[pd.DataFrame], None] | None = None,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     survey_rental_map: dict[str, object] | None = None,
+    education_receipt: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
     donor_level_pin_outputs: Sequence[str] | None = None,
@@ -2290,6 +2291,8 @@ def impute_us_puf_tax_detail_support(
             finalization. Production callers leave it unset.
         survey_rental_map: Supply the national base's record to thin rental
             carriers by sign before the donor-level pin.
+        education_receipt: Takes the education placement's full receipt. The
+            diagnostics leave its credit totals out, so keep it on the host.
         tail_bound_diagnostics: Optional output sink for the per-target tail-bound
             records produced during finalization. Build callers publish these
             records with the QRF-finalization telemetry.
@@ -2405,6 +2408,7 @@ def impute_us_puf_tax_detail_support(
         tax_unit_outputs=tax_unit_outputs,
         tail_bound_diagnostics=tail_bound_diagnostics,
         survey_rental_map=survey_rental_map,
+        education_receipt=education_receipt,
         tail_bound_quantiles=tail_bound_quantiles,
         recipient_share_bound_outputs=recipient_share_bound_outputs,
         donor_level_pin_outputs=donor_level_pin_outputs,
@@ -2516,6 +2520,7 @@ def finalize_us_puf_tax_detail_predictions(
     tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     survey_rental_map: dict[str, object] | None = None,
+    education_receipt: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
     donor_level_pin_outputs: Sequence[str] | None = None,
@@ -3148,6 +3153,8 @@ def finalize_us_puf_tax_detail_predictions(
         units["total_income"] = predictions[income].sum(axis=1).to_numpy()
         draw = _credit_draw_ratios(donor, units)
         placed, receipt = place_education_tuition(copied, units, seed=seed)
+        if education_receipt is not None:
+            education_receipt.update(receipt)
         tail_bound_diagnostics.append(
             {
                 "output": TUITION,

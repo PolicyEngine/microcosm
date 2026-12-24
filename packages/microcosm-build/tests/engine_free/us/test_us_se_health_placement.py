@@ -347,8 +347,13 @@ def test_stage_uses_engine_limit_and_removes_build_column(monkeypatch):
             }
 
     monkeypatch.setattr(health, "PolicyEngineUSEngine", LimitEngine)
+    full = {}
     result, receipt = health.with_us_se_health_inputs(
-        frame, seed=4, time_period=2024, maximum_microsim_batch_size=3
+        frame,
+        seed=4,
+        time_period=2024,
+        maximum_microsim_batch_size=3,
+        full_receipt=full,
     )
     assert PUF_SE_HEALTH_DEDUCTION in frame.table("tax_unit")
     assert all(
@@ -362,6 +367,11 @@ def test_stage_uses_engine_limit_and_removes_build_column(monkeypatch):
         "asec": {"held": _counts(0.5, 1500)},
         "puf_tax_detail": {"held": pytest.approx(_counts(0.5, limit / 2))},
     }
+    # The build's own copy has the rest, and the placed share follows from it.
+    assert full["puf_tax_detail"]["drawn"] == _counts(0.5, 9_500)
+    assert placement.placed_premium_shares(full) == pytest.approx(
+        {"weighted_returns": 1, "weighted_dollars": limit / 19_000}
+    )
     # The release gate must accept a tax premium different from the report.
     result = result.with_columns("person", **{_OTHER: result.person[_REPORTED]})
     assert health.us_other_health_insurance_signal_gate(result).passed

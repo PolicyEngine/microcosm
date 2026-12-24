@@ -268,6 +268,16 @@ def disclosed_share_bound(record: dict[str, object]) -> dict[str, object]:
     return {**record, **dict.fromkeys(hidden)}
 
 
+def placed_education_shares(receipt: dict[str, object]) -> dict[str, float | None]:
+    """Return the share of each drawn total's dollars that a person holds."""
+    return {
+        name: 1 - receipt[f"unplaced_{name}"] / drawn
+        if (drawn := receipt[f"drawn_{name}"]) > 0
+        else None
+        for name in ("aotc_credit", "llc_tuition")
+    }
+
+
 def disclosed_placement(receipt: dict[str, object]) -> dict[str, object]:
     """Return the part of the receipt that a build may publish.
 
@@ -351,6 +361,8 @@ def place_education_tuition(
     )
     return outputs, {
         "aotc_moves": moves,
+        "drawn_aotc_credit": float(weights @ units[AOTC_TOTAL].to_numpy(dtype=float)),
+        "drawn_llc_tuition": float(weights @ lifetime),
         "unplaced_aotc_credit": sum(row["unplaced_credit"] for row in moves),
         "separate_llc_returns": int(separate_llc.sum()),
         "separate_llc_weight": float(weights[separate_llc].sum()),

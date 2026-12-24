@@ -523,7 +523,7 @@ def test_placement_survives_education_and_preserves_survey(policy):
         },
         index=cloned.table("tax_unit").index[100:],
     )
-    records = []
+    records, full = [], {}
     placed = finalize_us_puf_tax_detail_predictions(
         cloned,
         predictions.assign(weight=1.0),
@@ -532,9 +532,12 @@ def test_placement_survives_education_and_preserves_survey(policy):
         tax_unit_outputs=(),
         seed=73,
         tail_bound_diagnostics=records,
+        education_receipt=full,
         absent_cells=policy,
     )
     assert records[-1]["rule"] == "education_placement"
+    # Only the full receipt has the drawn and unplaced credit.
+    assert {"drawn_aotc_credit", "unplaced_aotc_credit"} <= set(full) - set(records[-1])
     # The bound's own record would show the one draw that carries each total.
     bounds = {
         row["output"]: row

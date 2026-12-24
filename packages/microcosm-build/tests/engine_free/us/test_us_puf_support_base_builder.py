@@ -596,7 +596,12 @@ class TestBaseBuildWeightsAudit:
         }
 
         def fake_finalize(
-            frame, _checkpoint_dir, *, tail_bound_diagnostics, survey_rental_map
+            frame,
+            _checkpoint_dir,
+            *,
+            tail_bound_diagnostics,
+            survey_rental_map,
+            education_receipt,
         ):
             assert tail_bound_diagnostics is not None
             assert survey_rental_map == {}

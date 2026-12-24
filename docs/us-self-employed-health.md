@@ -77,9 +77,11 @@ that hold a premium in each half, before calibration. `held` counts each return
 once, even on a survey return with two holders. The release publishes the
 receipt and the finished file, which shows every premium placed. So the receipt
 gives no total of the draws, of what moved or of what found no place: with the
-file, one could give a return's draw away. The base file on the build machine
-keeps the draws, so compare it with `held` there. The build itself stops if
-matching places more than was drawn.
+file, one could give a return's draw away. The build keeps those totals in
+`us_se_health_placement_full.json`, directly under `--out` and outside the
+release's files, and prints the placed share of the drawn returns and dollars.
+No limit applies to that share yet. The build itself stops if matching places
+more than was drawn.
 
 ## Medical expenses
 

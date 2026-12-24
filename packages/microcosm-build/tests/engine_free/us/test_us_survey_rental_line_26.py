@@ -620,7 +620,7 @@ def test_both_fits_hand_the_record_to_the_thinning(monkeypatch, tmp_path):
         assert record["donor_rates"] == {"positive": 0.25, "negative": 0.25}
 
 
-def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
+def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path, capsys):
     from tools import build_us_puf_support_base as builder
 
     frame = _frame([1, 2, 3], [1, 2, 3])
@@ -635,8 +635,23 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
         seed=0,
     )
 
-    def finalize(frame, donor, *, survey_rental_map, **kwargs):
+    education = {
+        "drawn_aotc_credit": 8.0,
+        "unplaced_aotc_credit": 6.0,
+        "drawn_llc_tuition": 0.0,
+        "unplaced_llc_tuition": 0.0,
+    }
+
+    def finalize(frame, donor, *, survey_rental_map, education_receipt, **kwargs):
+        education_receipt.update(education)
         return _finalize(frame, [-4, 6, 8], [-4, 6, 8], survey_rental_map), "design"
+
+    def check_education_receipt():
+        path = tmp_path / builder.EDUCATION_PLACEMENT_FILENAME
+        assert json.loads(path.read_text()) == education
+        path.unlink()
+        printed = capsys.readouterr().out
+        assert '{"aotc_credit": 0.25, "llc_tuition": null}' in printed
 
     def pass_gate(*args, **kwargs):
         return SimpleNamespace(passed=True, details={}, failures=[])
@@ -649,6 +664,8 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
         lambda path: builder.NATIONAL_QRF_TARGET_ORDER,
     )
     staged, metadata = builder._qrf_finalization_stage(args, frame)
+    check_education_receipt()
+    assert "drawn_aotc_credit" not in json.dumps(metadata)
     assert metadata["survey_rental_map"]["donor_rates"]["negative"] == pytest.approx(
         1 / 3
     )
@@ -657,7 +674,9 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
     # invented returns in place of model fitting and source reads.
     monkeypatch.setattr(builder, "_load_base_frame_from_args", lambda args: (frame, {}))
     monkeypatch.setattr(builder, "impute_and_audit_us_puf_support", finalize)
-    monkeypatch.setattr(builder, "us_housing_inputs_signal_gate", pass_gate)
+    monkeypatch.setattr(
+        builder, "_with_drawn_housing_inputs", lambda args, frame: (frame, None)
+    )
     for name in (
         "_asec_education_source_paths",
         "_pooled_income_years",
@@ -704,3 +723,4 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
     for observer in (None, SimpleNamespace(observe_frame=lambda *args: None)):
         with pytest.raises(ObservedError):
             builder._run_all_steps(args, boundary_observer=observer)
+        check_education_receipt()
