@@ -88,10 +88,13 @@ def test_doubling_every_amount_changes_no_flag():
 def test_the_receipt_holds_counts_and_no_amount(capfd):
     context = _context()
     before = context.tables["person"].copy(deep=True)
-    receipt = TRANSPORT_POSITIVE_FLAGS.run(context).receipt
+    result = TRANSPORT_POSITIVE_FLAGS.run(context)
+    receipt = result.receipt
     assert capfd.readouterr() == ("", "")
     pd.testing.assert_frame_equal(context.tables["person"], before)
     assert not context.tables["person"].attrs
+    # pandas would carry a note on the working table into the columns.
+    assert not any(column.attrs for column in result.columns.values())
     assert receipt["flags"]["had_pay"] == {
         "amount_column": "employment_income",
         "rows": 5,
