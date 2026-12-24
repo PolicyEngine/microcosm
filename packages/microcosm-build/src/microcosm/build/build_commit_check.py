@@ -64,6 +64,7 @@ def _git(
 
     return subprocess.run(
         ["git", "-C", checkout, *arguments],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -86,9 +87,12 @@ def build_commit_on_main(
 ) -> GateResult:
     """Whether the build's commit is in the history of ``<remote>/<branch>``.
 
-    Fetches ``branch`` from ``remote`` in the verifying checkout first, so a
+    Fetches ``branch`` from ``remote`` into its remote-tracking reference
+    (``refs/remotes/<remote>/<branch>``) in the verifying checkout first, so a
     commit merged after the checkout was last fetched counts, and asks git
-    whether the build's commit is an ancestor of what it fetched.
+    whether the build's commit is an ancestor of that reference. It never
+    reads ``FETCH_HEAD``, which another fetch in the same checkout may
+    rewrite while the check runs.
 
     Args:
         evidence: ``build_commit``, the full commit ``build_manifest.json``
@@ -110,6 +114,7 @@ def build_commit_on_main(
     build_commit = str(evidence["build_commit"])
     checkout = os.fspath(evidence["checkout"])
     tracked = f"{remote}/{branch}"
+    tracking_reference = f"refs/remotes/{remote}/{branch}"
     if not _FULL_COMMIT.fullmatch(build_commit):
         return GateResult(
             name=BUILD_COMMIT_ON_MAIN,
@@ -127,7 +132,7 @@ def build_commit_on_main(
             "--quiet",
             "--no-tags",
             remote,
-            branch,
+            f"+refs/heads/{branch}:{tracking_reference}",
             timeout=FETCH_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -145,7 +150,7 @@ def build_commit_on_main(
         if held.returncode != 0:
             return _not_on_branch(build_commit, tracked)
         ancestor = _git(
-            checkout, "merge-base", "--is-ancestor", build_commit, "FETCH_HEAD"
+            checkout, "merge-base", "--is-ancestor", build_commit, tracking_reference
         )
     except OSError as error:
         raise EvidenceAbsent(

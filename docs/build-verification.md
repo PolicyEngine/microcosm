@@ -28,13 +28,19 @@ uv run microcosm-verify-release-build <release folder> \
   comparison reads, by their paths in that build's folder
   (`build_verification.CURRENT_BUILD_FILES`), with the Hugging Face
   credential the machine has. The UK release repository is private, so a UK
-  verification needs a token that can read it.
+  verification needs a token that can read it. `releases.json` is always
+  read from the Hub, never from the Hugging Face cache: a cached copy may
+  name a build that is no longer current.
 
 It refuses, writing nothing (exit 2), a folder whose part files are of
 another country, give a part twice, hold a promotion part, hold an
-unfinished part, hold a part the build manifest neither lists nor names as
-from another run, record another entry-policy digest than the build
-manifest records for the part, or leave out a listed part. It also refuses a
+unfinished part, hold a part that the build manifest doesn't list and that
+isn't a part from another run (`build_verification.OTHER_RUN_PARTS`), record
+another entry-policy digest than the build manifest records for the part, or
+leave out a listed part. The digest shows that a listed part ran under this
+build's check entries; part files record no build ID, so the digest can't
+tell this build's part from another build's at the same check-file
+version. It also refuses a
 data file whose bytes differ from the release manifest, and a report larger
 than 4 MiB (`VERIFICATION_REPORT_MAX_BYTES`), the most the telemetry
 collector accepts.
@@ -47,9 +53,9 @@ stages, in order:
 
 1. `<part>.provenance`
    - `<country>_<scope>_build_commit_on_main` fetches `main` from `origin`
-     in the checkout the command runs from, and fails when the build's
-     commit is not in its history. A fetch that fails leaves the entry
-     without evidence, which blocks.
+     into `refs/remotes/origin/main` in the checkout the command runs from,
+     and fails when the build's commit is not in that reference's history.
+     A fetch that fails leaves the entry without evidence, which blocks.
    - `<country>_national_reference_is_current_build` (national releases)
      fails when the build's `release_certification.json` records the
      comparison selection `pinned`: certification compared the build with a
@@ -86,8 +92,11 @@ current build and fails its group.
   and the entries waived; the SHA-256 of `check_results.json` and of every
   other file the release manifest lists.
 - `release_manifest.json` lists both files (roles `check_results` and
-  `verification_report`, kind `diagnostics`), and `sha256sums.txt` gets
-  their lines and the manifest's new digest.
+  `verification_report`, kind `diagnostics`). When the folder has a
+  `sha256sums.txt`, it gets both files' lines and the manifest's new digest.
 
 It exits 0 when the report passes and 1 when it fails; both files are
-written either way, so a failed build can still be staged.
+written either way, so a failed build can still be staged. Every file is
+first written to a temporary file in the folder and moved into place only
+once all of them are written, so a refusal or an error (exit 2) leaves the
+folder as it was.

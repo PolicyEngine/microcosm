@@ -19,7 +19,8 @@ two files into the folder:
 It lists both in the folder's ``release_manifest.json`` (roles
 ``check_results`` and ``verification_report``) and refreshes its checksum
 ledger. It exits 0 when the report passes, 1 when it fails (both files are
-written), and 2 when it refuses the folder, writing nothing.
+written), and 2 when it refuses the folder or stops on an error, writing
+nothing: the files are written together, after every check of the folder.
 
 The promotion part checks where the build came from (``<part>.provenance``:
 its commit is in ``origin/main``'s history, and a national build's
@@ -34,20 +35,21 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, NamedTuple
 
 from microcosm.build.check_run import StageBlockedError, open_check_run
 from microcosm.build.country_spec import load_gates_manifest
 from microcosm.build.gate_battery import EvidenceAbsent, part_manifest
-from microcosm.data.build_folder_manifests import refresh_checksum_ledger
 from microcosm.data.loader import huggingface_download_function, resolve_certified
 from microcosm.data.registry import spec_for_release
 from microcosm.data.release import build_folder_identity, missing_on_hub
@@ -72,6 +74,7 @@ from microcosm.diagnostics import (
 __all__ = [
     "CHECK_RESULTS_FILE",
     "CURRENT_BUILD_FILES",
+    "CurrentBuildFile",
     "OTHER_RUN_PARTS",
     "PROMOTION_PARTS",
     "VERIFICATION_REPORT_FILE",
@@ -113,6 +116,16 @@ OTHER_RUN_PARTS: Final[Mapping[str, frozenset[str]]] = {
     "uk": frozenset({"spine"}),
 }
 
+
+class CurrentBuildFile(NamedTuple):
+    """A file of the current build that its comparison reads."""
+
+    name: str
+    #: Whether a build without the file can't be compared; an optional file
+    #: missing on the Hub is skipped.
+    required: bool
+
+
 #: The files each release's comparison reads from its current build's
 #: folder, each with whether the comparison needs it: every reader checks
 #: both manifests and the diagnostics, and reads ``run_identity.json`` when
@@ -122,37 +135,42 @@ OTHER_RUN_PARTS: Final[Mapping[str, frozenset[str]]] = {
 #: paths in the folder, whether or not that build's release manifest lists
 #: them: the release manifests of UK builds and of US local-area builds
 #: don't list ``build_manifest.json``.
-CURRENT_BUILD_FILES: Final[Mapping[str, tuple[tuple[str, bool], ...]]] = {
+CURRENT_BUILD_FILES: Final[Mapping[str, tuple[CurrentBuildFile, ...]]] = {
     "microcosm-us-2024-national": (
-        (_RELEASE_MANIFEST, True),
-        (_BUILD_MANIFEST, True),
-        ("calibration_diagnostics.json", True),
-        ("run_identity.json", False),
+        CurrentBuildFile(_RELEASE_MANIFEST, required=True),
+        CurrentBuildFile(_BUILD_MANIFEST, required=True),
+        CurrentBuildFile("calibration_diagnostics.json", required=True),
+        CurrentBuildFile("run_identity.json", required=False),
     ),
     "microcosm-us-2024-local": (
-        (_RELEASE_MANIFEST, True),
-        (_BUILD_MANIFEST, True),
-        ("calibration_diagnostics.json", True),
-        ("run_identity.json", False),
-        (CHECK_RESULTS_FILE, False),
+        CurrentBuildFile(_RELEASE_MANIFEST, required=True),
+        CurrentBuildFile(_BUILD_MANIFEST, required=True),
+        CurrentBuildFile("calibration_diagnostics.json", required=True),
+        CurrentBuildFile("run_identity.json", required=False),
+        CurrentBuildFile(CHECK_RESULTS_FILE, required=False),
     ),
     "microcosm-uk-2024-25-national": (
-        (_RELEASE_MANIFEST, True),
-        (_BUILD_MANIFEST, True),
-        ("calibration_diagnostics.json", True),
-        ("run_identity.json", False),
+        CurrentBuildFile(_RELEASE_MANIFEST, required=True),
+        CurrentBuildFile(_BUILD_MANIFEST, required=True),
+        CurrentBuildFile("calibration_diagnostics.json", required=True),
+        CurrentBuildFile("run_identity.json", required=False),
     ),
     "microcosm-uk-2024-25-dense": (
-        (_RELEASE_MANIFEST, True),
-        (_BUILD_MANIFEST, True),
-        ("calibration_diagnostics.json", True),
-        ("run_identity.json", False),
+        CurrentBuildFile(_RELEASE_MANIFEST, required=True),
+        CurrentBuildFile(_BUILD_MANIFEST, required=True),
+        CurrentBuildFile("calibration_diagnostics.json", required=True),
+        CurrentBuildFile("run_identity.json", required=False),
     ),
 }
 
 _GROUPS: Final = ("build", "promotion")
 
 HubDownload = Callable[..., str]
+
+#: One line of a checksum ledger, in either of the forms ``sha256sum`` writes
+#: (``<digest>  <name>`` or, in binary mode, ``<digest> *<name>``), as
+#: ``microcosm.data.build_folder_manifests`` reads it.
+_LEDGER_LINE: Final = re.compile(r"(?P<digest>[0-9a-f]{64}) [ *](?P<name>.+)")
 
 
 class VerificationRefusedError(ValueError):
@@ -307,14 +325,34 @@ def _head_commit(checkout: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _releases_record_read_afresh(download: HubDownload) -> HubDownload:
+    """``download``, with every read of ``releases.json`` made past the cache.
+
+    ``hf_hub_download`` answers a request the Hub can't serve (no network, a
+    401 or 403, a server error, offline mode) with the copy an earlier read
+    left in the cache, without raising; that copy may name a build that is
+    no longer current. Forcing the download makes such a failure raise.
+    Files in build folders never change once published, so their cached
+    copies are read as usual.
+    """
+
+    def download_releases_record_afresh(**keywords: Any) -> str:
+        if keywords.get("filename") == RELEASES_RECORD_PATH:
+            keywords["force_download"] = True
+        return download(**keywords)
+
+    return download_releases_record_afresh
+
+
 def current_build_folder(
     release: str, *, into: Path | str, hub_download: HubDownload | None = None
 ) -> Path | None:
     """Download the files of ``release``'s current build that its comparison reads.
 
-    Reads the release repository's ``releases.json``, resolves the current
-    build with the loader's ``resolve_certified`` (which checks the build's
-    release manifest), then downloads each file :data:`CURRENT_BUILD_FILES`
+    Reads the release repository's ``releases.json`` from the Hub, never
+    from the cache, resolves the current build with the loader's
+    ``resolve_certified`` (which checks the build's release manifest), then
+    downloads each file :data:`CURRENT_BUILD_FILES`
     names by its path in the build's folder, into
     ``into/releases/<release>/<build>/``.
 
@@ -335,7 +373,9 @@ def current_build_folder(
     """
 
     spec = spec_for_release(release)
-    download = hub_download or huggingface_download_function()
+    download = _releases_record_read_afresh(
+        hub_download or huggingface_download_function()
+    )
     try:
         record_path = download(
             repo_id=spec.hf_repo, filename=RELEASES_RECORD_PATH, repo_type="dataset"
@@ -490,7 +530,8 @@ def _read_parts(
                 raise VerificationRefusedError(
                     f"part {name!r} in {path} ran under entry policy "
                     f"{model.run.policy_sha256}, but the build manifest records "
-                    f"{listed[name]} for it: the file is not this build's."
+                    f"{listed[name]} for it: the part did not run under this "
+                    "build's check entries."
                 )
             given[name] = _GivenPart(name, recorded, model, path)
     missing = [name for name in listed if name not in given]
@@ -631,27 +672,54 @@ def _utc_second(now: datetime | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _write_atomically(target: Path, content: bytes) -> None:
-    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-    temporary.write_bytes(content)
-    os.replace(temporary, target)
+def _ledger_text(
+    ledger: str, contents: Mapping[str, bytes], *, added: Iterable[str]
+) -> str:
+    """The checksum ledger with each file of ``contents`` at its new digest.
+
+    A line for one of those files, in either of ``sha256sum``'s forms, gets
+    the file's new digest and a second line for it is dropped; each file in
+    ``added`` that the ledger doesn't list gains a line. Other lines are
+    kept as they are.
+    """
+
+    lines: list[str] = []
+    listed: set[str] = set()
+    for text in ledger.splitlines():
+        match = _LEDGER_LINE.fullmatch(text)
+        if match is None or match["name"] not in contents:
+            lines.append(text)
+            continue
+        name = match["name"]
+        if name not in listed:
+            listed.add(name)
+            lines.append(f"{_sha256(contents[name])}  {name}")
+    lines += [
+        f"{_sha256(contents[name])}  {name}" for name in added if name not in listed
+    ]
+    return "".join(f"{text}\n" for text in lines)
 
 
-def _ledger_with_lines(release_dir: Path, names: Iterable[str]) -> None:
-    """Give the checksum ledger a line for each of ``names`` it lacks; the
-    ledger's refresh then gives every line its file's digest."""
+def _write_together(release_dir: Path, contents: Mapping[str, bytes]) -> None:
+    """Write every file of ``contents`` into ``release_dir``, or, when a write
+    fails, none of them.
 
-    ledger = release_dir / _CHECKSUMS
-    if not ledger.is_file():
-        return
-    text = ledger.read_text()
-    listed = {line.split("  ", 1)[-1] for line in text.splitlines() if line}
-    added = [name for name in names if name not in listed]
-    if added:
-        if text and not text.endswith("\n"):
-            text += "\n"
-        text += "".join(f"{'0' * 64}  {name}\n" for name in added)
-        _write_atomically(ledger, text.encode())
+    Each file is written to a temporary file beside its target first; the
+    temporary files are moved into place, in ``contents``' order, only once
+    every one is written.
+    """
+
+    temporaries: dict[str, Path] = {}
+    try:
+        for name, content in contents.items():
+            temporaries[name] = release_dir / f".{name}.{os.getpid()}.tmp"
+            temporaries[name].write_bytes(content)
+    except BaseException:
+        for temporary in temporaries.values():
+            temporary.unlink(missing_ok=True)
+        raise
+    for name, temporary in temporaries.items():
+        os.replace(temporary, release_dir / name)
 
 
 # ---------------------------------------------------------------------------
@@ -879,13 +947,21 @@ def verify_release_build(
         }
     manifest_bytes = _serialized({**manifest, "artifacts": artifacts})
 
-    # Writing is the last step, so a refusal above writes nothing.
-    _write_atomically(release_dir / CHECK_RESULTS_FILE, check_results_bytes)
-    _write_atomically(release_dir / VERIFICATION_REPORT_FILE, report_bytes)
-    _write_atomically(release_dir / _RELEASE_MANIFEST, manifest_bytes)
-    written = {_RELEASE_MANIFEST, CHECK_RESULTS_FILE, VERIFICATION_REPORT_FILE}
-    _ledger_with_lines(release_dir, sorted(written - {_RELEASE_MANIFEST}))
-    refresh_checksum_ledger(release_dir, written)
+    contents = {
+        CHECK_RESULTS_FILE: check_results_bytes,
+        VERIFICATION_REPORT_FILE: report_bytes,
+        _RELEASE_MANIFEST: manifest_bytes,
+    }
+    ledger = release_dir / _CHECKSUMS
+    if ledger.is_file():
+        contents[_CHECKSUMS] = _ledger_text(
+            ledger.read_text(),
+            contents,
+            added=(CHECK_RESULTS_FILE, VERIFICATION_REPORT_FILE),
+        ).encode()
+    # Writing is the last step, and writes every file or none, so a refusal
+    # or an error before or during it leaves the folder as it was.
+    _write_together(release_dir, contents)
     return VerificationOutcome(
         verdict=verdict,
         check_results_path=release_dir / CHECK_RESULTS_FILE,
@@ -901,8 +977,8 @@ def _parser() -> argparse.ArgumentParser:
             "Write check_results.json and verification_report.json into a build's "
             "release folder: the build's check results parts, then the release's "
             "promotion part, which this command runs. Exits 0 when the report "
-            "passes, 1 when it fails, 2 when it refuses the folder and writes "
-            "nothing."
+            "passes, 1 when it fails, 2 when it refuses the folder or stops on "
+            "an error, writing nothing."
         ),
     )
     parser.add_argument("release_dir", type=Path, help="The build's release folder.")
@@ -949,6 +1025,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     except VerificationRefusedError as refused:
         print(f"refused: {refused}", file=sys.stderr)
+        return 2
+    except Exception as error:  # noqa: BLE001 - exit 1 means a report was written
+        traceback.print_exc()
+        print(
+            f"error: nothing written: {type(error).__name__}: {error}",
+            file=sys.stderr,
+        )
         return 2
     report = outcome.report
     print(
