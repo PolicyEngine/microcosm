@@ -680,6 +680,66 @@ def test_a_failed_block_location_check_stops_the_draw_at_its_stage(
     assert outcomes["us_pool_puma_ladder"]["status"] == "passed"
 
 
+def test_a_report_run_goes_on_past_a_failed_block_location_check(
+    pool_tool: ModuleType,
+    ladder,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Under ``--checks report`` the draw goes on past a failed block check
+    and its receipt records the failure. The tool's receipt check accepts it
+    only in a run that doesn't enforce, and the release loader only on a
+    manifest marked ``gate_failed``."""
+
+    failing = GateResult(
+        name="us_block_location", passed=False, failures=("fixture block failure",)
+    )
+    monkeypatch.setattr(
+        block_location_module,
+        "us_block_location_gate",
+        lambda *_args, **_kwargs: failing,
+    )
+
+    with open_pool_check_run(tmp_path / "report", block_location=True, mode="report"):
+        assigned, receipt, districts = _assign(pool_tool, ladder)
+        checked_again = {
+            "target_districts": districts,
+            "boundary": "fixture",
+            "require_exact_assembled_rows": True,
+            "configured_contract": receipt["contract"],
+            "location_ladder": ladder,
+        }
+        pool_tool._validate_stacked_geography_assignment_receipt(
+            assigned, receipt, **checked_again
+        )
+
+    assert receipt["gate"]["passed"] is False
+    assert receipt["gate"]["gates"]["us_block_location"]["passed"] is False
+    assert receipt["gate"]["gates"]["us_puma_ladder"]["passed"] is True
+    (part,) = json.loads(pool_check_results_path(tmp_path / "report").read_text())[
+        "parts"
+    ]
+    assert (part["run"]["mode"], part["stopped_at"]) == ("report", None)
+    # An enforcing run refuses the same receipt.
+    with (
+        open_pool_check_run(tmp_path / "enforce", block_location=True),
+        pytest.raises(ValueError, match="gate receipts did not pass"),
+    ):
+        pool_tool._validate_stacked_geography_assignment_receipt(
+            assigned, receipt, **checked_again
+        )
+    manifest = _manifest(receipt, ladder)
+    path = Path("fixture.manifest.json")
+    with pytest.raises(ValueError, match="passed block-location and PUMA-ladder"):
+        h5_io._validate_stacked_geography_assignment_manifest_binding(
+            manifest, manifest_path=path
+        )
+    gate_failed = dict(manifest, status="gate_failed", simulation_ready=False)
+    h5_io._validate_stacked_geography_assignment_manifest_binding(
+        gate_failed, manifest_path=path
+    )
+
+
 def test_asec_rows_without_a_pinned_source_year_fail_closed(
     pool_tool: ModuleType, ladder
 ) -> None:

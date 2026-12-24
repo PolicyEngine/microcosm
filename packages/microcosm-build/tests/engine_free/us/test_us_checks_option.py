@@ -64,27 +64,6 @@ _TOOLS: dict[str, tuple[str, str, tuple[str, ...]]] = {
 }
 
 _ALL_MODES = ("enforce", "report", "skip")
-#: The pool tool's --checks comes with its check run (task 2.1 · 3), which this
-#: task's pull request merges before it adds the option: until then its cases
-#: are expected to fail, and a strict mark fails them once they pass.
-_POOL_WAITS_FOR_ITS_CHECK_RUN = pytest.mark.xfail(
-    strict=True, reason="the pool tool's --checks comes with task 2.1 · 3"
-)
-
-
-def _tool_cases(cases: list) -> list:
-    """``cases``, each a tool's name or a tuple starting with it, with the
-    pool tool's marked as waiting for its check run."""
-
-    return [
-        pytest.param(
-            *(case if isinstance(case, tuple) else (case,)),
-            marks=_POOL_WAITS_FOR_ITS_CHECK_RUN,
-        )
-        if (case[0] if isinstance(case, tuple) else case) == "pool"
-        else case
-        for case in cases
-    ]
 
 
 def _load_tool(module_name: str) -> ModuleType:
@@ -126,7 +105,7 @@ def _tool_parser(tool: str, monkeypatch: pytest.MonkeyPatch) -> argparse.Argumen
     return returned
 
 
-@pytest.mark.parametrize("tool", _tool_cases(list(_TOOLS)))
+@pytest.mark.parametrize("tool", list(_TOOLS))
 def test_each_tool_declares_its_modes(tool, monkeypatch) -> None:
     parser = _tool_parser(tool, monkeypatch)
     actions = [
@@ -157,7 +136,7 @@ def _mode_case(tool: str) -> Callable[[Callable[..., None]], Callable[..., None]
 
 @pytest.mark.parametrize(
     ("tool", "mode"),
-    _tool_cases([(tool, mode) for tool in _TOOLS for mode in _ALL_MODES]),
+    [(tool, mode) for tool in _TOOLS for mode in _ALL_MODES],
 )
 def test_each_mode_on_each_tool(tool, mode, tmp_path, monkeypatch) -> None:
     """``mode`` on ``tool``'s check-run fixture with one failing
@@ -333,6 +312,81 @@ def _base_case(mode, tmp_path, monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 # pool: tools/build_us_multispine_pool.py
 # ---------------------------------------------------------------------------
+
+#: The pool's failing entry and its stage: the hours-worked check, which the
+#: pre-clone preparation runs, and the name the pool's records give it.
+_POOL_FAILING_ENTRY = "us_pool_hours_worked"
+_POOL_FAILING_STAGE = "pool.hours_worked"
+_POOL_FAILING_RECORD = "hours_worked_signal"
+
+
+@_mode_case("pool")
+def _pool_mode_case(mode, tmp_path, monkeypatch) -> None:
+    """The pool's run in the mode its command line names, through the
+    pre-clone preparation on spines whose hours fail the check. ``enforce``
+    stops there, as before ``--checks``; ``report`` goes on, its receipt
+    records the failed verdict, and the verdict is among those that mark the
+    pool not ready at its end. The pool refuses ``skip``."""
+
+    from microcosm.build.check_run import StageBlockedError
+    from test_support.microcosm_build import us_multispine_pool as pool_fixtures
+    from test_support.microcosm_build.us_multispine_pool_tool import (
+        _stacked_main_argv,
+    )
+
+    pool = load_us_gate_tool("pool")
+    argv = [*_stacked_main_argv(tmp_path), "--checks", mode]
+    if mode == "skip":
+        # argparse refuses a choice the option doesn't take.
+        assert _exit_code(pool._parse_arguments, argv) == 2
+        return
+    args = pool._parse_arguments(argv)
+    assembled = pool_fixtures.assembled_with_implausible_hours()
+    try:
+        checks = pool._open_pool_check_run(
+            args,
+            checkpoint_root=tmp_path / "checkpoints",
+            resumed_from=None,
+            conditions={"location_rule_block_v1": False, "legacy_two_spine": False},
+            reduced_build=None,
+        )
+        if mode == "enforce":
+            # As before --checks: the stage stops the build.
+            with pytest.raises(StageBlockedError):
+                pool._prepare_pool_clone_inputs(
+                    assembled,
+                    acs_rent_donor=pool_fixtures._rent_donor(),
+                    acs_bedroom_donor=None,
+                )
+            failed: tuple = ()
+        else:
+            prepared = pool._prepare_pool_clone_inputs(
+                assembled,
+                acs_rent_donor=pool_fixtures._rent_donor(),
+                acs_bedroom_donor=None,
+            )
+            (hours_receipt,) = (
+                receipt["kernel_receipt"]["hours_worked_signal_gate"]
+                for receipt in prepared.receipt["suboperators"]
+                if receipt["family"] == "hours_worked"
+            )
+            assert hours_receipt["passed"] is False
+            assert hours_receipt["failures"]
+            checks.run.finish()
+            failed = pool._report_run_failed_verdicts(checks.run, held=())
+    finally:
+        pool._POOL_CHECK_RUN_CONTEXT.close()
+
+    part = _validated_part(pool._pool_check_results_path(args))
+    assert part["run"]["mode"] == mode
+    assert _failed_stages(part) == [_POOL_FAILING_STAGE]
+    assert _outcome(part, _POOL_FAILING_ENTRY)["blocking"] is True
+    if mode == "enforce":
+        assert part["stopped_at"] == _POOL_FAILING_STAGE
+        return
+    assert (part["finished"], part["stopped_at"]) == (True, None)
+    assert [verdict.name for verdict in failed] == [_POOL_FAILING_RECORD]
+    assert not any(verdict.passed for verdict in failed)
 
 
 # ---------------------------------------------------------------------------

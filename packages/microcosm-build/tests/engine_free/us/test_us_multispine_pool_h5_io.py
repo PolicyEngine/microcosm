@@ -3105,6 +3105,123 @@ def test_scoring_pool_loader_authenticates_failed_stacked_terminal_receipt(
     }
 
 
+_FAILED_PUMA_LADDER = {
+    "passed": False,
+    "failures": ["fixture ladder failure"],
+    "details": {},
+}
+
+
+def _record_a_failed_location_stage(manifest_path: Path, *, in_receipt: bool) -> None:
+    """Record a failed PUMA-ladder verdict beside the pool's end checks in its
+    ``agreement_gate`` and, with ``in_receipt``, in its location receipt, as
+    a ``--checks report`` pool that went on past its location stage records
+    it (2.1 · 4). The diagnostics are re-signed."""
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    diagnostics_path = Path(manifest["agreement_diagnostics"]["path"])
+    diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+    if in_receipt:
+        for receipt in (
+            manifest["geography_assignment"],
+            manifest["stage_receipts"]["geography_assignment"],
+        ):
+            receipt["gate"]["passed"] = False
+            receipt["gate"]["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER)
+    verdict = json.loads(json.dumps(manifest["agreement_gate"]))
+    verdict["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER)
+    for payload in (manifest, diagnostics):
+        payload["agreement_gate"] = verdict
+        payload["terminal_gates"] = verdict
+    diagnostics_path.write_text(json.dumps(diagnostics), encoding="utf-8")
+    manifest["agreement_diagnostics"]["sha256"] = _sha256(diagnostics_path)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_a_gate_failed_pool_may_carry_its_earlier_stages_failed_verdicts(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_gate_failed_pool(tmp_path)
+    _record_a_failed_location_stage(manifest_path, in_receipt=True)
+
+    _frame, manifest, authenticated_h5 = (
+        load_authenticated_us_multispine_pool_for_release(
+            manifest_path,
+            checks_mode="report",
+        )
+    )
+
+    receipt = us_multispine_pool_release_receipt(
+        manifest,
+        authenticated_h5,
+        checks_mode="report",
+    )
+    assert {
+        failure["gate"] for failure in receipt["agreement_gate_reference"]["failures"]
+    } == {
+        "us_stacked_completeness",
+        "us_puma_ladder",
+    }
+
+
+def test_a_gate_failed_pool_carries_only_failed_verdicts_beside_its_end_checks(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_gate_failed_pool(tmp_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    diagnostics_path = Path(manifest["agreement_diagnostics"]["path"])
+    diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+    verdict = json.loads(json.dumps(manifest["agreement_gate"]))
+    verdict["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER, passed=True)
+    for payload in (manifest, diagnostics):
+        payload["agreement_gate"] = verdict
+        payload["terminal_gates"] = verdict
+    diagnostics_path.write_text(json.dumps(diagnostics), encoding="utf-8")
+    manifest["agreement_diagnostics"]["sha256"] = _sha256(diagnostics_path)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="canonical terminal gate set"):
+        load_authenticated_us_multispine_pool_for_release(
+            manifest_path,
+            checks_mode="report",
+        )
+
+
+@pytest.mark.parametrize(
+    ("in_receipt", "message"),
+    [
+        (False, "canonical terminal gate set"),
+        (True, "passed PUMA-ladder gate"),
+    ],
+)
+def test_a_pool_not_marked_gate_failed_carries_no_failed_location_verdict(
+    tmp_path: Path, in_receipt: bool, message: str
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_ready_pool(tmp_path, stacked=True)
+    _record_a_failed_location_stage(manifest_path, in_receipt=in_receipt)
+
+    with pytest.raises(ValueError, match=message):
+        load_simulation_ready_us_multispine_pool(manifest_path)
+
+
+def test_only_a_gate_failed_legacy_pool_carries_more_than_its_spine_agreement(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_ready_pool(tmp_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    h5_io._validate_canonical_legacy_envelope(manifest, manifest_path=manifest_path)
+    manifest["agreement_gate"]["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER)
+
+    with pytest.raises(ValueError, match="canonical legacy envelope"):
+        h5_io._validate_canonical_legacy_envelope(manifest, manifest_path=manifest_path)
+    gate_failed = dict(manifest, status="gate_failed", simulation_ready=False)
+    h5_io._validate_canonical_legacy_envelope(gate_failed, manifest_path=manifest_path)
+
+
 def test_current_worker_authentication_ignores_audit_alias_relocation(
     tmp_path: Path,
 ) -> None:

@@ -173,6 +173,113 @@ def test_a_failed_weights_audit_stops_the_pool_before_its_transferred_checkpoint
     assert _only_logbook_row(tmp_path).disposition == "failed"
 
 
+_END_RECORD_NAMES = (
+    "us_stacked_completeness",
+    "us_by_origin_battery",
+    "immigration_composition",
+)
+
+
+def _report_pool_manifest(tmp_path: Path) -> dict:
+    """The manifest a ``--checks report`` pool wrote, which its failed
+    stage marks not ready: its ``agreement_gate`` holds that stage's failed
+    verdict beside the end checks, which pass."""
+
+    manifest = json.loads(
+        (tmp_path / "stacked-pool.manifest.json").read_text(encoding="utf-8")
+    )
+    assert (manifest["status"], manifest["simulation_ready"]) == ("gate_failed", False)
+    assert manifest["terminal_gates"] == manifest["agreement_gate"]
+    assert manifest["agreement_gate"]["passed"] is False
+    gates = manifest["agreement_gate"]["gates"]
+    assert all(gates[name]["passed"] for name in _END_RECORD_NAMES)
+    return manifest
+
+
+def test_a_report_pool_goes_on_past_a_failed_puma_ladder_and_is_not_ready(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables", exc_type=ModuleNotFoundError)
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal="success",
+        real_geography_assignment=True,
+    )
+    failing = GateResult(
+        name="us_puma_ladder", passed=False, failures=("fixture ladder failure",)
+    )
+    monkeypatch.setattr(
+        us_puma_ladder_module,
+        "us_puma_ladder_gate",
+        lambda *_args, **_kwargs: failing,
+    )
+
+    assert pool_tool.main([*_stacked_main_argv(tmp_path), "--checks", "report"]) == 1
+
+    manifest = _report_pool_manifest(tmp_path)
+    assert set(manifest["agreement_gate"]["gates"]) == {
+        *_END_RECORD_NAMES,
+        "us_puma_ladder",
+    }
+    assert manifest["agreement_gate"]["gates"]["us_puma_ladder"]["failures"] == [
+        "fixture ladder failure"
+    ]
+    # The location receipt records the failure the build went on past.
+    assert manifest["geography_assignment"]["gate"]["passed"] is False
+    part = _tool_results(tmp_path)
+    assert (part["run"]["mode"], part["finished"], part["stopped_at"]) == (
+        "report",
+        True,
+        None,
+    )
+    assert _stage(part, "pool.location")["status"] == "failed"
+    assert _outcome(part, "us_pool_puma_ladder")["blocking"] is True
+    assert _stage(part, "pool.end")["status"] == "passed"
+    row = _only_logbook_row(tmp_path)
+    assert row.disposition == "failed"
+    assert row.gate_verdicts["us_puma_ladder"]["verdict"] == "failed"
+
+
+def test_a_report_pool_goes_on_past_a_failed_weights_audit_and_is_not_ready(
+    pool_tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables", exc_type=ModuleNotFoundError)
+    _install_stacked_entrypoint_stubs(
+        pool_tool,
+        monkeypatch,
+        tmp_path,
+        terminal="success",
+        real_geography_assignment=True,
+    )
+    failing = GateResult(
+        name="weights_audit", passed=False, failures=("fixture audit failure",)
+    )
+    monkeypatch.setattr(gates_module, "weights_audit_gate", lambda fit_records: failing)
+
+    assert pool_tool.main([*_stacked_main_argv(tmp_path), "--checks", "report"]) == 1
+
+    manifest = _report_pool_manifest(tmp_path)
+    assert set(manifest["agreement_gate"]["gates"]) == {
+        *_END_RECORD_NAMES,
+        "weights_audit",
+    }
+    part = _tool_results(tmp_path)
+    assert (part["run"]["mode"], part["stopped_at"]) == ("report", None)
+    assert _stage(part, "pool.weights_audit")["status"] == "failed"
+    # The checkpoint after the audit is written, with the stage it decided.
+    (transferred,) = tmp_path.rglob("check_results/transferred.json")
+    assert "pool.weights_audit" in [
+        stage["stage"] for stage in _part(transferred)["stages"]
+    ]
+    assert _only_logbook_row(tmp_path).disposition == "failed"
+
+
 @pytest.mark.parametrize(
     ("terminal", "entry_id", "record_name", "line", "failed_stage"),
     [
