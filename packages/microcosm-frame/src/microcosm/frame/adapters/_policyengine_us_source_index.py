@@ -2665,6 +2665,36 @@ class _Flow:
     value: _ExactValue | None = None
 
 
+#: Equal for two flows exactly when their environments are equal.
+_Bindings = frozenset[tuple[str, _ExactValue | None]] | None
+
+
+def _distinct_bindings(flows: list[_Flow]) -> list[_Bindings]:
+    """Each flow's environment as a key: what it binds unlike the first one.
+
+    Flows that split at a branch share nearly every value, and keying whole
+    environments at each statement took most of the index's time. None stands
+    for the empty environment a ``return`` leaves, and a name bound to None
+    for one the first environment binds and this one doesn't.
+    """
+
+    first = next((flow.env for flow in flows if flow.env), {})
+    keys: list[_Bindings] = []
+    for flow in flows:
+        env = flow.env
+        if not env:
+            keys.append(None)
+            continue
+        unlike: list[tuple[str, _ExactValue | None]] = [
+            (name, value)
+            for name, value in env.items()
+            if (other := first.get(name)) is not value and other != value
+        ]
+        unlike.extend((name, None) for name in first.keys() - env.keys())
+        keys.append(frozenset(unlike))
+    return keys
+
+
 def _function_parameters(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[ast.arg, ...]:
@@ -5525,16 +5555,13 @@ class _ConsumerInterpreter:
     ) -> list[_Flow]:
         if len(flows) < 2:  # nothing to compare it with
             return list(flows)
-        unique_normal: dict[tuple[tuple[str, _ExactValue], ...], _Flow] = {}
-        unique_other: dict[
-            tuple[str, tuple[tuple[str, _ExactValue], ...], _ExactValue | None], _Flow
-        ] = {}
-        for flow in flows:
+        unique_normal: dict[_Bindings, _Flow] = {}
+        unique_other: dict[tuple[str, _Bindings, _ExactValue | None], _Flow] = {}
+        for flow, bindings in zip(flows, _distinct_bindings(flows), strict=True):
             if flow.signal == "normal":
-                unique_normal[tuple(sorted(flow.env.items()))] = flow
+                unique_normal[bindings] = flow
             else:
-                key = (flow.signal, tuple(sorted(flow.env.items())), flow.value)
-                unique_other[key] = flow
+                unique_other[flow.signal, bindings, flow.value] = flow
         normal_list = list(unique_normal.values())
         if len(normal_list) > _FLOW_JOIN_THRESHOLD:
             normal_list = [cls._join_normal_flows(normal_list, frame)]

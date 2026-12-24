@@ -3763,26 +3763,51 @@ def test_the_index_runs_from_pythons_default_recursion_limit(tmp_path: Path) -> 
     assert reads == {"leaf_a"}
 
 
-def test_an_index_value_computes_its_hash_once(tmp_path: Path) -> None:
+def test_an_index_value_computes_its_hash_once() -> None:
     """A local function's value holds those of the functions it captures, so
     hashing each one afresh multiplies along a chain of them."""
 
     computed = []
 
-    class Item:
+    class Text:
         def __hash__(self) -> int:
             computed.append(self)
             return 1
 
-    value = source_index._AlternativeValue((Item(),))
-    outer = source_index._AlternativeValue((value, value))
-    assert len({value, outer, value}) == 2
-    assert hash(outer) == hash(outer)
+    # A field of its own: Python 3.14 keeps a tuple's hash, and 3.13 doesn't.
+    value = source_index._StringValue(Text())
+    assert hash(value) == hash(value)
     assert len(computed) == 1
     # The kept hash is no part of the value, so a changed copy has its own.
     assert replace(value) == value
-    assert hash(replace(value, values=())) != hash(value)
+    assert hash(replace(value, constructed=True)) != hash(value)
 
-    # Names read are kept for one pass only: they hold the parsed source.
-    assert _reads(tmp_path, 'return person("leaf_a", period)') == {"leaf_a"}
+
+def test_an_index_pass_lets_go_of_the_parsed_source(tmp_path: Path) -> None:
+    """The names each local function reads are kept for one pass only."""
+
+    formula = """
+        def inner(name):
+            return person(name, period)
+        return inner("leaf_a")
+        """
+    assert _reads(tmp_path, dedent(formula)) == {"leaf_a"}
     assert source_index._names_read.cache_info().currsize == 0
+
+
+_ENVIRONMENTS = st.dictionaries(
+    st.sampled_from(["a", "b", "c"]),
+    # Equal values that are different objects, as separate paths make them.
+    st.integers(0, 2).map(source_index._IntValue),
+)
+
+
+@given(environments=st.lists(_ENVIRONMENTS, min_size=1, max_size=8))
+def test_flow_keys_are_equal_when_the_environments_are(environments) -> None:
+    """A flow's key holds only what differs from the first environment."""
+
+    flows = [source_index._Flow(environment) for environment in environments]
+    keys = source_index._distinct_bindings(flows)
+    assert [[one == other for other in keys] for one in keys] == [
+        [one == other for other in environments] for one in environments
+    ]
