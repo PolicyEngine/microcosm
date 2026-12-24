@@ -8110,9 +8110,10 @@ def _floor_args(tool, tmp_path, *extra):
 
 def test_the_floor_is_the_measured_peak_plus_its_margin() -> None:
     """The floor comes from a finished build of the local recipe, named by its
-    run and commit: the largest footprint the build recorded, plus the margin,
-    in whole GiB. A peak of exactly some number of GiB was typed, not recorded,
-    and the day it finished is the day in the run ID or the day after."""
+    record on the Hub and its commit: the largest resident memory the build
+    recorded, plus the margin, in whole GiB. The record's folder names the
+    commit too, and a peak of exactly some number of GiB was typed, not
+    recorded."""
 
     from microcosm.build.uk_runtime import spine_memory_floor
 
@@ -8123,11 +8124,14 @@ def test_the_floor_is_the_measured_peak_plus_its_margin() -> None:
     floor = spine_memory_floor.UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
     assert isinstance(floor, float)
     assert floor == math.ceil(measured.peak_bytes * 1.10 / 2**30)
-    assert re.fullmatch(r"uk-frs-spine-\d{8}T\d{6}Z", measured.run_id)
     assert re.fullmatch(r"[0-9a-f]{40}", measured.commit)
+    assert re.fullmatch(
+        r"policyengine/microcosm-uk-build-inputs/spines/[\w-]+-"
+        + measured.commit[:9]
+        + r"/stage_profile\.json",
+        measured.source,
+    )
     assert measured.peak_bytes % 2**30 != 0
-    started_on = datetime.strptime(measured.run_id[-16:-8], "%Y%m%d").date()
-    assert 0 <= (measured.measured_on - started_on).days <= 1
 
 
 def test_a_full_sample_spine_of_several_clones_is_held_to_the_memory_floor(
