@@ -136,6 +136,8 @@ def scorecard(**changes: Any) -> dict[str, Any]:
         "crosswalk": "2" * 64,
         "age_targets": True,
         "allow_unaged_dollar_targets": False,
+        "leave_out_employer_premium_target": False,
+        "left_out_targets": [],
         "soi_population": "filers",
         "microcosm_commit": "d" * 40,
     }
@@ -151,6 +153,10 @@ def scorecard(**changes: Any) -> dict[str, Any]:
                 },
                 "age_targets": identity["age_targets"],
                 "allow_unaged_dollar_targets": identity["allow_unaged_dollar_targets"],
+                "leave_out_employer_premium_target": identity[
+                    "leave_out_employer_premium_target"
+                ],
+                "left_out_targets": identity["left_out_targets"],
                 "environment": {"microcosm_commit": identity["microcosm_commit"]},
             },
         },
@@ -185,6 +191,7 @@ SCORECARD_IDENTITY = {
     "crosswalk_sha256": "2" * 64,
     "age_targets": True,
     "allow_unaged_dollar_targets": False,
+    "leave_out_employer_premium_target": False,
     "soi_population": "filers",
     "microcosm_commit": "d" * 40,
 }
@@ -199,6 +206,7 @@ SCORECARD_SUMMARY = {
         "candidate_minus_incumbent": -0.05,
     },
     "target_count": 4,
+    "left_out_targets": [],
     "candidate_lower_count": 2,
     "equal_count": 1,
     "incumbent_lower_count": 1,

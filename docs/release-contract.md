@@ -547,9 +547,9 @@ Then each country part gets its own checks:
   manifest lists it, and names `us_certification_comparison.json` in
   `comparison.report` whenever the manifest lists it. The `us` part holds
   `evidence_failure_owners` (present at the evidence tier, `null`
-  otherwise) and `comparison_summary` (each build's weighted loss and how
-  many targets each fits more closely), which the shape check requires
-  exactly when the record names a comparison.
+  otherwise) and `comparison_summary` (each build's weighted loss, how many
+  targets each fits more closely and any target neither was scored on), which
+  the shape check requires exactly when the record names a comparison.
 - **UK** (`_check_uk_part_of_release_certification`): `checks` are exactly
   the three reports, `spine`, `calibration_seam` and `release_cut`, each with
   its SHA-256; `reform_validation` names `reform_validation.json`;

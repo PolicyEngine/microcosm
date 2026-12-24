@@ -891,18 +891,110 @@ def test_a_frame_without_the_premium_columns_drops_the_employer_premium_target(
     assert compilation["dropped_target_names"] == ["employer_premiums"]
 
 
-def test_a_waived_premium_gate_leaves_the_employer_premium_target_out() -> None:
-    """``--allow-esi-premium-gaps`` promises not to stop the build, so a base
-    that fails the gate calibrates without the target; a base that passes
-    keeps every target."""
+def _run_the_waiver_block_of_main(builder, *, waived, target_specs, base_frame):
+    """Run the release tool's own lines between the base's premium gate and
+    target compilation: the evidence, and the block under
+    ``--allow-esi-premium-gaps``. Returns the variables that they set."""
+
+    main = next(
+        node
+        for node in ast.parse(Path(builder.__file__).read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+    [start] = [
+        index
+        for index, node in enumerate(main.body)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "esi_target_evidence"
+    ]
+    block = main.body[start + 1]
+    assert isinstance(block, ast.If)
+    assert ast.unparse(block.test) == "args.allow_esi_premium_gaps"
+    gate = ast.unparse(main.body[start - 1])
+    assert gate.startswith("esi_premiums_base_gate = _national_check(")
+    compiled = next(
+        node.lineno
+        for node in ast.walk(main)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "_load_or_materialize_target_frame"
+    )
+    assert block.lineno < compiled
+    names = {
+        "args": SimpleNamespace(allow_esi_premium_gaps=waived),
+        "target_specs": target_specs,
+        "base_frame": base_frame,
+        "active_target_registry": builder.TargetRegistry(target_specs, country="us"),
+    }
+    lines = ast.Module(body=main.body[start : start + 2], type_ignores=[])
+    exec(compile(lines, builder.__file__, "exec"), vars(builder), names)
+    return names
+
+
+@pytest.mark.parametrize("waived", [False, True])
+def test_a_base_that_gives_the_row_keeps_the_employer_premium_target(waived) -> None:
+    """The waiver of a failed premium gate is no reason to drop the target."""
 
     builder = _load_builder_module()
     targets = (_soi("returns", "count"), _employer_premium_target(builder))
-    keep = builder._without_unproven_esi_anchor_universe_target
-    passing = SimpleNamespace(passed=True)
-    failing = SimpleNamespace(passed=False)
-    assert keep(targets, passing) == targets
-    assert keep(targets, failing) == targets[:1]
+    # Fails the signal gate: one worker's premium is off the common multiple.
+    frame = _employer_premium_frame()
+    premium = frame.table("person")["employer_sponsored_insurance_premiums"].to_numpy()
+    premium = np.where(np.arange(len(premium)) == 0, premium * 2, premium)
+    frame = frame.with_columns("person", employer_sponsored_insurance_premiums=premium)
+    assert not builder.us_esi_premiums_signal_gate(frame).passed
+
+    names = _run_the_waiver_block_of_main(
+        builder, waived=waived, target_specs=targets, base_frame=frame
+    )
+    assert names["target_specs"] == targets
+    assert [spec.name for spec in names["active_target_registry"].specs] == [
+        "returns",
+        "employer_premiums",
+    ]
+    assert names["esi_target_evidence"] == {
+        "in_calibration": ["employer_premiums"],
+        "left_out": [],
+        "reason": None,
+    }
+
+
+def test_a_waived_base_that_gives_no_row_leaves_the_employer_premium_target_out() -> (
+    None
+):
+    """``--allow-esi-premium-gaps`` promises not to stop the build, so a base
+    from before the premium stage calibrates without the target, and
+    ``esi_premiums.json`` says so with the reason."""
+
+    builder = _load_builder_module()
+    targets = (_soi("returns", "count"), _employer_premium_target(builder))
+    names = _run_the_waiver_block_of_main(
+        builder, waived=True, target_specs=targets, base_frame=_nested_frame()
+    )
+    assert names["target_specs"] == targets[:1]
+    assert [spec.name for spec in names["active_target_registry"].specs] == ["returns"]
+    evidence = names["esi_target_evidence"]
+    assert evidence["in_calibration"] == []
+    assert evidence["left_out"] == ["employer_premiums"]
+    assert "employer_sponsored_insurance_premiums" in evidence["reason"]
+    # The evidence file carries it.
+    written = [
+        ast.unparse(value)
+        for node in ast.walk(ast.parse(Path(builder.__file__).read_text()))
+        if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values, strict=True)
+        if isinstance(key, ast.Constant) and key.value == "calibration_target"
+    ]
+    assert written == ["esi_target_evidence"]
+
+
+def test_an_unwaived_base_that_gives_no_row_keeps_the_target_to_stop_on_it() -> None:
+    builder = _load_builder_module()
+    targets = (_soi("returns", "count"), _employer_premium_target(builder))
+    names = _run_the_waiver_block_of_main(
+        builder, waived=False, target_specs=targets, base_frame=_nested_frame()
+    )
+    assert names["target_specs"] == targets
+    assert names["esi_target_evidence"]["left_out"] == []
 
 
 def _cache_identity(builder, kind: str = "fixture") -> dict[str, object]:

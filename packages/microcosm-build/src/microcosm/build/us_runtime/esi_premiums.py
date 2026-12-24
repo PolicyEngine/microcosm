@@ -166,6 +166,8 @@ __all__ = [
     "meps_ic_private_active_employer_totals",
     "refuse_unassigned_us_esi_premiums",
     "refuse_us_esi_premium_nulls",
+    "us_esi_anchor_missing_columns",
+    "us_esi_anchor_scale_factor",
     "us_esi_anchor_universe_premiums",
     "us_esi_premiums_anchor_feed_mismatches",
     "us_esi_premiums_anchor_gate",
@@ -1642,7 +1644,70 @@ def _refuse_unusable_source_anchor_evidence(
         )
 
 
-def us_esi_anchor_universe_premiums(frame: Frame) -> np.ndarray:
+def us_esi_anchor_missing_columns(columns: Iterable[str]) -> tuple[str, ...]:
+    """The columns the anchor-universe total reads that ``columns`` lacks.
+
+    ``columns`` names a file's person and household columns: the stage's
+    premium column, the raw ASEC fields and the State. A file from before the
+    stage lacks them, so BEA's total can't be measured on it.
+    """
+
+    stored = set(columns)
+    return tuple(
+        column
+        for column in (
+            US_ESI_EMPLOYER_PREMIUM_COLUMN,
+            *US_ESI_PREMIUMS_REQUIRED_SOURCE_COLUMNS,
+        )
+        if column not in stored
+    )
+
+
+def _anchor_universe_shares(
+    frame: Frame,
+) -> tuple[_EsiCodes, np.ndarray, np.ndarray]:
+    """Codes, raw employer share and stored premium of each person."""
+
+    person = frame.table("person")
+    if US_ESI_EMPLOYER_PREMIUM_COLUMN not in person.columns:
+        raise SourceRuntimeError(
+            f"US ESI premium total: the person table lacks "
+            f"{US_ESI_EMPLOYER_PREMIUM_COLUMN!r}."
+        )
+    codes, raw, _premium, _contribution = _person_raw_shares(_person_with_state(frame))
+    employer = person[US_ESI_EMPLOYER_PREMIUM_COLUMN].to_numpy(dtype=np.float64)
+    return codes, raw, employer
+
+
+def _scale_factor(codes: _EsiCodes, raw: np.ndarray, employer: np.ndarray) -> float:
+    priced = codes.universe & (raw > 0)
+    factor = (
+        float(employer[priced].sum() / raw[priced].sum()) if priced.any() else np.nan
+    )
+    if not (np.isfinite(factor) and factor > 0):
+        raise SourceRuntimeError(
+            "US ESI premium total: no employed policyholder's premium gives the "
+            "scale factor."
+        )
+    return factor
+
+
+def us_esi_anchor_scale_factor(frame: Frame) -> float:
+    """The stage's one scale factor, read back from the premium column.
+
+    The signal gate proves that every premium is one common multiple of its
+    MEPS-IC share, so the factor doesn't depend on the weights. A caller that
+    prices a file in parts reads it from the whole file, because a part may
+    hold no employed policyholder. Refuses (``SourceRuntimeError``) a frame
+    without the columns, or without an employed policyholder who has a premium.
+    """
+
+    return _scale_factor(*_anchor_universe_shares(frame))
+
+
+def us_esi_anchor_universe_premiums(
+    frame: Frame, *, scale_factor: float | None = None
+) -> np.ndarray:
     """Each person's part of the total the anchor gate holds to BEA.
 
     The national calibration target of BEA NIPA 7.8 line 17 sums these values
@@ -1652,39 +1717,25 @@ def us_esi_anchor_universe_premiums(frame: Frame) -> np.ndarray:
     share come from :func:`_person_raw_shares`, which
     :func:`us_esi_premiums_summary` reads too, so at any household weights the
     weighted sum is the ``anchor_universe_employer_total`` that
-    :func:`us_esi_premiums_anchor_gate` grades.
+    :func:`us_esi_premiums_anchor_gate` grades. The factor doesn't depend on
+    the weights, so the total is linear in them, as a target must be.
 
-    The factor is read back from the column. The signal gate proves that every
-    premium is one common multiple of its share, so the factor doesn't depend
-    on the weights, and the total is linear in them, as a target must be.
+    ``scale_factor`` is the whole file's (:func:`us_esi_anchor_scale_factor`)
+    when ``frame`` is a part of one. Without it, the frame's own is read.
 
     Refuses (``SourceRuntimeError``) a frame with no such value for each
     person: one without the column or the raw ASEC fields, one that holds rows
     a transfer filled, whose total takes the CPS rows' weighted employed share,
-    and one whose policyholders carry a share while no employed policyholder
-    gives the factor.
+    and, without ``scale_factor``, one whose policyholders carry a share while
+    no employed policyholder gives the factor.
     """
 
-    person = frame.table("person")
-    if US_ESI_EMPLOYER_PREMIUM_COLUMN not in person.columns:
-        raise SourceRuntimeError(
-            f"US ESI premium total: the person table lacks "
-            f"{US_ESI_EMPLOYER_PREMIUM_COLUMN!r}."
-        )
-    codes, raw, _premium, _contribution = _person_raw_shares(_person_with_state(frame))
+    codes, raw, employer = _anchor_universe_shares(frame)
     if not raw.any():
         return raw
-    employer = person[US_ESI_EMPLOYER_PREMIUM_COLUMN].to_numpy(dtype=np.float64)
-    priced = codes.universe & (raw > 0)
-    factor = (
-        float(employer[priced].sum() / raw[priced].sum()) if priced.any() else np.nan
-    )
-    if not (np.isfinite(factor) and factor > 0):
-        raise SourceRuntimeError(
-            "US ESI premium total: policyholders carry a MEPS-IC share, but no "
-            "employed policyholder's premium gives the scale factor."
-        )
-    return raw * factor
+    if scale_factor is None:
+        scale_factor = _scale_factor(codes, raw, employer)
+    return raw * scale_factor
 
 
 def us_esi_premiums_summary(

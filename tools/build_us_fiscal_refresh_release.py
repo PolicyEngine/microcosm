@@ -403,7 +403,10 @@ from microcosm.build.us_runtime.educational_attainment import (
     with_us_cps_educational_attainment,
 )
 from microcosm.build.us_runtime.engine_lifecycle import EngineVariableModuleScope
-from microcosm.build.us_runtime.esi_premiums import us_esi_anchor_universe_premiums
+from microcosm.build.us_runtime.esi_premiums import (
+    us_esi_anchor_missing_columns,
+    us_esi_anchor_universe_premiums,
+)
 from microcosm.build.us_runtime.exact_k_ladder import (
     ExactKLadderCalibration,
     assert_exact_k_realized_count,
@@ -1685,11 +1688,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "missing its raw ASEC coverage columns, or off the BEA NIPA 7.8 "
             "line 17 (B4923C) anchor, or a feed whose B4923C facts differ "
             "from that anchor — without failing the build (for example on a "
-            "base built before the meps_esi_premiums stage). A base whose "
-            "premiums fail their signal gate then calibrates without BEA's "
-            "employer premium target (microcosm#2345). The failures are "
-            "still written to esi_premiums.json. Release builds must leave "
-            "this unset."
+            "base built before the meps_esi_premiums stage). A base that "
+            "cannot give BEA's employer premium target its row calibrates "
+            "without it (microcosm#2345), and the certified tier refuses the "
+            "build. The failures, and a target left out, are still written to "
+            "esi_premiums.json. Release builds must leave this unset."
         ),
     )
     parser.add_argument(
@@ -4767,6 +4770,29 @@ def _read_cd_vintage_support_provenance(h5_path: Path) -> dict[str, object]:
         CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR: target_vintage,
         "household_congressional_district_geoid": cd_lookup,
     }
+
+
+def _missing_esi_premium_columns(h5_path: Path) -> tuple[str, ...]:
+    """The columns of BEA's employer premium target that an H5 lacks.
+
+    Reads the names of the person and household columns and no row, unless the
+    file's layout hides them. A file without those tables, such as a flat H5
+    from before the entity layout, lacks every column (microcosm#2345).
+    """
+
+    entities = ("person", "household")
+    try:
+        tables = h5_stored_tables(h5_path)
+        stored = [column for entity in entities for column in tables.get(entity, ())]
+    except StoredTableLayoutError:
+        with pd.HDFStore(h5_path, mode="r") as store:
+            stored = [
+                column
+                for entity in entities
+                if entity in store
+                for column in read_frame_table(store, entity).columns
+            ]
+    return us_esi_anchor_missing_columns(stored)
 
 
 def _hdf_frame_column_status(
@@ -12362,16 +12388,19 @@ def _compile_targets_in_pool(
     return kept_columns, receipt, record
 
 
-def _is_esi_anchor_universe_target(spec: TargetSpec) -> bool:
+def _is_esi_anchor_universe_target(spec: object) -> bool:
     """Whether ``spec`` is BEA's employer premium total (microcosm#2345)."""
 
-    return spec.metadata.get("materializer") == ESI_ANCHOR_UNIVERSE_MATERIALIZER
+    metadata = getattr(spec, "metadata", None) or {}
+    return metadata.get("materializer") == ESI_ANCHOR_UNIVERSE_MATERIALIZER
 
 
 def _add_esi_anchor_universe_rows(
     base_frame: Frame,
     target_specs: Sequence[TargetSpec],
     target_rows: TargetRowAssembler,
+    *,
+    scale_factor: float | None = None,
 ) -> None:
     """Add the row of BEA's employer premium total (microcosm#2345).
 
@@ -12380,15 +12409,18 @@ def _add_esi_anchor_universe_rows(
     (:func:`us_esi_anchor_universe_premiums`). It reads the stage's stored
     columns, no engine variable, and runs once on the whole frame: its scale
     factor comes from the employed policyholders, and a household batch may
-    hold none. A frame that can't be priced adds no row, so the target is
-    reported as dropped, as a target without its column is.
+    hold none. A caller whose ``base_frame`` is itself a part of a file gives
+    the file's ``scale_factor``. A frame that can't be priced adds no row, so
+    the target is reported as dropped, as a target without its column is.
     """
 
     specs = [spec for spec in target_specs if _is_esi_anchor_universe_target(spec)]
     if not specs:
         return
     try:
-        premiums = us_esi_anchor_universe_premiums(base_frame)
+        premiums = us_esi_anchor_universe_premiums(
+            base_frame, scale_factor=scale_factor
+        )
     except SourceRuntimeError as error:
         print(f"No employer premium target row: {error}", flush=True)
         return
@@ -12397,28 +12429,78 @@ def _add_esi_anchor_universe_rows(
         target_rows.add_row(spec.measure, values)
 
 
-def _without_unproven_esi_anchor_universe_target(
-    target_specs: Sequence[TargetSpec], base_gate: GateResult
-) -> tuple[TargetSpec, ...]:
-    """``target_specs`` for a base whose failed premium gate was waived.
+def _esi_target_evidence(
+    target_specs: Iterable[object],
+    *,
+    left_out: Sequence[str] = (),
+    reason: str | None = None,
+) -> dict[str, object]:
+    """What ``esi_premiums.json`` says of BEA's employer premium target.
 
-    The target sums what ``us_esi_premiums_signal_gate`` proves of the base.
-    ``--allow-esi-premium-gaps`` lets a build go on without that proof, for
-    example on a base from before the stage, and such a build calibrates
-    without the target (microcosm#2345). On a base that passes, every target
-    stays.
+    Its name when the build calibrates to it, or its name and the reason when
+    ``--allow-esi-premium-gaps`` left it out, which the certified tier refuses
+    (:func:`_esi_target_left_out`).
     """
 
-    if base_gate.passed:
-        return tuple(target_specs)
+    return {
+        "in_calibration": [
+            str(spec.name)
+            for spec in target_specs
+            if _is_esi_anchor_universe_target(spec)
+        ],
+        "left_out": list(left_out),
+        "reason": reason,
+    }
+
+
+def _without_unpriced_esi_target(
+    target_specs: Sequence[TargetSpec], base_frame: Frame
+) -> tuple[tuple[TargetSpec, ...], dict[str, object]]:
+    """``target_specs`` under ``--allow-esi-premium-gaps``, and the evidence.
+
+    BEA's employer premium target leaves only when ``base_frame`` can't give
+    its row, for example on a base from before the stage: the build would
+    otherwise stop on a dropped target, and the flag lets it go on. A base that
+    fails the signal gate and still gives the row keeps the target
+    (microcosm#2345).
+    """
+
+    specs = tuple(target_specs)
+    left_out = [
+        str(spec.name) for spec in specs if _is_esi_anchor_universe_target(spec)
+    ]
+    if not left_out:
+        return specs, _esi_target_evidence(specs)
+    try:
+        us_esi_anchor_universe_premiums(base_frame)
+    except SourceRuntimeError as error:
+        reason = str(error)
+    else:
+        return specs, _esi_target_evidence(specs)
     print(
-        "The base fails the ESI premium signal gate, so this diagnostic run "
-        "calibrates without BEA's employer premium target.",
+        "This diagnostic run calibrates without BEA's employer premium target: "
+        f"{reason}",
         flush=True,
     )
-    return tuple(
-        spec for spec in target_specs if not _is_esi_anchor_universe_target(spec)
-    )
+    kept = tuple(spec for spec in specs if not _is_esi_anchor_universe_target(spec))
+    return kept, _esi_target_evidence(kept, left_out=left_out, reason=reason)
+
+
+def _esi_target_left_out(build_dir: Path) -> str | None:
+    """Why a build calibrated without BEA's employer premium target, or None.
+
+    Read from the build's ``esi_premiums.json``. A build without the file, or
+    with one from before the target existed, names no target left out.
+    """
+
+    path = Path(build_dir) / US_RELEASE_GATE_EVIDENCE_FILES["esi_premiums"]
+    if not path.is_file():
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    target = payload.get("calibration_target") if isinstance(payload, dict) else None
+    if not isinstance(target, dict) or not target.get("left_out"):
+        return None
+    return str(target.get("reason"))
 
 
 class _ReformIncomeTaxCache:
@@ -12530,6 +12612,7 @@ def _materialize_target_frame_and_rows(
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
     target_compilation_workers: _TargetCompilationPooling | None = None,
+    esi_scale_factor: float | None = None,
 ) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]]:
     """Compile ``target_specs`` on ``base_frame``: the base pass's household
     target values, then each requested JCT reform's change in household
@@ -12683,7 +12766,9 @@ def _materialize_target_frame_and_rows(
             )
         del base_income_tax_household
         jct_reform_families_simulated = len(to_compile)
-    _add_esi_anchor_universe_rows(base_frame, target_specs, target_rows)
+    _add_esi_anchor_universe_rows(
+        base_frame, target_specs, target_rows, scale_factor=esi_scale_factor
+    )
     rows = target_rows.finish()
 
     # The target frame shares every column with base_frame, as a target cache
@@ -20857,6 +20942,13 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
                 f"({', '.join(weight_evidence)}, microcosm#568), so it cannot be "
                 "certified at the certified tier."
             )
+        left_out_reason = _esi_target_left_out(record.build_dir)
+        if left_out_reason is not None:
+            raise SystemExit(
+                f"Build {record.build} calibrated without BEA's employer premium "
+                "target under --allow-esi-premium-gaps (microcosm#2345), so it "
+                f"cannot be certified at the certified tier: {left_out_reason}"
+            )
     dirty = _git_dirty_paths(excluding=record.release_root)
     if dirty:
         raise SystemExit(
@@ -20996,14 +21088,17 @@ def _print_built_result(
     artifact_root: Path,
     build_record: Path,
     release_gate_failures: Sequence[str] = (),
+    esi_target_left_out: str | None = None,
     sample: bool = False,
 ) -> None:
     """Print the finished build and the commands that certify it.
 
     A build that failed a release gate is printed too, so its H5 can be
     evaluated, with the failures that stop its certification at the
-    certified tier. A sample build (``--sample-receipt``) is printed with no
-    command, since no tier certifies it.
+    certified tier. So is one that calibrated without BEA's employer premium
+    target, with ``esi_target_left_out``, the reason. A sample build
+    (``--sample-receipt``) is printed with no command, since no tier certifies
+    it.
 
     A build is not publishable until it is certified: certification runs the
     release's post-export checks on the written H5, places the build in the
@@ -21040,8 +21135,14 @@ def _print_built_result(
             {
                 "build": build,
                 "certified": False,
-                "certifiable_as_certified": not release_gate_failures,
+                "certifiable_as_certified": not release_gate_failures
+                and esi_target_left_out is None,
                 "release_gate_failures": list(release_gate_failures),
+                **(
+                    {}
+                    if esi_target_left_out is None
+                    else {"esi_target_left_out": esi_target_left_out}
+                ),
                 "build_record": str(build_record),
                 "build_dir": str(build_dir),
                 "artifact_root": str(artifact_root),
@@ -23751,9 +23852,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="esi_premiums_input_gate",
         telemetry_message="ESI premium signal gate failed on the base.",
     )
+    esi_target_evidence = _esi_target_evidence(target_specs)
     if args.allow_esi_premium_gaps:
-        target_specs = _without_unproven_esi_anchor_universe_target(
-            target_specs, esi_premiums_base_gate
+        target_specs, esi_target_evidence = _without_unpriced_esi_target(
+            target_specs, base_frame
         )
         active_target_registry = TargetRegistry(target_specs, country="us")
     degenerate_input_context = EvidenceContext(
@@ -25200,7 +25302,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         esi_premiums_path.write_text(
             json.dumps(
                 {
-                    "schema_version": 3,
+                    "schema_version": 4,
                     "enforced": not args.allow_esi_premium_gaps
                     and not _national_lets_through("us_national_esi_premiums_anchor"),
                     "esi_premiums": {
@@ -25208,6 +25310,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "failures": list(esi_premiums_anchor_gate.failures),
                         "details": dict(esi_premiums_anchor_gate.details),
                     },
+                    "calibration_target": esi_target_evidence,
                     "anchor_feed": _esi_anchor_feed_evidence(
                         esi_anchor_feed_mismatches,
                         enforced=not (
@@ -25573,6 +25676,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         artifact_root=artifact_root,
         build_record=build_record_path,
         release_gate_failures=terminal_gate_failures if build_refusal else (),
+        esi_target_left_out=esi_target_evidence["reason"],
         sample=args.sample is not None,
     )
     if build_refusal is not None:
@@ -25668,8 +25772,10 @@ class _PreparedComparison:
     targets from, each held to the digest the build recorded;
     ``age_targets``, ``allow_unaged_dollar_targets`` and
     ``maximum_microsim_batch_size`` are the build's target-period options and
-    batch size. (A plain class, for the reason
-    :class:`_RecordedCalibrationResult` gives.)
+    batch size. ``leave_out_employer_premium_target`` says that the build
+    compared with lacks the columns of BEA's employer premium target, so
+    neither build is scored on it (microcosm#2345). (A plain class, for the
+    reason :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -25682,6 +25788,7 @@ class _PreparedComparison:
         age_targets: bool,
         allow_unaged_dollar_targets: bool,
         maximum_microsim_batch_size: int,
+        leave_out_employer_premium_target: bool = False,
     ) -> None:
         self.build = build
         self.dataset = Path(dataset)
@@ -25690,6 +25797,7 @@ class _PreparedComparison:
         self.age_targets = bool(age_targets)
         self.allow_unaged_dollar_targets = bool(allow_unaged_dollar_targets)
         self.maximum_microsim_batch_size = int(maximum_microsim_batch_size)
+        self.leave_out_employer_premium_target = bool(leave_out_employer_premium_target)
 
 
 def _prepare_certification_comparison(
@@ -25707,6 +25815,14 @@ def _prepare_certification_comparison(
     records the crosswalk it was built with must name the build's: the
     scoring tool refuses any other, and this reads only the H5's attributes,
     so the refusal comes before the post-export checks.
+
+    BEA's employer premium target reads columns of the ``meps_esi_premiums``
+    stage (microcosm#2345). The build being certified must hold them, and one
+    that doesn't, or that calibrated without the target because its base gave
+    no row, is refused here, not hours later by the scoring tool. A build of
+    the national release from before the stage lacks them, so the target then
+    leaves the registry that both builds are scored on, which the scorecard
+    records.
     """
 
     feed = certification.ledger_facts or record.ledger_facts_path
@@ -25723,6 +25839,20 @@ def _prepare_certification_comparison(
         record.source_coverage["congressional_district_vintage_crosswalk"],
         default=default_congressional_district_vintage_crosswalk_path(),
     )
+    missing = _missing_esi_premium_columns(
+        record.artifact_root / record.dataset_filename
+    )
+    unpriced = (
+        f"its H5 lacks {', '.join(missing)}"
+        if missing
+        else _esi_target_left_out(record.build_dir)
+    )
+    if unpriced is not None:
+        raise RuntimeError(
+            f"Build {record.build} cannot be scored on the targets of its own feed, "
+            f"which hold BEA's employer premium total (microcosm#2345): {unpriced}. "
+            "Build it again on a base with the meps_esi_premiums stage."
+        )
     dataset, build = resolve_us_comparison_build(
         candidate_build=record.build,
         candidate_sha256=str(record.payload["files"]["dataset"]["sha256"]),
@@ -25735,11 +25865,19 @@ def _prepare_certification_comparison(
         _assert_cd_vintage_support_matches(
             dataset, record.source_coverage["congressional_district_vintage_crosswalk"]
         )
+    missing_from_comparison = _missing_esi_premium_columns(dataset)
     print(
         f"Certification compares {record.build} with {build.release}@{build.build} "
         f"({build.selection} build, H5 SHA-256 {build.sha256}).",
         flush=True,
     )
+    if missing_from_comparison:
+        print(
+            f"{build.release}@{build.build} lacks "
+            f"{', '.join(missing_from_comparison)}, so neither build is scored on "
+            "BEA's employer premium target (microcosm#2345).",
+            flush=True,
+        )
     settings = record.settings
     return _PreparedComparison(
         build=build,
@@ -25749,6 +25887,7 @@ def _prepare_certification_comparison(
         age_targets=settings["age_targets"],
         allow_unaged_dollar_targets=settings["allow_unaged_dollar_targets"],
         maximum_microsim_batch_size=settings["maximum_microsim_batch_size"],
+        leave_out_employer_premium_target=bool(missing_from_comparison),
     )
 
 
@@ -25799,6 +25938,11 @@ def _head_to_head_command(
         ),
         "--maximum-microsim-batch-size",
         str(comparison.maximum_microsim_batch_size),
+        *(
+            ["--leave-out-employer-premium-target"]
+            if comparison.leave_out_employer_premium_target
+            else []
+        ),
         "--out-prefix",
         str(out_prefix),
     ]
@@ -25884,6 +26028,9 @@ def _score_against_comparison_build(
         ),
         "age_targets": comparison.age_targets,
         "allow_unaged_dollar_targets": comparison.allow_unaged_dollar_targets,
+        "leave_out_employer_premium_target": (
+            comparison.leave_out_employer_premium_target
+        ),
         "soi_population": "filers",
         "microcosm_commit": certification.commit,
     }

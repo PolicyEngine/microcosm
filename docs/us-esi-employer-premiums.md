@@ -612,15 +612,24 @@ below BEA, inside the gate's 5%.
 - **Which year.** The feed has BEA's values for 2023, 2024 and 2025. Only the
   release period's own fact compiles (`_bea_reference_from_fact`): an older one
   never stands in for it, and none is aged. The release tool already refuses a
-  feed whose three values differ from the stage's anchor.
+  feed whose three values differ from the stage's anchor. A 2026 build stops
+  until BEA publishes that year's value and both the feed and the stage's anchor
+  carry it.
 - **Where the values are computed.** The release tool computes the target's row
   once, on the whole base frame, because a household batch may hold no employed
   policyholder to read the scale factor from (`_add_esi_anchor_universe_rows`).
   A frame without the column or the raw ASEC fields has no row, and the build
   stops on the dropped target.
-- **The waiver.** Under `--allow-esi-premium-gaps`, a base that fails the signal
-  gate calibrates without the target, so the flag still lets a diagnostic build
-  finish.
+- **The waiver.** Under `--allow-esi-premium-gaps`, a base that can't give the
+  row, such as one from before the stage, calibrates without the target, so the
+  flag still lets a diagnostic build finish. A base that fails the signal gate
+  and still gives the row keeps the target. `esi_premiums.json` says which under
+  `calibration_target`, with the reason for a target left out, and the certified
+  tier refuses such a build.
+- **Certification's comparison.** The scoring tool prices the target in
+  household slices, with the scale factor of the whole file. When the build
+  compared with is from before the stage, neither build is scored on the target
+  ("The comparison" in `docs/us-release-build-rule.md`).
 - **Which builds.** The national builds, in both target modes. The ACS local
   lane binds no national target.
 

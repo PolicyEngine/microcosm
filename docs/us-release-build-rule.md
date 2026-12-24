@@ -104,8 +104,20 @@ A US national build and its certification are two steps (microcosm#1585 item
   scored, including any the build's `--target-surface` left out of
   calibration, but not FSA's student loan targets, which only a
   `--scf-education-debt` build compiles: the scoring tool takes no option that
-  adds or removes targets. It reports each build's weighted loss and how many
-  targets each fits more closely.
+  adds them. It reports each build's weighted loss and how many targets each
+  fits more closely.
+  - **BEA's employer premium target** (microcosm#2345) reads columns that the
+    `meps_esi_premiums` stage makes. A build of the national release from
+    before the stage, such as `populace-us-2024-spm-20260915`, lacks them, and
+    the scoring tool refuses a file that can't give every target. So before
+    anything is scored, certification reads the column names of both H5s. If
+    the build it compares with lacks any of these columns, neither build is
+    scored on this one target (`--leave-out-employer-premium-target`), and the
+    scorecard and the certification record's `comparison_summary` name it, with
+    the reason, in `left_out_targets`. The scoring tool checks the same columns
+    and refuses the option otherwise. The build being certified must hold them:
+    one that doesn't, or that calibrated without the target, is refused at
+    either tier.
   - **Where it runs.** On the shared worker pool with the post-export checks'
     worker count, per-worker memory cap and replacement interval. A worker
     holds one household slice at a time, read from a file in the post-export
@@ -165,8 +177,8 @@ A US national build and its certification are two steps (microcosm#1585 item
     declares the scorecard, and the release contract then requires the
     record to name it. The scorecard is kept in
     `<out>/certification_comparison/`, and a rerun reuses it when it scored
-    the same two builds, feed, crosswalk and target options at the same
-    commit.
+    the same two builds, feed, crosswalk and target options, the option above
+    included, at the same commit.
   - **Failures.** A failure to download, check or score stops certification
     before the manifests, and is not added to `certification_failures.json`.
 - **The tier** (microcosm#1585 item 11). A build is just a build, with no

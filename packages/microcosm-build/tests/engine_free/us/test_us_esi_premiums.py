@@ -64,6 +64,8 @@ from microcosm.build.us_runtime.asec_census_person_columns import (
 from microcosm.build.us_runtime.esi_premiums import (
     meps_ic_private_active_employer_totals,
     refuse_unassigned_us_esi_premiums,
+    us_esi_anchor_missing_columns,
+    us_esi_anchor_scale_factor,
     us_esi_anchor_universe_premiums,
 )
 from microcosm.build.us_runtime.release_input_coverage import (
@@ -1163,6 +1165,28 @@ class TestAnchorUniversePremiums:
         frame = frame.with_columns("person", **{EMPLOYER: 0.0})
         with pytest.raises(SourceRuntimeError, match="scale factor"):
             us_esi_anchor_universe_premiums(frame)
+        with pytest.raises(SourceRuntimeError, match="scale factor"):
+            us_esi_anchor_scale_factor(frame)
+        # As a part of a file, it takes the file's factor.
+        whole = us_esi_anchor_universe_premiums(frame, scale_factor=2.0)
+        half = us_esi_anchor_universe_premiums(frame, scale_factor=1.0)
+        assert half[0] > 0 and half[1] == 0
+        assert list(whole) == list(2.0 * half)
+
+    def test_a_files_own_factor_changes_no_value(self) -> None:
+        frame = _run(_realistic_rows(), weights=np.linspace(10, 900, 400))
+        np.testing.assert_array_equal(
+            us_esi_anchor_universe_premiums(
+                frame, scale_factor=us_esi_anchor_scale_factor(frame)
+            ),
+            us_esi_anchor_universe_premiums(frame),
+        )
+
+    def test_the_missing_columns_are_the_ones_the_total_reads(self) -> None:
+        needed = (EMPLOYER, *US_ESI_PREMIUMS_REQUIRED_SOURCE_COLUMNS)
+        assert us_esi_anchor_missing_columns([*needed, "age"]) == ()
+        assert us_esi_anchor_missing_columns(["age"]) == needed
+        assert us_esi_anchor_missing_columns(needed[1:]) == (EMPLOYER,)
 
     @pytest.mark.parametrize(
         "column",

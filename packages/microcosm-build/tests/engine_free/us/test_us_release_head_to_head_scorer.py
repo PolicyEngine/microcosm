@@ -16,6 +16,7 @@ from functools import cache
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.us_runtime import with_us_esi_premium_inputs
 from microcosm.build.us_runtime.household_batch_files import (
     HouseholdBatchFileError,
     HouseholdBatchFiles,
@@ -55,7 +56,9 @@ def test_scorecard_code_citations_resolve() -> None:
             assert name in definitions(path), f"{key} cites missing {citation}"
 
 
-def test_head_to_head_signature_has_no_target_membership_switches() -> None:
+def test_head_to_head_signature_has_one_target_membership_switch() -> None:
+    """``leave_out_employer_premium_target``, which the tool refuses unless the
+    incumbent lacks the target's columns (microcosm#2345)."""
     module = _load_head_to_head_module()
 
     assert set(inspect.signature(module.score_head_to_head).parameters) == {
@@ -66,6 +69,7 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
         "soi_population",
         "allow_unaged_dollar_targets",
         "congressional_district_vintage_crosswalk",
+        "leave_out_employer_premium_target",
         "maximum_microsim_batch_size",
         "workers",
         "worker_max_slices",
@@ -1839,8 +1843,10 @@ def test_sequential_cli_matches_origin_main_household_scoring(
     json_documents = []
     markdown_documents = []
 
-    def baseline(*args, soi_population, **kwargs):
+    def baseline(*args, soi_population, esi_scale_factor, **kwargs):
         assert soi_population == "filers"
+        # The fixture's registry has no employer premium target.
+        assert esi_scale_factor is None
         return origin_main_scorer(*args, **kwargs)
 
     for label, scorer in (
@@ -2115,3 +2121,213 @@ def test_head_to_head_soi_population_reaches_both_artifacts_and_reports(
         }
     assert population in prefix.with_suffix(".md").read_text()
     assert json.loads(capsys.readouterr().out)["soi_population"] == population
+
+
+# ---------------------------------------------------------------------------
+# BEA's employer premium target (microcosm#2345)
+# ---------------------------------------------------------------------------
+
+
+def _with_employer_premiums(frame):
+    """The tiny frame after the premium stage: household 1 holds a worker's
+    policy, and household 2 a retiree's and no worker's."""
+
+    frame = frame.with_columns(
+        "person",
+        NOW_OWNGRP=np.asarray([1, 1]),
+        NOW_HIPAID=np.asarray([2, 2]),
+        NOW_GRPFTYP=np.asarray([2, 2]),
+        NOW_GRPFTYP2=np.asarray([3, 3]),
+        PEMLR=np.asarray([1, 5]),
+        NOEMP=np.asarray([6, 0]),
+        PEIO1COW=np.asarray([4, 0]),
+    )
+    return with_us_esi_premium_inputs(frame, seed=0, time_period=2024)
+
+
+def _employer_premium_scoring(module, monkeypatch, tmp_path, *, before_the_stage=()):
+    """Score two files on a returns target and BEA's employer premium target.
+
+    Target compilation, the yardstick and the column check are the tool's own;
+    the engine, the feed and the loader are stand-ins. ``before_the_stage``
+    names the files without the premium stage's columns. Returns the files'
+    frames and a function that runs the command on them.
+    """
+
+    from test_support.microcosm_build import (
+        us_batched_target_materialization as helpers,
+    )
+
+    release = module.release
+    materialize = release._materialize_target_frame_and_rows
+    _patch_release_seams(module, monkeypatch)
+    monkeypatch.setattr(release, "_materialize_target_frame_and_rows", materialize)
+    _install_soi_fixture_engine(module, monkeypatch)
+    monkeypatch.setattr(module, "WorkerPool", _in_process_pool())
+
+    frames = {}
+    for name, weights in (("incumbent", [10.0, 20.0]), ("candidate", [25.0, 5.0])):
+        frame = _tiny_frame(measure_values=(100.0, 300.0)).with_columns(
+            "tax_unit",
+            would_file_taxes_voluntarily=[True, False],
+            takes_up_aca_if_eligible=[False, False],
+        )
+        if name not in before_the_stage:
+            frame = _with_employer_premiums(frame)
+        frames[name] = frame.with_weights(
+            "household",
+            Weights(np.asarray(weights), WeightKind.CALIBRATED),
+            mass="conserve",
+        )
+        with pd.HDFStore(tmp_path / f"{name}.h5", mode="w") as store:
+            for entity in ("person", "household"):
+                columns = frames[name].table(entity).columns
+                store.put(entity, pd.DataFrame({column: [0.0] for column in columns}))
+
+    def load(path, **kwargs):
+        artifact = _fixture_artifact(
+            module,
+            sha256=("a" if path.stem == "incumbent" else "b") * 64,
+            measure_values=(100.0, 300.0),
+        )
+        return replace(artifact, frame=frames[path.stem])
+
+    registry = TargetRegistry(
+        [
+            helpers._soi("returns", "count"),
+            helpers._spec(
+                "employer_premiums",
+                "bea",
+                {
+                    "materializer": release.ESI_ANCHOR_UNIVERSE_MATERIALIZER,
+                    "measure_mode": "sum",
+                },
+            ),
+        ],
+        country="us",
+    )
+    facts, crosswalk = tmp_path / "facts.jsonl", tmp_path / "crosswalk.csv"
+    facts.write_text("{}")
+    crosswalk.write_text("fixture")
+    monkeypatch.setattr(module, "load_artifact", load)
+    for seam, stand_in in {
+        "load_ledger_consumer_artifact": lambda path: SimpleNamespace(facts=()),
+        "load_congressional_district_vintage_crosswalk": lambda path: None,
+        "compile_us_fiscal_target_registry": lambda facts, **options: registry,
+        "_national_gate_verdict": lambda *_: SimpleNamespace(passed=True, failures=()),
+        "_git_output": lambda *_: "f" * 40,
+        "_package_or_workspace_version": lambda name: "fixture",
+    }.items():
+        monkeypatch.setattr(release, seam, stand_in)
+    prefix = tmp_path / "score"
+
+    def score(*options):
+        arguments = {
+            "--incumbent": tmp_path / "incumbent.h5",
+            "--candidate": tmp_path / "candidate.h5",
+            "--ledger-facts": facts,
+            "--congressional-district-vintage-crosswalk": crosswalk,
+            # One household a slice, so a slice holds the retiree's policy alone.
+            "--maximum-microsim-batch-size": 1,
+            "--out-prefix": prefix,
+        }
+        argv = [str(item) for pair in arguments.items() for item in pair]
+        assert module.main([*argv, *options]) == 0
+        return json.loads(prefix.with_suffix(".json").read_text())
+
+    return frames, score
+
+
+@pytest.mark.parametrize("workers", ["1", "2"])
+def test_a_slice_of_a_retirees_policy_alone_takes_the_files_scale_factor(
+    monkeypatch, tmp_path, workers
+) -> None:
+    """The scorer's estimate is the total that the release gate reports for the
+    whole file, though its last slice holds no worker's policy."""
+
+    module = _load_head_to_head_module()
+    frames, score = _employer_premium_scoring(module, monkeypatch, tmp_path)
+
+    report = score("--workers", workers)
+
+    registry = report["yardstick"]["fiscal_registry"]
+    assert registry["leave_out_employer_premium_target"] is False
+    assert registry["left_out_targets"] == []
+    totals = []
+    for name, frame in frames.items():
+        rows = report["artifacts"][name]["fiscal"]["targets"]
+        actual = {row["name"]: row["actual"] for row in rows}["employer_premiums"]
+        gate = module.release.us_esi_premiums_anchor_gate(frame, time_period=2024)
+        assert actual == pytest.approx(
+            gate.details["anchor_universe_employer_total"], rel=1e-12
+        )
+        totals.append(actual)
+    assert totals[0] != pytest.approx(totals[1], rel=1e-3)
+
+
+@pytest.mark.parametrize("lacking", ["incumbent", "candidate"])
+def test_a_file_without_the_premium_columns_is_refused(
+    monkeypatch, tmp_path, lacking
+) -> None:
+    module = _load_head_to_head_module()
+    _, score = _employer_premium_scoring(
+        module, monkeypatch, tmp_path, before_the_stage=(lacking,)
+    )
+    with pytest.raises(
+        ValueError,
+        match=f"{lacking} cannot be scored on BEA's employer premium target: .*lacks",
+    ):
+        score()
+
+
+def test_the_employer_premium_target_is_left_out_for_both_files_and_recorded(
+    monkeypatch, tmp_path
+) -> None:
+    module = _load_head_to_head_module()
+    _, score = _employer_premium_scoring(
+        module, monkeypatch, tmp_path, before_the_stage=("incumbent",)
+    )
+
+    report = score("--leave-out-employer-premium-target")
+
+    registry = report["yardstick"]["fiscal_registry"]
+    assert registry["leave_out_employer_premium_target"] is True
+    assert registry["target_count"] == 1
+    [left_out] = registry["left_out_targets"]
+    assert left_out["name"] == "employer_premiums"
+    assert "employer_sponsored_insurance_premiums, NOW_OWNGRP" in left_out["reason"]
+    for name in ("incumbent", "candidate"):
+        rows = report["artifacts"][name]["fiscal"]["targets"]
+        assert [row["name"] for row in rows] == ["returns"]
+    markdown = (tmp_path / "score.md").read_text()
+    assert "Left out for both artifacts: `employer_premiums`, because" in markdown
+
+
+@pytest.mark.parametrize(
+    ("before_the_stage", "refusal"),
+    [
+        # Nothing to leave out: the incumbent can be scored on the target.
+        ((), "incumbent.h5 holds them all"),
+        (("candidate",), "incumbent.h5 holds them all"),
+        # A new build must give the target.
+        (("incumbent", "candidate"), "candidate.h5 lacks employer_sponsored"),
+    ],
+)
+def test_the_employer_premium_target_is_left_out_for_an_old_incumbent_alone(
+    monkeypatch, tmp_path, before_the_stage, refusal
+) -> None:
+    module = _load_head_to_head_module()
+    _, score = _employer_premium_scoring(
+        module, monkeypatch, tmp_path, before_the_stage=before_the_stage
+    )
+
+    def load(path, **kwargs):
+        pytest.fail("a file was loaded for a refused option")
+
+    monkeypatch.setattr(module, "load_artifact", load)
+    with pytest.raises(ValueError, match=refusal):
+        score("--leave-out-employer-premium-target")
+    manifest = tmp_path / "pool.manifest.json"
+    manifest.write_text("{}")
+    with pytest.raises(ValueError, match="not the pool manifest"):
+        module._employer_premium_target_reason(manifest, None)

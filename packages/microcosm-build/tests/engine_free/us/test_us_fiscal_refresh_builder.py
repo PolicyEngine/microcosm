@@ -853,6 +853,26 @@ def test_a_build_prints_the_commands_that_certify_it_at_either_tier(
     assert "release" not in printed and "release_dir" not in printed
 
 
+def test_a_build_without_beas_employer_premium_target_prints_the_reason(
+    capsys, tmp_path: Path
+) -> None:
+    """The certified tier refuses it (microcosm#2345), so the build doesn't
+    print that it can be certified there."""
+    builder = _load_builder_module()
+    for reason in ("no column", None):
+        builder._print_built_result(
+            build="populace-us-2024-fixture-build",
+            release_root=tmp_path,
+            build_dir=tmp_path / "build",
+            artifact_root=tmp_path / "artifacts",
+            build_record=tmp_path / builder.US_BUILD_RECORD_FILENAME,
+            esi_target_left_out=reason,
+        )
+        printed = json.loads(capsys.readouterr().out)
+        assert printed["certifiable_as_certified"] is (reason is None)
+        assert printed.get("esi_target_left_out") == reason
+
+
 def test_certification_is_the_shared_certification_command() -> None:
     """One command certifies a US or a UK build, tools/certify_build.py
     (tracker task 7b · 6): US certification runs under its name, and nothing
@@ -8556,8 +8576,10 @@ def _run_green_register_release(
     assert captured["esi_premiums_anchor_periods"] == [builder.PERIOD]
     signal_evidence = {"evaluated": True, "passed": True, "failures": []}
     assert json.loads((release_dir / "esi_premiums.json").read_text()) == {
-        "schema_version": 3,
+        "schema_version": 4,
         "enforced": True,
+        # This registry has no employer premium target (microcosm#2345).
+        "calibration_target": {"in_calibration": [], "left_out": [], "reason": None},
         "esi_premiums": {
             "passed": True,
             "failures": [],
@@ -24171,11 +24193,13 @@ def _build_record_fixture(
     staging_settings=None,
     stage_resource_use=None,
     sample=None,
+    esi_premiums=None,
 ) -> tuple[Path, dict]:
     """A minimal finished build: the files certification reads, and its record.
 
     Its gate evidence is two of the build's files; the build wrote no ESI
-    premium evidence, and the smoke's is certification's to write.
+    premium evidence unless ``esi_premiums`` gives it, and the smoke's is
+    certification's to write.
     ``stage_resource_use``, when given, is what the build run recorded of its
     stages' memory and CPU use.
     """
@@ -24193,6 +24217,8 @@ def _build_record_fixture(
     (release_dir / "us_ssi_take_up.json").write_text('{"bands": []}')
     (release_dir / "input_coverage.json").write_text('{"passed": true}')
     (release_dir / "stored_inputs.json").write_text('{"passed": true}')
+    if esi_premiums is not None:
+        (release_dir / "esi_premiums.json").write_text(json.dumps(esi_premiums))
     gate = builder.GateResult(
         name="target_profile",
         passed=False,
@@ -24970,6 +24996,50 @@ def test_certify_main_refuses_a_build_that_wrote_failed_weight_evidence(
     (build_dir / builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME).write_bytes(b"w")
 
     with pytest.raises(SystemExit, match="weight evidence a build writes when its"):
+        builder.certify_main([str(path.parent)])
+    assert certified == []
+
+
+@pytest.mark.parametrize(
+    ("target", "certifies"),
+    [
+        (
+            {"in_calibration": [], "left_out": ["bea_total"], "reason": "no column"},
+            False,
+        ),
+        ({"in_calibration": ["bea_total"], "left_out": [], "reason": None}, True),
+        # Evidence from before the target existed.
+        (None, True),
+    ],
+)
+def test_the_certified_tier_refuses_a_build_without_beas_employer_premium_target(
+    tmp_path: Path, monkeypatch, target, certifies
+) -> None:
+    """microcosm#2345: --allow-esi-premium-gaps can leave the target out of the
+    calibration; the build says so in esi_premiums.json, and the certified tier
+    refuses it, though it recorded no failed gate."""
+    builder = _load_builder_module()
+    evidence = {"enforced": False}
+    if target is not None:
+        evidence["calibration_target"] = target
+    path, _ = _build_record_fixture(builder, tmp_path, esi_premiums=evidence)
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    _stub_certify_telemetry(builder, monkeypatch)
+    certified: list[object] = []
+    monkeypatch.setattr(
+        builder,
+        "_certify_us_build",
+        lambda record, *, certification, telemetry, **options: certified.append(record),
+    )
+
+    if certifies:
+        builder.certify_main([str(path.parent)])
+        assert len(certified) == 1
+        return
+    with pytest.raises(
+        SystemExit, match="calibrated without BEA's employer premium target .*no column"
+    ):
         builder.certify_main([str(path.parent)])
     assert certified == []
 

@@ -251,6 +251,7 @@ def test_a_kept_scorecard_is_reused_only_when_it_scored_the_same_inputs(
         {"crosswalk": "4" * 64},
         {"age_targets": False},
         {"allow_unaged_dollar_targets": True},
+        {"leave_out_employer_premium_target": True},
         {"soi_population": "all-tax-units"},
         {"microcosm_commit": "e" * 40},
     ):
@@ -269,6 +270,12 @@ def test_the_summary_keeps_the_scorecards_names() -> None:
     """The incumbent is the comparison build, the candidate the certified one."""
 
     assert comparison_summary(scorecard()) == SCORECARD_SUMMARY
+    # Targets that neither build was scored on ride with the reason.
+    left_out = [{"name": "bea_total", "period": 2024, "reason": "no column"}]
+    assert comparison_summary(scorecard(left_out_targets=left_out)) == {
+        **SCORECARD_SUMMARY,
+        "left_out_targets": left_out,
+    }
 
 
 def _comparison_build() -> USComparisonBuild:

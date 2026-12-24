@@ -16,6 +16,7 @@ from microcosm.build.ledger_cells import (
     LedgerCellConflictError,
     LedgerRowConflictError,
 )
+from microcosm.build.source_runtime import SourceRuntimeError
 from microcosm.build.target_invariants import TargetInvariantError
 from microcosm.build.us_runtime import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
@@ -23,6 +24,7 @@ from microcosm.build.us_runtime import (
     esi_premiums,
     source_vintage,
     target_loss_weights,
+    us_release_target_parity_gate,
 )
 from microcosm.build.us_runtime.fiscal_targets import ESI_ANCHOR_UNIVERSE_MATERIALIZER
 from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
@@ -3455,7 +3457,8 @@ def _compile_with_employer_health_facts(*years: int, target_period: int = 2024):
     )
 
 
-@pytest.mark.parametrize("target_period", [2023, 2024, 2025])
+# The packaged JCT facts are of 2024, so no whole registry compiles for 2023.
+@pytest.mark.parametrize("target_period", [2024, 2025])
 def test_bea_employer_health_premiums_add_one_target_of_the_release_period(
     target_period,
 ) -> None:
@@ -3485,6 +3488,46 @@ def test_bea_employer_health_premiums_add_one_target_of_the_release_period(
     assert spec.metadata["target_role"] == "nipa_employer_health_premiums"
     # The exported input holds only the employed policyholders' part.
     assert "base_variable" not in spec.metadata
+
+
+@pytest.mark.parametrize("target_period", [2023, 2024, 2025])
+def test_bea_employer_health_facts_bind_in_their_own_year_alone(target_period) -> None:
+    """Of the feed's three years, the binder takes the target period's fact."""
+
+    bound = [
+        reference
+        for fact in _employer_health_facts(2023, 2024, 2025)
+        if (
+            reference := fiscal_targets._bea_reference_from_fact(
+                fact, target_period=target_period
+            )
+        )
+        is not None
+    ]
+    assert [reference.name for reference in bound] == [
+        f"bea_nipa.cy{target_period}.private_group_health_insurance.b4923c.amount"
+    ]
+    assert bound[0].metadata["source_period"] == str(target_period)
+
+
+def test_a_build_of_a_year_without_a_bea_value_stops() -> None:
+    """BEA has no value for 2026 yet, and no older one stands in for it. The
+    premium stage then refuses the year, and the release's target-parity gate
+    refuses a registry without the target."""
+
+    for fact in _employer_health_facts(2023, 2024, 2025):
+        assert fiscal_targets._bea_reference_from_fact(fact, target_period=2026) is None
+    with pytest.raises(SourceRuntimeError, match="anchor for 2026"):
+        esi_premiums._anchor(2026)
+
+    def refused(registry) -> bool:
+        return any(
+            failure.startswith("bea_nipa.private_group_health_insurance: ")
+            for failure in us_release_target_parity_gate(registry).failures
+        )
+
+    assert refused(_compile_with_employer_health_facts())
+    assert not refused(_compile_with_employer_health_facts(2024))
 
 
 @pytest.mark.parametrize(

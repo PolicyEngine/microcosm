@@ -17,8 +17,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import (
+    US_ESI_EMPLOYER_PREMIUM_COLUMN,
+    US_ESI_PREMIUMS_REQUIRED_SOURCE_COLUMNS,
+)
 from microcosm.build.worker_pool import WorkerPoolSettings
 from test_support.microcosm_build.us_certification_comparison import (
     CERTIFIED_BUILD,
@@ -256,6 +261,7 @@ def test_preparing_checks_the_feed_and_crosswalk_and_downloads_the_build(
         return {}
 
     monkeypatch.setattr(builder, "_read_cd_vintage_support_provenance", provenance)
+    monkeypatch.setattr(builder, "_missing_esi_premium_columns", lambda h5_path: ())
     certification = _certification(builder, tmp_path, reference_build=EARLIER_BUILD)
 
     prepared = builder._prepare_certification_comparison(record, certification)
@@ -271,13 +277,14 @@ def test_preparing_checks_the_feed_and_crosswalk_and_downloads_the_build(
     assert prepared.dataset == downloaded
     assert prepared.ledger_facts == Path(record.ledger_facts_path)
     assert prepared.crosswalk == tmp_path / "crosswalk.csv"
-    # The build's target-period options; the scoring tool takes no option
-    # that adds or removes targets, so --scf-education-debt has none here.
+    # The build's target-period options; the scoring tool takes no option for
+    # the student loan targets, so --scf-education-debt has none here.
     assert (
         prepared.age_targets,
         prepared.allow_unaged_dollar_targets,
         prepared.maximum_microsim_batch_size,
     ) == (True, False, 2000)
+    assert prepared.leave_out_employer_premium_target is False
 
     # --ledger-facts replaces the recorded path, held to the same digest.
     moved = tmp_path / "moved.jsonl"
@@ -326,6 +333,7 @@ def test_a_comparison_build_with_another_crosswalk_is_refused_before_scoring(
         "resolve_us_comparison_build",
         lambda **_options: (downloaded, _comparison_build(builder)),
     )
+    monkeypatch.setattr(builder, "_missing_esi_premium_columns", lambda h5_path: ())
     certification = _certification(builder, tmp_path)
     monkeypatch.setattr(
         builder,
@@ -343,6 +351,153 @@ def test_a_comparison_build_with_another_crosswalk_is_refused_before_scoring(
     )
     with pytest.raises(ValueError, match="crosswalk provenance mismatch"):
         builder._prepare_certification_comparison(record, certification)
+
+
+def _h5(path: Path, *, without: tuple[str, ...] = ()) -> Path:
+    """A US H5's person and household tables: the columns that BEA's employer
+    premium target reads, less ``without`` (microcosm#2345)."""
+
+    person = [
+        "person_id",
+        US_ESI_EMPLOYER_PREMIUM_COLUMN,
+        *(c for c in US_ESI_PREMIUMS_REQUIRED_SOURCE_COLUMNS if c != "state_fips"),
+    ]
+    with pd.HDFStore(path, mode="w") as store:
+        store.put(
+            "person", pd.DataFrame({c: [1.0] for c in person if c not in without})
+        )
+        store.put("household", pd.DataFrame({"household_id": [1.0], "state_fips": 6.0}))
+    return path
+
+
+_STAGE_COLUMNS = (
+    US_ESI_EMPLOYER_PREMIUM_COLUMN,
+    *(c for c in US_ESI_PREMIUMS_REQUIRED_SOURCE_COLUMNS if c != "state_fips"),
+)
+
+
+@pytest.mark.parametrize(
+    ("without", "left_out"),
+    [
+        # The current national build holds the stage's columns.
+        ((), False),
+        # It is from before the stage, as populace-us-2024-spm-20260915 is.
+        (_STAGE_COLUMNS, True),
+        # One missing column is enough: the target can't be measured.
+        (("NOW_OWNGRP",), True),
+    ],
+)
+def test_a_comparison_build_without_the_premium_columns_leaves_the_target_out(
+    builder, tmp_path: Path, monkeypatch, without, left_out
+) -> None:
+    """microcosm#2345: preparation decides it from both files' column names,
+    before anything is scored, and the scoring command carries the decision."""
+
+    record = _record(tmp_path, facts=b"facts", crosswalk=b"crosswalk")
+    _h5(record.artifact_root / DATASET_FILENAME)
+    downloaded = _h5(tmp_path / "downloaded.h5", without=without)
+    monkeypatch.setattr(
+        builder,
+        "resolve_us_comparison_build",
+        lambda **_options: (downloaded, _comparison_build(builder)),
+    )
+    monkeypatch.setattr(
+        builder, "_read_cd_vintage_support_provenance", lambda h5_path: {}
+    )
+
+    prepared = builder._prepare_certification_comparison(
+        record, _certification(builder, tmp_path)
+    )
+
+    assert prepared.leave_out_employer_premium_target is left_out
+    command = builder._head_to_head_command(
+        record, prepared, out_prefix=tmp_path / "scorecard"
+    )
+    assert command.count("--leave-out-employer-premium-target") == int(left_out)
+
+
+def test_a_new_build_without_the_premium_columns_is_refused_before_scoring(
+    builder, tmp_path: Path, monkeypatch
+) -> None:
+    """Only the build compared with may be from before the stage."""
+
+    record = _record(tmp_path, facts=b"facts", crosswalk=b"crosswalk")
+    _h5(record.artifact_root / DATASET_FILENAME, without=_STAGE_COLUMNS)
+
+    def resolve(**_options):
+        pytest.fail("the comparison build was downloaded for a refused build")
+
+    monkeypatch.setattr(builder, "resolve_us_comparison_build", resolve)
+    with pytest.raises(
+        RuntimeError, match=f"its H5 lacks {US_ESI_EMPLOYER_PREMIUM_COLUMN}, NOW_OWNGRP"
+    ):
+        builder._prepare_certification_comparison(
+            record, _certification(builder, tmp_path)
+        )
+    # So is one that holds them, and calibrated without the target.
+    _h5(record.artifact_root / DATASET_FILENAME)
+    (record.build_dir / "esi_premiums.json").write_text(
+        json.dumps(
+            {"calibration_target": {"left_out": ["bea_total"], "reason": "no factor"}}
+        )
+    )
+    with pytest.raises(RuntimeError, match="employer premium total .*: no factor"):
+        builder._prepare_certification_comparison(
+            record, _certification(builder, tmp_path)
+        )
+
+
+def test_a_file_whose_layout_hides_its_columns_is_read_through_pandas(
+    builder, tmp_path: Path
+) -> None:
+    path = _h5(tmp_path / "hidden.h5", without=("NOW_OWNGRP",))
+    with pd.HDFStore(path, mode="a") as store:
+        store.put("another_object", pd.Series([1.0]))
+    with pytest.raises(builder.StoredTableLayoutError):
+        builder.h5_stored_tables(path)
+    assert builder._missing_esi_premium_columns(path) == ("NOW_OWNGRP",)
+    # A flat file has no person or household table.
+    flat = tmp_path / "flat.h5"
+    with pd.HDFStore(flat, mode="w") as store:
+        store.put("employment_income", pd.Series([1.0]))
+    assert builder._missing_esi_premium_columns(flat) == (
+        *_STAGE_COLUMNS,
+        "state_fips",
+    )
+
+
+def test_certification_records_the_target_that_neither_build_was_scored_on(
+    builder, tmp_path: Path, monkeypatch
+) -> None:
+    record = _record(tmp_path, facts=b"facts", crosswalk=b"crosswalk")
+    certification = _certification(builder, tmp_path)
+    comparison = _prepared(builder, tmp_path, record)
+    comparison.leave_out_employer_premium_target = True
+    left_out = [{"name": "bea_total", "period": 2024, "reason": "no column"}]
+    commands, child = _child_scoring(
+        builder,
+        monkeypatch,
+        _matching_scorecard(
+            leave_out_employer_premium_target=True, left_out_targets=left_out
+        ),
+    )
+
+    def score():
+        return builder._score_against_comparison_build(
+            record,
+            comparison,
+            certification=certification,
+            post_export_pooling=None,
+            telemetry=None,
+        )
+
+    assert score()["summary"]["left_out_targets"] == left_out
+    assert "--leave-out-employer-premium-target" in commands[0]
+    # A scorecard that scored the target is not the one certification asked for.
+    comparison.leave_out_employer_premium_target = False
+    child["scorecard"] = _matching_scorecard(leave_out_employer_premium_target=True)
+    with pytest.raises(RuntimeError, match="scored other inputs than certification"):
+        score()
 
 
 def test_the_comparison_runs_on_certifications_pool_settings(builder) -> None:

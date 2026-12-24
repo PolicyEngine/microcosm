@@ -58,6 +58,12 @@ its identity is (context, measure, n_households), so equal-sized slices of
 one artifact would collide into one cache entry and poison each other
 (tools/build_us_fiscal_refresh_release.py:1717-1739).
 
+Both artifacts are scored on every target of the registry, and an artifact that
+cannot give one is refused. One option removes one target:
+``--leave-out-employer-premium-target`` drops BEA's employer premium total for
+both artifacts when the incumbent is from before the stage that makes its
+columns (microcosm#2345). The scorecard records the target and the reason.
+
 No gate, threshold, tolerance, or band is applied to the comparison: the
 output is evidence for the owner's flip decision, not a verdict.
 """
@@ -90,6 +96,7 @@ from microcosm.build.head_to_head import (
     ScoredTarget,
     compare_scored_targets,
 )
+from microcosm.build.source_runtime import SourceRuntimeError
 from microcosm.build.us_runtime.congressional_district_vintage import (
     CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR,
     CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
@@ -97,6 +104,7 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 from microcosm.build.us_runtime.engine_lifecycle import (
     temporary_engine_variable_modules,
 )
+from microcosm.build.us_runtime.esi_premiums import us_esi_anchor_scale_factor
 from microcosm.build.us_runtime.h5_io import (
     US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
     AuthenticatedPoolH5,
@@ -455,6 +463,8 @@ class _SliceWorkerState:
     chunk_ranges: tuple[tuple[int, int], ...]
     maximum_microsim_batch_size: int | None
     soi_population: str = "filers"
+    #: The whole artifact's :func:`_esi_scale_factor`.
+    esi_scale_factor: float | None = None
 
 
 def _positive_workers(value: str) -> int:
@@ -532,6 +542,15 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--congressional-district-vintage-crosswalk",
         type=Path,
         default=None,
+    )
+    parser.add_argument(
+        "--leave-out-employer-premium-target",
+        action="store_true",
+        help=(
+            "Score neither artifact on BEA's employer premium total. Refused "
+            "unless the incumbent H5 lacks the columns the target reads and "
+            "the candidate holds them (microcosm#2345)."
+        ),
     )
     parser.add_argument(
         "--workers",
@@ -906,14 +925,94 @@ def load_artifact(
     return artifact
 
 
+def _employer_premium_target_reason(incumbent: Path, candidate: Path | None) -> str:
+    """Why neither artifact is scored on BEA's employer premium total.
+
+    The option is for an incumbent from before the ``meps_esi_premiums`` stage
+    (microcosm#2345), so it is refused when the incumbent holds the columns the
+    target reads, and when the candidate lacks them: a new build must give the
+    target. Both are read from the files' column names, before anything is
+    compiled or loaded.
+    """
+
+    def missing(path: Path) -> tuple[str, ...]:
+        resolved = _resolved_artifact_path(path)
+        if resolved.suffix.lower() == ".json":
+            raise ValueError(
+                "--leave-out-employer-premium-target reads H5 files, not the pool "
+                f"manifest {resolved}."
+            )
+        return release._missing_esi_premium_columns(resolved)
+
+    missing_from_incumbent = missing(incumbent)
+    if not missing_from_incumbent:
+        raise ValueError(
+            "--leave-out-employer-premium-target is for an incumbent without the "
+            f"meps_esi_premiums stage's columns; {incumbent} holds them all."
+        )
+    if candidate is not None and (missing_from_candidate := missing(candidate)):
+        raise ValueError(
+            f"The candidate {candidate} lacks {', '.join(missing_from_candidate)}, "
+            "which BEA's employer premium target reads; only an incumbent may."
+        )
+    return (
+        "the incumbent is from before the meps_esi_premiums stage: its H5 lacks "
+        f"{', '.join(missing_from_incumbent)}"
+    )
+
+
+def _without_employer_premium_target(
+    registry: TargetRegistry, *, reason: str
+) -> tuple[TargetRegistry, list[dict[str, object]]]:
+    """``registry`` without BEA's employer premium total, and what left it."""
+
+    kept, left_out = [], []
+    for spec in registry.specs:
+        if release._is_esi_anchor_universe_target(spec):
+            left_out.append(
+                {"name": spec.name, "period": spec.period, "reason": reason}
+            )
+        else:
+            kept.append(spec)
+    return TargetRegistry(kept, country=registry.country), left_out
+
+
+def _esi_scale_factor(
+    frame: Frame, specs: Sequence, *, artifact_name: str
+) -> float | None:
+    """The scale factor of the whole artifact's employer premiums, or None.
+
+    BEA's employer premium target is priced slice by slice, and a slice may
+    hold a retiree's policy and no worker's, which gives no factor
+    (microcosm#2345). None when ``specs`` hold no such target. An artifact that
+    gives no factor is refused before its first slice is scored.
+    """
+
+    if not any(release._is_esi_anchor_universe_target(spec) for spec in specs):
+        return None
+    try:
+        return us_esi_anchor_scale_factor(frame)
+    except SourceRuntimeError as error:
+        raise ValueError(
+            f"{artifact_name} cannot be scored on BEA's employer premium target: "
+            f"{error}"
+        ) from error
+
+
 def compile_yardstick(
     *,
     ledger_facts: Path,
     age_targets: bool,
     allow_unaged_dollar_targets: bool,
     congressional_district_vintage_crosswalk: Path,
+    employer_premium_target_reason: str | None = None,
 ) -> FiscalYardstick:
-    """Compile the complete registry and loss vector exactly once."""
+    """Compile the complete registry and loss vector exactly once.
+
+    With ``employer_premium_target_reason``, BEA's employer premium total
+    leaves the registry before the loss weights are made, and the yardstick's
+    identity names it with that reason (microcosm#2345).
+    """
 
     ledger_facts = ledger_facts.expanduser().resolve()
     crosswalk = congressional_district_vintage_crosswalk.expanduser().resolve()
@@ -927,6 +1026,11 @@ def compile_yardstick(
             release.load_congressional_district_vintage_crosswalk(crosswalk)
         ),
     )
+    left_out_targets: list[dict[str, object]] = []
+    if employer_premium_target_reason is not None:
+        registry, left_out_targets = _without_employer_premium_target(
+            registry, reason=employer_premium_target_reason
+        )
     loss_weights = release._fiscal_target_loss_weights(registry)
     loss_basis = release._fiscal_target_loss_basis(registry, loss_weights)
     # The release's gate, through the gate battery's binding.
@@ -958,6 +1062,10 @@ def compile_yardstick(
         "target_period": release.PERIOD,
         "age_targets": age_targets,
         "allow_unaged_dollar_targets": allow_unaged_dollar_targets,
+        "leave_out_employer_premium_target": (
+            employer_premium_target_reason is not None
+        ),
+        "left_out_targets": left_out_targets,
         "target_profile_coverage": {
             "passed": profile_gate.passed,
             "failures": list(profile_gate.failures),
@@ -1084,6 +1192,7 @@ def _score_household_slice(
     slice_index: int,
     slice_count: int,
     maximum_microsim_batch_size: int | None,
+    esi_scale_factor: float | None = None,
 ) -> ScoredSlice:
     """Materialize, validate, and score one slice for either execution path."""
 
@@ -1105,6 +1214,7 @@ def _score_household_slice(
             refuse_population_aggregates=True if slice_count > 1 else None,
             target_materialization_cache_dir=None,
             target_materialization_cache_context=None,
+            esi_scale_factor=esi_scale_factor,
         )
     )
     _assert_nothing_dropped(
@@ -1202,6 +1312,7 @@ def _score_chunk_household_sliced(
     artifact_name: str,
     chunk_label: str,
     maximum_microsim_batch_size: int | None,
+    esi_scale_factor: float | None = None,
 ) -> ScoredChunk:
     """Materialize and score slices, reducing in the original sequential order."""
 
@@ -1232,6 +1343,7 @@ def _score_chunk_household_sliced(
                 slice_count=len(slice_batches),
                 maximum_microsim_batch_size=maximum_microsim_batch_size,
                 soi_population=soi_population,
+                esi_scale_factor=esi_scale_factor,
             )
             # The reducer snapshots the first arrays and checks/adds each slice
             # before resuming this generator, as in the original sequential loop.
@@ -1258,6 +1370,7 @@ def _initialize_slice_worker(
     chunk_ranges: tuple[tuple[int, int], ...],
     maximum_microsim_batch_size: int | None,
     soi_population: str = "filers",
+    esi_scale_factor: float | None = None,
 ) -> _SliceWorkerState:
     """Receive the slice files' paths and digests and the compiled specs once.
 
@@ -1280,6 +1393,7 @@ def _initialize_slice_worker(
         chunk_ranges=tuple(chunk_ranges),
         maximum_microsim_batch_size=maximum_microsim_batch_size,
         soi_population=soi_population,
+        esi_scale_factor=esi_scale_factor,
     )
     _assert_rss_below_limit(f"after initializing {artifact_name} slice worker")
     return state
@@ -1312,6 +1426,7 @@ def _score_slice_worker(state: _SliceWorkerState, task: tuple[int, int]) -> Scor
             slice_count=slice_count,
             maximum_microsim_batch_size=state.maximum_microsim_batch_size,
             soi_population=state.soi_population,
+            esi_scale_factor=state.esi_scale_factor,
         )
         del slice_frame
         gc.collect()
@@ -1475,6 +1590,7 @@ def _score_chunks_parallel(
     worker_max_slices: int | None = None,
     worker_memory_cap_bytes: int | None = None,
     slice_batch_parent: Path | None = None,
+    esi_scale_factor: float | None = None,
 ) -> Iterator[ScoredChunk]:
     """Stream (chunk, slice) tasks through one shared worker pool per artifact.
 
@@ -1530,6 +1646,7 @@ def _score_chunks_parallel(
             workers=workers,
             worker_max_slices=worker_max_slices,
             worker_memory_cap_bytes=worker_memory_cap_bytes,
+            esi_scale_factor=esi_scale_factor,
         )
     finally:
         remove_household_batch_directory(slice_directory, made_parent)
@@ -1562,6 +1679,7 @@ def _score_slice_files_in_pool(
     workers: int,
     worker_max_slices: int | None,
     worker_memory_cap_bytes: int | None,
+    esi_scale_factor: float | None = None,
 ) -> Iterator[ScoredChunk]:
     """Score every (chunk, slice) task of the slices in ``slice_files``."""
 
@@ -1606,6 +1724,7 @@ def _score_slice_files_in_pool(
             chunk_ranges,
             maximum_microsim_batch_size,
             soi_population,
+            esi_scale_factor,
         ),
         unit_function=_score_slice_worker,
         describe_unit=describe_task,
@@ -2241,6 +2360,7 @@ def score_loaded_artifact(
     )
     health_gate = release._health_input_signal_gate(base_frame)
     specs = yardstick.registry.specs
+    esi_scale_factor = _esi_scale_factor(base_frame, specs, artifact_name=artifact_name)
     chunk_ranges = _spec_chunk_ranges(specs)
     chunk_count = len(chunk_ranges)
     contract_parts: set[tuple[str, str, str]] = set()
@@ -2267,6 +2387,7 @@ def score_loaded_artifact(
             worker_max_slices=worker_max_slices,
             worker_memory_cap_bytes=worker_memory_cap_bytes,
             slice_batch_parent=slice_batch_parent,
+            esi_scale_factor=esi_scale_factor,
         )
         if workers > 1 or worker_max_slices is not None
         else None
@@ -2294,6 +2415,7 @@ def score_loaded_artifact(
                     chunk_label=chunk_label,
                     maximum_microsim_batch_size=maximum_microsim_batch_size,
                     soi_population=soi_population,
+                    esi_scale_factor=esi_scale_factor,
                 )
             )
             _assert_nothing_dropped(
@@ -2546,6 +2668,7 @@ def score_head_to_head(
     age_targets: bool = False,
     allow_unaged_dollar_targets: bool = True,
     congressional_district_vintage_crosswalk: Path | None = None,
+    leave_out_employer_premium_target: bool = False,
     maximum_microsim_batch_size: int | None = (
         release.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
     ),
@@ -2560,7 +2683,9 @@ def score_head_to_head(
 
     ``worker_memory_cap_bytes`` is each spawned worker's memory cap, and
     ``slice_batch_parent`` where its household slice files are written (see
-    :func:`score_loaded_artifact`).
+    :func:`score_loaded_artifact`). ``leave_out_employer_premium_target``
+    scores neither artifact on BEA's employer premium total, for an incumbent
+    without its columns (:func:`_employer_premium_target_reason`).
     """
 
     if workers < 1:
@@ -2575,6 +2700,11 @@ def score_head_to_head(
         age_targets=age_targets,
         allow_unaged_dollar_targets=allow_unaged_dollar_targets,
         congressional_district_vintage_crosswalk=crosswalk,
+        employer_premium_target_reason=(
+            _employer_premium_target_reason(incumbent, candidate)
+            if leave_out_employer_premium_target
+            else None
+        ),
     )
     artifact_paths = [("incumbent", incumbent, None, None)]
     if candidate is not None:
@@ -2884,6 +3014,11 @@ def render_markdown(payload: Mapping[str, object]) -> str:
         f"- Fiscal registry: `{registry['version']}` with "
         f"{registry['target_count']:,} targets from Ledger facts "
         f"`{registry['ledger_facts']['sha256']}`.",
+        *(
+            f"- Left out for both artifacts: `{target['name']}`, because "
+            f"{target['reason']}."
+            for target in registry.get("left_out_targets") or ()
+        ),
         f"- Weighted aggregate: `{aggregate['name']}` with cap "
         f"`{aggregate['target_loss_cap']}` and no family multipliers.",
         f"- Weighting rule: {aggregate['weighting_rule']}.",
@@ -3094,6 +3229,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         congressional_district_vintage_crosswalk=(
             args.congressional_district_vintage_crosswalk
         ),
+        leave_out_employer_premium_target=args.leave_out_employer_premium_target,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         soi_population=args.soi_population,
         candidate_manifest_sha256=args.candidate_manifest_sha256,

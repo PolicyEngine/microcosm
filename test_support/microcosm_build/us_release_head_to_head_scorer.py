@@ -2,7 +2,8 @@
 
 The scorer is one common path for incumbent and candidate; these tests pin
 the pieces that make the head-to-head honest without running the heavy
-microsim materialization: the signature has no target-membership switches,
+microsim materialization: the signature has one target-membership switch, which
+drops BEA's employer premium target for an incumbent without its columns,
 the scored-column contract cannot go silently missing on either side, the
 terminal-battery receipt is observed rather than asserted, and the fixture
 end-to-end run is deterministic byte-for-byte.

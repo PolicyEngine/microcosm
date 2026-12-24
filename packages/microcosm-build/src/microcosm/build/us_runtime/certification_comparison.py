@@ -7,9 +7,11 @@ target-period options, with ``tools/score_us_release_head_to_head.py``. Every
 compiled target is scored, including any the build's ``--target-surface``
 left out of calibration, but not FSA's student loan targets, which only a
 ``--scf-education-debt`` build compiles, or the ACS S1501 attainment cells,
-which only a ``--cps-educational-attainment`` build compiles: the scoring
-tool takes no option that adds or removes targets. A UK cut compares its candidate with its
-release's current build the same way
+which only a ``--cps-educational-attainment`` build compiles. The scoring tool
+takes one option that removes a target: when the comparison build is from
+before the ``meps_esi_premiums`` stage, neither build is scored on BEA's
+employer premium total, and the scorecard records it (microcosm#2345). A UK
+cut compares its candidate with its release's current build the same way
 (:mod:`microcosm.build.uk_runtime.cut_reference`). The comparison build is
 the national release's current build when certification starts, as the Hub's
 ``releases.json`` names it, or a listed build the operator names with
@@ -422,6 +424,9 @@ def scorecard_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
         ],
         "age_targets": registry["age_targets"],
         "allow_unaged_dollar_targets": registry["allow_unaged_dollar_targets"],
+        "leave_out_employer_premium_target": registry[
+            "leave_out_employer_premium_target"
+        ],
         "soi_population": payload["yardstick"]["soi_population"],
         "microcosm_commit": registry["environment"]["microcosm_commit"],
     }
@@ -510,9 +515,10 @@ def input_mass_comparison(
 
 def comparison_summary(payload: Mapping[str, Any]) -> dict[str, Any]:
     """The scorecard's verdict-free comparison, as certification summarizes
-    it: each build's weighted loss on the registry and how many
-    targets each fits more closely. The incumbent is the comparison build,
-    the candidate the build being certified."""
+    it: each build's weighted loss on the registry, how many targets each
+    fits more closely, and the targets left out of the registry for both,
+    with the reason. The incumbent is the comparison build, the candidate the
+    build being certified."""
 
     comparison = payload["comparison"]
     errors = comparison["per_target_absolute_relative_error"]
@@ -521,6 +527,10 @@ def comparison_summary(payload: Mapping[str, Any]) -> dict[str, Any]:
         "no_threshold_applied": comparison["no_threshold_applied"],
         "fiscal_weighted_loss": dict(comparison["fiscal_weighted_loss"]),
         "target_count": len(errors["targets"]),
+        "left_out_targets": [
+            dict(target)
+            for target in payload["yardstick"]["fiscal_registry"]["left_out_targets"]
+        ],
         "candidate_lower_count": errors["candidate_lower_count"],
         "equal_count": errors["equal_count"],
         "incumbent_lower_count": errors["incumbent_lower_count"],
