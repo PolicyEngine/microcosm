@@ -7,7 +7,7 @@ consumers receive compiled numerical contributions, never injected engine state.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -159,16 +159,85 @@ def _require_engine_clone_count(frame, clones: int) -> None:
         )
 
 
+class _EngineBlockFrames:
+    """One scratch frame per clone index, each made when it is reached.
+
+    Holds the whole frame and the clone indices. Going through it yields each
+    ``(clone_index, block)`` and keeps no reference to the block, so a caller
+    that drops each block before it asks for the next holds one block's tables
+    at a time. It can be gone through more than once, and makes the same
+    blocks again each time.
+    """
+
+    def __init__(self, frame, clone_indices: tuple[int, ...]) -> None:
+        self._frame = frame
+        self._clone_indices = clone_indices
+
+    def __len__(self) -> int:
+        return len(self._clone_indices)
+
+    def __iter__(self) -> Iterator[tuple[int, Frame]]:
+        for clone_index in self._clone_indices:
+            yield clone_index, self._block(clone_index)
+
+    def _block(self, clone_index: int) -> Frame:
+        frame = self._frame
+        household = frame.table("household")
+        clone_column = ladder_clone_index_column("household")
+        household_ids = set(
+            household.loc[
+                household[clone_column] == clone_index,
+                "household_id",
+            ].tolist()
+        )
+        person_mask = frame.table("person")["person_household_id"].isin(household_ids)
+        block = frame.select(person_mask)
+        # The block carries a K-th of the cloned mass while its log still
+        # ends on the full-clone record, and the scratch export validates
+        # the chain. Declare the subset explicitly: old = the cloned
+        # total, new = the block total, reason naming the block. The block
+        # frame is engine scratch and is discarded after resolution.
+        block_weights = block.weights_for("household")
+        full_total = float(frame.weights_for("household").total)
+        block_total = float(block_weights.total)
+        subset_record = MassChangeRecord(
+            entity="household",
+            old_total=full_total,
+            new_total=block_total,
+            declared_factor=block_total / full_total,
+            reason=(
+                f"engine resolution block {clone_index} of {len(self)}: "
+                "scratch subset of the cloned frame for measure "
+                "resolution only, discarded after resolution"
+            ),
+        )
+        # The block's tables are new, from its selection; the scratch frame
+        # takes them over without copying them again.
+        return Frame.adopt(
+            {
+                **{name: block.table(name) for name in block.entities},
+                **{name: block.link(name) for name in block.links},
+            },
+            block.schema,
+            {entity: block.weights_for(entity) for entity in block.weighted_entities},
+            block.strata,
+            mass_log=(*block.mass_log, subset_record),
+            metadata=block.metadata,
+        )
+
+
 def _engine_block_frames(
     frame, blocks: int, *, clones: int | None = None
-) -> list[tuple[int | None, Frame]]:
+) -> list[tuple[int | None, Frame]] | _EngineBlockFrames:
     """The engine blocks: the whole pool, or one scratch frame per clone index.
 
     With ``clones``, the spine's geographic clone count K that the calling
     node binds (microcosm#931), the frame must hold exactly K geographic
     clones at every block count, one included, and the blocks must be one or
     K; without it (callers outside the build graph) any frame resolves in one
-    block, and K blocks need K realized clone indices.
+    block, and K blocks need K realized clone indices. Every check runs before
+    this returns; the K scratch frames are made one at a time, as the caller
+    reaches them (:class:`_EngineBlockFrames`).
     """
 
     household = frame.table("household")
@@ -192,52 +261,7 @@ def _engine_block_frames(
             "engine resolution blocks must match the realized clone indices: "
             f"requested {blocks}, found {clone_indices}."
         )
-    person = frame.table("person")
-    block_frames = []
-    for clone_index in clone_indices:
-        household_ids = set(
-            household.loc[
-                household[clone_column] == clone_index,
-                "household_id",
-            ].tolist()
-        )
-        person_mask = person["person_household_id"].isin(household_ids)
-        block = frame.select(person_mask)
-        # The block carries a K-th of the cloned mass while its log still
-        # ends on the full-clone record, and the scratch export validates
-        # the chain. Declare the subset explicitly: old = the cloned
-        # total, new = the block total, reason naming the block. The block
-        # frame is engine scratch and is discarded after resolution.
-        block_weights = block.weights_for("household")
-        full_total = float(frame.weights_for("household").total)
-        block_total = float(block_weights.total)
-        subset_record = MassChangeRecord(
-            entity="household",
-            old_total=full_total,
-            new_total=block_total,
-            declared_factor=block_total / full_total,
-            reason=(
-                f"engine resolution block {clone_index} of {blocks}: "
-                "scratch subset of the cloned frame for measure "
-                "resolution only, discarded after resolution"
-            ),
-        )
-        # The block's tables are new, from its selection; the scratch frame
-        # takes them over without copying them again.
-        block = Frame.adopt(
-            {
-                **{name: block.table(name) for name in block.entities},
-                **{name: block.link(name) for name in block.links},
-            },
-            block.schema,
-            {entity: block.weights_for(entity) for entity in block.weighted_entities},
-            block.strata,
-            mass_log=(*block.mass_log, subset_record),
-            metadata=block.metadata,
-        )
-        block_frames.append((clone_index, block))
-
-    return block_frames
+    return _EngineBlockFrames(frame, clone_indices)
 
 
 #: Columns that identify the spine household a cloned row was copied from, in
@@ -321,6 +345,10 @@ def _engine_population_representation(frame, block_frames) -> dict[str, Any]:
             for column in columns:
                 key_values += np.asarray(household[column], dtype=np.float64)
             input_sums[formula][str(clone_index)] = float(np.sum(key_values * weights))
+        # Everything kept above is a copy. The loop makes the next block's frame
+        # when it asks for it, so first drop this block and the arrays that view
+        # its tables.
+        del block, household, weights, source
     first_source, first_weights = signatures[0]
     identical = all(
         len(source) == len(first_source)
@@ -634,7 +662,8 @@ def _run_engine_blocks(
     set[tuple[str, str]],
 ]:
     """Resolve every block's measures, hand each block's inputs to ``on_block``
-    while its engine is alive, and release the engine before the next loads."""
+    while its engine is alive, and release the engine and drop the block's
+    frame before the next block is made."""
 
     metric_parts: dict[str, list[pd.DataFrame]] = {grain: [] for grain in local_grains}
     resolver_receipts: list[Mapping[str, Any]] = []
@@ -706,12 +735,13 @@ def _run_engine_blocks(
         )
         # A policyengine simulation is a large cyclic object graph; the
         # collector does not reclaim it on `del`. Release the block's
-        # simulations, which empties their holders, and collect before the
-        # next block loads, so one engine is alive at a time.
+        # simulations, which empties their holders, drop the block's frame
+        # with every name that holds it, and collect before the next block's
+        # frame is made and its engine loads, so one block is alive at a time.
         release = getattr(resolver, "release", None)
         if callable(release):
             release()
-        del resolution, resolver, release
+        del resolution, resolver, release, resolver_kwargs, block_frame
         collect_pass_garbage()
         simulation_input = block_scratch / "simulation-input.h5"
         simulation_input.unlink(missing_ok=True)
@@ -1122,9 +1152,10 @@ def resolve_uk_full_national_problem(
         )
         reports.append(report)
         if problem is not None:
-            block_problems.append(
-                (problem, block_frame.table("household")["household_id"].to_numpy())
-            )
+            # A copy: a view would keep the memory of the block's household
+            # table alive, every whole-number column of it.
+            household_ids = block_frame.table("household")["household_id"]
+            block_problems.append((problem, household_ids.to_numpy(copy=True)))
 
     metric_parts, resolver_receipts, resolution_receipts, national_input_keys = (
         _run_engine_blocks(
