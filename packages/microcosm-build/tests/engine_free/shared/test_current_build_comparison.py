@@ -269,7 +269,7 @@ class TestTheRule:
             EvidenceAbsent,
             match=(
                 r"candidate-build stores 7 of the current build current-build's "
-                r"10 targets .* a share of 0\.7, below the minimum of 0\.8"
+                r"10 targets .* a share of 70\.00%, below the minimum of 80%"
             ),
         ):
             _compare(tmp_path, **_MINIMUM)
@@ -304,6 +304,34 @@ class TestTheRule:
             revised + candidate[3:] + added, current_declared + current_outside
         )
         with pytest.raises(EvidenceAbsent, match=r"stores 7 of .* 10 targets"):
+            _compare(tmp_path, **_MINIMUM)
+
+    def test_the_message_never_rounds_a_share_up_to_the_minimum(self, tmp_path, reader):
+        """Vahid's second review: 3,999 of 5,000 targets is 79.98%, which three
+        figures round to the minimum. The message cuts the share at hundredths
+        of a percent, so a share below the minimum reads below it."""
+
+        current = {f"target_{index:04d}": 110.0 for index in range(5000)}
+        reader.inputs = _inputs(dict.fromkeys(sorted(current)[:3999], 105.0), current)
+        with pytest.raises(
+            EvidenceAbsent,
+            match=r"3999 of .* 5000 targets .* a share of 79\.98%, below the minimum of 80%",
+        ):
+            _compare(tmp_path, **_MINIMUM)
+
+    def test_a_current_build_with_no_declared_target_leaves_no_share_to_judge(
+        self, tmp_path, reader
+    ):
+        candidate = _rows(dict.fromkeys(_CURRENT, 105.0))
+        current = tuple(replace(row, blocking_clause=None) for row in _rows(_CURRENT))
+        reader.inputs = _inputs_from_rows(candidate, current)
+        with pytest.raises(
+            EvidenceAbsent,
+            match=(
+                r"current build current-build stores no target in the release's "
+                r"declared target set"
+            ),
+        ):
             _compare(tmp_path, **_MINIMUM)
 
     def test_a_minimum_share_outside_zero_to_one_is_refused(self, tmp_path, reader):
