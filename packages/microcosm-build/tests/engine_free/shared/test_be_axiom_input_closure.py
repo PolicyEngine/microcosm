@@ -1,7 +1,9 @@
 """Belgium's input closure, against the committed engine surface.
 
-``build/be/axiom_rules_bindings.json`` binds eleven rulespec-be family-benefit
-modules whose programs run on the engine entity ``Child``, and
+``build/be/axiom_rules_bindings.json`` binds fourteen rulespec-be modules. Three
+compute contributions and income tax on ``Person``, with some couples' inputs on
+``Household``; ``INCOME_MODULES`` holds their counts. The rest of this text covers
+the eleven family-benefit modules, whose programs run on the engine entity ``Child``, and
 ``build/be/axiom_input_closure.json`` decides how each of their 170 ``Child``
 root inputs is fed: a ``person_role`` binding of the ``axiom:be`` concept
 mapping encodes 25, and the other 145 take a default with a reason and a
@@ -47,10 +49,30 @@ GATES_PATH = _BE / "checks.json"
 SURFACE_PATH = _FRAME.tests / "fixtures/axiom_input_surfaces/be.json"
 
 LOGICAL_ENTITY = "Child"
+# The family-benefit modules' own counts.
 MODULES = 11
 ROOTS = 170
 ENCODED = 25
 DEFAULTED = 145
+#: The income modules: roots, encoded and defaulted. No view: they run on Person.
+INCOME_MODULES = {
+    "be/regulations/social_security/workers/employee_contributions.yaml": (4, 2, 2),
+    "be/regulations/social_security/self_employed/contributions.yaml": (20, 4, 16),
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml": (
+        59,
+        10,
+        49,
+    ),
+}
+INCOME_BINDINGS = {
+    "worker_contributions",
+    "self_employed_contributions",
+    "individual_income_tax",
+}
+#: The same sums over all fourteen modules.
+ALL_ROOTS = 253
+ALL_ENCODED = 41
+ALL_DEFAULTED = 212
 #: The one module on Child that no binding names. Its rules start on
 #: 2026-01-01, so it can't run in 2025. The surface and the mapping keep it.
 UNBOUND_MODULE = "be/statutes/family_benefits/regional_routing.yaml"
@@ -175,6 +197,14 @@ def _bindings_payload() -> dict:
     return json.loads(BINDINGS_PATH.read_text(encoding="utf-8"))
 
 
+def _family_rows(bindings_payload: dict) -> list:
+    """The bindings on Child: every one that isn't named as an income rule."""
+
+    return [
+        row for row in bindings_payload["bindings"] if row["id"] not in INCOME_BINDINGS
+    ]
+
+
 def _partition(closure_payload: dict, bindings_payload: dict) -> dict:
     """The closure kernel's partition, fed from the surface and the bindings.
 
@@ -207,8 +237,19 @@ def partition() -> dict:
 
 
 class TestPartition:
-    def test_the_bindings_cover_every_child_module_but_the_router(self) -> None:
+    def test_the_income_bindings_are_the_three_that_run_on_person(self) -> None:
         rows = _bindings_payload()["bindings"]
+        assert len(rows) == MODULES + len(INCOME_BINDINGS)
+        income = [row for row in rows if row["id"] in INCOME_BINDINGS]
+        assert [row["rulespec_path"] for row in income] == list(INCOME_MODULES)
+        assert not any("views" in row for row in income)
+        assert all(
+            LOGICAL_ENTITY not in SURFACE.modules[path].inputs
+            for path in INCOME_MODULES
+        )
+
+    def test_the_bindings_cover_every_child_module_but_the_router(self) -> None:
+        rows = _family_rows(_bindings_payload())
         assert len(rows) == MODULES
         assert len({row["id"] for row in rows}) == MODULES
         assert {row["id"]: row["rulespec_path"] for row in rows} == {
@@ -224,8 +265,10 @@ class TestPartition:
 
     def test_every_root_is_encoded_or_defaulted(self, partition: dict) -> None:
         rows = partition["modules"]
-        assert len(rows) == MODULES
+        assert len(rows) == MODULES + len(INCOME_MODULES)
         totals: Counter[str] = Counter()
+        family: Counter[str] = Counter()
+        by_node = {}
         for row in rows:
             counts = partition_counts(row)
             assert sum(counts.values()) == len(row["roots"])
@@ -233,14 +276,33 @@ class TestPartition:
                 len(row["roots"]),
                 counts["encoded"],
                 counts["defaulted"],
-            ) == PER_MODULE[row["rulespec_path"]]
+            ) == {**PER_MODULE, **INCOME_MODULES}[row["rulespec_path"]]
+            # Child is the only entity of a family-benefit module's inputs. The
+            # surface also lists an empty Scalar entity for some modules.
+            inputs = {
+                entity: names
+                for entity, names in SURFACE.modules[
+                    row["rulespec_path"]
+                ].inputs.items()
+                if names
+            }
+            assert set(inputs) <= (
+                {LOGICAL_ENTITY}
+                if row["rulespec_path"] in PER_MODULE
+                else {"Person", "Household"}
+            )
             assert row["roots"] == sorted(
-                f"{LOGICAL_ENTITY}.{name}"
-                for name in SURFACE.modules[row["rulespec_path"]].inputs[LOGICAL_ENTITY]
+                f"{entity}.{name}" for entity, names in inputs.items() for name in names
             )
-            assert row["encoded"][EncodedBy.CONCEPT_BINDING.value] == sorted(
-                name for names in row["encoded"].values() for name in names
-            )
+            encoded = {kind: names for kind, names in row["encoded"].items() if names}
+            if row["rulespec_path"] in PER_MODULE:
+                assert encoded.keys() <= {EncodedBy.CONCEPT_BINDING.value}
+                family.update(counts)
+                family["roots"] += len(row["roots"])
+            else:
+                by_node[row["rulespec_path"]] = len(
+                    encoded.get(EncodedBy.GRAPH_NODE.value, ())
+                )
             assert row["sha256"] == row["reviewed_sha256"]
             for name in ("gap", "unexpected", "unmapped_entity"):
                 assert row[name] == [], (row["binding"], name)
@@ -248,9 +310,19 @@ class TestPartition:
                 assert row[name] == [], (row["binding"], name)
             totals.update(counts)
             totals["roots"] += len(row["roots"])
-        assert totals["roots"] == ROOTS
-        assert totals["encoded"] == ENCODED
-        assert totals["defaulted"] == DEFAULTED
+        assert [family[name] for name in ("roots", "encoded", "defaulted")] == [
+            ROOTS,
+            ENCODED,
+            DEFAULTED,
+        ]
+        assert [totals[name] for name in ("roots", "encoded", "defaulted")] == [
+            ALL_ROOTS,
+            ALL_ENCODED,
+            ALL_DEFAULTED,
+        ]
+        # Graph nodes write eight of the income modules' sixteen encoded inputs.
+        assert by_node.keys() == INCOME_MODULES.keys()
+        assert sum(by_node.values()) == 8
 
     def test_the_closure_check_is_empty(self, partition: dict) -> None:
         assert partition["check"] == []
@@ -260,11 +332,13 @@ class TestPartition:
         # partition reports every root unmapped instead of checking it.
         bindings = _bindings_payload()
         assert LOGICAL_ENTITY not in bindings["entity_names"].values()
-        for row in bindings["bindings"]:
+        for row in _family_rows(bindings):
             del row["views"]
         rows = _partition(_closure_payload(), bindings)["modules"]
         assert sum(len(row["unmapped_entity"]) for row in rows) == ROOTS
-        assert all(row["roots"] == [] for row in rows)
+        # The income modules need no view, so they keep their roots.
+        for row in rows:
+            assert (row["roots"] == []) == (row["rulespec_path"] in PER_MODULE)
 
     def test_dropping_any_default_leaves_a_gap_that_names_it(self) -> None:
         payload = _closure_payload()
@@ -275,7 +349,7 @@ class TestPartition:
             for index, entry in enumerate(payload["entries"])
             if entry["class"] == ClosureClass.DEFAULTED.value
         ]
-        assert len(defaults) == DEFAULTED
+        assert len(defaults) == ALL_DEFAULTED
         for index in defaults:
             mutant = copy.deepcopy(payload)
             dropped = mutant["entries"].pop(index)
@@ -331,15 +405,21 @@ class TestPartition:
 
 
 class TestClosure:
-    def test_it_closes_child_roots_only_and_each_once(self) -> None:
+    def test_it_closes_child_and_income_roots_and_each_once(self) -> None:
         closure = InputClosure.from_dict(_closure_payload())
         assert closure.country == "be"
         assert closure.content_basis is ContentBasis.TRANSPORT
-        assert {entry.entity for entry in closure.entries} == {LOGICAL_ENTITY}
-        assert len(closure.entries) == ROOTS
-        assert set(closure.modules) == set(PER_MODULE)
+        assert Counter(entry.entity for entry in closure.entries) == {
+            LOGICAL_ENTITY: ROOTS,
+            "Person": 72,
+            "Household": 11,
+        }
+        assert len(closure.entries) == ALL_ROOTS
+        child = {row.module for row in closure.entries if row.entity == LOGICAL_ENTITY}
+        assert child == set(PER_MODULE)
         assert closure.modules == {
-            path: SURFACE.modules[path].sha256 for path in PER_MODULE
+            path: SURFACE.modules[path].sha256
+            for path in (*PER_MODULE, *INCOME_MODULES)
         }
         assert closure.knobs == ()
 
@@ -350,7 +430,7 @@ class TestClosure:
         assert closure.surface_rulespec_commit == SURFACE.rulespec_commit
         assert closure.surface_engine_commit == SURFACE.engine_commit
 
-    def test_every_default_is_cited_under_the_be_mc13_ruling(self) -> None:
+    def test_every_default_is_cited_and_says_who_set_it(self) -> None:
         payload = _closure_payload()
         closure = InputClosure.from_dict(payload)
         defaults = [
@@ -358,13 +438,20 @@ class TestClosure:
             for entry in closure.entries
             if entry.closure_class is ClosureClass.DEFAULTED
         ]
-        assert len(defaults) == DEFAULTED
+        assert len(defaults) == ALL_DEFAULTED
+        family = [entry for entry in defaults if entry.entity == LOGICAL_ENTITY]
+        assert (len(family), len(defaults) - len(family)) == (DEFAULTED, 67)
         assert closure.new_defaults() == tuple(defaults)
         # ClosureEntry refuses an empty reason or citation; a stub is no better.
         assert all(len(entry.reason) > 40 for entry in defaults)
         assert all(len(entry.citation) > 20 for entry in defaults)
-        # METHOD-CARD-BE row BE-MC13 (d2865) adopted the default directions;
-        # every default still lists itself as new.
+        # METHOD-CARD-BE row BE-MC13 (d2865) adopted the family-benefit default
+        # directions; every default still lists itself as new. The session set the
+        # income modules' defaults, and the text must not lend them that ruling.
+        assert (
+            "The Belgium session set the 67 defaults of the three income modules: "
+            "BE-MC13 doesn't cover them, and Max hasn't ruled on them."
+        ) in payload["status"]
         assert "BE-MC13" in payload["status"]
         assert "d2865" in payload["status"]
         assert "new_default" in payload["status"]
@@ -376,15 +463,16 @@ class TestClosure:
             for binding in MAPPING.bindings
             if binding.ref.entity == LOGICAL_ENTITY
         )
-        encoded = {
-            entry.ref
+        entries = [
+            entry
             for entry in closure.entries
             if entry.closure_class is ClosureClass.ENCODED
-        }
+        ]
+        encoded = {entry.ref for entry in entries if entry.entity == LOGICAL_ENTITY}
         assert all(
             entry.encoded_by is EncodedBy.CONCEPT_BINDING
-            for entry in closure.entries
-            if entry.closure_class is ClosureClass.ENCODED
+            for entry in entries
+            if entry.entity == LOGICAL_ENTITY
         )
         bound = {
             binding.ref
@@ -393,6 +481,31 @@ class TestClosure:
         }
         assert encoded == bound
         assert len(encoded) == ENCODED
+        # The mapping writes eight income inputs, and graph nodes write the other eight.
+        income = [entry for entry in entries if entry.entity != LOGICAL_ENTITY]
+        assert Counter(entry.encoded_by for entry in income) == {
+            EncodedBy.CONCEPT_BINDING: 8,
+            EncodedBy.GRAPH_NODE: 8,
+        }
+        # The mapping also binds the pension receipt, from the donor's pension. That
+        # column is dropped at CREATE, so a graph node writes the declared scenario.
+        bound = {
+            binding.ref
+            for binding in MAPPING.bindings
+            if binding.module in INCOME_MODULES
+        }
+        mapped = {
+            entry.ref
+            for entry in income
+            if entry.encoded_by is EncodedBy.CONCEPT_BINDING
+        }
+        assert mapped < bound
+        assert {ref.name for ref in bound - mapped} == {
+            "belgium_self_employed_receives_retirement_or_survivor_pension"
+        }
+        assert bound - mapped <= {
+            entry.ref for entry in income if entry.encoded_by is EncodedBy.GRAPH_NODE
+        }
 
     def test_the_post_18_education_flags_read_one_enrolment_predicate(self) -> None:
         # Each scheme extends entitlement past 18 for a child in education
@@ -506,6 +619,9 @@ class TestBindings:
         assert structural == {"person_id", "person_household_id"}
         membership = re.compile(r"person(?:_\w+)?_id")
         for row in payload["bindings"]:
+            if row["id"] in INCOME_BINDINGS:
+                assert "views" not in row and not binding_view_entities(row)
+        for row in _family_rows(payload):
             assert binding_view_entities(row) == {LOGICAL_ENTITY}
             (view,) = row["views"]
             assert set(view) == {"logical_entity", "selector", "outside"}
