@@ -25,8 +25,9 @@ projected growth, so the factor absorbs only what demographics did not
 explain. The series' level is never imposed: a column may follow a series
 for a broader concept than its own, as every dollar input on the default AGI
 series does. A column that follows a per-person rate or a price index (CMS
-per-capita spending, CPI-U) gets the index ratio. Unmapped columns carry
-over unchanged.
+per-capita spending, CPI-U) gets the index ratio. Columns in a column group
+share one factor over their sum instead ([column groups](#column-groups)).
+Unmapped columns carry over unchanged.
 
 **Program counts are predictions.** `score_predictions` compares the
 projected frame's counts and totals with an external projection and reports
@@ -493,6 +494,9 @@ Under either method, each year reports:
   and share `None`, with the reason. A projection that names every
   cell the frame's persons hold leaves no one out, and every value is 0.
 - Under the ladder, `bounds`.
+- With column groups, `column_groups` (`ColumnGroupFactor`, one per group):
+  each group's growth, factor, borrowers and pooled totals (see
+  [Column groups](#column-groups)).
 
 No target reaches a person in no demographic cell, so a partial
 projection's fit covers only the persons in its cells: `demographic_fit`,
@@ -738,10 +742,119 @@ amounts and losses share the same growth rate; a net projection alone does not
 identify their separate growth rates. `YearProjection.factors` represents these
 pairs with `microcosm.frame.SignedScale`. Index columns retain one common ratio.
 
-An all-zero column stays zero. A component with zero weighted support in both
-years uses an identity factor. If only one year has weighted support, the
-operator raises an error: positive factors cannot create or remove support.
-Both `frame_for` and the US dataset exporter apply factors in float64.
+An all-zero column stays zero. A component has weighted support in a year
+when some record holds a nonzero value of its sign and a positive weight in
+that year. Support is read from the values and the weights, not from the
+weighted totals, which can underflow to zero although a record has support.
+A component with no weighted support in either year uses an identity factor.
+If only one year has weighted support, the operator raises an error: positive
+factors cannot create or remove support. When both weighted totals are normal
+float64 numbers, the factor is `g * B / A` computed from them directly. When
+a total underflowed, is subnormal or overflowed, the supported records'
+weights are all rescaled by one power of two and their values by another, and
+the factor is `g` times the rescaled totals' ratio. The rescale is exact only
+while the rescaled weights and values stay normal float64 numbers: a weight or
+value about `2 ** 1022` times smaller than the largest lands in the subnormal
+range and rounds, by at most `2 ** -1075`. If the rescaled totals are not
+normal float64 numbers either, the year raises, naming the column and the
+year. When they are (at least `2 ** -1022`), that rounding moves each by at
+most about `3 * n * 2 ** -53` of its value for `n` supported records, so their
+ratio is `B / A` up to that and the sums' own rounding. Both `frame_for` and
+the US dataset exporter apply factors in float64.
+
+Two refusals are known; both fail closed. The rescale shifts every weight by
+one power of two and every value by another, so when the largest weight and
+the largest value sit on different records near float64's limits, every
+rescaled product can stay subnormal and the year raises although a factor
+exists: values `[1e-310, 1.0]` on weights `[1.0, 1e-310]`, then
+`[2.0, 2e-310]`, have true totals `2e-310` and `4e-310`, so the factor is
+`g * 0.5`, yet the year raises. And with normal totals the factor is
+evaluated as `(g * B) / A`, as it always was, so for `g` above 1 and `B`
+within a factor `g` of float64's largest value (about `1.8e308`), `g * B`
+overflows and the year raises, although `g * (B / A)` may be finite.
+
+## Column groups
+
+A column's own factor makes its own weighted total grow by its series' growth.
+When several columns are parts of one total, such as the types of Social
+Security benefit, that rule spreads the reweighting's effect unevenly: a type
+whose weighted benefit dollars the new weights raise gets a factor below `g`,
+and a type whose weighted dollars they lower gets one above it, although the
+series says nothing about the split. Weighted dollars, not weighted
+recipients, decide it: with benefits `[100, 1]` and weights moving from
+`[1, 1]` to `[0.5, 2]`, weighted recipients rise from 2 to 2.5 while weighted
+dollars fall from 101 to 52, so the type's own factor rises to about `1.94g`.
+
+`static_aging(column_groups={"name": (column, ...)})` gives a group's members
+one shared factor instead: `g * B / A`, where `B` and `A` are the members'
+summed weighted totals under the base and projected weights. Each member keeps
+the base year's amount per record times that factor, so the members' sum grows
+by `g`. Members may sit on different entities; each uses its own entity's
+weights. A group whose members have both signs pools positive amounts and
+losses separately, as a single mixed-sign column does: each sign has its own
+`B`, `A` and factor, and each sign's sum grows by `g`.
+
+Each member's own total grows by `g` times its own weighted-total ratio over
+the group's (`A_m / B_m` over `A / B`; no such ratio is defined when its
+base-year weighted total `B_m` is zero), so a member the reweighting raised by
+more than the group grows faster than the series, and one it raised by less
+grows more slowly. In a mixed-sign group this holds separately for each sign
+in which the member has base-year weighted support, with that sign's totals:
+its positive amounts grow by `g` times `A_m+ / B_m+` over `A+ / B+`, and its
+losses likewise. A member's net total then has no single growth ratio of
+this form, and none is defined when its base-year net total is zero.
+
+Some columns follow a total without being one of its parts: an index borrowed
+from it, a lagged amount, or a stored sum of the members. List them as the
+group's borrowers, `column_groups={"name": ColumnGroup(columns, borrowers)}`:
+each takes the members' factor and adds nothing to the pooled totals. Static
+aging checks only that a borrower's values are finite; that the members'
+factor suits a borrower is the caller's claim. A borrower's own total grows
+by `g` times its own weighted-total ratio over the members' (`A_b / B_b` over
+`A / B`), as a member's does; no such ratio is defined when its base-year
+weighted total `B_b` is zero. A stored sum that holds exactly the members'
+sum, record by record, therefore grows by `g`. A sum that also holds parts no
+member stores takes a factor solved without them, so it misses `g`, up or
+down, unless its ratio happens to equal the members'. With a member
+`[100, 0]` beside a sum `[100, 100]` and `g` 1.2, weights moving from
+`[1, 1]` to `[2, 1]` give the factor 0.6 and take the sum's total from 200 to
+180, not 240; weights moving to `[1, 2]` give 1.2 and take it to 360.
+The US annual builder checks its `social_security` sum before calibration
+([annual candidates](us-annual-static-aging.md)). Microcosm declares each
+group's members and borrowers itself; it never reads them from an engine's
+uprating map.
+
+A group with borrowers needs members of one sign, since a mixed-sign group's
+factor has two scales and a borrower can take only one. Whenever a borrower
+holds a value, the group also needs members with weighted support (a nonzero
+value on a record whose base-year or year weight is positive): without it the
+members' factor is the identity, not a solved factor, and no borrower may take
+it. The sign check reads raw values, so it can refuse a group whose second
+sign sits only on zero weights, but it never lends a factor. Either failure
+fails the year, naming the group and the year. A group's recorded totals are
+float64 sums, and each sign's total must be a normal float64 number in every
+year in which that sign has weighted support: one that overflows, or
+underflows to 0 or a subnormal, fails the year, naming the group and the year,
+since `g * B / A` recomputed from the record would divide by zero or lose
+digits. Each sign's factor must also carry the members, as they will hold
+them, to `g * B`, within a relative `1e-9`, checked in exact arithmetic: its
+product with `A` must lie there (a quotient rounded into float64's
+subnormals, at growth `5e-324`, misses by half), and so must the members'
+amounts scaled by it and summed under the year's weights (an amount of
+`2 ** -1022` scaled by `2 ** -53` rounds to 0). Either miss fails the year,
+naming the group, the sign and the year; the group is refused rather than
+given a rescaled quotient. A sign without weighted support in a year records 0, its
+exact total.
+An ungrouped column has no recorded totals, so its factor survives such totals
+through the rescale in [income and losses](#income-and-losses), within the
+limits stated there.
+
+Every member and borrower must follow the group's one national total, a column
+may sit in one group only, a series has one group, and index columns cannot be
+grouped. Every other mapped column on a grouped series is refused, so a
+series' columns never mix the group's factor with factors of their own.
+`YearProjection.column_groups` records each group's growth, factor, borrowers
+and pooled totals. Groups change factors only, never weights.
 
 ## What it is not
 
