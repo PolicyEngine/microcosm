@@ -215,9 +215,10 @@ def test_puf_qrf_rejects_zero_weight_capped_training_sample() -> None:
             "self_employment_income_last_year": np.ones(n_asec + 1),
         }
     )
-    operation = us_prior_year_income_stage_spec().operations[2]
-    for predictor in operation.parameters["predictors"]:
+    listed = us_prior_year_income_stage_spec().operations[2].parameters["predictors"]
+    for predictor in listed:
         person[module._PUF_PREDICTOR_PREFIX + predictor] = 1.0
+    operation = us_prior_year_income_stage_spec().operations[2]
 
     with pytest.raises(SourceRuntimeError, match="sampled training weights"):
         impute_us_prior_year_income_to_puf_support_from_manifest(
