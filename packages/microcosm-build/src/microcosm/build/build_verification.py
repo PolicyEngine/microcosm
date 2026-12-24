@@ -172,6 +172,11 @@ HubDownload = Callable[..., str]
 #: ``microcosm.data.build_folder_manifests`` reads it.
 _LEDGER_LINE: Final = re.compile(r"(?P<digest>[0-9a-f]{64}) [ *](?P<name>.+)")
 
+#: A web address's query string. A file the Hub serves by redirect comes from
+#: a signed storage address whose signature is in its query string, and a
+#: failed download's message may hold that address; reasons are published.
+_ADDRESS_QUERY: Final = re.compile(r"(https?://[^\s?#'\"]+)\?[^\s#'\"]*")
+
 
 class VerificationRefusedError(ValueError):
     """The command refuses the folder and writes nothing (exit 2)."""
@@ -349,13 +354,14 @@ def _releases_record_read_afresh(download: HubDownload, cache_dir: Path) -> HubD
 def _described(error: BaseException) -> str:
     """The error's class and message, and those of the error it was raised
     from: huggingface_hub raises a general error from the Hub's own (a 5xx,
-    a 403, a lost connection), whose message names what went wrong."""
+    a 403, a lost connection), whose message names what went wrong. Query
+    strings of web addresses are left out (:data:`_ADDRESS_QUERY`)."""
 
     described = f"{type(error).__name__}: {error}"
     cause = error.__cause__
     if cause is not None:
         described += f" (raised from {type(cause).__name__}: {cause})"
-    return described
+    return _ADDRESS_QUERY.sub(r"\1?<query removed>", described)
 
 
 def current_build_folder(

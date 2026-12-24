@@ -66,7 +66,9 @@ stages, in order:
 2. `<part>.current_build` compares the build with the release's current
    build (`current_build_comparison`). When the release has no current
    build, or its files can't be read, the entry has no evidence, which
-   blocks, and the reason names the file or the error. The outcome's
+   blocks, and the reason names the file, the error and the error it was
+   raised from, with the query strings of web addresses left out (a signed
+   storage address carries its signature there). The outcome's
    details name the current build it compared with (`current_build`).
 
 The run's conditions (the US exact-k arm's `exact_k_arm`) come from the
