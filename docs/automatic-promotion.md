@@ -111,6 +111,32 @@ report, which compared it with the build that was current then, usually needs
 `microcosm-publish-release-build <release folder> --promote` takes
 `--forced-reason` too, and refuses it without `--promote`.
 
+## The current build each change expects
+
+The emitter writes the commit after the hand-over, up to an hour later
+while the Hub is unavailable, so the current build can change after the
+command last read `releases.json`. Every `PublishRelease` and `PromoteBuild`
+the two commands send therefore names the current build they read just
+before the hand-over (`expected_current_build`, `None` when the release has
+none), for every release and with or without `--forced-reason`. The emitter
+compares it with `releases.json` at the parent of its commit, on every
+attempt:
+
+- a promotion is refused with `CURRENT_BUILD_CHANGED`, and the command
+  prints the emitter's message, which names the build now current, and says
+  to verify the build again against it and promote it then (for a forced
+  promotion, or a release whose builds are not verified, to run the command
+  again);
+- an upload that was to make its build current publishes the build and
+  leaves `current` as it is; for a verified build, `not_current_reason`
+  names the build now current and says to verify the build again, then make
+  it current with `microcosm-promote-release-build`;
+- a promotion of the build that is already current is found unchanged.
+
+An upload that doesn't make its build current reads no current build and
+names none. This needs the microcosm-emitter-interface release of task
+3.1 · 3.
+
 ## Forced promotion
 
 ```bash
