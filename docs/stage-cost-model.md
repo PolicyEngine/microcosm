@@ -488,6 +488,10 @@ uv run python tools/refresh_stage_cost_model.py --dry-run   # what would change
 uv run python tools/refresh_stage_cost_model.py             # rewrite the model
 ```
 
+After a refresh, update
+[`SYSTEM_REQUIREMENTS.md`](../SYSTEM_REQUIREMENTS.md#refreshing-this-page),
+which quotes this model, in the same pull request.
+
 The tool lists the US runs and the UK runs apart, with the collector's
 `country` filter (`US`, `GB`), since nothing in the repository shows what the
 collector lists without one. By default it lists, for each
