@@ -1,0 +1,3 @@
+policyengine-us==1.764.6
+policyengine-core==3.26.11
+tables
