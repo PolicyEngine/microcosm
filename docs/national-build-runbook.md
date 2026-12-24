@@ -367,7 +367,7 @@ certifies the build and runs both preflights, then packs the evidence. See
 | --- | --- | --- |
 | OS | Linux or macOS | the driver uses GNU or BSD `stat` and `df -P` |
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14` |
-| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (12 GiB at 2,000-household batches with its interim figures) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
+| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (9.4 GiB at 2,000-household batches: 5.4 GiB and 4.0 GiB, each measured plus 25%) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
 | Base stage | 6-hour wall-clock cap | `route_a.sh` base configuration |
 | Build stage | 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release configuration |
 | Dry run of the build's checks | about 35 minutes | `route_a.sh` dry-run configuration |

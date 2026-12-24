@@ -6,17 +6,17 @@
     "status": "adopted_d3517",
     "note": "BE-MC6 calibration references and fit and weight diagnostics were adopted by Max, 2026-12-07, d3517."
   },
-  "status": "The local diagnostic build uses engineering settings copied from nz/calibration_settings.json on main after PolicyEngine/microcosm#1918. No Belgian method-card row specifies these solver settings.",
+  "status": "Engineering settings for the local diagnostic build. Belgium sets its own learning rate. The other values came from nz/calibration_settings.json after PolicyEngine/microcosm#1918; New Zealand has since changed its own. No Belgian method-card row specifies these solver settings, and none of them changes a BE-MC6 limit.",
   "epochs": 3000,
-  "learning_rate": 0.15,
+  "learning_rate": 0.02,
   "mass": "free",
   "max_weight_ratio": 4,
   "weight_anchor": "design",
   "reasons": {
-    "epochs": "Copy NZ's fixed budget of 3000 Adam epochs.",
-    "learning_rate": "Copy NZ's Adam learning rate of 0.15.",
-    "mass": "Copy NZ's free mass setting and match the weight transition. Belgium also infers free mass from the 0.025 mass-change limit in adopted BE-MC11, which presumes that calibrated mass may move.",
-    "max_weight_ratio": "Copy NZ's cap of four times each household's design weight. Under free mass BE-MC6 independently checks the final weights aggregated to source households against their positive median.",
-    "weight_anchor": "Copy NZ's design-weight anchor, which calibrate.ordered_adam@1 requires when a cap is set."
+    "epochs": "A fixed budget of 3000 Adam epochs. Weights drift apart roughly with the learning rate squared times the epochs, so raise neither alone.",
+    "learning_rate": "Use Adam at 0.02, the shared solver's default. At 0.15 the 18 population counts never settled, and the weights kept drifting apart: the full-donor build of 2026-12-24 reached a maximum of 5.367 times the median source household, over BE-MC6's limit of 5. The same stored problem solved once at 0.02 gives 1.486, with a worst count miss of 0.20% instead of 1.42%. Marks were written before that solve. The value was chosen after a sweep on made-up households, in which 0.05 also passed.",
+    "mass": "Use free mass and match the weight transition. Belgium also infers free mass from the 0.025 mass-change limit in adopted BE-MC11, which presumes that calibrated mass may move.",
+    "max_weight_ratio": "Keep the cap of four times each household's design weight. Under free mass BE-MC6 independently checks the final weights aggregated to source households against their positive median.",
+    "weight_anchor": "Use the design-weight anchor, which calibrate.ordered_adam@1 requires when a cap is set."
   }
 }

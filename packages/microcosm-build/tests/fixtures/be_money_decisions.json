@@ -224,12 +224,13 @@
         "person.employment_income"
       ],
       "factor": null,
-      "open_with": {
+      "decision": {
         "card": "d4552",
-        "who": "Max"
+        "decided_by": "Max",
+        "decided_on": "2026-12-23"
       },
-      "scope": "Applies only on a yes to d4552.",
-      "gap": "Pay stays in raw US dollars, unread.",
+      "scope": "Test builds only, as the question to Max was put. be.earnings.map maps pay after calibration, and the export leaves it out.",
+      "gap": "Pay comes from RSZ's daily-wage classes and one annual factor, so everyone works an average year. Its ranks are the US donor's.",
       "sensitivity": null
     }
   ],
@@ -268,7 +269,8 @@
       "open_with": {
         "card": "d4553",
         "who": "Max"
-      }
+      },
+      "note": "Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code."
     }
   ]
 }

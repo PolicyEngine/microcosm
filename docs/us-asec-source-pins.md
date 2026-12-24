@@ -259,6 +259,387 @@ and `RECEIPT_QUALIFICATION_SOURCE_FILES`). Publication checks each file's bytes
 in the current checkout against the build's recorded hashes. The income-2025
 registry entries in the PR that pinned it changed those bytes, so any SPM-role or
 reported-receipt candidate built earlier must be certified and published from
-a checkout of its own recorded producer commit, not from `main`. The published
+a checkout of its own recorded producer commit, not from `main`. The same holds
+after any later change to one of these files, such as microcosm#1204's change to
+the archive cache. The published
 `populace-us-2024-spm-20260915` and `populace-us-2024-spm-receipts-20260923`
 are unaffected.
+
+## Building a processed file
+
+The pinned files were written by the archived US data package's `CensusCPS`
+loader, which takes no changes. Microcosm now builds them itself:
+`microcosm.build.us_runtime.asec_processed_source` is the library, and
+`tools/build_us_asec_processed_source.py` the command line.
+
+```bash
+uv run python tools/build_us_asec_processed_source.py \
+    --income-year 2024 --output /tmp/census_cps_2024.h5 \
+    --archive ~/data/asecpub25csv.zip --compare-to-pinned \
+    --receipt /tmp/build_2024.json
+```
+
+### Input
+
+The builder reads the Census public-use archive for survey year
+`income_year + 1` (`asecpubYYcsv.zip`). Before it reads any member, it checks
+the archive's byte length and SHA-256, and its person member's name, byte
+length and CRC-32, against the income year's pin in
+`education_assistance_source.ASEC_EDUCATION_ASSISTANCE_ARCHIVES`. The person
+file's row count must also equal the pinned count. A year without a pin is
+refused. Without `--archive`, the archive comes from the education-assistance
+cache (`~/.cache/microcosm/cps/asec_education`), which downloads and verifies
+it if it is absent. The cache writes the archive and its extracted person
+file each through a fresh temporary file of its own beside it, so it opens,
+replaces or removes no other existing file; a symlink at either name whose
+target is missing counts as no file, and the cache replaces the link, never
+its target. The kept files get the mode a plain `open` gives under the
+umask; where the file system refuses that change, they keep the mode they
+were created with.
+
+### Output
+
+It writes the loader's five tables, as pandas `HDFStore` fixed-format frames,
+in the loader's order:
+
+| Table | Rows | Columns |
+|---|---|---|
+| `person` | every person record | the requested person, SPM and tax columns the file carries, in file order; then `CENSUS_TAX_ID` |
+| `family` | families with a person record | every family column |
+| `household` | households with a person record | every household column |
+| `tax_unit` | one per constructed tax unit | `TAX_ID`, ascending from 1 |
+| `spm_unit` | one per SPM unit, indexed by `SPM_ID` | the SPM columns, from the unit's first person row |
+
+- **Missing values.** A field pandas reads as missing is 0, in identifier
+  columns too, as in the loader: an empty field or one of pandas' default
+  missing-value tokens (`NA`, `NULL`, `#N/A` and the like). pandas' parser
+  also ends a field at an embedded NUL byte; the builder does not check for
+  one.
+- **Households.** `household` keeps the household rows that have a person.
+  A person whose household has no household row is kept in `person`; the
+  builder does not check that every person's household has one.
+- **Optional columns.** An optional person column the file lacks (a `NOW_*`
+  coverage recode or `PTOTVAL`) is added as zeros. Any other missing column
+  refuses the build and names the column.
+- **`SPM_BBSUBVAL`.** It is requested only for income years 2021-2024, the
+  files that publish it. For income year 2025 it is omitted, not zero-filled.
+- **`TAX_ID`.** `CENSUS_TAX_ID` keeps Census's tax unit, and `TAX_ID` is the
+  constructed one.
+- **Family key.** `family` keeps the loader's key, `FH_SEQ * 10 + FFPOS`
+  matched to `PH_SEQ * 10 + PF_SEQ` and computed as the loader did, in the
+  columns' own dtypes, so it selects the loader's rows. The key assumes
+  one-digit family positions: household 47's family 1 and household 46's
+  family 11 share key 471. Where both families have persons, the key keeps
+  the same rows as matching (household, family) pairs. Where only one has,
+  the key would keep the other too, a family with no person. In a float
+  column, or past 2**53, its arithmetic can also round, so that it drops a
+  family with a person. The builder requires the four key columns to be
+  NumPy integer, `float32` or `float64` columns holding integers within
+  2**53 - 1, and refuses records on which the key's rows differ from the
+  families with a person, in either direction; the refusal names up to ten
+  (household, family) pairs for each direction. In the Census files for
+  income years 2022-2025, the four columns are `int64`, only the 2025 file
+  has a shared key, one, and both of its families have persons. The key
+  keeps exactly the family rows with a person in every file, and every
+  person's family has a family row
+  (`experiments/us-asec-processed-source-builder/receipts/family_keys.json`).
+- **Dtypes.** Text columns and a text index in pandas 3's default `str`
+  dtype are stored as `object`, as the loader stored them. The writer takes
+  only the builder's `AsecProcessedTables`, so no mapping of tables (with a
+  misspelled or missing key, say) reaches it. The container does not vouch
+  for the tables inside it, so the writer checks each one: before writing
+  anything, it refuses a table the loader could not have written. That is a
+  table with an extension dtype (the nullable `string`, `Int64` and
+  `boolean` dtypes a Frame uses, categoricals and Arrow included; only the
+  default `str` is converted), a missing value in a column or the index, or
+  an `object` column holding anything but `str` and `int`. So no Frame
+  dtype reaches the file.
+
+### Tax units
+
+Tax units come from `microunit.construct_tax_units` in its `policyengine`
+mode. It is the constructor `microcosm.frame.units` already uses, and a
+refactor of the construction the loader called. Within each household, it
+forms married spouse-present pairs and a unit for each other person 18 or
+older or ever married, then assigns dependents to those units. The
+qualifying-relative gross income limit is the IRS exemption amount for the
+income year. The builder refuses a year for which microunit
+publishes no amount: $5,050 for 2024, $5,200 for 2025 and $5,300 for 2026 are
+published.
+
+Both constructions check that the structure columns are present and read
+each structure value with `int()`, so text such as `"34.0"` raises in both.
+Beyond that, the construction assumes six things it does not check. The
+builder checks them on the person table as the reader gives it: pandas has
+already renamed a repeated CSV header (`A_AGE.1`), and the reader has filled
+an empty field with 0.
+
+1. **Supported dtypes.** Each column it reads appears once, with a NumPy
+   integer, `float32` or `float64` dtype in native byte order; `bool` too
+   outside the structure columns. microunit converts every income and flag
+   column to float. The loader's construction converts incomes and
+   enrollment flags with `pd.to_numeric` but compares the disability flags
+   as they are, so the two read some values of another dtype differently:
+   a disability flag of text `"1"`, or an Arrow decimal flag of
+   1.00000000000000001, is disabled in one and not the other. pandas cannot
+   index by some dtypes (`float16`, big-endian). The builder refuses any
+   other dtype by its type, before reading its values: extension dtypes
+   (nullable, Arrow, decimal, categorical), `object` (Python numbers
+   included), `float16`, complex and non-native byte orders.
+2. **Exact numbers.** The structure columns (household, line, age, marital
+   status, spouse, parents, relationship) are present and hold integers no
+   larger in magnitude than 2**53 - 1. The other columns hold finite
+   numbers, and no value is missing. It truncates structure columns with
+   `int()`, so lines 1.1 and 1.2 would become one line. Outside this domain
+   microunit and the loader's construction read a record differently:
+   - microunit reads an infinite income as the largest finite one, and the
+     loader's keeps it infinite;
+   - the loader's construction reads rows with `iterrows`, whose rows take
+     the columns' common dtype: float64 where a 64-bit integer column meets
+     a float64 one, so lines 2**53 and 2**53 + 1 become one line there.
+3. **A unique index with no missing label.** The loader's construction
+   attached units by index label, and microunit works by row position. The
+   loader's no-spouse marker is `None`, so a `None` label reads as no
+   spouse there, and a `NaN` label raises `KeyError`.
+4. **Unique lines.** Line numbers are unique within a household.
+5. **One pair per person.** No person is in two married pairs. Both
+   constructions convert every person's `A_SPOUSE` with `int()`, but only
+   married spouse-present people (`A_MARITL` 1 or 2, positive `A_SPOUSE`)
+   form pairs. Such a person is paired with the member their `A_SPOUSE`
+   names if that member is married spouse-present too, whether or not the
+   pointer is returned. A chain (A names B, B names C) therefore puts B in
+   two pairs.
+6. **No self parent.** No person names their own line as a parent.
+
+A repeated line or a person in two pairs can leave a unit without a head, as
+can a self parent pointer when that person also passes the qualifying-child
+age test. The construction then drops a person from a unit or raises
+`StopIteration`. The builder checks all six first (`audit_tax_unit_inputs`)
+and refuses records that fail. A refusal of a column names the column and
+says whether its dtype is unsupported or a value is out of range. A
+refusal of repeated lines, a second pair or a self parent pointer names up
+to ten of the households. It refuses every self parent pointer, a broader
+rule than that case needs.
+
+The audit also counts two things it does not refuse:
+
+- **Interleaved households.** Households whose rows are not contiguous. There
+  the loader's construction attached unit ids to the wrong rows, while
+  microunit gives each row its own unit. A line-by-line comparison of the
+  two implementations finds two kinds of difference:
+  - how they coerce values, which the domain rule above excludes;
+  - how they attach unit ids to rows, which matters only here.
+
+  So on contiguous households in that domain the two assign the same units
+  wherever the loader's construction completes. It raises on some input the
+  builder accepts, such as an index level named `PH_SEQ`; the Census
+  reader's default index has no name.
+- **Reference persons.** Households without exactly one reference person. With
+  two, both constructions depend on row order.
+
+Every pinned Census year (income 2022-2025) has:
+- none of the refused structures;
+- each household in contiguous rows, with exactly one reference person;
+- among married spouse-present people, no one-sided spouse pointer and no
+  pointer to an absent line. The audit does not count the pointers of other
+  people, which form no pair.
+
+The audit is recorded in each build receipt.
+
+### pandas 3
+
+The loader ran pandas 2.3, and Microcosm runs pandas 3. The builder keeps the
+loader's column types in two places where pandas 3 would differ:
+
+- **Identifiers.** `PERIDNUM` (22 digits) and `H_IDNUM` (20 digits) are read
+  as text. pandas 3 parses digit strings too wide for 64 bits into Python
+  integers and drops leading zeros; about 30% of `PERIDNUM` values start with
+  `0`. Any other column that wide keeps its text too.
+- **Text columns.** They are stored as `object` columns, and a text index as
+  an `object` index. A column in pandas 3's `str` dtype would be stored as a
+  one-dimensional block. pandas 3 reads `object` text back as `str`, so the
+  stored form shows in the file, not in the frame read back.
+
+### Comparing with a pinned file
+
+HDF5 files are not byte-deterministic, so a rebuild matches tables, not
+SHA-256. `compare_asec_processed_stores` (and `--compare-to` or
+`--compare-to-pinned`) first reads the HDF5 storage of every frame in both
+stores, then compares each shared table in two ways:
+
+1. **As frames.** `assert_frame_equal(check_exact=True)`, plus per-column
+   dtype and value checks. A frame pandas cannot read (two blocks labelling
+   one column, say) is recorded under `frame_read_error` and makes the
+   stores unequal.
+2. **As HDF5 storage, column by column.** Each column must have the same:
+   - dataset class, atom (type, kind, size, shape, an enumeration's members
+     and its default to the bit, so a NaN's payload counts), compression
+     filters, chunk shape and byte order;
+   - user attributes on its values;
+   - variety, and its block's label dataset's filters, byte order and user
+     attributes;
+   - block dimensions;
+   - bit-identical values.
+
+   Numeric data compares byte for byte as stored. Each value in an object
+   column compares by its type and every bit, so a float's sign counts and a
+   NaN equals itself; columns are compared by SHA-256 of these bits. The
+   column labels and the index must be identical in the same storage
+   properties, attributes and values, and so must the frame's attributes,
+   the block count's type included.
+
+Columns are matched by label. Block labels are read as pandas reads them,
+by the `kind` it records (text decoded with the frame's encoding, pickled
+labels, numbers, day ordinals for dates), and identified by type and value,
+so `1`, `1.0`, `"1"` and `b"1"` are four labels however they print. The
+block labels must label the column axis exactly once
+(`labels_cover_axis`).
+
+Attributes here are the user attributes pandas writes and reads. PyTables'
+own system attributes (`CLASS`, `VERSION`, `TITLE`) are not compared.
+
+How pandas groups same-dtype columns into blocks may differ, and so may the
+block count. Readers place columns by label, and pandas 3 groups household
+and SPM-unit columns in a different order from pandas 2.3. The grouping is
+reported (`block_layout_equal`) but does not make the stores unequal. A
+label dataset's class, atom width and chunk shape follow the labels grouped
+with it, so they are not compared. Its `kind` attribute is compared, and
+it too follows the labels grouped with it when they mix types (numbers and
+text), so for such labels a regrouping does make the stores unequal; text
+labels, the builder's, are unaffected.
+
+The stores are unequal if a column label appears twice in a frame, if a
+frame's group holds anything besides its axes and blocks, if the file holds
+a node outside its pandas frames (PyTables' hidden nodes included) or a
+named datatype, or if the root or any other group outside the frames has
+different user attributes in the two files. The comparator reads
+fixed-format frames with a single-level index and columns. It counts an
+index's rows by its values, so a mixed `object` index, which pandas stores
+as one pickled array, compares like any other. It refuses, with an error,
+a frame in either store that it cannot read that way: a MultiIndex, an
+empty frame (no rows or no columns, or a dataset pandas reads as its
+empty-array placeholder, one whose `shape` attribute has a zero), datetime
+or timedelta column labels, a block with no label, or a values dataset with
+a `shape` attribute, which pandas would read as an empty array of that
+shape instead of its data. It also refuses a store in which any node holds
+an attribute PyTables cannot read (an opaque, enumerated, reference, or
+variable-length one that is not text, for example), which PyTables reads
+as `None`, or a user attribute with no value at all (a null dataspace)
+other than fixed-length text. PyTables reads a number with no value as
+zero, or as whatever memory held, without flagging it, so it could compare
+equal to a real value, and it crashes on variable-length text with no
+value. Fixed-length text with no value is allowed: PyTables writes every
+empty `str` attribute that way, its own `TITLE` and the `name` pandas gives
+an axis named `""` among them, and reads it back as empty text. System
+attributes are not compared.
+
+The tool exits with status 1 when the stores differ. It refuses:
+- an existing output without `--overwrite`, and even with it one that holds
+  a pinned input's bytes: a processed file's, a Census archive's, or an
+  extracted Census person file's. A symlink at the output counts as an
+  existing output, even if its target is missing, and `--overwrite` replaces
+  the link, not its target;
+- an output that is the archive, the comparison reference, or a file the
+  archive cache keeps for any registered income year (each year's archive
+  and person file, in `--cache-dir` or else the default cache, which is
+  checked with `--archive` too, since a later run without `--archive` reads
+  it, and a run for another year reads that year's);
+- a receipt that is any of those or the output;
+- a comparison reference that does not exist or is one of the cache's files.
+
+These checks run before anything is downloaded or built, except that a
+`--compare-to-pinned` reference is checked once it is fetched. The library
+entry point, `build_asec_processed_source`, makes the same output checks
+before it fetches the archive. Paths are resolved first (symlinks and `..`,
+a missing directory followed by `..` as it will be once created). Two that
+then exist are compared as files, so a hard link counts. Otherwise they match
+if they are equal ignoring case, or if their nearest existing directories are
+one directory (reached, say, through macOS's `/System/Volumes/Data`) and the
+rest matches ignoring case. The output is checked against the archive again
+once the archive is resolved. The writer resolves the output's directory,
+repeats its own checks and creates its temporary file in that directory, and
+the tool checks the receipt again just before writing it.
+
+### Evidence
+
+Receipts are in `experiments/us-asec-processed-source-builder/`.
+
+| Income year | Against the pinned file |
+|---|---|
+| 2024 | All five tables equal. |
+| 2025 | All five tables equal. |
+| 2022, 2023 | `family`, `household` and `spm_unit` equal. `person` and `tax_unit` differ by design, because these files predate loader commit `40314a75`. |
+
+For 2022 and 2023:
+
+- Every pinned person column other than `TAX_ID` is equal as pandas
+  compares columns (`Series.equals`, which does not tell `0.0` from
+  `-0.0`), and in the same order.
+- The rebuild's `CENSUS_TAX_ID` equals the pinned `TAX_ID`.
+- The two stores' structure differs only where the design changes it: the
+  same keys, no node or named datatype outside the frames, the same
+  attributes above the frames, and in `person` and `tax_unit` the same frame
+  attributes, block labels that label the columns exactly once, frames
+  pandas reads, every shared column but `TAX_ID` stored alike, and the
+  person index stored alike. Not compared, because the design changes
+  them: `TAX_ID`'s storage, the person column-label dataset (it gains the
+  added columns), and the `tax_unit` column labels and index (it loses ten
+  columns, and its rows differ). The rebuilt `tax_unit` holds only
+  `TAX_ID`.
+- The rebuild adds the columns the older list lacked.
+- The pinned `tax_unit` is the older loader's per-Census-tax-unit sum of the
+  ten tax columns.
+- The rebuild holds exactly the five tables, and its person columns are
+  exactly the builder's.
+- The rebuild's own tax units are sound: re-running the construction on its
+  person table reproduces its `TAX_ID`, its `tax_unit` table equals that
+  reconstruction, and each unit lies in one household.
+
+The pins stay the build inputs. A rebuild of either year is a newer-schema
+file, not a replacement.
+
+On 20,000 seeded synthetic households, the builder's tax units equal the
+archived construction's, run in its own environment, person by person for
+income years 2022-2025. The synthetic households cover one-sided spouse
+pointers, pointers to absent lines, invalid relationship codes and incomes
+on both sides of each year's limit. CI checks 400 of them as golden cases,
+chosen in this order:
+- every household whose units change with the income limit;
+- for each kind of tolerated spouse-pointer anomaly, the 20 lowest-numbered
+  households that have it (all of them if fewer);
+- the lowest-numbered households, to make up the 400.
+
+The filler households carry anomalies too, so the fixture holds more than 20
+of some kinds.
+
+### Adding an ASEC year
+
+For ASEC 2027 (income year 2026):
+
+1. **Pin the archive.** Add `asecpub27csv.zip` to
+   `ASEC_EDUCATION_ASSISTANCE_ARCHIVES`. Every field is required, including the
+   person member's size and SHA-256 and the three `ED_VAL` figures. In the same
+   edit, add the year to:
+   - the `units` counts in `spm_role_source`: the number of distinct `SPM_ID`
+     values. Without it, importing the builder raises `KeyError`;
+   - `ASEC_PUBLIC_ASSISTANCE_TYPE_AUDIT_PINS`;
+   - `ASEC_PENSION_AUDIT_PINS`.
+
+   Then run each registry's loader on the archive. With `--archive`, the builder
+   doesn't check the member's SHA-256, the `ED_VAL`, `PAW_TYP` and pension
+   figures, or the SPM unit count.
+2. **Check the limit.** microunit must publish the year's dependent gross
+   income limit. $5,300 for 2026 is published.
+3. **Control.** Rebuild the previous year with `--compare-to-pinned`; it must
+   report every table equal.
+4. **Build.** Build the new year. If Census dropped a required column, the
+   build refuses and names it. If it dropped an optional one (a `NOW_*`
+   coverage recode or `PTOTVAL`), the build zero-fills it and lists it in
+   the receipt's `zero_filled_columns`, so check that list. Decide from
+   Census's change list whether to omit a dropped column for the new year,
+   as `SPM_BBSUBVAL` is for 2025, or to stop.
+5. **Pin the output.** Upload the file to `policyengine/microcosm-us-sources`
+   in its own commit, and pin its bytes and revision in
+   `ASEC_SOURCE_ARTIFACTS`. This moves the default pool to 2024-2026, so the
+   same PR must move Route A or say why not (see "The default pool" and
+   "Route A" above).

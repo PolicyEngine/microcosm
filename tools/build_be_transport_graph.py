@@ -86,7 +86,6 @@ RULES_WITHOUT_LAST_DAY = {
     "belgium_lgaf_amounts",
 }
 CLOSURE_DTYPES = {"bool": "bool", "int": "int64", "float": "float64"}
-WORK_INCOME = ROOT / "tools/be_work_income.json"
 PAY_SCENARIOS = ROOT / "tools/be_pay_scenarios.json"
 RATES = "additional_tax_rates"
 REGIONS = ("BE1", "BE2", "BE3")
@@ -340,8 +339,8 @@ def calibration_nodes():
             mass="free",
             inputs=[slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,))],
             weights={"entity": WEIGHT_ENTITY, "to_kind": "calibrated", "mass": "free"},
-            # Copy NZ's engineering settings on main after #1918 using the
-            # Belgian settings resource. No method-card row specifies them.
+            # Engineering settings, with a reason for each in the resource.
+            # No method-card row specifies them.
             params={
                 name: select("calibration_settings", "value", name)
                 for name in (
@@ -816,7 +815,7 @@ AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
 # The only other nodes that may read money, each with the columns it may read.
 # Every one must run on be.family_benefits, after calibration. The graph holds
-# none of them until pay_step_released says so, and check_pay_nodes holds it to that.
+# them because pay_step_released says so, and check_pay_nodes holds it to that.
 # The comparison comes only with an active diagnostic row.
 PAY = ("person", "employment_income")
 PAY_COMPARISON = f"be.{COMPARISON_NODES[DIAGNOSTICS]}"
@@ -1285,9 +1284,9 @@ PAY_ROWS = 5
 def pay_step_released(references, selection):
     """True only when all five RSZ pay rows are active and none is exempt.
 
-    The rows are the switch, so there is no flag to forget. Pay is open with Max
-    (d4552), and test_be_decided_rows refuses active rows that no recorded
-    decision names.
+    The rows are the switch, so there is no flag to forget. They are active: Max
+    decided pay on 2026-12-23 (d4552). test_be_decided_rows refuses active rows that
+    no recorded decision names.
     """
     rows = [
         row
@@ -1319,7 +1318,7 @@ def pay_step_released(references, selection):
 
 
 def pay_nodes(released):
-    """The pay map and its cents, or nothing while d4552 is open."""
+    """The pay map and its cents, or nothing while the pay rows are parked."""
     if not released:
         return []
     entity, column = PAY
@@ -1706,7 +1705,8 @@ def run_references(name, references, change):
         {row.get("value_operation", "identity") for row in rows} - set(allowed)
     )
     references["description"] = (
-        f"Sensitivity run {name}. {change}. The rest of this text describes the "
+        f"Sensitivity run {name}. {change}. No recorded decision approves this run's "
+        "pay rows yet, whatever their labels say. The rest of this text describes the "
         f"main run's file: {references['description']}"
     )
     if name == "q4_classes":
@@ -1833,50 +1833,6 @@ def comparison_nodes(documents, selection):
     return nodes
 
 
-def merge_work_income(work_income, bindings, closure, mapping, checks):
-    """The four packaged documents with the income rules added, as copies."""
-    bindings, closure, mapping, checks = deepcopy((bindings, closure, mapping, checks))
-
-    def bound(rows):
-        return {
-            (row["module"], row["engine_entity"], row["engine_input"]) for row in rows
-        }
-
-    for packaged, added in (
-        (
-            {row["id"] for row in bindings["bindings"]},
-            {row["id"] for row in work_income["bindings"]},
-        ),
-        (set(closure["rulespec_paths"]), set(work_income["rulespec_paths"])),
-        (bound(mapping["bindings"]), bound(work_income["mapping_bindings"])),
-    ):
-        if repeated := sorted(packaged & added):
-            raise ValueError(
-                f"{WORK_INCOME.name} repeats packaged entries: {repeated}."
-            )
-    for label, period in work_income["periods"].items():
-        if bindings["periods"].setdefault(label, period) != period:
-            raise ValueError(f"{WORK_INCOME.name} changes packaged period {label!r}.")
-    bindings["bindings"] += work_income["bindings"]
-    closure["rulespec_paths"].update(work_income["rulespec_paths"])
-    closure["entries"] += work_income["entries"]
-    mapping["bindings"] += work_income["mapping_bindings"]
-    # The packaged texts describe the family-benefit modules alone. Each opening
-    # says what was added and who decided it.
-    for name, document in (("bindings", bindings), ("closure", closure)):
-        for path, opening in work_income["texts"][name].items():
-            *parents, key = path.split(".")
-            holder = document
-            for parent in parents:
-                holder = holder[parent]
-            holder[key] = f"{opening} {holder[key]}"
-    (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
-    check["parameters"]["formula_owned_columns"] = sorted(
-        {name for row in bindings["bindings"] for name in row["variables"]}
-    )
-    return bindings, closure, mapping, checks
-
-
 def reference_pay_mapping(mapping, annual_factor, days=REFERENCE_DAYS):
     """A copy whose reference pay is pay x days / annual_factor, for one run."""
     mapping = deepcopy(mapping)
@@ -1887,7 +1843,7 @@ def reference_pay_mapping(mapping, annual_factor, days=REFERENCE_DAYS):
 
 
 def validate_work_income(bindings, mapping, annual_factor, year):
-    """Refuse a missing file, another year, or a factor the pay map doesn't use."""
+    """Refuse missing rules, another year, or a factor the pay map doesn't use."""
     others = other_bindings(bindings)
     if not others:
         raise ValueError("The pay switch is on, but no income binding is declared.")
@@ -2445,7 +2401,6 @@ def documents():
     check_policy_year(year, money, read("target_references"), bindings, closure)
     released = pay_step_released(read("precal_references"), read("reference_selection"))
     compared = {resource: read(resource) for resource in COMPARISON_NODES}
-    merged = {}
     work = []
     if not released:
         for resource, references in compared.items():
@@ -2454,21 +2409,6 @@ def documents():
                     f"{resource} rows are active while the pay switch is off: {names}."
                 )
     else:
-        # The release pull request writes these documents into the package and
-        # deletes the file.
-        if WORK_INCOME.is_file():
-            bindings, closure, mapping, checks = merge_work_income(
-                json.loads(WORK_INCOME.read_text()),
-                bindings,
-                closure,
-                mapping,
-                read("checks"),
-            )
-            merged = {
-                f"{RULES_BINDINGS}.json": bindings,
-                f"{CLOSURE}.json": closure,
-                "checks.json": checks,
-            }
         validate_work_income(
             bindings, mapping, read("earnings_bands")["annual_factor"], year
         )
@@ -2565,8 +2505,8 @@ def documents():
             f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
             "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
             if released
-            else "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
-            "Legal pensions wait for d4553.",
+            else "Pay is off: its rows are parked. It stays in raw US dollars, and no node reads or exports it.",
+            "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
         ],
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
@@ -2589,7 +2529,6 @@ def documents():
     return {
         "transport_graph.json": graph,
         "concept_mapping.json": mapping,
-        **merged,
     }
 
 
