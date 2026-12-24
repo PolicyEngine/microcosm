@@ -819,3 +819,54 @@ def test_a_release_without_verification_sends_a_given_reason(
     (promotion,) = client.release_requests
     assert promotion.forced_reason == REASON
     assert promotion.verification_report_sha256 is None
+
+
+# --- Review round 3 ---------------------------------------------------------
+
+
+def test_an_upload_compared_with_a_pinned_build_names_no_forced_promotion(
+    tmp_path, monkeypatch
+) -> None:
+    """No reason makes such a build current, so none is advised."""
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT, reference_pinned=True)
+
+    reason = _uploaded_only(release_dir, _client(CURRENT))
+
+    assert "us_national_reference_is_current_build" in reason
+    assert "--forced-reason '<why>'" not in reason
+
+
+def test_a_promotion_compared_with_a_pinned_build_names_no_reason(
+    tmp_path, monkeypatch
+) -> None:
+    client = _promote(tmp_path, monkeypatch, reference_pinned=True)
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+
+    assert "us_national_reference_is_current_build" in str(refusal.value)
+    assert "give --forced-reason" not in str(refusal.value)
+    assert client.release_requests == []
+
+
+def test_a_repeated_upload_of_the_current_build_while_releases_json_is_unreadable(
+    tmp_path, monkeypatch
+) -> None:
+    """The receipt names the build current, so the outcome gives no reason
+    it isn't."""
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+
+    def unreadable(_repository):
+        raise ValueError("could not read releases.json (HfHubHTTPError: 503)")
+
+    monkeypatch.setattr(release_publication, "_releases_record", unreadable)
+    client = _client(BUILD)
+
+    outcome = release_publication.publish_release_build(release_dir, client=client)
+
+    (publication,) = client.release_requests
+    assert publication.make_current is False
+    assert outcome.current and outcome.succeeded
+    assert outcome.as_json()["not_current_reason"] is None
