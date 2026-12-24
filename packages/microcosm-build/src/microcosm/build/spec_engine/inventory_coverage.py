@@ -414,7 +414,7 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": 'b0dd7e6589fab90b52a7299ccfeecdc262fb583b4085ee88e8e837146cdd792b',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": '7fec6754f74cc61e1d5f7900ffd4d77ea9e7d1a3dd49ef52ddf0dcdcd46a40d7',
+    "full_checkpoint": '9893efa16530a0aec27052ca4c8890eb4b3fa70a1875b4863d517da4b50a9eb4',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": '1d0d55b9bc1d842250faa5ef4915f305f6ef9a62440a9bd1ffe4811c86f0ecc4',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
@@ -567,7 +567,7 @@ EXPECTED_HASHES = {
     "seed_map": '183a0172619be06c20a77e13afe9d80ceb18e28375df2c0ed125418b926a73d8',
     "seed_protocol": 'abff8591561c92febfaae414ab5231782c4d1405c40085bc8762c3dedd054a8c',
     "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
-    "take_up": '67af3896deea5684d23c85457cb51f4b9032ef49d2d72998e48c276bd0160de6',
+    "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
 }
 

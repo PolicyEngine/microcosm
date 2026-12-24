@@ -1152,7 +1152,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # take-up contract gains the Part D low-income subsidy flag and names
         # the new version, and the 2.247.2 lock, which changes only that
         # version. pool_h5 and agreement are unchanged each time.
-        "manifest": "b4ed6fdc153c49f24793b8be37a49cf7d1c218eac5b5667507f46cf24bfd38d1",
+        # Saying where California's children are in CHIP moves it again: the
+        # take-up contract it binds changed its wording. pool_h5 and agreement
+        # are unchanged.
+        "manifest": "c9496f00ef6576e6c89f36fff95267923e227ab8969d11edd7f37d0041b57d88",
     }
 
 

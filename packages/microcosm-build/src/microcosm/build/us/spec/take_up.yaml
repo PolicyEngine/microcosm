@@ -218,11 +218,14 @@ programs:
     consumed_via: 'chip_enrolled (formula: take-up and no advance premium tax credit paid on an estimate
       that found the person eligible), gated by is_chip_eligible'
     followup: 'Blocked on populace#321: CMS total_chip_enrollment counts M-CHIP + separate CHIP while
-      the model materializes separate CHIP only (21 states zero-support), so count-calibration against
-      the current fact family would calibrate to a concept the model cannot reach. Once the ledger splits
-      M-CHIP from separate-CHIP enrollment, CHIP follows the #331 medicaid_take_up count_calibrated pattern
-      (anchor: has_other_means_tested_health_coverage_at_interview or the CHIP-specific reported column
-      the split settles on).'
+      the model materializes separate CHIP only, so count-calibration against the current fact family
+      would calibrate to a concept the model cannot reach. In the 21 m_chip_state_fips states (fiscal_target_registers.json
+      gives the reasons) the model has no statewide separate CHIP for children: ten have no CHIP path,
+      DC has none until a pregnancy path starts in 2026, nine have only a pregnancy path, and California
+      has a pregnancy path and a program for children in three counties. Once the ledger splits M-CHIP
+      from separate-CHIP enrollment, CHIP follows the #331 medicaid_take_up count_calibrated pattern (anchor:
+      has_other_means_tested_health_coverage_at_interview or the CHIP-specific reported column the split
+      settles on).'
     notes: 'us-data never carried a standalone CHIP rate. The nearest published figures (Medicaid+CHIP
       combined child participation, MACPAC/InsureKidsNow) are 2017-vintage, combined, and children-only
       - not a defensible standalone CHIP take-up rate today. Left unseeded pending the #321 concept split;
@@ -242,8 +245,8 @@ programs:
   documentation:
     consumed_via: 'basic_health_program_enrolled (formula: take-up and no advance premium tax credit paid
       on an estimate that found the person eligible), gated by is_basic_health_program_eligible'
-    followup: Source a Basic Health Program participation rate (Ledger fact) for the two operating BHP
-      states (MN, NY, OR).
+    followup: 'Source a Basic Health Program participation rate (Ledger fact) for the states where the
+      engine runs the program: MN and NY, OR from 2025 and DC from 2026.'
     notes: No administrative participation rate located; us-data never seeded it. Left unseeded.
   pipeline:
   - kind: engine_default
@@ -772,10 +775,12 @@ legacy_contract_metadata:
       by test. inventory_built_against records the version the curated treatments were reviewed against;
       the pin constraint is the contract the build honors.
   doctrine:
-    engine_class: Derived from engine metadata. model_simulated = policyengine-us computes the flag itself
+    engine_class: 'Derived from engine metadata. model_simulated = policyengine-us computes the flag itself
       (formula / adds / start-date formula); populace must NOT seed it. data_seeded = a default-True input
-      leaf policyengine-us reads from data; without a dataset value every eligible unit takes up (mechanical
-      100% participation). dead = no downstream variable reads the flag; seeding it changes no output.
+      leaf policyengine-us reads from data. Without a dataset value the leaf gives its default, so a formula
+      that only reads the leaf has every eligible unit take up (mechanical 100% participation). A formula
+      can set its own rule for a missing value: on a dataset, early_head_start is zero without takes_up_early_head_start_if_eligible
+      (see that program). dead = no downstream variable reads the flag; seeding it changes no output.'
     populace_treatment: 'Curated per-program decision. seed = populace assigns the flag from an administrative
       participation rate with cited provenance. count_calibrated = no administrative participation rate
       exists, but administrative enrollment counts do: populace anchors the flag on survey-reported coverage
