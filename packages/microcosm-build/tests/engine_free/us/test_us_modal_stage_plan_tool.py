@@ -8,6 +8,7 @@ client, a Modal connection or the network (git runs against a local repo).
 
 from __future__ import annotations
 
+import argparse
 import collections
 import copy
 import dataclasses
@@ -667,6 +668,31 @@ def test_todays_settings_pass_each_tools_own_parser(
     assert {key: getattr(parsed, key) for key in options} == options
     if tool_name == "us-acs-multispine-staging":
         assert _STAGING_DONOR_FILES <= set(plan.stage_spec.required_inputs)
+
+
+@pytest.mark.parametrize(
+    "tool", [plan_lib.US_ACS_LOCAL_RELEASE, plan_lib.US_ACS_COUNTY_AGI_CHECK]
+)
+def test_the_program_still_has_every_flag_its_plans_offer_or_withhold(
+    tool: plan_lib.ToolSpec, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A flag that a program drops leaves an option that ends the paid run at
+    # its first step (microcosm#2293 dropped --allow-esi-premium-gaps).
+    parsers: list[argparse.ArgumentParser] = []
+
+    def stop_at_the_parser(parser, *_args, **_kwargs):
+        parsers.append(parser)
+        raise SystemExit
+
+    parse = _program_parser(tool)
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", stop_at_the_parser)
+    with pytest.raises(SystemExit):
+        parse([])
+    (parser,) = parsers
+    accepted = set(parser._option_string_actions)
+    offered = {option.flag for option in tool.options.values()}
+    assert sorted(offered - accepted) == []
+    assert sorted(tool.owned_flags - accepted) == []
 
 
 def _county_runbook_command(
