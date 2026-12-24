@@ -1078,7 +1078,8 @@ runs). Built at `cf9ece2`:
   substitutions, with target aging on and again with it off, the registry is
   the same ordered list of targets on both feeds, name, value and metadata
   (33,250 targets with aging on). B4923C is not compiled into a target: the stage scales to it,
-  and whether to calibrate the column is decision d1264. The target-parity
+  and whether to calibrate the column is decision d1264 (since
+  microcosm#2345 the national calibration targets it). The target-parity
   manifest lists it as a `deferred` reviewed exclusion (82 feed families, 32
   compiled, 53 reviewed exclusions; it was a source-absent family before);
 - two independent rebuilds gave the same `facts_sha256`.

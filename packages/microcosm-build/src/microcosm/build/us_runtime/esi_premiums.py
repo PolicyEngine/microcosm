@@ -166,6 +166,7 @@ __all__ = [
     "meps_ic_private_active_employer_totals",
     "refuse_unassigned_us_esi_premiums",
     "refuse_us_esi_premium_nulls",
+    "us_esi_anchor_universe_premiums",
     "us_esi_premiums_anchor_feed_mismatches",
     "us_esi_premiums_anchor_gate",
     "us_esi_premiums_signal_gate",
@@ -352,9 +353,9 @@ EMPLOYER_PREMIUM_CROSS_CHECK: Mapping[str, Any] = MappingProxyType(
 )
 #: Tolerance of the calibrated release aggregate around the anchor, over the
 #: anchor's universe (every policyholder). The stage pins the pre-calibration
-#: aggregate exactly, so the band is the room a release gives calibration and
-#: sparse selection to move it. It is a chosen release criterion, not a
-#: measured error: no release has calibrated this column yet.
+#: aggregate exactly and the national calibration targets it (microcosm#2345),
+#: so the band is the room a release gives calibration and sparse selection to
+#: miss it. It is a chosen release criterion, not a measured error.
 ANCHOR_RELATIVE_TOLERANCE = 0.05
 #: Weighted-raw employer share per positive employed holder, before scaling.
 #: MEPS-IC 2025 employer shares run $7.2k (single) to $19.0k (family) and the
@@ -1639,6 +1640,51 @@ def _refuse_unusable_source_anchor_evidence(
             "the rows without them are priced against, so there is no "
             "anchor-universe total to grade."
         )
+
+
+def us_esi_anchor_universe_premiums(frame: Frame) -> np.ndarray:
+    """Each person's part of the total the anchor gate holds to BEA.
+
+    The national calibration target of BEA NIPA 7.8 line 17 sums these values
+    (microcosm#2345). BEA counts every policyholder, so a policyholder's value
+    is their MEPS-IC employer share times the stage's scale factor, in or out
+    of the column's universe, and everyone else's is zero. Who counts and each
+    share come from :func:`_person_raw_shares`, which
+    :func:`us_esi_premiums_summary` reads too, so at any household weights the
+    weighted sum is the ``anchor_universe_employer_total`` that
+    :func:`us_esi_premiums_anchor_gate` grades.
+
+    The factor is read back from the column. The signal gate proves that every
+    premium is one common multiple of its share, so the factor doesn't depend
+    on the weights, and the total is linear in them, as a target must be.
+
+    Refuses (``SourceRuntimeError``) a frame with no such value for each
+    person: one without the column or the raw ASEC fields, one that holds rows
+    a transfer filled, whose total takes the CPS rows' weighted employed share,
+    and one whose policyholders carry a share while no employed policyholder
+    gives the factor.
+    """
+
+    person = frame.table("person")
+    if US_ESI_EMPLOYER_PREMIUM_COLUMN not in person.columns:
+        raise SourceRuntimeError(
+            f"US ESI premium total: the person table lacks "
+            f"{US_ESI_EMPLOYER_PREMIUM_COLUMN!r}."
+        )
+    codes, raw, _premium, _contribution = _person_raw_shares(_person_with_state(frame))
+    if not raw.any():
+        return raw
+    employer = person[US_ESI_EMPLOYER_PREMIUM_COLUMN].to_numpy(dtype=np.float64)
+    priced = codes.universe & (raw > 0)
+    factor = (
+        float(employer[priced].sum() / raw[priced].sum()) if priced.any() else np.nan
+    )
+    if not (np.isfinite(factor) and factor > 0):
+        raise SourceRuntimeError(
+            "US ESI premium total: policyholders carry a MEPS-IC share, but no "
+            "employed policyholder's premium gives the scale factor."
+        )
+    return raw * factor
 
 
 def us_esi_premiums_summary(

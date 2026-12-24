@@ -417,7 +417,8 @@ PINNED_LOCAL_SSA_LEVELS_LEFT_OUT = {("ssa", "country"): 9}
 #: The national_state surface by family and level: every compiled family's
 #: country and state rows; every district row is out.
 PINNED_NATIONAL_STATE_CENSUS = {
-    ("bea", "country"): 2,
+    # 2 before the employer health premiums (microcosm#2345).
+    ("bea", "country"): 3,
     ("cbo", "country"): 5,
     # 18 before the age 0 row of the re-pin to Chronicle b3e7b412
     # (microcosm#2147).

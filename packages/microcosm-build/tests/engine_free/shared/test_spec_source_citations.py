@@ -3708,11 +3708,9 @@ def test_the_puf_note_binds_its_disclosure_citations_to_the_archived_commit(
 
 def test_the_esi_origin_binds_each_citation_to_its_own_commit() -> None:
     manifest = package_payloads("us")["target_parity_manifest.json"]
-    origin = manifest["families"]["bea_nipa.private_group_health_insurance"]["fence"][
-        "origin"
-    ]
+    note = manifest["families"]["bea_nipa.private_group_health_insurance"]["note"]
     assert {
-        (citation.file, citing_commit(citation)) for citation in line_citations(origin)
+        (citation.file, citing_commit(citation)) for citation in line_citations(note)
     } == {("loss.py", "2e044571"), ("datasets/cps/cps.py", _ARCHIVED_US_DATA[:8])}
 
 

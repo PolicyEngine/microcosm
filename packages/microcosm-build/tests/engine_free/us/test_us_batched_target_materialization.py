@@ -3,6 +3,7 @@
 # ruff: noqa: F403, F405
 import dataclasses
 
+from microcosm.build.us_runtime import with_us_esi_premium_inputs
 from test_support.microcosm_build import us_batched_target_materialization as helpers
 from test_support.microcosm_build.us_batched_target_materialization import *
 
@@ -770,6 +771,138 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
         reloaded.weights_for("household").values,
         target_frame.weights_for("household").values,
     )
+
+
+#: The raw ASEC fields of a person with no policy, a worker's policy and a
+#: retiree's, each policy paid in part by the employer.
+_NO_POLICY = {
+    "NOW_OWNGRP": 2,
+    "NOW_HIPAID": 0,
+    "NOW_GRPFTYP": 0,
+    "NOW_GRPFTYP2": 0,
+    "PEMLR": 7,
+    "NOEMP": 0,
+    "PEIO1COW": 0,
+}
+_WORKER_POLICY = {
+    "NOW_OWNGRP": 1,
+    "NOW_HIPAID": 2,
+    "NOW_GRPFTYP": 2,
+    "NOW_GRPFTYP2": 3,
+    "PEMLR": 1,
+    "NOEMP": 6,
+    "PEIO1COW": 4,
+}
+_RETIREE_POLICY = {**_WORKER_POLICY, "PEMLR": 5, "NOEMP": 0, "PEIO1COW": 0}
+
+
+def _employer_premium_frame() -> Frame:
+    """The nested frame after the premium stage. Households 1 and 2 hold a
+    worker's policy each. Household 4 holds a retiree's and no worker's, and
+    so does the batch of households 3 and 4."""
+
+    policies = {
+        1: _WORKER_POLICY,
+        3: _RETIREE_POLICY,
+        4: _WORKER_POLICY,
+        8: _RETIREE_POLICY,
+    }
+    frame = _nested_frame()
+    people = frame.table("person")["person_id"]
+    frame = frame.with_columns(
+        "person",
+        **{
+            column: np.asarray(
+                [policies.get(int(person), _NO_POLICY)[column] for person in people]
+            )
+            for column in _NO_POLICY
+        },
+    )
+    return with_us_esi_premium_inputs(frame, seed=0, time_period=2024)
+
+
+def _employer_premium_target(builder) -> TargetSpec:
+    return _spec(
+        "employer_premiums",
+        "bea",
+        {
+            "materializer": builder.ESI_ANCHOR_UNIVERSE_MATERIALIZER,
+            "measure_mode": "sum",
+        },
+    )
+
+
+@pytest.mark.parametrize("batch_size", [None, 1, 2])
+def test_the_employer_premium_row_sums_to_the_total_the_gate_reports(
+    monkeypatch, batch_size
+) -> None:
+    """microcosm#2345: the target's row and the anchor gate give one total, at
+    the design weights and at others, whatever the household batches."""
+
+    builder = _load_builder_module()
+    _install_fake_engine(builder, monkeypatch, reform_specs=())
+    frame = _employer_premium_frame()
+    result, rows, registry, compilation = builder._materialize_target_frame_and_rows(
+        frame,
+        (_soi("returns", "count"), _employer_premium_target(builder)),
+        maximum_microsim_batch_size=batch_size,
+    )
+
+    assert compilation["dropped_target_names"] == []
+    assert [spec.name for spec in registry.specs] == ["returns", "employer_premiums"]
+    row = _household_with_target_rows(result, rows)["employer_premiums"].to_numpy()
+    # Household 4 holds the retiree's policy: a share BEA counts, and no part
+    # of the exported column.
+    assert row[3] > 0
+    column = frame.table("person")["employer_sponsored_insurance_premiums"]
+    assert (
+        column.to_numpy()[frame.table("person")["person_household_id"] == 4].sum() == 0
+    )
+    assert list(row[[2, 4]]) == [0.0, 0.0]
+    design = frame.weights_for("household").values
+    for weights in (design, np.asarray([3.0, 0.5, 9.0, 2.0, 1.0])):
+        reweighted = Frame(
+            {entity: frame.table(entity) for entity in frame.entities},
+            US_SCHEMA,
+            {"household": Weights(np.asarray(weights), WeightKind.DESIGN)},
+        )
+        gate = builder.us_esi_premiums_anchor_gate(reweighted, time_period=2024)
+        assert float(np.asarray(weights) @ row) == pytest.approx(
+            gate.details["anchor_universe_employer_total"], rel=1e-12
+        )
+
+
+@pytest.mark.parametrize(
+    "missing", ["employer_sponsored_insurance_premiums", "NOW_OWNGRP"]
+)
+def test_a_frame_without_the_premium_columns_drops_the_employer_premium_target(
+    monkeypatch, missing
+) -> None:
+    """The release tool refuses a dropped target, so none is lost unseen."""
+
+    builder = _load_builder_module()
+    _install_fake_engine(builder, monkeypatch, reform_specs=())
+    frame = _employer_premium_frame()
+    frame = frame.replace_tables(person=frame.table("person").drop(columns=[missing]))
+    _, _, registry, compilation = builder._materialize_target_frame_and_rows(
+        frame, (_soi("returns", "count"), _employer_premium_target(builder))
+    )
+    assert [spec.name for spec in registry.specs] == ["returns"]
+    assert compilation["dropped_target_names"] == ["employer_premiums"]
+
+
+def test_a_waived_premium_gate_leaves_the_employer_premium_target_out() -> None:
+    """``--allow-esi-premium-gaps`` promises not to stop the build, so a base
+    that fails the gate calibrates without the target; a base that passes
+    keeps every target."""
+
+    builder = _load_builder_module()
+    targets = (_soi("returns", "count"), _employer_premium_target(builder))
+    keep = builder._without_unproven_esi_anchor_universe_target
+    passing = SimpleNamespace(passed=True)
+    failing = SimpleNamespace(passed=False)
+    assert keep(targets, passing) == targets
+    assert keep(targets, failing) == targets[:1]
 
 
 def _cache_identity(builder, kind: str = "fixture") -> dict[str, object]:

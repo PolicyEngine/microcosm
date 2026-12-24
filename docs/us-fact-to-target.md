@@ -442,6 +442,20 @@ package `census/acs_s1501_state_2024`).
   The parity manifest keeps `census_acs.acs1_2024` as an `off_by_default`
   reviewed exclusion.
 
+### BEA's employer health premiums bind a total no column holds (microcosm#2345)
+
+BEA NIPA 7.8 line 17 (`bea_nipa.private_group_health_insurance`) counts
+employer contributions for every policyholder, retirees included. The engine
+input `employer_sponsored_insurance_premiums` holds the employed policyholders'
+part only, so a sum over the input is the wrong measure. The target binds the
+total that the release gate already measures, through its own materializer
+(`ESI_ANCHOR_UNIVERSE_MATERIALIZER`): the premium stage gives each person's
+part (`us_esi_anchor_universe_premiums`), and the release tool adds one row. Use
+this pattern when a gate and a target must measure one thing: write the measure
+once, in the stage that owns the concept, and let both read it. Only the release
+period's own fact binds. See
+[US employer-sponsored insurance premiums](us-esi-employer-premiums.md).
+
 ## 4. Keep the exclusion register honest
 
 `US_FISCAL_TARGET_SUPPORT_EXCLUSIONS` is keyed by `source_record_id` and its

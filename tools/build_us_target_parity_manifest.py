@@ -84,8 +84,9 @@ def _fence(origin: str, purpose: str, verdict_basis: str) -> dict[str, str]:
 
 
 # The fence for every BEA series the archaeology confirmed us-data never
-# calibrated to (only nipa_wages_and_salaries + proprietors_income were
-# direct-sum targets, PR #994; both are now compiled). The programs some NIPA
+# calibrated to (nipa_wages_and_salaries + proprietors_income were direct-sum
+# targets, PR #994, and loss.py pinned the 7.8 line 17 employer health premiums;
+# all three are now compiled). The programs some NIPA
 # series measure ARE calibrated by us-data, but from SSA/CMS/CBO administrative
 # sources (compiled), never the BEA NIPA aggregate.
 _BEA_NOT_A_TARGET_FENCE = _fence(
@@ -285,42 +286,20 @@ _ESI_NHE_ORIGIN = (
     "decision d1317 moved the stage's anchor to BEA."
 )
 
-_ESI_BEA_ANCHOR_EXCLUSION = (
-    "deferred",
+_ESI_BEA_TARGET_NOTE = (
     "BEA NIPA Table 7.8 line 17 (B4923C), employer contributions for private "
-    "group health insurance: the scale anchor of the meps_esi_premiums base "
-    "stage (microcosm#454, decision d1317). The stage prices every current ESI "
-    "policyholder from MEPS-IC, scales that universe to this fact (BEA State "
-    "Personal Income methodology, December 2025, paragraphs 3.18-3.19: "
-    "contributions for active and retired employees) and writes the pe-us "
-    "input (employer_sponsored_insurance_premiums) for employed policyholders "
-    "only. So the fact is not a sum target on the column: the column carries "
-    "about 88% of it and the rest is priced, not exported. Validation-gated "
-    "instead: us_esi_premiums_anchor_gate recomputes the anchor-universe total "
-    "at release weights and holds it within 5% of this fact, and the release "
-    "tool refuses a feed whose values differ from the stage's pinned anchor "
-    "(us_esi_premiums_anchor_feed_mismatches).",
-    "experiments/us-esi-454/receipts/stage_on_pool_2023_2025.json: 92.4M "
-    "weighted current policyholders; anchor-universe total $977.0B at scale "
-    "factor 0.971; employed column $863.9B (88.4%); other policyholders "
-    "$113.2B; private-sector part of the column $665.6B against MEPS-IC's own "
-    "private active-employee total of $668.6B (2024)",
-    _fence(
-        origin=_ESI_ORIGIN,
-        purpose=(
-            "anchor the CBO market-income ESI component once the column has a "
-            "live producer. The BEA annual update of 2026-09-30 revised CY2024 "
-            "from the $1,002.9B the retired target used to $977.034B."
-        ),
-        verdict_basis=(
-            "deferred, not dropped: the producer is live and scaled to this "
-            "fact, but the column is the employed policyholders' part of it, "
-            "so the fact cannot be compiled as a sum target on the column. "
-            "Release validation (us_esi_premiums_anchor_gate, both dense and "
-            "sparse exports) holds the anchor-universe total to it. Whether "
-            "and how to calibrate the column is decision d1264."
-        ),
-    ),
+    "group health insurance, active and retired employees (BEA State Personal "
+    "Income methodology, December 2025, paragraphs 3.18-3.19). It is the scale "
+    "anchor of the meps_esi_premiums base stage (microcosm#454, decision d1317) "
+    "and, for the release period only, the national calibration target "
+    "(microcosm#2345). The target's measure is not the pe-us input "
+    "employer_sponsored_insurance_premiums, which holds the employed "
+    "policyholders' part (about 88% before calibration): it is the total over "
+    "every current ESI policyholder that us_esi_premiums_anchor_gate recomputes "
+    "at release weights and holds within 5% of this fact "
+    "(us_esi_anchor_universe_premiums). The release tool refuses a feed whose "
+    "values differ from the stage's pinned anchor "
+    "(us_esi_premiums_anchor_feed_mismatches). Origin: " + _ESI_ORIGIN
 )
 
 _ESI_NHE_EXCLUSION = (
@@ -345,10 +324,10 @@ _ESI_NHE_EXCLUSION = (
         ),
         verdict_basis=(
             "deferred, not dropped: the stage's anchor is BEA (d1317), and "
-            "this fact, like it, includes retirees, so it is not a sum target "
-            "on the employed column. It is recorded beside the anchor "
-            "verdict. Whether and how to calibrate the column is decision "
-            "d1264."
+            "the national calibration targets BEA's total too "
+            "(microcosm#2345). This fact is a second estimate of the same "
+            "total at another level, so both can't be targets. It is recorded "
+            "beside the anchor verdict."
         ),
     ),
 )
@@ -376,8 +355,8 @@ _ESI_PRIVATE_EMPLOYER_EXCLUSION = (
             "deferred, not dropped: no gate reads this fact. The private part "
             "of the column is compared with MEPS-IC's active-employee total "
             "instead, because this fact includes private retirees and COBRA "
-            "enrollees. Whether and how to calibrate the column is decision "
-            "d1264."
+            "enrollees. The national calibration targets BEA's all-employer "
+            "total (microcosm#2345)."
         ),
     ),
 )
@@ -465,7 +444,6 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
-    "bea_nipa.private_group_health_insurance": _ESI_BEA_ANCHOR_EXCLUSION,
     "cms_nhe.esi_employer_contribution_premiums": _ESI_NHE_EXCLUSION,
     "cms_nhe.esi_private_employer_contribution_premiums": (
         _ESI_PRIVATE_EMPLOYER_EXCLUSION
@@ -902,6 +880,7 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
 #: Keyed by vintage-free family id, so a repin to the next IRS
 #: congressional-district release keeps its note.
 _COMPILED_FAMILY_NOTES = {
+    "bea_nipa.private_group_health_insurance": _ESI_BEA_TARGET_NOTE,
     "irs_soi.congressional_district": (
         "One US target surface: national, state, and congressional-district "
         "facts compile for every calibrated artifact. Geography is a constraint; "

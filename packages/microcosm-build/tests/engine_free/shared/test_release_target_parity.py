@@ -326,8 +326,9 @@ class TestShippedManifest:
         # filing-season and state_2023 IRS SOI families bind no target since.
         # 30 until the re-pin to Chronicle 00151520 (microcosm#1760), where
         # irs_soi.table_4_3 binds no target beside Table 1.4.
-        # 29, plus the two FNS persons families (microcosm#1843).
-        assert len(manifest.compiled_families) == 31
+        # 29, plus the two FNS persons families (microcosm#1843), and BEA's
+        # employer health premiums (microcosm#2345).
+        assert len(manifest.compiled_families) == 32
         # 53, plus the 11 ed_fsa families of the 41b2fb2b feed (microcosm#1074),
         # plus those two IRS SOI families and census_pep.v2025, the state age
         # rows (microcosm#1528). At the re-pin to Chronicle 00151520,
@@ -336,14 +337,16 @@ class TestShippedManifest:
         # feed now carries (wic.national_summary, hud.housing_assistance) leave.
         # 70, less the two FNS persons families now compiled (microcosm#1843).
         # The district feed adds census_acs.acs1_2024, the ACS district age
-        # bands and households (microcosm#1731).
-        assert len(manifest.reviewed_exclusions) == 69
+        # bands and households (microcosm#1731). BEA's employer health
+        # premiums leave (microcosm#2345).
+        assert len(manifest.reviewed_exclusions) == 68
 
     def test_wired_nipa_and_liheap_families_are_compiled(self) -> None:
         manifest = load_target_parity_manifest()
         for family in (
             "bea_nipa.total_wages_salaries",
             "bea_nipa.proprietors_income",
+            "bea_nipa.private_group_health_insurance",
             "federal_reserve_z1.households_nonprofits_balance_sheet",
             "hhs_acf_liheap.national_profile",
         ):

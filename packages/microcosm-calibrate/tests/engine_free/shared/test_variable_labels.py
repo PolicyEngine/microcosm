@@ -16,7 +16,8 @@ def _pairs(value: str) -> set[tuple[str, str]]:
 
 
 _CURRENT_US_VARIABLES = _pairs(
-    """bea|nipa_proprietors_income
+    """bea|nipa_employer_health_premiums
+bea|nipa_proprietors_income
 bea|nipa_wages_and_salaries
 bea_nipa|proprietors_income_with_inventory_valuation_and_capital_consumption_adjustments
 bea_nipa|wages_and_salaries

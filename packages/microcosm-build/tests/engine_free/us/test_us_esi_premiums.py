@@ -64,6 +64,7 @@ from microcosm.build.us_runtime.asec_census_person_columns import (
 from microcosm.build.us_runtime.esi_premiums import (
     meps_ic_private_active_employer_totals,
     refuse_unassigned_us_esi_premiums,
+    us_esi_anchor_universe_premiums,
 )
 from microcosm.build.us_runtime.release_input_coverage import (
     us_release_input_coverage_required_columns,
@@ -1108,6 +1109,75 @@ class TestAnchorGate:
         assert payload["anchor"]["sha256"] == esi.EMPLOYER_PREMIUM_ANCHOR["sha256"]
         assert payload["anchor"]["values"]["2024"] == ANCHOR
         assert payload["cross_check"]["values"]["2024"] == NHE
+
+
+class TestAnchorUniversePremiums:
+    """The values BEA's national calibration target sums (microcosm#2345)."""
+
+    @pytest.mark.parametrize("reweight", [False, True])
+    def test_the_weighted_sum_is_the_total_the_gate_reports(self, reweight) -> None:
+        frame = _run(_realistic_rows(), weights=np.linspace(10, 900, 400))
+        if reweight:
+            # A calibrated export: weights with no relation to the design's.
+            weights = np.random.default_rng(0).lognormal(5.0, 1.5, 400)
+            frame = _reweighted(frame, weights)
+        total = float(_weights(frame) @ us_esi_anchor_universe_premiums(frame))
+        gate = us_esi_premiums_anchor_gate(frame, time_period=TIME_PERIOD)
+        assert total == pytest.approx(
+            gate.details["anchor_universe_employer_total"], rel=1e-12
+        )
+        if not reweight:
+            assert total == pytest.approx(ANCHOR)
+
+    def test_the_values_do_not_depend_on_the_weights(self) -> None:
+        # So the total is linear in the weights, as a target's must be.
+        frame = _run(_realistic_rows(), weights=np.linspace(10, 900, 400))
+        np.testing.assert_array_equal(
+            us_esi_anchor_universe_premiums(_reweighted(frame, np.arange(400.0) + 1)),
+            us_esi_anchor_universe_premiums(frame),
+        )
+
+    def test_every_policyholder_counts_and_no_one_else(self) -> None:
+        frame = _run(
+            [
+                {},  # employed policyholder
+                {"PEMLR": 5, "PEIO1COW": 0, "NOEMP": 0},  # retired policyholder
+                {"NOW_HIPAID": 3},  # the employer pays none
+                _NO_COVERAGE,
+            ]
+        )
+        values = us_esi_anchor_universe_premiums(frame)
+        column = _values(frame, EMPLOYER)
+        assert values[0] == pytest.approx(column[0], rel=1e-12)
+        assert values[1] > 0 and column[1] == 0
+        assert list(values[2:]) == [0.0, 0.0]
+
+    def test_a_frame_with_no_priced_policyholder_sums_to_zero(self) -> None:
+        frame = _frame([_NO_COVERAGE, {"NOW_HIPAID": 3}])
+        frame = frame.with_columns("person", **{EMPLOYER: 0.0})
+        assert list(us_esi_anchor_universe_premiums(frame)) == [0.0, 0.0]
+
+    def test_a_frame_with_no_employed_policyholder_has_no_scale(self) -> None:
+        # A household batch can hold a retiree's policy and no worker's.
+        frame = _frame([{"PEMLR": 5, "PEIO1COW": 0, "NOEMP": 0}, _NO_COVERAGE])
+        frame = frame.with_columns("person", **{EMPLOYER: 0.0})
+        with pytest.raises(SourceRuntimeError, match="scale factor"):
+            us_esi_anchor_universe_premiums(frame)
+
+    @pytest.mark.parametrize(
+        "column",
+        [
+            EMPLOYER,
+            *(c for c in US_ESI_PREMIUMS_REQUIRED_SOURCE_COLUMNS if c != "state_fips"),
+        ],
+    )
+    def test_a_frame_without_a_column_is_refused(self, column) -> None:
+        frame = _run(_realistic_rows())
+        frame = frame.replace_tables(
+            person=frame.table("person").drop(columns=[column])
+        )
+        with pytest.raises(SourceRuntimeError, match=column):
+            us_esi_anchor_universe_premiums(frame)
 
 
 class TestOperatorBoundary:
@@ -2227,6 +2297,28 @@ def test_conservation_bounds_and_structural_zeros(population, seed) -> None:
 
 
 @_PROPERTY_SETTINGS
+@given(_populations(), st.data())
+def test_the_calibration_target_sums_to_the_gates_total_at_any_weights(
+    population, data
+) -> None:
+    """microcosm#2345: the target and the gate can't measure two totals."""
+    rows, weights = population
+    staged = _run(rows, weights=weights)
+    calibrated = data.draw(
+        st.lists(
+            st.floats(0.25, 9_000.0, allow_nan=False),
+            min_size=len(rows),
+            max_size=len(rows),
+        )
+    )
+    values = us_esi_anchor_universe_premiums(staged)
+    frame = _reweighted(staged, np.asarray(calibrated))
+    assert float(_weights(frame) @ values) == pytest.approx(
+        us_esi_premiums_summary(frame)["anchor_universe_employer_total"], rel=1e-9
+    )
+
+
+@_PROPERTY_SETTINGS
 @given(_populations(), st.randoms(use_true_random=False))
 def test_row_order_does_not_change_anyone(population, random) -> None:
     rows, weights = population
@@ -2381,7 +2473,7 @@ class TestRegisters:
         assert 0 < employer.min_abs_effect < ANCHOR
         assert "pre_tax_health_insurance_premium_neutralization" not in probes
 
-    def test_the_anchor_and_cross_check_families_are_gated_not_compiled(
+    def test_the_anchor_family_is_compiled_and_the_cross_checks_are_not(
         self,
     ) -> None:
         manifest = json.loads(
@@ -2391,32 +2483,21 @@ class TestRegisters:
         )
         families = manifest["families"]
         anchor = families["bea_nipa.private_group_health_insurance"]
-        assert anchor["status"] == "reviewed_exclusion"
-        assert anchor["classification"] == "deferred"
-        assert "scale anchor" in anchor["reason"]
-        assert "B4923C" in anchor["reason"]
-        assert "active and retired" in anchor["reason"]
-        assert "us_esi_premiums_anchor_gate" in anchor["reason"]
-        assert "us_esi_premiums_anchor_feed_mismatches" in anchor["reason"]
-        assert "d1264" in anchor["fence"]["verdict_basis"]
+        assert anchor["status"] == "compiled"
+        assert "scale anchor" in anchor["note"]
+        assert "B4923C" in anchor["note"]
+        assert "active and retired" in anchor["note"]
+        assert "us_esi_premiums_anchor_gate" in anchor["note"]
+        assert "us_esi_premiums_anchor_feed_mismatches" in anchor["note"]
+        assert "microcosm#2345" in anchor["note"]
         nhe = families["cms_nhe.esi_employer_contribution_premiums"]
         assert nhe["classification"] == "deferred"
         assert "retirees" in nhe["reason"] and "d1317" in nhe["reason"]
         private = families["cms_nhe.esi_private_employer_contribution_premiums"]
         assert private["classification"] == "deferred"
         assert "no gate reads this fact" in private["fence"]["verdict_basis"]
-        # Each family states its own verdict basis.
-        assert (
-            len({entry["fence"]["verdict_basis"] for entry in (anchor, nhe, private)})
-            == 3
-        )
-        # The BEA facts are in the pinned feed now, so the family is no longer
-        # source-absent.
-        assert not any(
-            entry.get("classification") == "source_absent"
-            and family.startswith("bea_nipa.private_group_health")
-            for family, entry in families.items()
-        )
+        # Each cross-check states its own verdict basis.
+        assert nhe["fence"]["verdict_basis"] != private["fence"]["verdict_basis"]
 
     @pytest.mark.parametrize(
         ("pool", "scale", "holders", "column", "mean", "share"),

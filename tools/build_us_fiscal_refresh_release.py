@@ -146,7 +146,11 @@ from microcosm.build.pool_planner import (
 from microcosm.build.resource_plan import BatchSize, SampleSize
 from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
-from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
+from microcosm.build.source_runtime import (
+    SourceRuntimeConfig,
+    SourceRuntimeError,
+    run_source_stage,
+)
 from microcosm.build.stage_cost_model import (
     StageCostModel,
     StageCostModelError,
@@ -399,6 +403,7 @@ from microcosm.build.us_runtime.educational_attainment import (
     with_us_cps_educational_attainment,
 )
 from microcosm.build.us_runtime.engine_lifecycle import EngineVariableModuleScope
+from microcosm.build.us_runtime.esi_premiums import us_esi_anchor_universe_premiums
 from microcosm.build.us_runtime.exact_k_ladder import (
     ExactKLadderCalibration,
     assert_exact_k_realized_count,
@@ -410,6 +415,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    ESI_ANCHOR_UNIVERSE_MATERIALIZER,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     require_complete_us_s1501_attainment_cells,
@@ -1679,7 +1685,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "missing its raw ASEC coverage columns, or off the BEA NIPA 7.8 "
             "line 17 (B4923C) anchor, or a feed whose B4923C facts differ "
             "from that anchor — without failing the build (for example on a "
-            "base built before the meps_esi_premiums stage). The failures are "
+            "base built before the meps_esi_premiums stage). A base whose "
+            "premiums fail their signal gate then calibrates without BEA's "
+            "employer premium target (microcosm#2345). The failures are "
             "still written to esi_premiums.json. Release builds must leave "
             "this unset."
         ),
@@ -12354,6 +12362,65 @@ def _compile_targets_in_pool(
     return kept_columns, receipt, record
 
 
+def _is_esi_anchor_universe_target(spec: TargetSpec) -> bool:
+    """Whether ``spec`` is BEA's employer premium total (microcosm#2345)."""
+
+    return spec.metadata.get("materializer") == ESI_ANCHOR_UNIVERSE_MATERIALIZER
+
+
+def _add_esi_anchor_universe_rows(
+    base_frame: Frame,
+    target_specs: Sequence[TargetSpec],
+    target_rows: TargetRowAssembler,
+) -> None:
+    """Add the row of BEA's employer premium total (microcosm#2345).
+
+    Each household's value is its members' part of the total that
+    ``us_esi_premiums_anchor_gate`` measures
+    (:func:`us_esi_anchor_universe_premiums`). It reads the stage's stored
+    columns, no engine variable, and runs once on the whole frame: its scale
+    factor comes from the employed policyholders, and a household batch may
+    hold none. A frame that can't be priced adds no row, so the target is
+    reported as dropped, as a target without its column is.
+    """
+
+    specs = [spec for spec in target_specs if _is_esi_anchor_universe_target(spec)]
+    if not specs:
+        return
+    try:
+        premiums = us_esi_anchor_universe_premiums(base_frame)
+    except SourceRuntimeError as error:
+        print(f"No employer premium target row: {error}", flush=True)
+        return
+    values = _collapse_person(base_frame, premiums)
+    for spec in specs:
+        target_rows.add_row(spec.measure, values)
+
+
+def _without_unproven_esi_anchor_universe_target(
+    target_specs: Sequence[TargetSpec], base_gate: GateResult
+) -> tuple[TargetSpec, ...]:
+    """``target_specs`` for a base whose failed premium gate was waived.
+
+    The target sums what ``us_esi_premiums_signal_gate`` proves of the base.
+    ``--allow-esi-premium-gaps`` lets a build go on without that proof, for
+    example on a base from before the stage, and such a build calibrates
+    without the target (microcosm#2345). On a base that passes, every target
+    stays.
+    """
+
+    if base_gate.passed:
+        return tuple(target_specs)
+    print(
+        "The base fails the ESI premium signal gate, so this diagnostic run "
+        "calibrates without BEA's employer premium target.",
+        flush=True,
+    )
+    return tuple(
+        spec for spec in target_specs if not _is_esi_anchor_universe_target(spec)
+    )
+
+
 class _ReformIncomeTaxCache:
     """The JCT reform values cache as target compilation reads and writes it,
     and the record's ``target_materialization_cache``: off unless both a
@@ -12466,11 +12533,13 @@ def _materialize_target_frame_and_rows(
 ) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]]:
     """Compile ``target_specs`` on ``base_frame``: the base pass's household
     target values, then each requested JCT reform's change in household
-    ``income_tax``, from the reform cache where it holds them.
+    ``income_tax``, from the reform cache where it holds them, then BEA's
+    employer premium total (:func:`_add_esi_anchor_universe_rows`).
 
     The values are returned as sparse rows, one per household column target
     compilation computes, in write order: the base pass's columns batch by
-    batch, then one row per requested JCT reform, in request order. Each is
+    batch, then one row per requested JCT reform, in request order, then the
+    employer premium row, which reads no engine. Each is
     float64, without its zeros, with int32 indices (decision 1.1 · 3). No
     full-length household column is built for a target; the JCT loop alone
     keeps the base income tax whole.
@@ -12614,6 +12683,7 @@ def _materialize_target_frame_and_rows(
             )
         del base_income_tax_household
         jct_reform_families_simulated = len(to_compile)
+    _add_esi_anchor_universe_rows(base_frame, target_specs, target_rows)
     rows = target_rows.finish()
 
     # The target frame shares every column with base_frame, as a target cache
@@ -23681,6 +23751,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="esi_premiums_input_gate",
         telemetry_message="ESI premium signal gate failed on the base.",
     )
+    if args.allow_esi_premium_gaps:
+        target_specs = _without_unproven_esi_anchor_universe_target(
+            target_specs, esi_premiums_base_gate
+        )
+        active_target_registry = TargetRegistry(target_specs, country="us")
     degenerate_input_context = EvidenceContext(
         frame=base_frame,
         artifacts={"policyengine_engine": PolicyEngineUSEngine()},

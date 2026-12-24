@@ -1,6 +1,6 @@
 # US employer-sponsored insurance premiums (#454)
 
-Status as of 2026-11-18. Code: `microcosm.build.us_runtime.esi_premiums`
+Status as of 2026-12-24. Code: `microcosm.build.us_runtime.esi_premiums`
 (stage `meps_esi_premiums`) and, for ACS local releases,
 `microcosm.build.us_runtime.acs_local_esi_premiums`. Receipts:
 `experiments/us-esi-454/`.
@@ -577,19 +577,55 @@ What the gates need, and what they do not catch:
   cell table in the wrong units. A cell table that is 20% low passes: the
   scale factor absorbs it. A re-pinned table is checked against the PDFs by
   `tools/build_us_meps_ic_esi_cells.py --check`, not by this gate.
-- **The 5% tolerance is a chosen criterion.** No release has calibrated this
-  column yet, so the tolerance is not derived from measured drift. The first
-  release build records the drift in `esi_premiums.json`.
+- **The 5% tolerance is a chosen criterion.** It is not derived from measured
+  drift. Each release build records its drift in `esi_premiums.json`.
 
-The stage pins the pre-calibration total exactly. Nothing calibrates the
-column, so the anchor gate is what holds a release's total after reweighting
-and sparse selection. `esi_premiums.json` is required release evidence: it
+The stage pins the pre-calibration total exactly. The national calibration then
+targets the same total (next section), and the anchor gate checks what
+reweighting and sparse selection leave of it. `esi_premiums.json` is required
+release evidence: it
 carries the anchor verdict, both cross-checks, the base and export signal
 verdicts and the anchor-versus-feed verdict, and both manifests record it.
 `--allow-esi-premium-gaps` stops the gates failing a diagnostic build, for
 example on a base built before this stage; the failures it waives, including
 a feed whose B4923C facts differ from the anchor, are still written to that
 file.
+
+## The calibration target
+
+The national calibration has one target for employer premiums: BEA NIPA 7.8
+line 17 for the release period, $977.0B for 2024 (microcosm#2345). Before it,
+nothing held the total while the calibration moved household weights. Two
+releases of 16 December 2026 landed at $956.0B and $943.7B, 2.2% and 3.4%
+below BEA, inside the gate's 5%.
+
+- **What it sums.** The total over every current ESI policyholder that
+  `us_esi_premiums_anchor_gate` measures, not the exported column, which holds
+  the employed policyholders' part. `us_esi_anchor_universe_premiums` gives each
+  person's part: their MEPS-IC employer share times the stage's scale factor,
+  in or out of the column's universe, and zero without a policy of their own.
+- **One definition.** That function and the gate's summary read who counts, and
+  each share, from the same function (`_person_raw_shares`). The scale factor is
+  read back from the column and is the same for every premium, so the total is
+  linear in the household weights, and at any weights it equals the gate's
+  total. A property test checks that on generated populations.
+- **Which year.** The feed has BEA's values for 2023, 2024 and 2025. Only the
+  release period's own fact compiles (`_bea_reference_from_fact`): an older one
+  never stands in for it, and none is aged. The release tool already refuses a
+  feed whose three values differ from the stage's anchor.
+- **Where the values are computed.** The release tool computes the target's row
+  once, on the whole base frame, because a household batch may hold no employed
+  policyholder to read the scale factor from (`_add_esi_anchor_universe_rows`).
+  A frame without the column or the raw ASEC fields has no row, and the build
+  stops on the dropped target.
+- **The waiver.** Under `--allow-esi-premium-gaps`, a base that fails the signal
+  gate calibrates without the target, so the flag still lets a diagnostic build
+  finish.
+- **Which builds.** The national builds, in both target modes. The ACS local
+  lane binds no national target.
+
+The gate stays at 5%. No full build has run with the target yet, so its effect
+on the release total, and on the other targets, is not measured.
 
 ## Lineage
 
@@ -638,11 +674,11 @@ file.
   MEPS-IC assignment on the rows that carry the raw coverage columns. They
   compare the transferred rows with those rows and cannot check them against
   the cells.
-- **A calibration target.** The column is the employed part of the BEA fact,
-  so the fact cannot be compiled as a sum target on it. The target-parity
-  manifest keeps the BEA family and the two `cms_nhe` ESI families as
-  `deferred` reviewed exclusions. Whether and how to calibrate the column is
-  decision d1264.
+- **A target on the exported column, or on the NHE estimates.** The column is
+  the employed part of the BEA total, and no source gives that part alone, so
+  the calibration targets the whole (see "The calibration target"). The
+  target-parity manifest keeps the two `cms_nhe` ESI families as `deferred`
+  reviewed exclusions.
 - **The standalone L0/refit export.** `tools/export_us_l0_refit_h5.py`
   writes an H5 without running the signal or anchor gate. By default it
   refuses a frame whose column is absent or constant, and its generic

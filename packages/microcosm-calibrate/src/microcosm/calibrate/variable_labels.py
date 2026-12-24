@@ -31,6 +31,9 @@ def _immutable_registry(
 US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_registry(
     {
         "bea": {
+            "nipa_employer_health_premiums": (
+                "Employer contributions for group health insurance"
+            ),
             "nipa_proprietors_income": "Proprietors' income",
             "nipa_wages_and_salaries": "Wages and salaries",
         },

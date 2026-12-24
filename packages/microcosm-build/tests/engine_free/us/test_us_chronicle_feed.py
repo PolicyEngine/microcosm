@@ -224,8 +224,10 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     # microcosm#1843, and the district feed adds census_acs.acs1_2024, the
     # ACS district age bands and households, to the exclusions
     # (microcosm#1731).
-    assert manifest["reference"]["compiled_families"] == "31"
-    assert manifest["reference"]["reviewed_exclusions"] == "69"
+    # 31 and 69 there; BEA's employer health premiums compile since
+    # microcosm#2345.
+    assert manifest["reference"]["compiled_families"] == "32"
+    assert manifest["reference"]["reviewed_exclusions"] == "68"
 
 
 #: The dimension values the pinned feed labels more than one way, as the

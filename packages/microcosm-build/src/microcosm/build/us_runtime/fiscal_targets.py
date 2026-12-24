@@ -5815,15 +5815,20 @@ def _ssa_ssi_reference_from_fact(
 # BEA all-population (nonfiler-inclusive) income targets the retired us-data/
 # eCPS pipeline calibrated to (us-data utils/loss.py
 # BEA_NIPA_DIRECT_SUM_TARGETS, PR #994). Only the national wage and proprietors'
-# income series are direct-sum targets here: us-data explicitly declined the
-# NIPA interest/dividend totals because they include imputed interest,
-# pension-plan dividends, and trust flows that are not a close microdata concept
-# (PR #1059), and its state wage target (PR #1034) requires a place-of-work ->
-# residence definitional adjustment the feed's raw SAINC4 line-50 facts cannot
-# reproduce, so state wages are a documented reviewed exclusion. Every other BEA
+# income series are direct sums of engine variables here: us-data explicitly
+# declined the NIPA interest/dividend totals because they include imputed
+# interest, pension-plan dividends, and trust flows that are not a close
+# microdata concept (PR #1059), and its state wage target (PR #1034) requires a
+# place-of-work -> residence definitional adjustment the feed's raw SAINC4
+# line-50 facts cannot reproduce, so state wages are a documented reviewed
+# exclusion. Employer contributions for group health insurance bind the total
+# that the ESI premium anchor gate measures (microcosm#2345). Every other BEA
 # series in the feed is a ledger reference fact, not a calibration target.
 _BEA_NATIONAL_WAGES_RECORD_SET = "bea_nipa.total_wages_salaries"
 _BEA_NATIONAL_PROPRIETORS_RECORD_SET = "bea_nipa.proprietors_income"
+#: BEA NIPA Table 7.8 line 17 (B4923C), the anchor of the ``meps_esi_premiums``
+#: stage (``esi_premiums.EMPLOYER_PREMIUM_ANCHOR``).
+_BEA_NATIONAL_EMPLOYER_HEALTH_RECORD_SET = "bea_nipa.private_group_health_insurance"
 #: The engine-computed counterparts us-data mapped these NIPA totals to.
 _BEA_WAGES_BASE_VARIABLE = "employment_income_before_lsr"
 _BEA_PROPRIETORS_BASE_VARIABLES = (
@@ -5834,6 +5839,10 @@ _BEA_PROPRIETORS_BASE_VARIABLES = (
 )
 BEA_NIPA_WAGES_TARGET_ROLE = "nipa_wages_and_salaries"
 BEA_NIPA_PROPRIETORS_TARGET_ROLE = "nipa_proprietors_income"
+BEA_NIPA_EMPLOYER_HEALTH_TARGET_ROLE = "nipa_employer_health_premiums"
+#: The release tool's materializer of the employer health premium total: each
+#: household's sum of ``esi_premiums.us_esi_anchor_universe_premiums``.
+ESI_ANCHOR_UNIVERSE_MATERIALIZER = "esi_anchor_universe_premiums"
 
 
 def _bea_reference_from_fact(
@@ -5858,7 +5867,20 @@ def _bea_reference_from_fact(
       income before labor-supply responses, farm operations income, and active
       partnership/S-corp income, national.
 
-    Only these two national record sets compile; every other BEA series returns
+    A third record set binds a different measure from us-data's, which summed the
+    engine input to it (microcosm#2345):
+
+    - ``bea_nipa.private_group_health_insurance`` (BEA NIPA Table 7.8 line 17,
+      B4923C, employer contributions for active and retired employees) → the
+      total over every current ESI policyholder that
+      ``us_esi_premiums_anchor_gate`` measures, national. The engine input
+      ``employer_sponsored_insurance_premiums`` holds the employed
+      policyholders' part only, so it can't be the measure. The
+      ``meps_esi_premiums`` stage scales to BEA's value for the build year, and
+      the gate grades that year, so only the fact of ``target_period`` binds:
+      an older one never stands in for it, and none is aged.
+
+    Only these three national record sets compile; every other BEA series returns
     ``None`` (a reviewed exclusion in the target-parity manifest, whose fence
     records the NIPA interest/dividend decline and the state-wage
     residence-adjustment gap).
@@ -5867,12 +5889,20 @@ def _bea_reference_from_fact(
     if _geography_level(fact) != "country":
         return None
 
+    materializer = "policyengine_variable"
+    base: dict[str, str]
     if record_set_id == _BEA_NATIONAL_WAGES_RECORD_SET:
-        base_variable: str | tuple[str, ...] = _BEA_WAGES_BASE_VARIABLE
+        base = {"base_variable": _BEA_WAGES_BASE_VARIABLE}
         target_role = BEA_NIPA_WAGES_TARGET_ROLE
     elif record_set_id == _BEA_NATIONAL_PROPRIETORS_RECORD_SET:
-        base_variable = _BEA_PROPRIETORS_BASE_VARIABLES
+        base = {"base_variables": ",".join(_BEA_PROPRIETORS_BASE_VARIABLES)}
         target_role = BEA_NIPA_PROPRIETORS_TARGET_ROLE
+    elif record_set_id == _BEA_NATIONAL_EMPLOYER_HEALTH_RECORD_SET:
+        if str(_period_value(fact)) != str(target_period):
+            return None
+        materializer = ESI_ANCHOR_UNIVERSE_MATERIALIZER
+        base = {}
+        target_role = BEA_NIPA_EMPLOYER_HEALTH_TARGET_ROLE
     else:
         return None
 
@@ -5881,17 +5911,14 @@ def _bea_reference_from_fact(
         return None
 
     metadata = {
-        "materializer": "policyengine_variable",
+        "materializer": materializer,
         "measure_mode": "sum",
         "target_role": target_role,
         "source_measure_id": _measure_id(fact),
         "source_period": str(_period_value(fact)),
         "target_period": str(target_period),
+        **base,
     }
-    if isinstance(base_variable, tuple):
-        metadata["base_variables"] = ",".join(base_variable)
-    else:
-        metadata["base_variable"] = base_variable
     return LedgerTargetReference(
         name=source_record_id,
         ledger_source_record_id=source_record_id,

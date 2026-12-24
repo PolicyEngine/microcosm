@@ -20,9 +20,11 @@ from microcosm.build.target_invariants import TargetInvariantError
 from microcosm.build.us_runtime import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
     congressional_district_vintage,
+    esi_premiums,
     source_vintage,
     target_loss_weights,
 )
+from microcosm.build.us_runtime.fiscal_targets import ESI_ANCHOR_UNIVERSE_MATERIALIZER
 from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
 from test_support.microcosm_build.us_fiscal_targets import *
 from test_support.microcosm_build.us_restamp_register_c5e5bf8 import (
@@ -3422,9 +3424,92 @@ def test_bea_nipa_proprietors_map_to_self_employment_expression() -> None:
     assert spec.metadata["target_role"] == "nipa_proprietors_income"
 
 
+def _employer_health_facts(*years: int) -> list[dict[str, object]]:
+    """BEA's employer health premium facts, a record set for each year."""
+
+    return [
+        _dynamic_ledger_fact(
+            source_record_id=(
+                f"bea_nipa.cy{year}.private_group_health_insurance.b4923c.amount"
+            ),
+            source_name="bea",
+            measure_id="amount",
+            value=esi_premiums.EMPLOYER_PREMIUM_ANCHOR["values"][str(year)],
+            period_value=year,
+            groupby_dimension="bea_nipa.series_code",
+            groupby_value_id="b4923c",
+            dimensions={"bea_nipa.series_code": "b4923c"},
+            layout_record_set_id=esi_premiums.EMPLOYER_PREMIUM_ANCHOR[
+                "feed_record_set"
+            ].format(year=year),
+        )
+        for year in years
+    ]
+
+
+def _compile_with_employer_health_facts(*years: int, target_period: int = 2024):
+    return compile_us_fiscal_target_registry(
+        [*packaged_reference_facts(), *_employer_health_facts(*years)],
+        target_period=target_period,
+        allow_unaged_dollar_targets=True,
+    )
+
+
+@pytest.mark.parametrize("target_period", [2023, 2024, 2025])
+def test_bea_employer_health_premiums_add_one_target_of_the_release_period(
+    target_period,
+) -> None:
+    """microcosm#2345: with the feed's three years, the release period's value
+    binds, once, and no other target changes."""
+
+    without = _compile_with_employer_health_facts(target_period=target_period)
+    registry = _compile_with_employer_health_facts(
+        2023, 2024, 2025, target_period=target_period
+    )
+
+    others = {spec.name for spec in without.specs}
+    (spec,) = [spec for spec in registry.specs if spec.name not in others]
+    assert [kept.to_dict() for kept in registry.specs if kept is not spec] == [
+        other.to_dict() for other in without.specs
+    ]
+    assert spec.name == (
+        f"bea_nipa.cy{target_period}.private_group_health_insurance.b4923c.amount"
+    )
+    assert spec.family == "bea"
+    assert spec.entity == "household"
+    assert spec.period == target_period
+    # The value the anchor gate grades the same period against.
+    assert spec.value == esi_premiums._anchor(target_period)
+    assert spec.metadata["source_period"] == str(target_period)
+    assert spec.metadata["materializer"] == ESI_ANCHOR_UNIVERSE_MATERIALIZER
+    assert spec.metadata["target_role"] == "nipa_employer_health_premiums"
+    # The exported input holds only the employed policyholders' part.
+    assert "base_variable" not in spec.metadata
+
+
+@pytest.mark.parametrize(
+    ("years", "target_period"), [((2023,), 2024), ((2025,), 2024), ((2023, 2025), 2024)]
+)
+def test_bea_employer_health_premiums_of_another_year_never_bind(
+    years, target_period
+) -> None:
+    """An older fact doesn't stand in for the release period's."""
+
+    registry = _compile_with_employer_health_facts(*years, target_period=target_period)
+    assert not [spec for spec in registry.specs if "b4923c" in spec.name]
+
+
+def test_bea_employer_health_target_passes_the_release_tools_filter_check() -> None:
+    builder = _load_repo_tool("build_us_fiscal_refresh_release")
+    registry = _compile_with_employer_health_facts(2024)
+    (spec,) = [spec for spec in registry.specs if "b4923c" in spec.name]
+    assert builder._unsupported_ledger_filter_metadata((spec,)) == {}
+
+
 def test_bea_other_nipa_series_are_not_compiled() -> None:
-    # Only wages and proprietors are direct-sum NIPA targets (loss.py PR #994);
-    # every other BEA series is a ledger reference fact, not a target.
+    # Only wages, proprietors' income (loss.py PR #994) and employer health
+    # premiums (microcosm#2345) are national NIPA targets; every other BEA
+    # series is a ledger reference fact, not a target.
     registry = compile_us_fiscal_target_registry(
         [
             *packaged_reference_facts(),

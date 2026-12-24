@@ -8,8 +8,8 @@
   "us_data_source": "retired us-data pipeline (archived): utils/loss.py (eCPS loss matrix), db/etl_national_targets.py, db/etl_*.py, utils/national_target_parity.py",
   "family_granularity": "namespace.concept of the ledger source_record_id (us_target_family_id)",
   "governing_rule": "us-data-targeted => compiled unless source-absent; every reviewed exclusion carries a Chesterton's-fence {origin, purpose, verdict_basis}",
-  "compiled_families": "31",
-  "reviewed_exclusions": "69"
+  "compiled_families": "32",
+  "reviewed_exclusions": "68"
  },
  "families": {
   "bea_nipa.business_current_transfer_receipts": {
@@ -233,15 +233,8 @@
    }
   },
   "bea_nipa.private_group_health_insurance": {
-   "status": "reviewed_exclusion",
-   "classification": "deferred",
-   "reason": "BEA NIPA Table 7.8 line 17 (B4923C), employer contributions for private group health insurance: the scale anchor of the meps_esi_premiums base stage (microcosm#454, decision d1317). The stage prices every current ESI policyholder from MEPS-IC, scales that universe to this fact (BEA State Personal Income methodology, December 2025, paragraphs 3.18-3.19: contributions for active and retired employees) and writes the pe-us input (employer_sponsored_insurance_premiums) for employed policyholders only. So the fact is not a sum target on the column: the column carries about 88% of it and the rest is priced, not exported. Validation-gated instead: us_esi_premiums_anchor_gate recomputes the anchor-universe total at release weights and holds it within 5% of this fact, and the release tool refuses a feed whose values differ from the stage's pinned anchor (us_esi_premiums_anchor_feed_mismatches).",
-   "evidence": "experiments/us-esi-454/receipts/stage_on_pool_2023_2025.json: 92.4M weighted current policyholders; anchor-universe total $977.0B at scale factor 0.971; employed column $863.9B (88.4%); other policyholders $113.2B; private-sector part of the column $665.6B against MEPS-IC's own private active-employee total of $668.6B (2024)",
-   "fence": {
-    "origin": "a REAL us-data calibration target: utils/loss.py pinned employer_sponsored_insurance_premiums at 1_002.9e9 (this series, the NIPA 7.8 employer-contribution aggregate, before BEA's 2026-09-30 revision; verified at archived commit 2e044571, loss.py line 33, with etl_national_targets carrying the row), removed at 9f320d2c ('Remove survey-based national calibration targets', PR #831). The input itself was imputed by the retired eCPS (MEPS-IC priors over ASEC NOW_* policyholder fields, archived commit 42ed5d45 datasets/cps/cps.py lines 197-271 and 1575-1581).",
-    "purpose": "anchor the CBO market-income ESI component once the column has a live producer. The BEA annual update of 2026-09-30 revised CY2024 from the $1,002.9B the retired target used to $977.034B.",
-    "verdict_basis": "deferred, not dropped: the producer is live and scaled to this fact, but the column is the employed policyholders' part of it, so the fact cannot be compiled as a sum target on the column. Release validation (us_esi_premiums_anchor_gate, both dense and sparse exports) holds the anchor-universe total to it. Whether and how to calibrate the column is decision d1264."
-   }
+   "status": "compiled",
+   "note": "BEA NIPA Table 7.8 line 17 (B4923C), employer contributions for private group health insurance, active and retired employees (BEA State Personal Income methodology, December 2025, paragraphs 3.18-3.19). It is the scale anchor of the meps_esi_premiums base stage (microcosm#454, decision d1317) and, for the release period only, the national calibration target (microcosm#2345). The target's measure is not the pe-us input employer_sponsored_insurance_premiums, which holds the employed policyholders' part (about 88% before calibration): it is the total over every current ESI policyholder that us_esi_premiums_anchor_gate recomputes at release weights and holds within 5% of this fact (us_esi_anchor_universe_premiums). The release tool refuses a feed whose values differ from the stage's pinned anchor (us_esi_premiums_anchor_feed_mismatches). Origin: a REAL us-data calibration target: utils/loss.py pinned employer_sponsored_insurance_premiums at 1_002.9e9 (this series, the NIPA 7.8 employer-contribution aggregate, before BEA's 2026-09-30 revision; verified at archived commit 2e044571, loss.py line 33, with etl_national_targets carrying the row), removed at 9f320d2c ('Remove survey-based national calibration targets', PR #831). The input itself was imputed by the retired eCPS (MEPS-IC priors over ASEC NOW_* policyholder fields, archived commit 42ed5d45 datasets/cps/cps.py lines 197-271 and 1575-1581)."
   },
   "bea_nipa.proprietors_income": {
    "status": "compiled"
@@ -487,7 +480,7 @@
    "fence": {
     "origin": "not itself a us-data calibration target: the retired pipeline calibrated employer_sponsored_insurance_premiums to the BEA NIPA 7.8 series (family bea_nipa.private_group_health_insurance; utils/loss.py 1_002.9e9 at archived commit 2e044571, removed at 9f320d2c, PR #831). The v9.2 feed banked the NHE Table 24 series for the microcosm#454 gate before decision d1317 moved the stage's anchor to BEA.",
     "purpose": "a cross-check on the ESI anchor's level: an independent estimate of the same active-plus-retired concept from the national health accounts.",
-    "verdict_basis": "deferred, not dropped: the stage's anchor is BEA (d1317), and this fact, like it, includes retirees, so it is not a sum target on the employed column. It is recorded beside the anchor verdict. Whether and how to calibrate the column is decision d1264."
+    "verdict_basis": "deferred, not dropped: the stage's anchor is BEA (d1317), and the national calibration targets BEA's total too (microcosm#2345). This fact is a second estimate of the same total at another level, so both can't be targets. It is recorded beside the anchor verdict."
    }
   },
   "cms_nhe.esi_private_employer_contribution_premiums": {
@@ -498,7 +491,7 @@
    "fence": {
     "origin": "not itself a us-data calibration target: the retired pipeline calibrated employer_sponsored_insurance_premiums to the BEA NIPA 7.8 series (family bea_nipa.private_group_health_insurance; utils/loss.py 1_002.9e9 at archived commit 2e044571, removed at 9f320d2c, PR #831). The v9.2 feed banked the NHE Table 24 series for the microcosm#454 gate before decision d1317 moved the stage's anchor to BEA.",
     "purpose": "a sector cross-check that private employers' share of the ESI total is in range.",
-    "verdict_basis": "deferred, not dropped: no gate reads this fact. The private part of the column is compared with MEPS-IC's active-employee total instead, because this fact includes private retirees and COBRA enrollees. Whether and how to calibrate the column is decision d1264."
+    "verdict_basis": "deferred, not dropped: no gate reads this fact. The private part of the column is compared with MEPS-IC's active-employee total instead, because this fact includes private retirees and COBRA enrollees. The national calibration targets BEA's all-employer total (microcosm#2345)."
    }
   },
   "cms_nhe.medicaid_title_xix_expenditures": {
