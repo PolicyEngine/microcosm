@@ -212,11 +212,13 @@ def test_a_report_pool_goes_on_past_a_failed_puma_ladder_and_is_not_ready(
     failing = GateResult(
         name="us_puma_ladder", passed=False, failures=("fixture ladder failure",)
     )
-    monkeypatch.setattr(
-        us_puma_ladder_module,
-        "us_puma_ladder_gate",
-        lambda *_args, **_kwargs: failing,
-    )
+    # The check calls the ladder gate on its own module, and the tool's
+    # receipt check computes it again through its own import, so a real
+    # failure fails in both.
+    for module in (us_puma_ladder_module, pool_tool):
+        monkeypatch.setattr(
+            module, "us_puma_ladder_gate", lambda *_args, **_kwargs: failing
+        )
 
     assert pool_tool.main([*_stacked_main_argv(tmp_path), "--checks", "report"]) == 1
 
