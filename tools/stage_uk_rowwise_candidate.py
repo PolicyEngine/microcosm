@@ -70,9 +70,12 @@ directory with none of these is named by the run ID. Without ``--run-id``,
 the bundle is staged under the run ID of the manifest's staged record, else
 the one ``staged_manifest.json`` records, else the same build ID; so
 ``--local-only`` stops on those rows too. The release is the manifest's
-``release_id``. The bundle goes to the repository the dataset registry names
-for that release (``DatasetSpec.staged_bundle_repo``), unless ``--repo-id``
-names another. A manifest with no ``release_id``, or one whose ``release_id``
+``release_id``. The bundle goes to the repository the manifest's staged record
+names, else the one its hand-over record names (a run staged before UK
+bundles moved to the UK staging repository stays in the UK release
+repository), else the one the dataset registry names for that release
+(``DatasetSpec.staged_bundle_repo``), unless ``--repo-id`` names another. A
+manifest with no ``release_id``, or one whose ``release_id``
 names no UK release in the registry, stops the command before it starts an
 emitter unless ``--repo-id`` is given, so a UK bundle never goes to another
 country's repository by default.
@@ -431,11 +434,16 @@ def _rewrite_manifest(path: Path, manifest: dict) -> None:
 def _destination(repo_id: str | None, manifest: Mapping[str, Any]) -> str:
     """The repository a remote re-stage hands the bundle to.
 
-    ``--repo-id`` when given (an empty value is refused), else the
-    ``staged_bundle_repo`` the dataset registry names for the manifest's
-    ``release_id``. A manifest that names no release, a release with no
-    registry entry, or another country's release stops the command: a UK
-    bundle is licensed data, and only ``--repo-id`` sends it elsewhere.
+    ``--repo-id`` when given (an empty value is refused). Otherwise the
+    repository the manifest's staged record names, else the one its hand-over
+    record names, as the run ID follows the staged record: a run handed over
+    before UK bundles moved to the UK staging repository is recorded against
+    the repository it went to, and staging it elsewhere would upload it
+    again beside the build's own hand-over. Else the ``staged_bundle_repo``
+    the dataset registry names for the manifest's ``release_id``. A manifest
+    that names no release, a release with no registry entry, or another
+    country's release stops the command: a UK bundle is licensed data, and
+    only ``--repo-id`` sends it elsewhere.
     """
 
     if repo_id is not None:
@@ -462,7 +470,34 @@ def _destination(repo_id: str | None, manifest: Mapping[str, Any]) -> str:
             "and a UK bundle is staged only where a UK release's registry entry "
             "names; pass --repo-id"
         )
-    return spec.staged_bundle_repo
+    recorded = _recorded_repository(manifest)
+    if recorded is None:
+        return spec.staged_bundle_repo
+    if recorded != spec.staged_bundle_repo:
+        print(
+            f"note: {MANIFEST_FILENAME} records the bundle's staging in "
+            f"{recorded}, so it is staged there; the dataset registry names "
+            f"{spec.staged_bundle_repo} for release {release!r} now (pass "
+            "--repo-id to stage it there instead).",
+            file=sys.stderr,
+            flush=True,
+        )
+    return recorded
+
+
+def _recorded_repository(manifest: Mapping[str, Any]) -> str | None:
+    """The repository the manifest's staged record, else hand-over record, names.
+
+    None when neither names one (a local-only record names none).
+    """
+
+    for key in ("staged_dataset", HANDOVER_RECORD_KEY):
+        record = manifest.get(key)
+        if isinstance(record, Mapping):
+            repository = record.get("repository")
+            if isinstance(repository, str) and repository.strip():
+                return repository.strip()
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:

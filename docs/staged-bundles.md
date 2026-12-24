@@ -22,7 +22,10 @@ holds the builds' run files under `runs/<run ID>/`:
 
 Until December 2026 UK bundles went to the UK release repository. Those
 bundles stay there until they are deleted by name; a build resumed from a
-commit before the change still stages there.
+commit before the change still stages there, and
+`tools/stage_uk_rowwise_candidate.py` re-stages a run in the repository its
+manifest's staged or hand-over record names, so a run staged there before
+the change stays there unless `--repo-id` names another.
 
 ## Staging a build folder
 
