@@ -288,11 +288,12 @@ def test_the_contract_doc_counts_each_parts_entries() -> None:
     doc = (root / "docs" / "gate-battery-contract.md").read_text(encoding="utf-8")
     counts = {part: len(us_part_manifest(part).gates) for part in WIRED_PARTS}
     assert (
-        f"declares {sum(counts.values())} entries in four parts, one for each US "
+        f"declares {sum(counts.values())} entries in five parts, one for each US "
         f"build tool: `base` (Route A's base, {counts['base']}), `pool` (the "
-        f"multispine pool's stacked path, {counts['pool']}), `national` (the "
-        f"national release, {counts['national']}) and `local` (ACS local, "
-        f"{counts['local']})."
+        f"multispine pool, {counts['pool']}), `release_check_preflight` (Route A's "
+        f"release-check preflight, {counts['release_check_preflight']}), "
+        f"`national` (the national release, {counts['national']}) and `local` "
+        f"(ACS local, {counts['local']})."
     ) in " ".join(doc.split())
 
 
