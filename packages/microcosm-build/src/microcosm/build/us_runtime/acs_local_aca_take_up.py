@@ -173,7 +173,8 @@ __all__ = [
 ACS_LOCAL_ACA_TAKE_UP_ISSUE = "microcosm#1720"
 ACS_LOCAL_ACA_TAKE_UP_GATE_NAME = "acs_local_aca_take_up_signal"
 ACS_LOCAL_ACA_TAKE_UP_METHOD = (
-    "donor_aca_marketplace_stage_on_acs_tax_units_at_donor_residual_targets"
+    "donor_aca_marketplace_stage_with_full_price_stayers_on_acs_tax_units_"
+    "at_donor_residual_targets"
 )
 #: The fiscal lane's ACA manifest stage, run here on the ACS tax units.
 ACS_LOCAL_ACA_STAGE = "aca_marketplace_inputs"
@@ -279,7 +280,10 @@ _PRICE_RESPONSE_RULE = (
     "probability is the staged ACS units' weighted take-up rate in the "
     "unit's state and CMS FPL band (the national band rate in a cell of "
     "fewer than 10 rows; 0.06, or 0.02 below 100% FPL, where there is no "
-    "credit), and the draw lies below it exactly for takers. A unit with a "
+    "credit), and the draw lies below it exactly for takers. A credit taker "
+    "whose draw, as a share of that probability, is below its full-price stay "
+    "rate also gets unsubsidized take-up True, so that it stays in the "
+    "Marketplace in a year without a credit (microcosm#2373). A unit with a "
     "stored take-up or unsubsidized cell gets the static inputs, the engine "
     "defaults (a draw of -1.0, which the engine reads as no draw), so its "
     "stored flags stand"
