@@ -86,6 +86,8 @@ from microcosm.build.collector_submissions import (
     follow_collector_submissions,
 )
 from microcosm.build.staging_storage import (
+    STAGED_BUNDLE_INVENTORY,
+    STAGED_BUNDLE_PREFIX,
     UTC_TIME_FORMAT,
     HuggingFaceDatasetStorage,
 )
@@ -134,9 +136,9 @@ __all__ = [
 
 STAGED_DATASET_CONTRACT_VERSION = 1
 STAGED_MANIFEST_SCHEMA = "microcosm.staged-dataset.manifest"
-STAGED_MANIFEST_FILENAME = "staged_manifest.json"
+STAGED_MANIFEST_FILENAME = STAGED_BUNDLE_INVENTORY
 SHA256SUMS_FILENAME = "sha256sums.txt"
-DEFAULT_STAGED_DATASET_PREFIX = "staged"
+DEFAULT_STAGED_DATASET_PREFIX = STAGED_BUNDLE_PREFIX
 #: How long a staged bundle is kept, passed or failed: its staged manifest's
 #: ``expires_at`` is this long after it was staged, and the daily cleanup job
 #: deletes it once that time has passed.
