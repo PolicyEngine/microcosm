@@ -6,8 +6,10 @@
 # Builds the base and the release's build, and stops there: the build is
 # written, checked by its own gates and recorded, and nothing is publishable.
 # Before the release starts, its gates are dry-run on the fresh base
-# (ROUTE_A_DRY_RUN=1, the default), so a certain failure stops the run in
-# minutes, not hours. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
+# (ROUTE_A_DRY_RUN=1, the default, when ROUTE_A_CHECKS is enforce), so a
+# certain failure stops the run in minutes, not hours. ROUTE_A_CHECKS
+# (enforce, report or skip) says how the base's and the release's own checks
+# run. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
 # on the same RUN_ROOT then certifies that build at the tier
 # ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
 # manifests, tools/certify_build.py), runs the preflights (no Hub
@@ -108,6 +110,28 @@ if [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ]; then
   [ "$ROUTE_A_CERTIFY_TIER" = evidence ] || { echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS needs ROUTE_A_CERTIFY_TIER=evidence" >&2; exit 64; }
   case "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" in /*) ;; *) echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS must be an absolute path" >&2; exit 64 ;; esac
 fi
+# How the base's and the release's checks run, passed to both tools as their
+# --checks option (the README's settings table). enforce, the default, passes
+# nothing, so the tools stop on a failed check as they always have; report
+# runs every check and records the failures without stopping on them; skip
+# runs none. The release-dry-run stage runs only at enforce, the
+# preflight-base and preflight-release stages also accept their failure (exit
+# 1) at report and do not run at skip. A build whose checks were skipped is
+# never certified, and one whose checks were reported is certified only at the
+# evidence tier.
+: "${ROUTE_A_CHECKS:=enforce}"
+case "$ROUTE_A_CHECKS" in enforce|report|skip) ;; *) echo "ROUTE_A_CHECKS must be enforce, report or skip" >&2; exit 64 ;; esac
+if [ "$ROUTE_A_CHECKS" = skip ] && [ "$ROUTE_A_CERTIFY" = 1 ]; then
+  echo "--certify (ROUTE_A_CERTIFY=1) does not certify a build with ROUTE_A_CHECKS=skip, which runs none of its checks: set ROUTE_A_CHECKS to enforce or report" >&2
+  exit 64
+fi
+if [ "$ROUTE_A_CHECKS" = report ] && [ "$ROUTE_A_CERTIFY" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" = certified ]; then
+  echo "--certify (ROUTE_A_CERTIFY=1) does not certify a build with ROUTE_A_CHECKS=report at the certified tier: its checks, or its base's, may have failed without stopping it. Set ROUTE_A_CERTIFY_TIER=evidence, or ROUTE_A_CHECKS=enforce" >&2
+  exit 64
+fi
+# The base command's --checks, empty at enforce.
+BASE_CHECKS_ARGS=()
+[ "$ROUTE_A_CHECKS" = enforce ] || BASE_CHECKS_ARGS=(--checks "$ROUTE_A_CHECKS")
 # --sample: the base H5 it samples, pinned by its sha256, the fraction of its
 # source households it draws and the draw's seed. Its stages are stopped at the
 # memory budget, as a full build's are: 24 GiB on a 32 GiB machine by default.
@@ -137,7 +161,7 @@ mkdir -p "$RUN_ROOT"
 LOG=$RUN_ROOT/route_a.log
 : "${COMMIT:=}" "${REQUIRE_ON_MAIN:=1}" "${REQUIRE_SPM_ROLE:=1}" "${PREFLIGHT_COMMIT:=}"
 : "${PREFLIGHT_NEW_LINEAGE_ARGS:=}" "${EARLY_START_AFTER_HEAVY:=0}" "${PRUNE_BASE_CHECKPOINTS:=0}"
-: "${RELEASE_DESPITE_PREFLIGHT_FAIL:=0}" "${RELEASE_EXTRA_ARGS:=}" "${REFERENCE_BUILD:=}"
+: "${RELEASE_EXTRA_ARGS:=}" "${REFERENCE_BUILD:=}"
 # The export input-mass check compares the export with the national line's
 # current build (microcosm#2088). The run resolves it once, from the Hub's
 # releases.json, with the build commit's resolver, and keeps it here: a rerun,
@@ -146,6 +170,17 @@ LOG=$RUN_ROOT/route_a.log
 # instead, which the record marks as pinned. EXPORT_MASS_REF_H5 named a file
 # by hand, with no pin, so a settings file that still sets it is refused.
 [ -z "${EXPORT_MASS_REF_H5:-}" ] || { echo "EXPORT_MASS_REF_H5 is retired: the run resolves its export input-mass reference from the Hub's releases.json (tools/resolve_us_reference.py). Remove it, and --export-input-mass-reference-h5 from RELEASE_EXTRA_ARGS; set REFERENCE_BUILD to compare with another listed build" >&2; exit 64; }
+# RELEASE_DESPITE_PREFLIGHT_FAIL=1 let the run go on after a base preflight
+# that failed, and QRF_TAIL_EXCLUSIONS named a QRF tail exclusion register the
+# release read. Both are retired, so a settings file that still sets one to a
+# value that would change the run is refused. 0 and empty changed nothing and
+# are accepted: settings files copied from route_a.env.example set
+# RELEASE_DESPITE_PREFLIGHT_FAIL to 0. QRF_TAIL_EXCLUSIONS_SHA is not read.
+case "${RELEASE_DESPITE_PREFLIGHT_FAIL:-0}" in
+  0) ;;
+  *) echo "RELEASE_DESPITE_PREFLIGHT_FAIL is retired: set ROUTE_A_CHECKS=report to run the preflight-base and preflight-release stages, the base and the release with their failed checks recorded, without stopping on them. Remove RELEASE_DESPITE_PREFLIGHT_FAIL from $ROUTE_A_ENV or the environment" >&2; exit 64 ;;
+esac
+[ -z "${QRF_TAIL_EXCLUSIONS:-}" ] || { echo "QRF_TAIL_EXCLUSIONS is retired: the release tool reads its QRF tail exclusions from the committed list packages/microcosm-build/src/microcosm/build/us/qrf_tail_reviewed_exclusions.json. Remove QRF_TAIL_EXCLUSIONS and QRF_TAIL_EXCLUSIONS_SHA from $ROUTE_A_ENV or the environment" >&2; exit 64; }
 [[ -z $REFERENCE_BUILD || $REFERENCE_BUILD =~ ^[A-Za-z0-9._-]+$ ]] || { echo "REFERENCE_BUILD must be a build ID of microcosm-us-2024-national" >&2; exit 64; }
 REFERENCE_DIR=$RUN_ROOT/reference
 EXPORT_MASS_REF_RECORD=$REFERENCE_DIR/input_mass_reference.json
@@ -164,6 +199,44 @@ if [ -n "${BASE_FROM_RUN:-}" ]; then
   case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
   [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
   [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
+  # The mode the base's checks ran in: the value of the last --checks in the
+  # base command its supervisor recorded in COMMAND.json, as argparse reads it,
+  # or enforce when the command has none. The command may start with a
+  # launcher (with_hf_token.sh and its helper, or env without the token
+  # variables), so the whole command is searched.
+  recorded_checks_mode() {
+    "$PYTHON" -I - "$1" <<'PY'
+import json
+import sys
+
+command_file = sys.argv[1]
+try:
+    with open(command_file, encoding="utf-8") as handle:
+        argv = json.load(handle)["argv"]
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit(f"cannot read the command its supervisor recorded in {command_file}: {error}")
+if not isinstance(argv, list) or not all(isinstance(token, str) for token in argv):
+    sys.exit(f"cannot read the command its supervisor recorded in {command_file}: argv is not a list of strings")
+mode = "enforce"
+for index, token in enumerate(argv):
+    if token == "--checks":
+        if index + 1 == len(argv):
+            sys.exit(f"the command its supervisor recorded in {command_file} ends with --checks and no mode")
+        mode = argv[index + 1]
+    elif token.startswith("--checks="):
+        mode = token.split("=", 1)[1]
+print(mode)
+PY
+  }
+  BASE_FROM_CHECKS=$(recorded_checks_mode "$BASE_FROM_RUN/base-sup/COMMAND.json" 2>&1) \
+    || { echo "BASE_FROM_RUN $BASE_FROM_RUN: $BASE_FROM_CHECKS" >&2; exit 64; }
+  # A base whose checks were relaxed is used only by a run whose checks are
+  # relaxed the same way, so a run that enforces its checks never builds its
+  # release on a base that did not.
+  if [ "$BASE_FROM_CHECKS" != enforce ] && [ "$BASE_FROM_CHECKS" != "$ROUTE_A_CHECKS" ]; then
+    echo "BASE_FROM_RUN $BASE_FROM_RUN built its base with --checks $BASE_FROM_CHECKS, and this run has ROUTE_A_CHECKS=$ROUTE_A_CHECKS: build on it only with ROUTE_A_CHECKS=$BASE_FROM_CHECKS, or unset BASE_FROM_RUN to build a base with this run's checks" >&2
+    exit 64
+  fi
 fi
 # 1 stops after the base, the base preflight and the release config, before
 # the multi-day release, so the operator can dry-run the release's gates on
@@ -175,7 +248,9 @@ case "$STOP_BEFORE_RELEASE" in 0|1) ;; *) echo "STOP_BEFORE_RELEASE must be 0 or
 # 1, the default, dry-runs the release's gates on the fresh base as a stage
 # of its own before the release starts (tools/dry_run_us_release_gates.py):
 # exit 0 (clean) or 2 (AT-RISK only) lets the release start, and 1, a
-# certain failure, stops the run. 0 skips it.
+# certain failure, stops the run. 0 skips it. It runs only when
+# ROUTE_A_CHECKS is enforce: a run that reports or skips its checks does not
+# stop on a failure the dry run predicts.
 : "${ROUTE_A_DRY_RUN:=1}"
 case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2; exit 64 ;; esac
 # uv sync takes the newest installed CPython unless told otherwise, and the
@@ -241,11 +316,6 @@ BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
 # (CT blocks get planning-region CBSAs; only cbsa_code differs from 7ba39b95). The published 4b57d15a2 release used 7ba39b95.
-# QRF tail-concentration exclusion register. Empty by default since 2026-09-23:
-# the Build P register was measured on another lineage and cannot match a
-# whole-base export (route A pre-mortem); a route-A register must be measured
-# on the export that ships. Set QRF_TAIL_EXCLUSIONS to pass one.
-TAIL=${QRF_TAIL_EXCLUSIONS-}
 SSI_SHA=25fe8af50a99d717f3408b2de7f0849d2307d4f05b1a7d55d2703999002fff0a
 # The pooled ASEC years are main's default pool, income years 2023-2025 (ASEC
 # 2024-2026; asec_sources.ASEC_DEFAULT_POOL_INCOME_YEARS), from d2603 (Max,
@@ -275,11 +345,14 @@ ASEC_PIN_REL=packages/microcosm-build/src/microcosm/build/us_runtime/asec_source
 EDU_PIN_REL=packages/microcosm-build/src/microcosm/build/us_runtime/education_assistance_source.py
 SPM_ROLE_REL=packages/microcosm-build/src/microcosm/build/us_runtime/spm_independence_role.py
 EMITTER_FLOOR_REL=packages/microcosm-build/src/microcosm/build/minimum_emitter_version.json
-BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-source-year-csv --acs-h5 --asec-education-source --target-year --seed --n-estimators --ledger-facts --assign-congressional-districts --congressional-district-vintage-crosswalk --congressional-district-seed --block-ladder-artifact --out"
+BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-source-year-csv --acs-h5 --asec-education-source --target-year --seed --n-estimators --ledger-facts --assign-congressional-districts --congressional-district-vintage-crosswalk --congressional-district-seed --block-ladder-artifact --checks --out"
 # block_v1 passes two more flags. Checking them only then keeps a legacy build
 # of a commit from before #1047 free of a blocker.
 [ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
-RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --export-input-mass-reference-record --out --release-id --checkpoint-root --seed"
+# --checks is required of the base and release tools whatever ROUTE_A_CHECKS
+# is: the build commit's own tools/route_a runs its build, so its tools are
+# always ones that declare it.
+RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --export-input-mass-reference-record --checks --out --release-id --checkpoint-root --seed"
 [ "$ROUTE_A_STAGING" = 0 ] && RELEASE_FLAGS="$RELEASE_FLAGS --no-staging"
 [ "$MODE" = sample ] && RELEASE_FLAGS="$RELEASE_FLAGS --sample-receipt"
 # --sample's household sampler, and the flags the driver passes it, which its
@@ -290,6 +363,10 @@ for extra in $RELEASE_EXTRA_ARGS; do
   case "$extra" in --*) RELEASE_FLAGS="$RELEASE_FLAGS ${extra%%=*}" ;; esac
 done
 PREFLIGHT_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --export-input-mass-reference-record --release-manifest --json-out"
+# The preflights get --checks only at report, and PREFLIGHT_COMMIT may be
+# another commit than the build's, so its preflight tool is required to
+# declare it only then.
+[ "$ROUTE_A_CHECKS" = report ] && PREFLIGHT_FLAGS="$PREFLIGHT_FLAGS --checks"
 # The flags certify_command passes beside the build directory, which the
 # certification parser (_certify_parser) at the build commit must declare.
 CERTIFY_FLAGS=
@@ -331,7 +408,6 @@ EOF
 release_input_rows() {
   cat <<EOF
 release_ledger_facts|$FEED|$FEED_SHA|$FEED_BYTES|us/chronicle_feed.json facts_sha256
-${TAIL:+qrf_tail_exclusions|$TAIL|${QRF_TAIL_EXCLUSIONS_SHA:-9bd497dc0d03dd793b53a228979e99408e62fdd2430bdd0d04df5fc7576e6229}|-|operator-supplied register; the release records its sha in diagnostics}
 ssi_take_up_prior_basis|$SSI|$SSI_SHA|4782|--ssi-take-up-prior-weight-basis-sha256
 scf_summary_extract|$SCF|ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a|34487960|us/source_stages.json, us_runtime/scf_wealth.py (the Fed's 2026-11-18 reissue of its 2026-10-09 republication, microcosm#1368)
 EOF
@@ -341,7 +417,7 @@ EOF
 # It builds no base, so the base stage's raw inputs are not hashed.
 sample_input_rows() {
   printf 'sample_base_h5|%s|%s|-|SAMPLE_BASE_SHA\n' "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA"
-  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract"'
+  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract"'
 }
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -703,6 +779,10 @@ refuse_bad_release_args() {
         # Max's ruling d122 (2026-09-23): route A's first certified release is
         # calibrated whole-base dense. Allowed only with this explicit opt-in.
         [ "${DENSE_RELEASE_D122:-0}" = 1 ] || fail "RELEASE_EXTRA_ARGS may carry --dense-default-dataset only with DENSE_RELEASE_D122=1 (Max's d122 ruling)" ;;
+      --checks)
+        # The base and the release run their checks in one mode, which only
+        # ROUTE_A_CHECKS sets.
+        fail "RELEASE_EXTRA_ARGS may not carry $a: set ROUTE_A_CHECKS, which passes --checks to the base and the release" ;;
       --skip-reform-validation|--allow-unpinned-feed|--selection-source-*|\
       --selection-mass-protection|--evidence-release|--evidence-failure-owners|--allow-*|\
       --skip-reform-coverage-smoke|--skip-out-of-sample-reforms|--no-target-materialization-cache|\
@@ -780,7 +860,7 @@ new_release_id() {
 }
 
 release_command() {
-  local -a extra=() staging=() launcher=() sample=()
+  local -a extra=() staging=() launcher=() sample=() checks=()
   # shellcheck disable=SC2206 # retain the driver's word-split extra-args contract
   extra=($RELEASE_EXTRA_ARGS)
   # --sample: the release reads the sample as its base, with the sampler's
@@ -798,13 +878,22 @@ release_command() {
     ;;
   *) fail "ROUTE_A_STAGING must be 0 or 1" ;;
   esac
+  # How the release's checks run: nothing at enforce, the default, so an
+  # enforcing run's command is that of a run before ROUTE_A_CHECKS existed.
+  case "${ROUTE_A_CHECKS-enforce}" in
+  enforce) ;;
+  report|skip) checks=(--checks "$ROUTE_A_CHECKS") ;;
+  *) fail "ROUTE_A_CHECKS must be enforce, report or skip" ;;
+  esac
+  # --checks comes before --seed: sparse_cut.sh takes what follows --seed in
+  # a dense release's command as that release's extra arguments.
   RELEASE_ARGV=("${launcher[@]}" "$PY" -B tools/build_us_fiscal_refresh_release.py
     --base-h5 "$BASE_H5"
     --ledger-facts "$FEED" --ledger-facts-sha256 "$FEED_SHA"
-    ${TAIL:+--qrf-tail-concentration-exclusions "$TAIL"}
     --ssi-take-up-prior-weight-basis "$SSI" --ssi-take-up-prior-weight-basis-sha256 "$SSI_SHA"
     --scf-summary-extract "$SCF"
     --export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD"
+    ${checks[@]+"${checks[@]}"}
     --out "$REL_OUT" --release-id "$RID" --checkpoint-root "$REL_CKPT" --seed 0
     ${sample[@]+"${sample[@]}"} ${staging[@]+"${staging[@]}"} ${extra[@]+"${extra[@]}"})
 }
@@ -900,13 +989,13 @@ release_ran() {  # the release argv
 # base H5, the release's pinned inputs (verified against their files before
 # the release starts) and the export input-mass reference record the run
 # resolved (resolve_export_mass_reference). The command alone cannot tell a
-# file replaced in place under the same path, such as a QRF tail register
-# edited with a new QRF_TAIL_EXCLUSIONS_SHA (review of #1681).
+# file replaced in place under the same path, such as a base H5 built again
+# at the same path (review of #1681).
 release_inputs_key() {
   [[ $EXPORT_MASS_REF_SHA =~ ^[0-9a-f]{64}$ ]] || return 1
   {
     printf 'base_h5|%s\n' "$BASE_SHA"
-    input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" { print $1 "|" $3 }'
+    input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" { print $1 "|" $3 }'
     printf 'export_input_mass_reference|%s\n' "$EXPORT_MASS_REF_SHA"
   } | openssl dgst -sha256 -r | cut -c1-64
 }
@@ -1108,8 +1197,8 @@ log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 # the first stage: the run is refused here when the planner refuses one
 # (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept, or an
 # earlier driver's supervisor is still running, is not started again, so it is
-# not planned; the dry run is planned whenever the release is, since it is
-# kept only for the settings it checked. --rebuild sets the accepted build
+# not planned; the dry run is planned whenever the release is and the run
+# enforces its checks, since it is kept only for the settings it checked. --rebuild sets the accepted build
 # aside after this check, so it plans the release it builds again. Certification of an accepted build is planned at the batch
 # size its build recorded, as at its own stage; of a build this run will
 # make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
@@ -1124,7 +1213,7 @@ RUN_BUILD_RECORD=()
 if [ "$CERTIFY_ONLY" != 1 ] || [ "$REBUILD" = 1 ]; then
   if [ "$MODE" != sample ] && stage_will_start base 0; then RUN_STAGES+=(base); fi
   if release_will_run; then
-    [ "$ROUTE_A_DRY_RUN" = 1 ] && RUN_STAGES+=(release-dry-run)
+    [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECKS" = enforce ] && RUN_STAGES+=(release-dry-run)
     RUN_STAGES+=(release)
   fi
 fi
@@ -1509,6 +1598,7 @@ elif ! stage_done base; then
     --asec-education-source "2025=$EDU/asecpub26csv.zip" \
     --target-year 2024 --seed 0 --n-estimators 32 \
     "${BASE_LOCATION_ARGS[@]}" \
+    ${BASE_CHECKS_ARGS[@]+"${BASE_CHECKS_ARGS[@]}"} \
     --out "$BASE_OUT"
   run_stage base 0
 fi
@@ -1533,13 +1623,23 @@ fi
 
 # --- 5. Release-gate preflight on the fresh base (32.58 s / 9.76 GB on 09-16).
 # Needs the new-lineage mode: on origin/main --selection-source-manifest is
-# required (tools/preflight_us_release_gates.py:273-277). ---
+# required (tools/preflight_us_release_gates.py:273-277). This preflight and
+# the one in section 7 accept exit 0 (clean) and 2 (AT-RISK only). At
+# ROUTE_A_CHECKS=report they run with --checks report and also accept 1 (a
+# failure, which their report still records), and at skip neither runs. ---
 PF_BLOCKED=0
 PF_COMMON=(--base-h5 "$BASE_H5" --ledger-facts "$FEED" --ledger-facts-sha256 "$FEED_SHA")
 # The preflight runs offline, so it reads the run's resolved copy.
 [ -f "$EXPORT_MASS_REF_RECORD" ] && PF_COMMON+=(--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD")
+PF_ACCEPT="0 2"
+if [ "$ROUTE_A_CHECKS" = report ]; then
+  PF_COMMON+=(--checks report)
+  PF_ACCEPT="0 1 2"
+fi
 if [ "$MODE" = sample ]; then
   log "preflight-base: not run (--sample runs no release-gate preflight; the dry run below checks the release's gates on the sample)"
+elif [ "$ROUTE_A_CHECKS" = skip ]; then
+  log "preflight-base: not run (ROUTE_A_CHECKS=skip)"
 elif [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then
   PF_BLOCKED=1
   log "preflight-base BLOCKED: PREFLIGHT_NEW_LINEAGE_ARGS is empty (new-lineage preflight PR not landed); the release still runs"
@@ -1550,8 +1650,7 @@ else
   if ! stage_done preflight-base; then
     write_config preflight-base 22 3600 7200 "$PW" "$PF_ENV" -- "${NOSECRETS[@]}" "$PW/.venv/bin/python" -B \
       tools/preflight_us_release_gates.py "${PF_COMMON[@]}" "${PF_MODE[@]}" --json-out "$RUN/preflight-base.json"
-    if [ "$RELEASE_DESPITE_PREFLIGHT_FAIL" = 1 ]; then run_stage preflight-base "0 1 2"
-    else run_stage preflight-base "0 2"; fi
+    run_stage preflight-base "$PF_ACCEPT"
   fi
   log "preflight-base: $(cat "$RUN/preflight-base-sup/ACCEPTED") (0 clean, 2 AT-RISK only, 1 FAIL); report $RUN/preflight-base.json"
 fi
@@ -1606,8 +1705,9 @@ fi
 # register at base weights, in about 35 minutes where the release takes
 # hours. 0 (clean) and 2 (AT-RISK only) let the release start; 1, a certain
 # failure, stops the run (stop point S1). A dry run holds for the release
-# settings it checked: a restart with other settings dry-runs them again. ---
-if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+# settings it checked: a restart with other settings dry-runs them again. It
+# runs only when ROUTE_A_CHECKS is enforce. ---
+if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECKS" = enforce ]; then
   wait_prior_supervisor release-dry-run
   DRY_KEY=$(release_settings_key "$RID" "${RELEASE_ARGV[@]}" "inputs=$INPUTS_KEY") || fail "cannot digest the release settings"
   # A dry run counts only for the settings it checked, whether a driver
@@ -1629,7 +1729,9 @@ if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
   log "release-dry-run: $(cat "$RUN/release-dry-run-sup/ACCEPTED") (0 clean, 2 AT-RISK only); report $RUN/release-dry-run.json"
 fi
 if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then
-  if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+  if [ "$ROUTE_A_CHECKS" != enforce ]; then
+    log "STOP_BEFORE_RELEASE=1: stopped before the release, with no dry run of its checks (ROUTE_A_CHECKS=$ROUTE_A_CHECKS); rerun with STOP_BEFORE_RELEASE=0 to build"
+  elif [ "$ROUTE_A_DRY_RUN" = 1 ]; then
     log "STOP_BEFORE_RELEASE=1: stopped before the release, after its gates' dry run ($RUN/release-dry-run.json); rerun with STOP_BEFORE_RELEASE=0 to build"
   else
     log "STOP_BEFORE_RELEASE=1: stopped before the release. Dry-run it from $W with: $PY -B tools/dry_run_us_release_gates.py --release-config $RUN/release-config.json --json-out $RUN/release-dry-run.json ; then rerun with STOP_BEFORE_RELEASE=0"
@@ -1643,7 +1745,9 @@ if ! stage_done release; then
   # the hand-over describes the build, not a later rerun. A release that the
   # supervisor of an earlier, stopped driver finished keeps that driver's.
   if [ "$RELEASE_PENDING" = 1 ]; then
-    if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+    if [ "$ROUTE_A_CHECKS" != enforce ]; then
+      echo "not run (ROUTE_A_CHECKS=$ROUTE_A_CHECKS)" > "$RUN/release-dry-run.result"
+    elif [ "$ROUTE_A_DRY_RUN" = 1 ]; then
       cat "$RUN/release-dry-run-sup/ACCEPTED" > "$RUN/release-dry-run.result" 2>/dev/null \
         || echo "not run" > "$RUN/release-dry-run.result"
     else
@@ -1779,8 +1883,10 @@ fi
 # requires. Without it the run hands the build over and stops. ---
 if [ "$ROUTE_A_CERTIFY" != 1 ]; then
   "$PY" - "$RUN_ROOT/ROUTE_A_BUILT.json" "$C" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_OUT" \
-    "$(cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo BLOCKED)" "$BUILD_FAILED_GATES" \
-    "$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")" "${BASE_FROM_RUN:-}" <<'EOF'
+    "$(if [ "$ROUTE_A_CHECKS" = skip ]; then echo "not run (ROUTE_A_CHECKS=skip)"; else cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo BLOCKED; fi)" \
+    "$BUILD_FAILED_GATES" \
+    "$(if [ "$ROUTE_A_CHECKS" != enforce ]; then echo "not run (ROUTE_A_CHECKS=$ROUTE_A_CHECKS)"; else cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run"; fi)" \
+    "${BASE_FROM_RUN:-}" <<'EOF'
 import json, sys
 (out, commit, peus, base_h5, base_sha, rid, rel_out, pfb, failed, dry, base_from_run) = sys.argv[1:]
 failed = failed == "1"
@@ -1853,7 +1959,9 @@ rm -f "$RUN_ROOT/ROUTE_A_BUILT.json"
 log "release candidate $RID at $REL_DIR ($ROUTE_A_CERTIFY_TIER tier)"
 
 # --- 7. Release-gate preflight against the built release manifest. ---
-if [ "$PF_BLOCKED" = 1 ]; then
+if [ "$ROUTE_A_CHECKS" = skip ]; then
+  log "preflight-release: not run (ROUTE_A_CHECKS=skip)"
+elif [ "$PF_BLOCKED" = 1 ]; then
   log "preflight-release BLOCKED: no new-lineage preflight mode"
   echo "BLOCKED $(date '+%F %T'): no new-lineage preflight mode" > "$RUN/preflight-release.BLOCKED"
 else
@@ -1861,7 +1969,7 @@ else
     write_config preflight-release 22 3600 7200 "$PW" "$PF_ENV" -- "${NOSECRETS[@]}" "$PW/.venv/bin/python" -B \
       tools/preflight_us_release_gates.py "${PF_COMMON[@]}" "${PF_MODE[@]}" \
       --release-manifest "$REL_DIR/release_manifest.json" --json-out "$RUN/preflight-release.json"
-    run_stage preflight-release "0 2"
+    run_stage preflight-release "$PF_ACCEPT"
   fi
   log "preflight-release: $(cat "$RUN/preflight-release-sup/ACCEPTED"); report $RUN/preflight-release.json"
 fi
