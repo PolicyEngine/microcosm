@@ -5567,8 +5567,14 @@ def _thin_puf_rental_carriers(
     *,
     output: str,
     diagnostics: dict[str, object],
+    salt: str | None = None,
+    keep_first: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Mark excess returns in the output's keyed order, whatever they drew."""
+    """Mark excess returns in the output's keyed order, whatever they drew.
+
+    ``salt`` keys the order of an output outside the two rents. Returns marked
+    in ``keep_first`` come before the others in it.
+    """
 
     before = _rental_carriers(values, weights)
     donor = _rental_carriers(donor_values, donor_weights)
@@ -5583,10 +5589,12 @@ def _thin_puf_rental_carriers(
             continue
         carriers = np.flatnonzero(sign * values > 0)
         order = keyed_tie_order(
-            np.zeros(len(carriers)),
+            np.zeros(len(carriers))
+            if keep_first is None
+            else np.where(keep_first[carriers], 0.0, 1.0),
             source_ids[carriers],
             seed=_RENTAL_SEED,
-            salt=_THINNED_PUF_RENT_SALTS[output],
+            salt=_THINNED_PUF_RENT_SALTS[output] if salt is None else salt,
         )
         ordered = carriers[order]
         # Include the return that crosses the target. A missing donor leg

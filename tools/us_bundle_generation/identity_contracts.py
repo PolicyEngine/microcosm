@@ -134,6 +134,7 @@ def build_seed_site_bindings(
         "puf_live_aggregate_disaggregation": source("puf_tax_detail"),
         "puf_rental_carriers": source("puf_tax_detail"),
         "puf_farm_rent_carriers": source("puf_tax_detail"),
+        "puf_ordinary_gains_carriers": source("puf_tax_detail"),
         "survey_rental_line_26": source("puf_tax_detail"),
         "ssi_weighted_replacement_training": source("ssi_disability_criteria"),
         "ssi_archived_qrf_model": source("ssi_disability_criteria"),
@@ -233,9 +234,9 @@ def build_seed_site_bindings(
     }
 
     protocol_site_ids = tuple(site.id for site in LEGACY_V1_1_PROTOCOL.sites)
-    if len(protocol_site_ids) != 84 or set(owners) != set(protocol_site_ids):
+    if len(protocol_site_ids) != 85 or set(owners) != set(protocol_site_ids):
         raise RuntimeError(
-            "legacy-v1.1 seed owner ledger must cover exactly 84 protocol sites; "
+            "legacy-v1.1 seed owner ledger must cover exactly 85 protocol sites; "
             f"missing={sorted(set(protocol_site_ids) - owners.keys())!r}, "
             f"extra={sorted(owners.keys() - set(protocol_site_ids))!r}"
         )

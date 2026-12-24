@@ -1110,6 +1110,8 @@ PUF_SUPPORT_BASE_BUILDER_FLAGS = frozenset(
 PUF_SUPPORT_BASE_LOCATION_FLAGS = frozenset(
     {"--location-rule", "--location-seed", "--location-clones"}
 )
+#: The capital gains level, also after 4b57d15a2: a plan keeps the default.
+PUF_SUPPORT_BASE_GAINS_FLAGS = frozenset({"--puf-gains-level"})
 PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
     frozenset(
         {
@@ -1125,6 +1127,7 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
         }
     )
     | PUF_SUPPORT_BASE_LOCATION_FLAGS
+    | PUF_SUPPORT_BASE_GAINS_FLAGS
 )
 
 US_PUF_SUPPORT_BASE = ToolSpec(

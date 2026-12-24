@@ -278,6 +278,11 @@ from microcosm.build.us_runtime.h5_io import (
     refuse_denied_frame,
     refuse_denied_pool_h5,
 )
+from microcosm.build.us_runtime.puf_capital_gains_tail import (
+    PUF_GAINS_LEVEL_REST_OF_TAX_FILE,
+    PUF_GAINS_LEVELS,
+    puf_capital_gains_by_half,
+)
 from microcosm.build.us_runtime.puf_donor_aging import (
     load_us_puf_donor_aging_declaration,
     prepare_us_puf_donor_aging,
@@ -714,6 +719,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Location clones per household (block_v1 only). Only 1 is "
             "admitted on this line today; see the parse-time refusal."
+        ),
+    )
+    parser.add_argument(
+        "--puf-gains-level",
+        choices=PUF_GAINS_LEVELS,
+        default=PUF_GAINS_LEVEL_REST_OF_TAX_FILE,
+        help=(
+            "The returns whose capital gains the ordinary PUF copies stand for. "
+            "'rest_of_tax_file' (default) sets their gains, by sign, to the "
+            "returns that the capital-gains tail did not copy, so the largest "
+            "gains count once. 'whole_tax_file' leaves them as finalization set "
+            "them and the tail then adds the largest returns again."
         ),
     )
     host_resources.add_resource_arguments(parser)
@@ -1998,6 +2015,8 @@ def _stage_cli_args(args: argparse.Namespace, stage: str) -> list[str]:
         command.extend(("--location-rule", _location_rule(args)))
         command.extend(("--location-seed", str(args.location_seed)))
         command.extend(("--location-clones", str(args.location_clones)))
+    if args.puf_gains_level != PUF_GAINS_LEVEL_REST_OF_TAX_FILE:
+        command.extend(("--puf-gains-level", args.puf_gains_level))
     if getattr(args, "equivalence_deterministic_h5_metadata", False):
         command.append("--equivalence-deterministic-h5-metadata")
     return command
@@ -2180,6 +2199,7 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
         "ledger_facts": path(args.ledger_facts),
         "n_estimators": args.n_estimators,
         "out": path(args.out),
+        "puf_gains_level": args.puf_gains_level,
         "puf_h5": path(args.puf_h5),
         "puf_h5_sha256": (
             _input_sha256(args.puf_h5, parent_digests)
@@ -4322,6 +4342,7 @@ def _capital_gains_tail_transfer_stage(
         frame,
         tail_donor,
         seed=args.seed,
+        gains_level=args.puf_gains_level,
     )
     ceiling = manifest["tail_distribution_receipts"]["frame_after_stage"]
     if not ceiling["positive_mass_five_x_target_exceeded"]:
@@ -4375,6 +4396,12 @@ def _capital_gains_tail_transfer_stage(
         "frame_after_stage_concentration_gate": manifest[
             "frame_after_stage_concentration_gate"
         ],
+        "gains_level": args.puf_gains_level,
+        "ordinary_copies": manifest.get("ordinary_copies"),
+        "gains_by_half": puf_capital_gains_by_half(
+            transferred,
+            ceiling=manifest["boundary"]["realized_boundary"],
+        ),
     }
 
 

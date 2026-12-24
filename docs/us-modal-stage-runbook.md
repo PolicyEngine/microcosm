@@ -1179,10 +1179,10 @@ estimators, district seed 0, `--assign-congressional-districts`) are fixed
 in the registration, not plan options: a different setting is a different
 base, and changing it is a reviewed registry change. The tool's other flags
 (`--base-h5`, the smoke limit, the equivalence harness, the ladder escape
-hatches, and the household-location flags that would switch the base off the
-certified `legacy` rule) are runner-owned, so no plan can pass them. A test
-refuses a registry option for each of the 29 owned flags, and another for every
-abbreviation of each withheld flag (argparse would read
+hatches, the capital gains level, and the household-location flags that would
+switch the base off the certified `legacy` rule) are runner-owned, so no plan
+can pass them. A test refuses a registry option for each of the 30 owned flags,
+and another for every abbreviation of each withheld flag (argparse would read
 `--allow-geography` as `--allow-geography-ladder-gate-failures`) and for a
 flag with `=` in it.
 
