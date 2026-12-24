@@ -481,10 +481,65 @@ def test_signal_gate_grades_the_puf_half_as_the_survey_half_and_census_rows_apar
     stacked = us_weeks_unemployed_summary(_stacked_gate_frame())["channels"]
 
     for band in ("positive_share_band", "weighted_mean_weeks_band"):
-        assert legacy["puf_tax_detail"][band] == legacy["asec"][band]
-        assert stacked["asec"][band] == legacy["asec"][band]
+        survey = legacy["asec"][band]
+        assert legacy["puf_tax_detail"][band] == survey
+        for name in ("asec", "puf_tax_detail", "acs_puf_tax_detail"):
+            assert stacked[name][band] == survey
     assert stacked["acs"]["positive_share_band"] == [0.001, 0.03]
     assert stacked["acs"]["weighted_mean_weeks_band"] == [0.01, 0.5]
+
+
+def _stacked_rows(person: pd.DataFrame, channel: str, *, clones: bool) -> pd.Series:
+    return person["person_support_channel"].eq(channel) & (
+        person["person_support_clone_index"].gt(0).eq(clones)
+    )
+
+
+def test_signal_gate_refuses_a_pooled_puf_half_whose_weeks_need_benefits() -> None:
+    """A pooled base is not drawn again at release, so the check must see its half.
+
+    Averaged with the native survey rows, the ASEC clones' lost weeks still reach
+    the survey half's floors.
+    """
+
+    frame = _stacked_gate_frame()
+    person = frame.table("person").copy()
+    clones = _stacked_rows(person, "asec", clones=True)
+    person.loc[clones & person["unemployment_compensation"].le(0.0), _OUTPUT] = 0.0
+    asec = person.loc[person["person_support_channel"].eq("asec"), _OUTPUT]
+    assert asec.gt(0.0).mean() == 0.022
+    assert asec.mean() == pytest.approx(0.374)
+
+    gate = us_weeks_unemployed_signal_gate(module._replace_person_table(frame, person))
+
+    assert gate.details["channels"]["puf_tax_detail"]["positive_share"] == 0.008
+    assert len(gate.failures) == 2
+    assert "puf_tax_detail weeks_unemployed positive share" in gate.failures[0]
+    assert "puf_tax_detail weeks_unemployed weighted mean weeks" in gate.failures[1]
+
+
+def test_signal_gate_grades_census_clones_apart_from_native_census_rows() -> None:
+    """Census clones learn from the PUF half; native Census rows keep the rule."""
+
+    frame = _stacked_gate_frame()
+    person = frame.table("person").copy()
+    natives = person.index[_stacked_rows(person, "acs", clones=False)]
+    clones = person.index[_stacked_rows(person, "acs", clones=True)]
+    person.loc[natives[:19], [_OUTPUT, "unemployment_compensation"]] = 12.0
+    person.loc[clones[:39], _OUTPUT] = 16.0
+    census = person["person_support_channel"].eq("acs")
+    # Native rows at 2.9% and clones at 3.9% are each within their own limits.
+    # Together they are over the native rows' 3% ceiling.
+    assert person.loc[census, _OUTPUT].gt(0.0).mean() == 0.034
+    assert us_weeks_unemployed_signal_gate(
+        module._replace_person_table(frame, person)
+    ).passed
+
+    # Clones that lose their weeks fail on their own.
+    person.loc[clones[6:], _OUTPUT] = 0.0
+    gate = us_weeks_unemployed_signal_gate(module._replace_person_table(frame, person))
+    assert len(gate.failures) == 2
+    assert all(item.startswith("acs_puf_tax_detail ") for item in gate.failures)
 
 
 def test_signal_gate_derives_stacked_asec_acs_roster_and_reviewed_scopes() -> None:
@@ -493,8 +548,20 @@ def test_signal_gate_derives_stacked_asec_acs_roster_and_reviewed_scopes() -> No
     summary = gate.details
 
     assert gate.passed
-    assert summary["channel_roster"] == ["asec", "acs"]
-    assert set(summary["channels"]) == {"asec", "acs"}
+    # Each source's native rows, then its clones.
+    assert summary["channel_roster"] == [
+        "asec",
+        "puf_tax_detail",
+        "acs",
+        "acs_puf_tax_detail",
+    ]
+    rows = {name: channel["rows"] for name, channel in summary["channels"].items()}
+    assert rows == {
+        "asec": 500,
+        "puf_tax_detail": 500,
+        "acs": 1_000,
+        "acs_puf_tax_detail": 1_000,
+    }
     assert summary["source_rows"] == 1_000
     assert summary["source_reconciliation_rows"] == 500
     assert summary["source_invalid"] == 0

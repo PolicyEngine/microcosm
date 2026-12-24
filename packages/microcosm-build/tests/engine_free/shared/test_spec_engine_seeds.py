@@ -642,7 +642,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Anthony accepted on 2026-12-22.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "4310552530b545ab09e87ead9cf9216528916143a3fc22d292aed5a08e0568de"
+        == "b7af1a78d1e55ff9efb4dd6340d41812edba4eca726d6f9591ec3f1015046b5b"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

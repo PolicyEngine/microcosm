@@ -562,10 +562,11 @@ EXPECTED_HASHES = {
     # Anthony accepted on 2026-12-22.
     # microcosm#2340 moves all three again: the weeks-unemployed stage drops the
     # rule that zeroed the PUF half's weeks without unemployment compensation,
-    # in its declaration and in its attested module. Values on that half change;
-    # no draw or seed does.
-    "seed_map": "bf24c16a38869e33387448d031a7e5e7a0f08f0a49850e1794c77e51391bec1d",
-    "seed_protocol": "748a2e4c5bca07f20af28f50c1f3ac6fa5281c77f49ff6ca1dc7adb2ea5b0a1a",
+    # in its declaration and in its attested module, which also holds the check
+    # that grades that half. Values on that half change, and in the pooled build
+    # so do those of the Census rows, whose transfer learns from it; no seed does.
+    "seed_map": "0ec6faaa6e84d5448f668e3b18e5ad60c8c54bd0d6f29686e7f9bb9f1ad36f26",
+    "seed_protocol": "29122ac050da157c79bd45d4dd0e0535f76d3934c726ff62ac4d904a18f5b861",
     "source_manifest": "ff48d65330742d863eed2eb7b01e68f2ac588bdea23f9726397e208d1f8767ec",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

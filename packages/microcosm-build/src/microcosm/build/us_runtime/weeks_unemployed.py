@@ -164,7 +164,7 @@ _SOURCE = "LKWEEKS"
 _PERSON_WEIGHT_COLUMN = "person_weight"
 _ASEC_CHANNEL = "asec"
 _PUF_CHANNEL = "puf_tax_detail"
-# The bands of every other physical channel of an assembled frame: Census rows.
+# The bands of an assembled frame's native Census rows, whatever their channel.
 _CENSUS_BAND = "acs"
 _PREDICTOR_PREFIX = "weeks_unemployed_predictor_"
 _REQUIRED_PUF_PREDICTORS: tuple[str, ...] = (
@@ -1245,18 +1245,15 @@ def us_weeks_unemployed_summary(
 
     (
         channel,
-        channel_roster,
+        channel_bands,
         source_rows,
         source_reconciliation_rows,
         uc_constraint_rows,
     ) = _weeks_unemployed_gate_scopes(person)
     channels: dict[str, dict[str, float | int]] = {}
-    for name in channel_roster:
+    for name, band in channel_bands.items():
         mask = channel == name
         channel_weight = float(weights[mask].sum())
-        plausibility_role = (
-            name if name in (_ASEC_CHANNEL, _PUF_CHANNEL) else _CENSUS_BAND
-        )
         channels[name] = {
             "rows": int(np.count_nonzero(mask)),
             "positive_rows": int(np.count_nonzero(mask & positive)),
@@ -1272,12 +1269,8 @@ def us_weeks_unemployed_summary(
                 if channel_weight > 0.0
                 else 0.0
             ),
-            "positive_share_band": list(
-                channel_positive_share_bands[plausibility_role]
-            ),
-            "weighted_mean_weeks_band": list(
-                channel_weighted_mean_weeks_bands[plausibility_role]
-            ),
+            "positive_share_band": list(channel_positive_share_bands[band]),
+            "weighted_mean_weeks_band": list(channel_weighted_mean_weeks_bands[band]),
         }
 
     source_missing = _SOURCE not in person
@@ -1330,22 +1323,27 @@ def us_weeks_unemployed_summary(
         "source_mismatch_count": source_mismatch,
         "uc_constraint_rows": int(np.count_nonzero(uc_constraint_rows)),
         "uc_constraint_mismatch_count": uc_constraint_mismatch,
-        "channel_roster": list(channel_roster),
+        "channel_roster": list(channel_bands),
         "channels": channels,
     }
 
 
 def _weeks_unemployed_gate_scopes(
     person: pd.DataFrame,
-) -> tuple[np.ndarray, tuple[str, ...], np.ndarray, np.ndarray, np.ndarray]:
-    """Resolve source channels and the two reviewed constraint scopes."""
+) -> tuple[np.ndarray, dict[str, str], np.ndarray, np.ndarray, np.ndarray]:
+    """Resolve each row's graded channel, each channel's bands and the scopes.
+
+    Returns the rows' channel names, the band name of each channel in the order
+    the gate reports them, and the ASEC source, source-reconciliation and
+    unemployment-compensation rows.
+    """
 
     rows = len(person)
     if not has_support_role_metadata(person, entity="person"):
         all_rows = np.ones(rows, dtype=bool)
         return (
             np.full(rows, _ASEC_CHANNEL, dtype=object),
-            (_ASEC_CHANNEL,),
+            {_ASEC_CHANNEL: _ASEC_CHANNEL},
             all_rows,
             all_rows.copy(),
             np.zeros(rows, dtype=bool),
@@ -1357,15 +1355,17 @@ def _weeks_unemployed_gate_scopes(
     assembled = has_assembled_support_metadata(person, entity="person")
     if not assembled:
         channel = roles.to_numpy(dtype=object, copy=True)
-        roster = tuple(
-            name for name in (_ASEC_CHANNEL, _PUF_CHANNEL) if np.any(channel == name)
-        )
+        bands = {
+            name: name
+            for name in (_ASEC_CHANNEL, _PUF_CHANNEL)
+            if np.any(channel == name)
+        }
         source_rows = channel == _ASEC_CHANNEL
         if not np.any(source_rows):
             raise ValueError("US weeks-unemployed support has no ASEC source rows.")
         return (
             channel,
-            roster,
+            bands,
             source_rows,
             source_rows.copy(),
             np.zeros(rows, dtype=bool),
@@ -1379,7 +1379,6 @@ def _weeks_unemployed_gate_scopes(
     observed = {str(value) for value in source_channel}
     if _ASEC_CHANNEL not in observed:
         raise ValueError("US weeks-unemployed support has no ASEC source rows.")
-    roster = (_ASEC_CHANNEL, *sorted(observed - {_ASEC_CHANNEL}))
     clone_index = pd.to_numeric(person[clone_column], errors="raise").to_numpy(
         dtype=np.int64
     )
@@ -1392,9 +1391,27 @@ def _weeks_unemployed_gate_scopes(
     # (microcosm#2340).
     source_reconciliation_rows = source_rows & native
     uc_constraint_rows = ~source_rows & native
+    # Clones are the assembled frame's PUF tax-detail half, and each source's
+    # clones are graded apart from its native rows. Averaged with the native ASEC
+    # rows, an ASEC half that lost its weeks would pass. Census clones get their
+    # weeks from a transfer that learns from the ASEC clones and has no rule, so
+    # they take the same bands, and the "acs" bands cover only the native Census
+    # rows, which have the rule.
+    channel = source_channel.copy()
+    bands: dict[str, str] = {}
+    for name in (_ASEC_CHANNEL, *sorted(observed - {_ASEC_CHANNEL})):
+        own = source_channel == name
+        if np.any(own & native):
+            bands[name] = _ASEC_CHANNEL if name == _ASEC_CHANNEL else _CENSUS_BAND
+        if np.any(own & ~native):
+            clones = _PUF_CHANNEL
+            if name not in (_ASEC_CHANNEL, _PUF_CHANNEL):
+                clones = f"{name}_{_PUF_CHANNEL}"
+            channel[own & ~native] = clones
+            bands[clones] = _PUF_CHANNEL
     return (
-        source_channel,
-        roster,
+        channel,
+        bands,
         source_rows,
         source_reconciliation_rows,
         uc_constraint_rows,
@@ -1409,7 +1426,8 @@ def _weeks_unemployed_gate_scopes(
 # The PUF half has the ASEC half's bands, because its QRF trains on the ASEC half
 # and should give back about the same share. That smoke's PUF half, drawn under
 # the unemployment-compensation zero rule, had 0.5594% / 0.0913, which these
-# floors refuse (microcosm#2340). Census rows, which keep the rule, keep the
+# floors refuse (microcosm#2340). An assembled frame's clones, ASEC and Census,
+# take those bands too. Its native Census rows, which keep the rule, keep the
 # bands that were set for it ("acs"). The bands leave support selection and
 # adjacent ASEC vintages ample room to move.
 def us_weeks_unemployed_signal_gate(

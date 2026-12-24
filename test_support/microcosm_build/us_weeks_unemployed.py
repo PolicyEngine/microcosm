@@ -287,7 +287,14 @@ def _stacked_gate_frame() -> Frame:
     weeks = np.zeros(len(person), dtype=np.float64)
     weeks[:18] = 17.0
     weeks[asec_native_rows : asec_native_rows + 12] = 17.0
-    weeks[asec_rows + acs_native_rows : asec_rows + acs_native_rows + 12] = 16.0
+    # The last ten native Census rows have weeks and benefits, about the share the
+    # calibration reaches under the rule (microcosm#782). Thirty Census clones
+    # have weeks, about the survey half's share.
+    acs_native_carriers = slice(
+        asec_rows + acs_native_rows - 10, asec_rows + acs_native_rows
+    )
+    weeks[acs_native_carriers] = 17.0
+    weeks[asec_rows + acs_native_rows : asec_rows + acs_native_rows + 30] = 16.0
     person[_OUTPUT] = weeks
     source = np.full(len(person), np.nan, dtype=np.float64)
     source[:asec_rows] = 0.0
@@ -296,6 +303,7 @@ def _stacked_gate_frame() -> Frame:
     unemployment_compensation = np.zeros(len(person), dtype=np.float64)
     # Four of the twelve ASEC clones with weeks get benefits.
     unemployment_compensation[asec_native_rows : asec_native_rows + 4] = 100.0
+    unemployment_compensation[acs_native_carriers] = 100.0
     person["unemployment_compensation"] = unemployment_compensation
     return module._replace_person_table(frame, person)
 
