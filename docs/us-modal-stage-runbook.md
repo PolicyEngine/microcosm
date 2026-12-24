@@ -1111,9 +1111,10 @@ certified US builds. Route A's `prefetch`,
 in the `policyengine` workspace, and the files they make from the PUF may sit
 on its volumes (see "Data placement"). Each paid launch, its cost cap and its
 placement class still need his go. The yes doesn't cover publishing, the
-`publisher-preflight` stage included. Each of those stages but `prefetch` has
-a registered tool, and every file that `prefetch` downloads is a plan input
-(see "Certifying a US national build on Modal" for the last two).
+`publisher-preflight` stage included. The `release`, `preflight-base`,
+`certify` and `preflight-release` stages have registered tools, and every file
+that `prefetch` downloads is a plan input (see "Certifying a US national build
+on Modal" for the last two).
 
 **The September cap's four hours: this registration's reading, which Max
 has not confirmed.** The 29 September ruling caps the base run at four hours

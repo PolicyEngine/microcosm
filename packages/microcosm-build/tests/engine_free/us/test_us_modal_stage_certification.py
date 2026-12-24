@@ -281,10 +281,11 @@ def test_a_release_check_is_the_base_check_with_the_release_manifest(stage) -> N
     }
     assert release_check["new_lineage"] is True
     # It reads what the base check reads from the run, and the manifest.
-    stages = plan_lib.TOOLS[PREFLIGHT].stages
-    base_files = [item.path for item in stages["preflight-base"].needs_state]
+    tool = plan_lib.TOOLS[PREFLIGHT]
+    assert "--release-manifest" in tool.owned_flags
+    base_files = [item.path for item in tool.stages["preflight-base"].needs_state]
     assert base_files
-    assert [item.path for item in stages[stage].needs_state] == [
+    assert [item.path for item in tool.stages[stage].needs_state] == [
         *base_files,
         RELEASE_CHECKS[stage],
     ]
