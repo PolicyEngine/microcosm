@@ -1224,6 +1224,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         ),
     )
     expected_destinations = {destination for pair in pairs for destination in pair} | {
+        "checks",
         "config_authority",
         "logbook_prev_row_digest",
         "clone_attachment_fraction",
@@ -1241,6 +1242,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         for destination in expected_destinations
         - {
             "checkpoint_root",
+            "checks",
             "config_authority",
             "logbook_prev_row_digest",
             "clone_attachment_fraction",
@@ -1269,6 +1271,10 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         "constants_adapter",
     )
     assert actions["logbook_prev_row_digest"].default is None
+    # 2.1 · 4: the pool's check run's mode; it takes no skip.
+    assert actions["checks"].option_strings == ["--checks"]
+    assert actions["checks"].default == "enforce"
+    assert tuple(actions["checks"].choices) == ("enforce", "report")
     for path_destination, sha_destination in pairs:
         assert actions[path_destination].type is Path
         assert actions[sha_destination].type is pool_tool._sha256_argument
