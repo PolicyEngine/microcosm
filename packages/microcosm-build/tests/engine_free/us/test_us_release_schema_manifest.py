@@ -799,6 +799,51 @@ def test_the_wic_rename_and_the_weeks_worked_removal(manifest_tool, tmp_path):
     assert "### Columns removed" in markdown and "`weeks_worked`" in markdown
 
 
+def test_the_social_security_renames(manifest_tool, tmp_path):
+    """A projected year stores the four Social Security amounts under their
+    ``_reported`` names; against a prior column list with the build names,
+    each pair is a declared rename, not a removal and an addition."""
+
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
+
+    prior_csv = tmp_path / "sample_columns.csv"
+    prior_csv.write_text(
+        "table,column,dtype\n"
+        "person,person_id,int64\n"
+        + "".join(
+            f"person,{build_name},float64\n"
+            for build_name in REPORTED_SOCIAL_SECURITY_NAMES
+        )
+    )
+    current = manifest_tool.build_manifest(
+        [
+            _entry(
+                {
+                    "person": [
+                        ("person_id", "int64"),
+                        *(
+                            (stored_name, "float64")
+                            for stored_name in REPORTED_SOCIAL_SECURITY_NAMES.values()
+                        ),
+                    ]
+                }
+            )
+        ]
+    )
+
+    diff = manifest_tool.diff_manifests(manifest_tool.load_prior(prior_csv), current)
+
+    assert diff["removed"] == [] and diff["added"] == []
+    assert sorted(
+        (item["from"], item["to"], item["dtype_before"], item["dtype_after"])
+        for item in diff["renamed"]
+    ) == sorted(
+        (build_name, stored_name, "float64", "float64")
+        for build_name, stored_name in REPORTED_SOCIAL_SECURITY_NAMES.items()
+    )
+    assert all("policyengine-us" in item["reason"] for item in diff["renamed"])
+
+
 @pytest.mark.parametrize(
     ("prior", "current", "why"),
     [
@@ -833,7 +878,11 @@ def test_a_declared_rename_that_does_not_apply_says_why(
         manifest_tool.build_manifest([_entry(current)]),
     )
     assert diff["renamed"] == []
-    (item,) = diff["declared_renames_not_applied"]
+    (item,) = [
+        item
+        for item in diff["declared_renames_not_applied"]
+        if item["from"] == "would_claim_wic"
+    ]
     assert why in item["why"]
 
 
