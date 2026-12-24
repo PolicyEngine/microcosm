@@ -84,7 +84,7 @@
           "encoding": "sha256"
         },
         "country": "nz",
-        "concept_schema_sha256": "ca254e1d5104fcbab0188853e5e2a34260180e67bd595efd56c06a9c0ed8837e",
+        "concept_schema_sha256": "b65f240341b8d239a826719f7771aea3c9fc0f5761bea99296ebca6873cab51b",
         "seed_stream": "nz:takeup:v0",
         "weight_initialization": "uniform_source_household"
       }

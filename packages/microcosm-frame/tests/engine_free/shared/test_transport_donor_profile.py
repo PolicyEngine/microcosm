@@ -3456,20 +3456,35 @@ def test_job_search_codes_read_the_same_from_any_real_storage(dtype):
         assert values[name].dtype == expected[name].dtype
 
 
-def test_refuse_refuses_a_not_asked_code_with_its_counts(tmp_path):
-    with pytest.raises(
-        ValueError, match=r"LKWEEKS is -1 \(not asked\).*\{'2023': 1, '2024': 1\}"
-    ):
+@pytest.mark.parametrize(
+    ("weeks", "not_asked", "zero"),
+    [
+        (WEEKS, {"2023": 1, "2024": 1}, {"2023": 1, "2024": 0}),
+        # Only -1, then only 0: either one is enough. The last is how the real
+        # donor looks: no -1, and a 0 that can mean either.
+        ([3, -1, 7, 52, 9, 1], {"2023": 1, "2024": 0}, {"2023": 0, "2024": 0}),
+        ([3, 4, 7, 51, 0, 1], {"2023": 0, "2024": 0}, {"2023": 0, "2024": 1}),
+    ],
+)
+def test_refuse_refuses_any_minus_1_or_0_and_says_why(tmp_path, weeks, not_asked, zero):
+    with pytest.raises(ValueError) as refusal:
         _read(
             tmp_path,
-            tables=_job_tables(),
+            tables=_job_tables(weeks=weeks),
             version=4,
             weeks_looking_not_asked="refuse",
         )
+    assert str(refusal.value) == (
+        f"Donor LKWEEKS is -1 (not asked) for persons by source year {not_asked} "
+        f"and 0 for persons by source year {zero}, which this donor profile "
+        "refuses: the survey asks only people who worked part of the year, and "
+        "the column cannot tell a 0 that means no weeks from a 0 that means not "
+        "asked."
+    )
 
 
-def test_refuse_accepts_a_donor_that_was_always_asked(tmp_path):
-    tables = _job_tables(weeks=[0, 0, 7, 52, 0, 1])
+def test_refuse_accepts_a_donor_where_everyone_looked(tmp_path):
+    tables = _job_tables(weeks=[3, 4, 7, 52, 9, 1])
     refuse = _read(tmp_path, tables=tables, version=4, weeks_looking_not_asked="refuse")
     read_zero = _read(tmp_path, tables=tables, version=4)
     pd.testing.assert_frame_equal(refuse.tables["person"], read_zero.tables["person"])
@@ -3489,14 +3504,11 @@ def test_refuse_accepts_a_donor_that_was_always_asked(tmp_path):
         ("PEMLR", -1, "codes outside"),
         ("PEMLR", 8, "codes outside"),
         ("PEMLR", 1.5, "codes outside"),
-        ("HRSWK", np.nan, "1 blank values"),
-        ("HRSWK", -1, "codes outside"),
-        ("HRSWK", 100, "codes outside"),
     ],
 )
 def test_version_4_refuses_a_bad_raw_code(tmp_path, column, value, match, choice):
-    # No -1 weeks, so only the planted value can refuse.
-    tables = _job_tables(weeks=[0, 0, 7, 52, 0, 1])
+    # No -1 or 0 weeks, so only the planted value can refuse.
+    tables = _job_tables(weeks=[3, 4, 7, 52, 9, 1])
     codes = tables["person"][column].astype("float64")
     codes.iloc[0] = value
     tables["person"][column] = codes
@@ -3504,7 +3516,7 @@ def test_version_4_refuses_a_bad_raw_code(tmp_path, column, value, match, choice
         _read(tmp_path, tables=tables, version=4, weeks_looking_not_asked=choice)
 
 
-@pytest.mark.parametrize("column", ["LKWEEKS", "PEMLR", "HRSWK"])
+@pytest.mark.parametrize("column", ["LKWEEKS", "PEMLR"])
 def test_a_missing_job_search_column_refuses_version_4_only(tmp_path, column):
     tables = _job_tables()
     del tables["person"][column]
@@ -3517,6 +3529,82 @@ def test_a_missing_job_search_column_refuses_version_4_only(tmp_path, column):
     assert _read(tmp_path, tables=tables, version=2).donor_profile["version"] == 2
 
 
+ZERO_HOURS = "positive_with_zero_usual_hours_by_source_year"
+UNUSABLE_HOURS = "unusable_usual_hours_by_source_year"
+
+
+@pytest.mark.parametrize("choice", WEEKS_OFFERED["weeks_looking_not_asked"])
+@pytest.mark.parametrize("value", [np.nan, -1, -0.5, 0.5, 100, 1e300, np.inf])
+def test_a_blank_or_odd_usual_hours_value_is_counted_and_never_refused(
+    tmp_path, value, choice
+):
+    # Every person has positive weeks and zero hours, so each odd value must
+    # leave that count as well as join its own.
+    tables = _job_tables(weeks=[3, 4, 7, 52, 9, 1], hours=[0.0] * 6)
+    plain = _read(tmp_path, tables=tables, version=4, weeks_looking_not_asked=choice)
+    tables["person"]["HRSWK"] = [value, 0.0, 0.0, value, value, 99.0]
+    odd = _read(tmp_path, tables=tables, version=4, weeks_looking_not_asked=choice)
+    pd.testing.assert_frame_equal(odd.tables["person"], plain.tables["person"])
+    before, after = (
+        donor.donor_profile["weeks_looking_for_work"] for donor in (plain, odd)
+    )
+    assert before[ZERO_HOURS] == {"2023": 3, "2024": 3}
+    assert before[UNUSABLE_HOURS] == {"2023": 0, "2024": 0}
+    assert after == {
+        **before,
+        ZERO_HOURS: {"2023": 2, "2024": 0},
+        UNUSABLE_HOURS: {"2023": 1, "2024": 2},
+    }
+
+
+@pytest.mark.parametrize(
+    ("hours", "zero", "unusable"),
+    [
+        (pd.array([0, None, 99, 100], dtype="Int64"), 1, 2),
+        (pd.array([0.0, None, 98.5, 99.0], dtype="Float32"), 1, 2),
+        (np.array([0, 1, 99, 200], dtype="uint8"), 1, 1),
+        (np.array([0, 0.5, np.nan, 99], dtype="float16"), 1, 2),
+        # Text, booleans and objects are not survey codes, whatever they spell.
+        (["0", "0", "40", ""], 0, 4),
+        ([False, False, True, True], 0, 4),
+        (np.array([0, 0, None, "x"], dtype=object), 0, 4),
+    ],
+)
+def test_usual_hours_in_any_storage_only_move_their_counts(hours, zero, unusable):
+    person = pd.DataFrame({"LKWEEKS": 5, "PEMLR": 1, "HRSWK": hours})
+    _, record = transport_module._job_search(person, None, WEEKS_CHOICES)
+    weeks = record["weeks_looking_for_work"]
+    assert weeks[ZERO_HOURS] == {"unrecorded": zero}
+    assert weeks[UNUSABLE_HOURS] == {"unrecorded": unusable}
+
+
+def test_unusable_hours_count_whatever_the_weeks_and_zero_hours_do_not():
+    person = pd.DataFrame(
+        {
+            "LKWEEKS": [-1, 0, 5, -1, 0, 5],
+            "PEMLR": 1,
+            "HRSWK": [np.nan, 100, -1, 0, 0, 0],
+        }
+    )
+    _, record = transport_module._job_search(person, None, WEEKS_CHOICES)
+    weeks = record["weeks_looking_for_work"]
+    assert weeks[UNUSABLE_HOURS] == {"unrecorded": 3}
+    assert weeks[ZERO_HOURS] == {"unrecorded": 1}
+
+
+def test_without_usual_hours_the_counts_say_not_measured(tmp_path):
+    tables = _job_tables()
+    full = _read(tmp_path, tables=tables, version=4)
+    del tables["person"]["HRSWK"]
+    donor = _read(tmp_path, tables=tables, version=4)
+    pd.testing.assert_frame_equal(donor.tables["person"], full.tables["person"])
+    assert donor.donor_profile["weeks_looking_for_work"] == {
+        **full.donor_profile["weeks_looking_for_work"],
+        ZERO_HOURS: "not_measured",
+        UNUSABLE_HOURS: "not_measured",
+    }
+
+
 def test_version_4_counts_job_search_codes_by_source_year(tmp_path):
     record = _read(tmp_path, tables=_job_tables(), version=4).donor_profile
     assert record["weeks_looking_for_work"] == {
@@ -3526,6 +3614,7 @@ def test_version_4_counts_job_search_codes_by_source_year(tmp_path):
         "positive_by_source_year": {"2023": 1, "2024": 2},
         "usual_hours_column": "HRSWK",
         "positive_with_zero_usual_hours_by_source_year": {"2023": 0, "2024": 2},
+        "unusable_usual_hours_by_source_year": {"2023": 0, "2024": 0},
     }
     assert record["labour_force_status"] == {
         "source_column": "PEMLR",
@@ -3656,6 +3745,9 @@ def test_the_job_search_staging_opens_only_its_three_raw_columns():
         def __init__(self, table):
             self.table, self.read = table, set()
 
+        def __contains__(self, column):
+            return column in self.table
+
         def __getitem__(self, column):
             self.read.add(column)
             return self.table[column]
@@ -3672,7 +3764,7 @@ def test_the_job_search_staging_opens_only_its_three_raw_columns():
             st.sampled_from([2022, 2023, 2024]),
             st.integers(-1, 52),
             st.integers(0, 7),
-            st.integers(0, 99),
+            st.integers(-2, 101),
         ),
         min_size=1,
         max_size=30,
@@ -3699,6 +3791,9 @@ def test_job_search_staging_and_counts_match_the_oracle(rows):
     assert weeks["positive_by_source_year"] == count(lambda r: r[1] > 0)
     assert weeks["positive_with_zero_usual_hours_by_source_year"] == count(
         lambda r: r[1] > 0 and r[3] == 0
+    )
+    assert weeks["unusable_usual_hours_by_source_year"] == count(
+        lambda r: not 0 <= r[3] <= 99
     )
     assert record["labour_force_status"]["by_source_year"] == {
         status: count(lambda r, status=status: PEMLR[r[2]] == status)

@@ -1125,9 +1125,10 @@ CONCEPTS: tuple[Concept, ...] = (
         definition=(
             "Weeks in the reference year in which the person was looking for "
             "work or on layoff from a job, as the source survey records them. "
-            "Zero does not mean the person did not look: the US survey (CPS "
-            "ASEC) asks this question only of people who worked part of the "
-            "year, so a person who looked all year without working has zero. "
+            "Zero means none or not asked, and it does not say which: the US "
+            "survey (CPS ASEC) asks this question only of people who worked "
+            "part of the year, so everyone else has zero, including a person "
+            "who looked all year without working. "
             "It is survey-reported search, not benefit receipt and not "
             "registered unemployment."
         ),

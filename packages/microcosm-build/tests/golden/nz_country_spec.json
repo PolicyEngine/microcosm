@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "83488dbbc0e39ce61d56d1d33d9de20da095f5d906635d4437c18b28c39ad37f",
+  "fingerprint": "3f8db8cd1a0a92967b22bd1a902d1d85bd699c2d73ffaf4cb001f7fd6f8f9f29",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -93,7 +93,7 @@
     "spec/vintages.yaml": "1ecc1a3f952bd25b834c394314e8c933ddb5b095fd64ba492dddb03e3cdd803e",
     "target_references.json": "7ccd475a4f01f36a2cdc2024295a05749b08eb3e2b556d1e69482a1e5562af0e",
     "transport_atomic_geography_support.json": "53465827f67c87aaf5a06c305c082cbf1e6cdf28f3843e853d1e012635517d10",
-    "transport_graph.json": "c7e09d9e06314e31dcc8383de7436663a9fc66acf4c0f9232b39a8d4dbd902b7",
+    "transport_graph.json": "10dbc067ffe9745da89cd3e473560e24caf328aeb52c7a3898985d5ba8467bd7",
     "transport_inputs.json": "c34185f8dcdf8e75088bacf7c763b05f8de7dbff414602576fd707b67d9dfa16"
   },
   "resources": [

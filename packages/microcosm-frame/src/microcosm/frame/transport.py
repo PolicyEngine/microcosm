@@ -777,8 +777,8 @@ _ASEC_PROFILE_V2_CHOICES = MappingProxyType(
         ),
     }
 )
-#: Version 4's choice field: what the "not asked" code means in the weeks a
-#: person spent looking for work.
+#: Version 4's choice field: whether a country accepts weeks looking for work
+#: that may mean "not asked", which a raw -1 says and a raw 0 can hide.
 _WEEKS_NOT_ASKED_FIELD = "weeks_looking_not_asked"
 #: Version 3's choice field: what an exact zero rent means in a household
 #: staged in a rented tenure.
@@ -862,21 +862,28 @@ _PAYER_ZERO_MAP_TAG = "microcosm.donor-profile.payer-zero-fill-map/1"
 #: what version 2 stages, and two more person concepts from raw answers:
 #:
 #: - ``weeks_looking_for_work`` from ``LKWEEKS``, whole weeks 0 to 52. The
-#:   survey asks it only of people who worked part of the year, so a zero does
-#:   not mean that the person did not look.
+#:   survey asks it only of people who worked part of the year, so a staged
+#:   zero means "none, or not asked".
 #: - ``labour_force_status`` from ``PEMLR``: 1 and 2 ``employed``, 3 and 4
 #:   ``unemployed``, 5 ``retired``, 6 ``disabled``, 7 ``other_inactive`` and
 #:   0 ``not_classified``.
 #:
-#: Its choice is ``weeks_looking_not_asked``: what ``LKWEEKS`` -1, the "not
-#: asked" code, means. ``read_zero`` stages it as 0; ``refuse`` refuses a donor
-#: that has it, with the counts by source year. Under either value a blank,
-#: any other negative, a value over 52, a fraction and a ``PEMLR`` code outside
-#: 0 to 7 refuse.
+#: Its choice is ``weeks_looking_not_asked``, and it covers ``LKWEEKS`` 0 as
+#: well as -1. -1 is the "not asked" code, but a donor can hold 0 for the
+#: people who were not asked too, and then the column cannot tell them from
+#: people who looked for no weeks. ``read_zero`` stages both as 0, and the
+#: country accepts that 0 means "none, or not asked". ``refuse`` refuses a
+#: donor that has either, with the counts of each by source year. Under either
+#: value a blank, any other negative, a value over 52, a fraction and a
+#: ``PEMLR`` code outside 0 to 7 refuse.
 #:
 #: Under version 4 the record also counts, by source year, the ``LKWEEKS``
 #: codes -1, 0 and above 0, each status, and the persons with positive weeks
 #: and zero usual hours (raw ``HRSWK``), which are counted and never refused.
+#: ``HRSWK`` feeds only that count, so it never refuses a donor: persons whose
+#: ``HRSWK`` is blank or not a whole number from 0 to 99 are counted on their
+#: own and left out of it, and without the column both counts read
+#: ``not_measured``.
 #: The profile reads no benefit and no ``weeks_unemployed``: the US build
 #: imputes that column on part of the donor from a US benefit.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
@@ -1087,7 +1094,8 @@ _ENROLLMENT_CODES = frozenset({0, 1, 2})
 _SCHOOL_ENROLLMENT_SOURCE = "A_HSCOL"
 _SCHOOL_ENROLLMENT_CODES = frozenset({0, 1, 2})
 #: CPS ASEC ``LKWEEKS`` (weeks looking for work or on layoff last year), which
-#: profile version 4 reads: -1 not asked, otherwise whole weeks 0 to 52.
+#: profile version 4 reads: -1 not asked, 0 none or not asked, otherwise whole
+#: weeks 1 to 52.
 _WEEKS_LOOKING_SOURCE = "LKWEEKS"
 _WEEKS_NOT_ASKED = -1
 _WEEKS_LOOKING_CODES = frozenset({_WEEKS_NOT_ASKED, *range(53)})
@@ -1109,9 +1117,12 @@ _PEMLR = MappingProxyType(
     }
 )
 #: CPS ASEC ``HRSWK`` (usual weekly hours last year): 0 not in universe,
-#: otherwise 1 to 99. Version 4 only counts with it.
+#: otherwise 1 to 99. Version 4 only counts with it, so no value refuses and
+#: the column may be absent.
 _USUAL_HOURS_SOURCE = "HRSWK"
-_USUAL_HOURS_CODES = frozenset(range(100))
+_USUAL_HOURS_CODES = tuple(range(100))
+#: What a count says when the donor lacks the column it needs.
+_NOT_MEASURED = "not_measured"
 #: The raw columns the profile reads, by donor table.
 _PROFILE_COLUMNS = MappingProxyType(
     {
@@ -1221,24 +1232,54 @@ def _by_source_year(years: np.ndarray | None, mask: np.ndarray) -> dict[str, int
     return {str(year): int(count) for year, count in counts.items()}
 
 
+def _usual_hours_counts(
+    person: pd.DataFrame, years: np.ndarray | None, positive_weeks: np.ndarray
+) -> dict[str, dict[str, int] | str]:
+    """Version 4's two counts that read ``HRSWK``. No value of it refuses.
+
+    A person whose hours are blank or not a whole number from 0 to 99 is
+    counted as unusable, whatever their weeks, and left out of the other
+    count. Storage that is not real integer or float makes every person
+    unusable.
+    """
+    if _USUAL_HOURS_SOURCE not in person:
+        zero_hours = unusable = _NOT_MEASURED
+    else:
+        hours = person[_USUAL_HOURS_SOURCE]
+        if hours.dtype.kind in "iuf":
+            usable = hours.isin(_USUAL_HOURS_CODES).to_numpy(dtype=bool)
+            is_zero = (hours == 0).to_numpy(dtype=bool, na_value=False)
+        else:
+            usable = is_zero = np.zeros(len(hours), dtype=bool)
+        zero_hours = _by_source_year(years, positive_weeks & is_zero)
+        unusable = _by_source_year(years, ~usable)
+    return {
+        "positive_with_zero_usual_hours_by_source_year": zero_hours,
+        "unusable_usual_hours_by_source_year": unusable,
+    }
+
+
 def _job_search(
     person: pd.DataFrame, years: np.ndarray | None, choices: Mapping[str, str]
 ) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
     """Version 4's two person concepts and their counts, in raw person order.
 
-    Reads only the raw ``LKWEEKS``, ``PEMLR`` and ``HRSWK`` codes and checks
-    every one of them.
+    Reads only the raw ``LKWEEKS``, ``PEMLR`` and ``HRSWK`` codes. Every
+    ``LKWEEKS`` and ``PEMLR`` code is checked; ``HRSWK`` only feeds a count and
+    never refuses.
     """
     weeks, _ = _profile_codes(person[_WEEKS_LOOKING_SOURCE], _WEEKS_LOOKING_CODES)
     labour, _ = _profile_codes(person[_LABOUR_FORCE_SOURCE], frozenset(_PEMLR))
-    hours, _ = _profile_codes(person[_USUAL_HOURS_SOURCE], _USUAL_HOURS_CODES)
-    not_asked = weeks == _WEEKS_NOT_ASKED
+    not_asked, zero = weeks == _WEEKS_NOT_ASKED, weeks == 0
     not_asked_by_year = _by_source_year(years, not_asked)
-    if not_asked.any() and choices[_WEEKS_NOT_ASKED_FIELD] != "read_zero":
+    zero_by_year = _by_source_year(years, zero)
+    if (not_asked | zero).any() and choices[_WEEKS_NOT_ASKED_FIELD] != "read_zero":
         raise ValueError(
             f"Donor {_WEEKS_LOOKING_SOURCE} is {_WEEKS_NOT_ASKED} (not asked) for "
-            f"persons by source year {not_asked_by_year}, which this donor profile "
-            "refuses."
+            f"persons by source year {not_asked_by_year} and 0 for persons by "
+            f"source year {zero_by_year}, which this donor profile refuses: the "
+            "survey asks only people who worked part of the year, and the column "
+            "cannot tell a 0 that means no weeks from a 0 that means not asked."
         )
     status = np.asarray([_PEMLR[code] for code in labour.tolist()], dtype=object)
     return (
@@ -1250,12 +1291,10 @@ def _job_search(
             "weeks_looking_for_work": {
                 "source_column": _WEEKS_LOOKING_SOURCE,
                 "not_asked_by_source_year": not_asked_by_year,
-                "zero_by_source_year": _by_source_year(years, weeks == 0),
+                "zero_by_source_year": zero_by_year,
                 "positive_by_source_year": _by_source_year(years, weeks > 0),
                 "usual_hours_column": _USUAL_HOURS_SOURCE,
-                "positive_with_zero_usual_hours_by_source_year": _by_source_year(
-                    years, (weeks > 0) & (hours == 0)
-                ),
+                **_usual_hours_counts(person, years, weeks > 0),
             },
             "labour_force_status": {
                 "source_column": _LABOUR_FORCE_SOURCE,
@@ -1296,11 +1335,8 @@ def _stage_donor_profile(
         columns_by_table["person"] += (_SCHOOL_ENROLLMENT_SOURCE, "age")
     job_search = _WEEKS_NOT_ASKED_FIELD in profile.choices
     if job_search:
-        columns_by_table["person"] += (
-            _WEEKS_LOOKING_SOURCE,
-            _LABOUR_FORCE_SOURCE,
-            _USUAL_HOURS_SOURCE,
-        )
+        # HRSWK only feeds a count, so a donor may lack it.
+        columns_by_table["person"] += (_WEEKS_LOOKING_SOURCE, _LABOUR_FORCE_SOURCE)
     absent = sorted(
         f"{table}.{column}"
         for table, columns in columns_by_table.items()

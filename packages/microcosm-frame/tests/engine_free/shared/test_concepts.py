@@ -83,7 +83,7 @@ CHRONICLE_FEED = (
 
 #: Pinned schema digest. A change to any concept's declared contract moves it:
 #: bump CONCEPT_SCHEMA_VERSION when the change is deliberate, then re-pin.
-SCHEMA_SHA256 = "ca254e1d5104fcbab0188853e5e2a34260180e67bd595efd56c06a9c0ed8837e"
+SCHEMA_SHA256 = "b65f240341b8d239a826719f7771aea3c9fc0f5761bea99296ebca6873cab51b"
 
 
 class TestDeclaredSchema:
@@ -212,7 +212,9 @@ class TestDeclaredSchema:
         assert "asks this question only of people who worked part of the year" in (
             item.definition
         )
-        assert "Zero does not mean the person did not look" in item.definition
+        assert "Zero means none or not asked, and it does not say which" in (
+            item.definition
+        )
 
     def test_labour_force_status_is_a_closed_interview_state(self) -> None:
         item = concept("fact:person.labour_force_status")

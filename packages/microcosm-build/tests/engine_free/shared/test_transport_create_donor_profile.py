@@ -835,6 +835,7 @@ def test_a_version_4_profile_adds_only_the_job_search_concepts_through_create(
         "positive_by_source_year": {"2024": 2},
         "usual_hours_column": "HRSWK",
         "positive_with_zero_usual_hours_by_source_year": {"2024": 1},
+        "unusable_usual_hours_by_source_year": {"2024": 0},
     }
     canonical_json(version4.receipt)
 

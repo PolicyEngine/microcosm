@@ -587,7 +587,7 @@
  "engine": "policyengine-us",
  "engine_version": "2.180.7",
  "input_count": 1421,
- "schema_sha256": "ca254e1d5104fcbab0188853e5e2a34260180e67bd595efd56c06a9c0ed8837e",
+ "schema_sha256": "b65f240341b8d239a826719f7771aea3c9fc0f5761bea99296ebca6873cab51b",
  "structural_inputs": [
   {
    "entity": "family",

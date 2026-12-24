@@ -617,23 +617,33 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   stages what version 2 stages, and two more person concepts:
 
   - `weeks_looking_for_work` from raw `LKWEEKS`: whole weeks, 0 to 52. The
-    survey asks this only of people who worked part of the year. So a zero
-    does not mean that the person did not look for work.
+    survey asks this only of people who worked part of the year. So a staged
+    zero means "none, or not asked".
   - `labour_force_status` from raw `PEMLR`, the status at the interview:
     1 and 2 `employed`, 3 and 4 `unemployed`, 5 `retired`, 6 `disabled`,
     7 `other_inactive`, 0 `not_classified`.
 
-  `LKWEEKS` -1 is the "not asked" code. `read_zero` stages it as 0. `refuse`
-  refuses a donor that has it and gives the counts by source year. Under
-  either value the reader refuses a blank, any other negative, a value over
-  52, a fraction, and a `PEMLR` code outside 0 to 7.
+  `LKWEEKS` -1 is the "not asked" code. But a donor can hold 0 for people who
+  were not asked, and the real donor does: its `LKWEEKS` runs from 0 to 51 and
+  never holds -1. The column then cannot tell "looked for no weeks" from "was
+  not asked". So the choice covers 0 as well as -1:
+
+  - `read_zero` stages both as 0. A country that picks it accepts that 0 means
+    "none, or not asked".
+  - `refuse` refuses a donor that has any -1 or any 0. The message says why and
+    gives the counts of each by source year. So `refuse` refuses the real donor.
+
+  Under either value the reader refuses a blank, any other negative, a value
+  over 52, a fraction, and a `PEMLR` code outside 0 to 7.
 
   CREATE's receipt gains two entries under `donor_profile`, only under
   version 4 and all by source year. `weeks_looking_for_work` counts the raw
-  codes -1, 0 and above 0, and the persons with positive weeks and zero usual
-  hours. `labour_force_status` counts each status. The usual hours are raw
-  `HRSWK`, whose codes 0 to 99 are checked too. That last count is reported
-  and never refused.
+  codes -1, 0 and above 0 separately, and the persons with positive weeks and
+  zero usual hours. `labour_force_status` counts each status. The usual hours
+  are raw `HRSWK`, which feeds only that one count and never refuses a donor.
+  Persons whose `HRSWK` is blank or not a whole number from 0 to 99 have a
+  count of their own, `unusable_usual_hours_by_source_year`, and are left out
+  of the other. Without the column both counts read `not_measured`.
 
   The profile reads the raw survey columns only. It never reads
   `weeks_unemployed`: the US build predicts that column on part of the donor
@@ -645,7 +655,7 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   `weeks_looking_for_work`, because nobody works their usual hours in weeks
   they spent looking for work.
 
-  A donor must carry `LKWEEKS`, `PEMLR` and `HRSWK`, or version 4 refuses it.
+  A donor must carry `LKWEEKS` and `PEMLR`, or version 4 refuses it.
   Older US builds do not carry `PEMLR`.
 
   Versions 1 to 3 keep their frames and records byte for byte. New Zealand's
