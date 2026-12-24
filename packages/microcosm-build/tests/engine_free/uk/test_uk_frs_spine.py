@@ -8212,14 +8212,14 @@ def test_a_spine_of_more_years_or_copies_is_told_what_its_floor_was_measured_on(
     refuse it: the build says which recipe the floor was measured on."""
 
     from microcosm.build import host_resources
-    from microcosm.build.uk_runtime import spine_build, spine_memory_floor
+    from microcosm.build.uk_runtime import spine_memory_floor
 
     tool = _load_tool()
     monkeypatch.setattr(
         host_resources, "memory_ceiling", lambda: (1024 * 2**30, "physical_memory")
     )
     monkeypatch.setattr(
-        spine_build,
+        tool,
         "UK_MULTI_CLONE_SPINE_MEASURED_PEAK",
         replace(
             spine_memory_floor.UK_MULTI_CLONE_SPINE_MEASURED_PEAK,

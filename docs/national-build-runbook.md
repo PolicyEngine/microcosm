@@ -953,9 +953,9 @@ A machine at the 58 GiB floor has about 6 GiB left for everything else at that
 peak, so 96 GiB or more is safer. The peak leaves out memory swapped to disk,
 and the code and the SPI file that step reads have changed since. Another
 recipe can need more: a spine of one survey year at 15 copies peaked at 68.4
-GiB on 24 November 2026, on older code. A spine of more survey years times
-copies than the measured one isn't refused for it, but the build says that its
-floor was measured on a smaller one. The step figures record each build's own.
+GiB on 24 November 2026, on older code. A spine of more survey years or more
+copies than the measured one isn't refused for it, but the build says which
+recipe its floor was measured on. The step figures record each build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

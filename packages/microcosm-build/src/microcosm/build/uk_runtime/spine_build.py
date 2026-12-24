@@ -571,9 +571,11 @@ def _require_memory_floor(args: argparse.Namespace) -> None:
     Held before any input is read, on the spine build's own command and on a
     dense build's spine request (microcosm#1815). The refusal names the
     figure, its source and the floor; it reads no data. A spine of more
-    survey years times copies than the build the floor was measured on isn't
-    refused for that, because nobody has measured what it needs: the build
-    says so on standard error.
+    survey years or more copies than the build the floor was measured on isn't
+    refused for that, because nobody has measured what it needs on today's
+    code: the build says so on standard error. Years times copies is not the
+    test, because it doesn't predict the peak: one year at 15 copies peaked
+    above 3 years at 5.
     """
 
     if not uk_spine_memory_floor_applies(
@@ -584,10 +586,14 @@ def _require_memory_floor(args: argparse.Namespace) -> None:
         return
     measured = UK_MULTI_CLONE_SPINE_MEASURED_PEAK
     survey_years = len(_frs_pool(args).vintages)
-    if survey_years * args.n_clones > measured.survey_years * measured.household_copies:
+    if (
+        survey_years > measured.survey_years
+        or args.n_clones > measured.household_copies
+    ):
         print(
             f"The default memory floor, {UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB:g} GiB, "
-            f"was measured on a spine of {measured.recipe}. This spine is larger, "
+            f"was measured on a spine of {measured.recipe}. This spine has more "
+            "survey years or more copies, "
             f"{uk_spine_recipe_text(survey_years, args.n_clones)}, and may need more "
             "memory.",
             file=sys.stderr,
