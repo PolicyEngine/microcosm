@@ -2,17 +2,33 @@
 
 from __future__ import annotations
 
+import json
+from functools import cache
+
 import donor
 import numpy as np
 
-from microcosm.build.transport.takeup_kernels import source_cell_diagnostics
+from microcosm.build.transport.takeup_kernels import (
+    apply_cell_support,
+    source_cell_diagnostics,
+)
 from microcosm.build.transport.weight_quality import aggregate_source_weights
 
 AGE_BANDS = [f"{a}-{a + 4}" for a in range(0, 85, 5)] + ["85+"]
 CHILD_CELLS = ("1", "2", "3", "4", "5", "6+")
-#: New Zealand's limit in the same check as the plan's two cell limits:
-#: ``reported_cell_support``, packages/microcosm-build/src/microcosm/build/nz/checks.json.
-CONTRIBUTION_CV_MAX = 2
+#: New Zealand's release checks. ``reported_cell_support`` has its cell limits.
+NZ_CHECKS = (
+    donor.HERE.parents[3]
+    / "packages/microcosm-build/src/microcosm/build/nz/checks.json"
+)
+NZ_CELL_FIELDS = (
+    "minimum_cell_ess",
+    "maximum_contribution_cv",
+    "maximum_single_donor_dollar_share",
+    "target_minimum_cell_ess",
+    "target_maximum_single_donor_dollar_share",
+)
+MEETS, MISSES, NO_WAGES = "meets", "misses", "no wages: suppressed"
 #: The bureau's five family types. No family has two.
 FAMILY_TYPES = {
     "couple_no_children": donor.COUPLE,
@@ -112,26 +128,59 @@ def cell_support(
         "rows": int(rows.sum()),
         "source_households": int(len(merged)),
         "effective_source_households": kish(merged),
-        "largest_source_share": float(merged.max() / merged.sum()),
+        "largest_source_share": float(merged.max() / merged.sum())
+        if merged.any()
+        else None,
         "estimate": float(merged.sum()),
     }
 
 
-def wage_concentration(
+def wage_diagnostics(
     data: dict[str, np.ndarray],
     family_wage: np.ndarray,
     weights: np.ndarray,
     chosen: np.ndarray,
-) -> tuple[float | None, float | None]:
-    """The largest source household's share of a cell's wages, and their CV."""
+) -> dict:
+    """New Zealand's diagnostics of a cell, with parents' wages as its money.
+
+    A household counts once, at its own weight, however many of its families
+    are in the cell. Its wages are the sum over those families.
+    """
 
     n = len(weights)
     homes = np.bincount(data["u_hh"][chosen], minlength=n) > 0
-    wages = np.bincount(data["u_hh"][chosen], family_wage[chosen], n)[homes]
-    if not wages.any():
-        return None, None
-    got = source_cell_diagnostics(weights[homes], wages, data["hh_source"][homes])
-    return got["maximum_single_donor_dollar_share"], got["contribution_cv"]
+    wages = np.bincount(data["u_hh"][chosen], family_wage[chosen], n)
+    if not homes.any():
+        return source_cell_diagnostics(weights, wages, data["hh_source"], support=homes)
+    return source_cell_diagnostics(
+        weights[homes], wages[homes], data["hh_source"][homes]
+    )
+
+
+def cell_masks(
+    data: dict[str, np.ndarray], wage: np.ndarray, average: float
+) -> dict[tuple[str, str], np.ndarray]:
+    """The families in each cell, by children and parents' wages."""
+
+    money = family_wages(data, wage)
+    month, earners = money["wage"] / 12, money["earners"]
+    out = {}
+    for label in (*CHILD_CELLS, "7+"):
+        mask = _count_mask(data["u_children"], label)
+        parts = {
+            "all": mask,
+            "no_parent_with_wages": mask & (earners == 0),
+            "one_parent_with_wages": mask & (earners == 1),
+            "two_parents_with_wages": mask & (earners == 2),
+            "parents_wages_up_to_average_wage": mask & (month > 0) & (month <= average),
+            "parents_wages_1_to_2_average_wages": mask
+            & (month > average)
+            & (month <= 2 * average),
+            "parents_wages_above_2_average_wages": mask & (month > 2 * average),
+            "lone_parent": mask & ~data["u_couple"],
+        }
+        out |= {(label, name): chosen for name, chosen in parts.items()}
+    return out
 
 
 def family_cells(
@@ -142,70 +191,71 @@ def family_cells(
 ) -> list[dict]:
     """Families by children and parents' wages, with ``average`` NIS a month.
 
-    The two contribution columns come from New Zealand's own cell diagnostics,
-    with parents' wages in place of its benefit amounts. They are empty for a
-    cell with no wages.
+    Each row carries New Zealand's own cell diagnostics under its names, with
+    parents' wages in place of its benefit amounts. ``largest_source_share`` is
+    ours: the largest source household's share of the cell's families.
     """
 
-    money = family_wages(data, wage)
+    family_wage = family_wages(data, wage)["wage"]
     unit_weight = weights[data["u_hh"]]
     source = data["hh_source"][data["u_hh"]]
-    rows = []
-    for label in (*CHILD_CELLS, "7+"):
-        mask = _count_mask(data["u_children"], label)
-        total = unit_weight[mask].sum()
-        month = money["wage"] / 12
-        parts = {
-            "all": mask,
-            "no_parent_with_wages": mask & (money["earners"] == 0),
-            "one_parent_with_wages": mask & (money["earners"] == 1),
-            "two_parents_with_wages": mask & (money["earners"] == 2),
-            "parents_wages_up_to_average_wage": mask & (month > 0) & (month <= average),
-            "parents_wages_1_to_2_average_wages": mask
-            & (month > average)
-            & (month <= 2 * average),
-            "parents_wages_above_2_average_wages": mask & (month > 2 * average),
-            "lone_parent": mask & ~data["u_couple"],
-        }
-        for name, chosen in parts.items():
-            support = cell_support(source, chosen.astype(float), unit_weight)
-            money_share, money_cv = wage_concentration(
-                data, money["wage"], weights, chosen
-            )
-            rows.append(
-                {
-                    "children": label,
-                    "cell": name,
-                    **support,
-                    "largest_source_wage_share": money_share,
-                    "wage_contribution_cv": money_cv,
-                    "share_of_families": float(support["estimate"] / total),
-                    "mean_parents_wages_nis_a_month": float(
-                        np.average(month[chosen], weights=unit_weight[chosen])
-                    )
-                    if chosen.any()
-                    else None,
-                }
-            )
+    rows, total = [], 0.0
+    for (label, name), chosen in cell_masks(data, wage, average).items():
+        support = cell_support(source, chosen.astype(float), unit_weight)
+        # This one counts a household once for each family.
+        support.pop("effective_source_households")
+        if name == "all":
+            total = unit_weight[chosen].sum()
+        rows.append(
+            {
+                "children": label,
+                "cell": name,
+                **support,
+                **wage_diagnostics(data, family_wage, weights, chosen),
+                "share_of_families": float(support["estimate"] / total)
+                if total
+                else None,
+                "mean_parents_wages_nis_a_month": float(
+                    np.average(family_wage[chosen] / 12, weights=unit_weight[chosen])
+                )
+                if support["estimate"]
+                else None,
+            }
+        )
     return rows
 
 
-def enough(cells: list[dict], limits: dict) -> bool:
-    """New Zealand's cell limits, met by every version of the cell given.
+@cache
+def nz_cell_limits() -> dict:
+    """The parameters of New Zealand's own check of a reported cell."""
 
-    They are 100 effective source households, a contribution coefficient of
-    variation of 2 and one tenth of the money from one source household. We
-    also cap one source household's share of the families at one tenth.
+    checks = json.loads(NZ_CHECKS.read_text())["checks"]
+    (check,) = [row for row in checks if row["id"] == "reported_cell_support"]
+    return {name: check["parameters"][name] for name in NZ_CELL_FIELDS}
+
+
+def suppressed(cell: dict) -> bool:
+    """Whether New Zealand's own rule suppresses the cell."""
+
+    return apply_cell_support({}, cell, nz_cell_limits())["suppressed"]
+
+
+def verdict(cells: list[dict], limits: dict) -> str:
+    """Whether every version of the cell given meets every limit.
+
+    New Zealand's rule needs 100 effective source households, a contribution
+    coefficient of variation of at most 2 and at most one tenth of the money
+    from one source household. It also suppresses a cell with no money. We cap
+    one source household's share of the families at one tenth as well.
     """
 
+    if all(cell["positive_contributors"] == 0 for cell in cells):
+        return NO_WAGES
     share = limits["cell_single_donor_share_max"]
-    return all(
-        cell["effective_source_households"] >= limits["cell_ess_min"]
-        and (cell["largest_source_share"] or 0) <= share
-        and (cell["largest_source_wage_share"] or 0) <= share
-        and (cell["wage_contribution_cv"] or 0) <= CONTRIBUTION_CV_MAX
-        for cell in cells
+    good = all(
+        not suppressed(cell) and cell["largest_source_share"] <= share for cell in cells
     )
+    return MEETS if good else MISSES
 
 
 def weighted_median(values: np.ndarray, weights: np.ndarray) -> float:

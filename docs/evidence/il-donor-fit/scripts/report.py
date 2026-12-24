@@ -131,7 +131,7 @@ def main() -> None:
             [
                 "Children",
                 "Source households",
-                "Effective",
+                "Effective, counted by families",
                 "Weight held by top 10",
                 "Weight held by top 50",
                 "Source households holding half",
@@ -147,17 +147,17 @@ def main() -> None:
                 [
                     f"{cell['children']}: {CELLS[cell['cell']]}",
                     f"{cell['source_households']:,}",
-                    f"{cell['effective_source_households']:,.0f}",
+                    f"{cell['source_household_ess']:,.0f}",
                     f"{cell['share_of_families']:.1%}",
                     f"{cell['mean_parents_wages_nis_a_month']:,.0f}",
-                    "meets" if measures.enough([cell], limits) else "misses",
+                    measures.verdict([cell], limits),
                 ]
             )
         lines += table(
             [
                 "Children and cell",
                 "Source households",
-                "Effective",
+                "Effective households",
                 "Share of these families",
                 "Mean parents' wages, NIS a month",
                 "Cell limits",

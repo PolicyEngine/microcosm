@@ -29,6 +29,8 @@ from microcosm.frame.transport import quantile_map
 
 OUT = donor.HERE.parent / "outputs"
 PLAN = OUT / "retest-plan.json"
+#: The average wage in NIS a month, as in round one's plan.
+AVERAGE_WAGE = 13514
 CLASSES = ("0", "1", "2", "3", "4", "5", "6", "7+")
 
 
@@ -392,7 +394,7 @@ def one_draw(full: dict, plan: dict, seed: int, cache: Path | None = None) -> di
             ),
         },
         "families_by_children_and_wages": measures.family_cells(
-            data, wage, weights, 13514
+            data, wage, weights, AVERAGE_WAGE
         ),
     }
 

@@ -271,7 +271,7 @@ def main() -> None:
     rows = []
     for at, cell in enumerate(draws[0]["families_by_children_and_wages"]):
         got = [draw["families_by_children_and_wages"][at] for draw in draws]
-        least = min(g["effective_source_households"] for g in got)
+        least = min(g["source_household_ess"] for g in got)
         rows.append(
             [
                 f"{cell['children']}: {CELLS[cell['cell']]}",
@@ -279,14 +279,14 @@ def main() -> None:
                 f"{least:,.0f}",
                 f"{np.mean([g['share_of_families'] for g in got]):.1%}",
                 f"{np.mean([g['mean_parents_wages_nis_a_month'] for g in got]):,.0f}",
-                "meets" if measures.enough(got, limits) else "misses",
+                measures.verdict(got, limits),
             ]
         )
     lines += table(
         [
             "Children and cell",
             "Fewest source households",
-            "Fewest effective",
+            "Fewest effective households",
             "Share of these families",
             "Mean parents' wages, NIS a month",
             "Cell limits",

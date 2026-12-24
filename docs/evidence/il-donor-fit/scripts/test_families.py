@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import donor  # noqa: E402
 import measures  # noqa: E402
 
+from microcosm.build.transport import gate_bindings  # noqa: E402
+
 HOMES = donor.HERE.parents[3]
 
 
@@ -173,39 +175,163 @@ def test_a_cached_file_must_match_the_receipt(tmp_path: Path) -> None:
         donor.verify_cache(tmp_path, "a.npz")
 
 
-def test_cell_limits_use_unrounded_support_and_the_money() -> None:
-    limits = {"cell_ess_min": 100, "cell_single_donor_share_max": 0.1}
-    good = {
-        "effective_source_households": 100.0,
-        "largest_source_share": 0.1,
-        "largest_source_wage_share": 0.1,
-        "wage_contribution_cv": 2.0,
+LIMITS = {"cell_ess_min": 100, "cell_single_donor_share_max": 0.1}
+
+
+def one_child_cells(
+    homes: np.ndarray, wage: np.ndarray, weights: np.ndarray
+) -> dict[str, dict]:
+    """The cells of lone parents with one child. ``homes`` is each one's home."""
+
+    count = len(homes)
+    data = {
+        "hh_source": np.arange(len(weights)),
+        "u_hh": np.asarray(homes),
+        "u_children": np.ones(count, dtype=int),
+        "u_couple": np.zeros(count, dtype=bool),
+        "p_unit": np.arange(count),
+        "p_child": np.zeros(count, dtype=bool),
     }
-    assert measures.enough([good], limits)
+    cells = measures.family_cells(data, np.asarray(wage, float), weights, 10_000)
+    return {cell["cell"]: cell for cell in cells if cell["children"] == "1"}
+
+
+def test_a_household_with_two_families_counts_once() -> None:
+    """A review's example: 99 households of weight 1 and one of weight 0.5.
+
+    The last one holds two families. Counted by families, the cell looks like
+    100 equal households. New Zealand counts households: 99.75.
+    """
+
+    homes = np.append(np.arange(100), 99)
+    weights = np.append(np.ones(99), 0.5)
+    cell = one_child_cells(homes, np.full(101, 1000.0), weights)["all"]
+    assert cell["source_household_ess"] == pytest.approx(99.5**2 / 99.25)
+    assert cell["positive_contributors"] == 100
+    assert cell["contribution_cv"] == pytest.approx(0)
+    assert cell["largest_source_share"] == pytest.approx(0.01)
+    assert measures.verdict([cell], LIMITS) == measures.MISSES
+
+
+def test_a_cell_with_no_wages_is_suppressed_under_its_own_label() -> None:
+    wage = np.append(np.zeros(200), np.full(200, 1000.0))
+    cells = one_child_cells(np.arange(400), wage, np.ones(400))
+    none = cells["no_parent_with_wages"]
+    assert none["source_household_ess"] == pytest.approx(200)
+    assert none["structural_zero"] and none["positive_contributors"] == 0
+    assert measures.suppressed(none)
+    assert measures.verdict([none, none], LIMITS) == measures.NO_WAGES
+    # Wages in one version only: the cell misses, and the label doesn't hide it.
+    assert (
+        measures.verdict([none, cells["one_parent_with_wages"]], LIMITS)
+        == measures.MISSES
+    )
+    # An empty cell has no wages either.
+    empty = cells["two_parents_with_wages"]
+    assert empty["source_households"] == 0
+    assert measures.verdict([empty], LIMITS) == measures.NO_WAGES
+
+
+def test_wages_on_no_weight_are_suppressed_too() -> None:
+    """New Zealand calls this unsupported, not a structural zero."""
+
+    wage = np.append(np.zeros(150), 1000.0)
+    weights = np.append(np.ones(150), 0.0)
+    cell = one_child_cells(np.arange(151), wage, weights)["all"]
+    assert cell["positive_contributors"] == 0 and not cell["structural_zero"]
+    assert measures.verdict([cell], LIMITS) == measures.NO_WAGES
+
+
+def test_a_well_supported_cell_meets_every_limit() -> None:
+    cell = one_child_cells(np.arange(150), np.full(150, 1000.0), np.ones(150))["all"]
+    assert cell["source_household_ess"] == pytest.approx(150)
+    assert cell["positive_contributors"] == 150
+    assert not measures.suppressed(cell)
+    assert measures.verdict([cell, cell], LIMITS) == measures.MEETS
+
+
+def test_each_limit_binds_at_its_own_value() -> None:
+    good = {
+        "source_household_ess": 100.0,
+        "positive_contributors": 100,
+        "contribution_cv": 2.0,
+        "maximum_single_donor_dollar_share": 0.1,
+        "structural_zero": False,
+        "largest_source_share": 0.1,
+    }
+    assert measures.verdict([good], LIMITS) == measures.MEETS
     for name, value in (
-        ("effective_source_households", 99.96),
+        ("source_household_ess", 99.96),
+        ("contribution_cv", 2.01),
+        ("maximum_single_donor_dollar_share", 0.11),
         ("largest_source_share", 0.11),
-        ("largest_source_wage_share", 0.11),
-        ("wage_contribution_cv", 2.01),
     ):
-        assert not measures.enough([good, {**good, name: value}], limits)
+        bad = {**good, name: value}
+        assert measures.verdict([good, bad], LIMITS) == measures.MISSES
+        # The families' share is our own limit. New Zealand has the others.
+        assert measures.suppressed(bad) == (name != "largest_source_share")
 
 
 def test_one_high_wage_donor_shows_in_the_cell() -> None:
-    n = 200
-    data = {
-        "hh_source": np.arange(n),
-        "u_hh": np.arange(n),
-        "u_children": np.ones(n, dtype=int),
-        "u_couple": np.zeros(n, dtype=bool),
-        "p_unit": np.arange(n),
-        "p_child": np.zeros(n, dtype=bool),
-    }
-    wage = np.full(n, 1000.0)
+    wage = np.full(200, 1000.0)
     wage[0] = 1_000_000.0
-    cells = measures.family_cells(data, wage, np.ones(n), 10_000)
-    cell = next(c for c in cells if c["children"] == "1" and c["cell"] == "all")
-    assert cell["effective_source_households"] == pytest.approx(n)
-    assert cell["largest_source_wage_share"] > 0.8
-    limits = {"cell_ess_min": 100, "cell_single_donor_share_max": 0.1}
-    assert not measures.enough([cell], limits)
+    cell = one_child_cells(np.arange(200), wage, np.ones(200))["all"]
+    assert cell["source_household_ess"] == pytest.approx(200)
+    assert cell["maximum_single_donor_dollar_share"] > 0.8
+    assert measures.verdict([cell], LIMITS) == measures.MISSES
+
+
+def test_the_plans_use_new_zealands_cell_limits() -> None:
+    ours = measures.nz_cell_limits()
+    for name in ("plan.json", "retest-plan.json"):
+        limits = json.loads((donor.PLAN.parent / name).read_text())["thresholds"]
+        assert limits["cell_ess_min"] == ours["minimum_cell_ess"]
+        share = limits["cell_single_donor_share_max"]
+        assert share == ours["maximum_single_donor_dollar_share"]
+
+
+def test_new_zealands_release_gate_agrees_with_the_suppression() -> None:
+    """The gate accepts our flag for each cell and refuses the opposite one."""
+
+    rng = np.random.default_rng(11)
+    limits = measures.nz_cell_limits()
+    seen = set()
+    for _ in range(60):
+        count = int(rng.integers(20, 400))
+        homes = np.sort(rng.integers(0, count, count))
+        wage = rng.lognormal(8, rng.uniform(0, 2), count) * (rng.random(count) < 0.8)
+        cells = one_child_cells(homes, wage, rng.lognormal(0, 0.7, count))
+        for cell in cells.values():
+            flag = measures.suppressed(cell)
+            seen.add((flag, cell["structural_zero"]))
+            share = cell["maximum_single_donor_dollar_share"]
+            tracked = (
+                not cell["structural_zero"]
+                and cell["source_household_ess"] >= limits["target_minimum_cell_ess"]
+                and share <= limits["target_maximum_single_donor_dollar_share"]
+            )
+            row = {**cell, "name": "cell", "period": 2024, "suppressed": flag}
+            row["meets_tracked_target"] = bool(tracked)
+
+            def gate(row: dict) -> bool:
+                return gate_bindings._cell_support(
+                    cell_diagnostics={
+                        "schema_version": 1,
+                        "kind": "transport_cell_support_diagnostics",
+                        "source_household_column": "source_household_id",
+                        "weight_entity": "household",
+                        "weight_kind": "calibrated",
+                        "scenarios": [{"scenario": "one", "cells": [row]}],
+                    },
+                    required_scenarios=["one"],
+                    required_cells=["cell"],
+                    aggregation_column="source_household_id",
+                    required_weight_entity="household",
+                    required_weight_kind="calibrated",
+                    **limits,
+                ).passed
+
+            assert gate(row)
+            if flag:
+                assert not gate({**row, "suppressed": False})
+    assert seen == {(True, True), (True, False), (False, False)}
