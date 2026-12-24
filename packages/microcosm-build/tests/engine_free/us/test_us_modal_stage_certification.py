@@ -366,7 +366,8 @@ else:
 '''
 #: The national stages in the order a run takes them, with each one's options.
 BUILD_OPTIONS = {
-    "release_id": "microcosm-us-2024-stand-in",
+    # The build refuses an ID without this prefix.
+    "release_id": "populace-us-2024-stand-in",
     "target_surface": "national_state",
     "maximum_microsim_batch_size": 2000,
     "dense_default_dataset": True,
