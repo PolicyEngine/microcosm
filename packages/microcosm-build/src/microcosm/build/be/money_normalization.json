@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "description": "session_decision_2026-12-22. The donor's unmapped money columns, converted once to euros at Eurostat's 2024 average (choice 19) and stated in 2025. Self-employment income, capital income, private pensions, mortgage interest and property tax are aged by FPB gross wages. Liquid assets and rent paid are not aged. Pay is not converted: it waits for d4552.",
-  "status": "session_decision_2026-12-22: the Belgium session decided every choice here except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to M15). Pay is open with Max (d4552). be.money.normalize reads this file after calibration. No target, rule or export reads its output.",
+  "description": "session_decision_2026-12-22. The donor's unmapped money columns, converted once to euros at Eurostat's 2024 average (choice 19) and stated in 2025. Self-employment income, capital income, private pensions, mortgage interest and property tax are aged by FPB gross wages. Liquid assets and rent paid are not aged. Pay is not converted: be.earnings.map gives it euros from RSZ's pay classes instead (d4552).",
+  "status": "session_decision_2026-12-22: the Belgium session decided every choice here except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to M15). Max decided pay on 2026-12-23 (d4552). be.money.normalize reads this file after calibration. No target, rule or export reads its output.",
   "from_currency": "USD",
   "to_currency": "EUR",
   "rate": {
@@ -126,9 +126,9 @@
     "person": {
       "employment_income": {
         "awaits": [
-          "Max's answer to d4552. The map would read precal_references rows rsz_employed_workers_by_daily_wage_class__* (RSZ/ONSS T17 workers by daily-wage class, 2025-Q1, euros a day)"
+          "be.earnings.map, which reads precal_references rows rsz_employed_workers_by_daily_wage_class__* (RSZ/ONSS T17 workers by daily-wage class, 2025-Q1, euros a day) after calibration"
         ],
-        "reason": "pending_d4552, choice 18: pay ranks from raw donor dollars and is never converted at the rate or aged. Until d4552 is answered no node reads it, and it stays in raw US dollars."
+        "reason": "adopted_d4552, choice 18: pay ranks from raw donor dollars and is never converted at the rate or aged. be.earnings.map replaces those dollars with euros of 2025, after calibration."
       }
     }
   },

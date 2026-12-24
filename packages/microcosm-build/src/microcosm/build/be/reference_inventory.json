@@ -19,7 +19,7 @@
     "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
   },
   "policy_year": 2025,
-  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). No decision on its parked rows or on those of BE-MC3 to BE-MC5 is recorded here yet, and each row's method_card_status says who decides it: pending_d4552 (pay) and pending_d4553 (legal pensions and GRAPA) are open with Max, and pending_session_decision is the Belgium session's.",
+  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which five rows are compared, and session_reviewed_pr2338 names the pull request that puts them on, subject to an independent review of each row. No decision on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, except that legal pensions and GRAPA (pending_d4553) wait for a step that isn't built. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. pending_session_decision is the Belgium session's.",
   "reference_counts": {
     "target_references.json": {
       "total": 58,
@@ -63,8 +63,7 @@
         "sfpd_legal_pension_recipients_by_monthly_amount_band": 26
       },
       "by_activation_status": {
-        "active": 565,
-        "requires_wage_map": 5,
+        "active": 570,
         "requires_pension_route_d1902": 26
       }
     },
@@ -88,9 +87,9 @@
         "eurostat_household_current_taxes_paid": 1
       },
       "by_activation_status": {
-        "requires_holdout_measure": 6,
+        "active": 2,
         "requires_rules_binding": 1,
-        "requires_work_income_comparison": 1
+        "requires_holdout_measure": 5
       }
     },
     "diagnostic_references.json": {
@@ -105,7 +104,7 @@
         "rsz_pay": 1
       },
       "by_activation_status": {
-        "requires_holdout_measure": 3
+        "active": 3
       }
     }
   },
@@ -425,7 +424,7 @@
     "zero_income_declarations_outside_a1": 523770.0,
     "zero_handling": "The proxy's zeros (no professional income, or losses floored to zero) are not Statbel's zero-income declarations; the nil band is not fitted.",
     "stress_test": "Declared, not executable in B3: rerun with unemployment and sickness benefits left out of the measure (d1952); a measurement variant owed by B4/W3.",
-    "pension_gap": "Legal pensions are part of net professional income but are not modelled while BE-MC3's pension route is open (d4553), so the proxy cannot yet represent pensioner declarations."
+    "pension_gap": "Legal pensions are part of net professional income but are not modelled because BE-MC3's pension step isn't built (d4553), so the proxy cannot yet represent pensioner declarations."
   },
   "ageing_pairs": [
     {
@@ -1091,7 +1090,7 @@
           "Onbekend-Inconnu": 206264.0
         },
         "equals_t17_by_class": true,
-        "use": "Diagnostic only: T7 crosses NACE 2025 activity, worker status and sex. One parked diagnostic, rsz_people_with_pay, reads these cells. No target, pre-calibration row or holdout does."
+        "use": "Diagnostic only: T7 crosses NACE 2025 activity, worker status and sex. One diagnostic, rsz_people_with_pay, reads these cells. No target, pre-calibration row or holdout does."
       },
       "measure_pin": "employed_workers, never jobs: T17's jobs measure shares the person entity, the count unit and the classes, so _surface_bands cannot tell them apart; the generator and the package tests pin the measure."
     },
@@ -1251,7 +1250,7 @@
     },
     {
       "id": "legal_pensions",
-      "reason": "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled while BE-MC3's pension route is open (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1."
+      "reason": "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled, because BE-MC3's pension step isn't built (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1."
     },
     {
       "id": "family_allowances",
@@ -1259,7 +1258,7 @@
     },
     {
       "id": "rsz_wage_classes",
-      "reason": "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as precal rows parked until a wage quantile map reads them. Other quarters, the jobs and FTE measures and T17's unknown-pay class are not read. T7's 2025-Q1 cells are read by one parked diagnostic, rsz_people_with_pay, which counts every class, unknown pay included."
+      "reason": "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as active precal rows, which be.earnings.map reads. Other quarters, the jobs and FTE measures and T17's unknown-pay class are not read. T7's 2025-Q1 cells are read by one diagnostic, rsz_people_with_pay, which counts every class, unknown pay included."
     },
     {
       "id": "usd_eur_rate",

@@ -6,17 +6,18 @@ diagnostics the method card asks to publish (ageing ratios, stand-in gaps, the
 B.1 checks, the counts behind the quantile surfaces) and every exclusion,
 quantile_surfaces.json holds BE-MC3's band documents, and money_normalization.json
 holds the donor money declaration, with a no-ageing copy beside it.
-earnings_bands.json holds the annual pay bands, which no graph node reads while
-d4552 is open. The pay runs go to tools/be_pay_scenarios.json, outside the
-package.
+earnings_bands.json holds the annual pay bands, which be.earnings.map reads. The
+pay runs go to tools/be_pay_scenarios.json, outside the package.
 
 The policy year is 2025. The Belgium session decided it on Max's delegation
 (d4540, 2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method
 (facts rolled forward by FPB ratio pairs) and BE-MC12 (the commune geography)
 under d1902, and BE-MC6 (2026-12-07, d3517). The Belgium session decided the donor
-money choices (2026-12-22), except pay and legal pensions. No decision on the
-other reference rows is recorded here yet. Each such row says who decides it: Max
-for pay (d4552) and legal pensions (d4553), the Belgium session for the others.
+money choices (2026-12-22), except pay and legal pensions. Max decided both on
+2026-12-23. Pay is on (d4552). Legal pensions stay parked (d4553): that step still
+needs its check against Belgian counts and its code. The Belgium session decided
+which five rows are compared. No decision on the other reference rows is recorded
+here yet, and each such row's label says whose it is.
 
 The references come in four files by role. Calibration and pre-calibration rows
 may feed a build once active. Holdouts are compared and never fitted, and no
@@ -69,11 +70,19 @@ if type(POLICY_YEAR) is not int:
 # FPB's June 2026 outlook marks every level up to this year as observed.
 FPB_LAST_OBSERVED_YEAR = 2025
 POLICY_YEAR_DECISION = "d4540"
-# Who decides each reference row that no recorded decision covers yet. Max has pay and legal pensions, and
-# both cards are open. The Belgium session has the rest.
-PAY_DECISION = "pending_d4552"
+# Who decided each reference row, or whose decision it waits for. Max decided pay
+# on 2026-12-23 (d4552). Max decided legal pensions the same day (d4553), but that
+# step isn't built, so its rows keep their pending label. The Belgium session put the
+# five compared rows on in pull request 2338, subject to an independent review of
+# each row. It has the rest.
+PAY_DECISION = "adopted_d4552"
 PENSION_DECISION = "pending_d4553"
 SESSION_DECISION = "pending_session_decision"
+SESSION_REVIEWED = "session_reviewed_pr2338"
+PENSION_WAIT = (
+    "Max decided d4553 on 2026-12-23; the step waits for the check against Belgian "
+    "counts and for its code."
+)
 # One file per role, in the order the inventory lists their rows.
 REFERENCE_FILES = {
     "calibration": "target_references.json",
@@ -148,7 +157,7 @@ STANDIN_REASON = (
     "B4/W3: the d1952 stand-in measurement statbel_net_taxable_income_proxy_v1 "
     "(rule-computed net professional income per declaration on the S2-d "
     "tax_unit) has no producer, and legal pensions, part of professional "
-    "income, are not modelled while d4553 is open. The band cuts are income-year-2023 "
+    "income, are not modelled: that step isn't built (d4553). The band cuts are income-year-2023 "
     "euros: ageing them to 2025 needs a shared operation that scales interval "
     "cuts by a declared annual ratio pair. scale_money_and_intervals needs a "
     "G8-r2 factor and singleton identity money rows, and G8-r2's resolver needs "
@@ -178,21 +187,15 @@ B1_REASON = (
 )
 EURO_INPUTS_REASON = (
     "the euro inputs it reads. be.money.normalize converts the donor's other "
-    "money once at the donor-year rate (choice 19). Pay has no producer: it waits "
-    "for Max's answer to d4552."
+    "money once at the donor-year rate (choice 19). be.earnings.map writes pay in "
+    "euros of 2025, from RSZ's pay classes."
 )
 RULES_REASON = (
     "W3: needs a pinned rulespec-be binding for {module} on the transported "
     "frame, the S5 pre-calibration allowlist entry for it, and "
     + EURO_INPUTS_REASON
-    + " be.money.normalize runs after calibration, so a binding that runs before "
-    "calibration would also need the donor's money converted earlier."
-)
-# A holdout's module never gets that allowlist entry: shared code refuses a
-# pre-calibration stage that produces a holdout's measure.
-HOLDOUT_RULES_REASON = (
-    "W3: needs a pinned rulespec-be binding for {module}, evaluated on the "
-    "transported frame after calibration, and " + EURO_INPUTS_REASON
+    + " Both run after calibration, so a binding that runs before calibration "
+    "would also need pay and the donor's other money in euros earlier."
 )
 
 # Declared ratio pairs from the FPB June 2026 outlook. Each pair is one
@@ -421,11 +424,12 @@ WAGE_CLASSES = (
     ("300_plus", ">= 300", 300, None),
 )
 WAGE_CONTRACT = "rsz_employed_workers_by_daily_wage_class"
-WAGE_STATUS = "requires_wage_map"
-WAGE_REASON = (
-    "BE-MC3's pay map waits for Max's answer to d4552. The builder adds it only "
-    "when all five classes are active and none is exempt. Until then no node "
-    "reads pay."
+WAGE_STATUS = "active"
+WAGE_NOTE = (
+    "BE-MC3's pay map, be.earnings.map, reads this class after calibration. Max "
+    "decided it on 2026-12-23 (d4552). The question was put for test builds only, and "
+    "covered treating everyone as working an average year. The builder adds the map "
+    "only when all five classes are active and none is exempt."
 )
 # SFPD group 1: every legal-pension recipient (employees and self-employed),
 # all careers, categories and sexes, by gross monthly amount on 1 January 2025.
@@ -448,8 +452,8 @@ PENSION_REASON = (
     "The shared transport rule drops the donor's public pension, so a shared "
     "change, still to be agreed with the NZ hub, must keep the donor's receipt "
     "for ranking only, isolated from destination income, before Belgian amounts "
-    "are assigned. BE-MC3's pension route waits for d4553, and no decision says "
-    "how these monthly amounts are annualized."
+    "are assigned. " + PENSION_WAIT + " No decision says how these monthly "
+    "amounts are annualized."
 )
 SURFACE_RESOURCE = "quantile_surfaces.json"
 EARNINGS_RESOURCE = "earnings_bands.json"
@@ -548,13 +552,13 @@ MONEY_QUANTILE_MAPPED = {
     "person": {
         "employment_income": {
             "awaits": [
-                "Max's answer to d4552. The map would read precal_references rows "
+                "be.earnings.map, which reads precal_references rows "
                 f"{WAGE_CONTRACT}__* (RSZ/ONSS T17 workers by daily-wage class, "
-                "2025-Q1, euros a day)"
+                "2025-Q1, euros a day) after calibration"
             ],
-            "reason": "pending_d4552, choice 18: pay ranks from raw donor dollars "
-            "and is never converted at the rate or aged. Until d4552 is answered "
-            "no node reads it, and it stays in raw US dollars.",
+            "reason": f"{PAY_DECISION}, choice 18: pay ranks from raw donor dollars "
+            "and is never converted at the rate or aged. be.earnings.map replaces "
+            "those dollars with euros of 2025, after calibration.",
         }
     }
 }
@@ -593,10 +597,11 @@ MONEY_TEXT = {
     "converted once to euros at Eurostat's 2024 average (choice 19) and stated "
     "in 2025. Self-employment income, capital income, private pensions, mortgage "
     "interest and property tax are aged by FPB gross wages. Liquid assets and "
-    "rent paid are not aged. Pay is not converted: it waits for d4552.",
+    "rent paid are not aged. Pay is not converted: be.earnings.map gives it euros "
+    "from RSZ's pay classes instead (d4552).",
     "status": f"{MONEY_STATUS}: the Belgium session decided every choice here "
     "except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to "
-    "M15). Pay is open with Max (d4552). be.money.normalize reads this file "
+    "M15). Max decided pay on 2026-12-23 (d4552). be.money.normalize reads this file "
     "after calibration. No target, rule or export reads its output.",
     "notes": f"{MONEY_STATUS}. " + _MONEY_NOTES,
 }
@@ -942,10 +947,17 @@ def _reference(
     measure_kind,
     method_card_status=SESSION_DECISION,
     reason=None,
+    note=None,
     filter_column=None,
     period=None,
     tolerance=None,
 ):
+    """One row. A parked row gives its ``reason``; an active one may give a ``note``."""
+
+    if status == "active" and reason:
+        raise ValueError(f"{name} is active, so it can't have a parking reason.")
+    if reason and note:
+        raise ValueError(f"{name} can't have both a parking reason and a note.")
     provider = CATEGORIES[category][0]
     role = {
         "calibration": "calibration",
@@ -988,7 +1000,8 @@ def _reference(
         result["filter"] = filter_column
     if reason:
         result["metadata"]["parking_reason"] = reason
-        result["notes"] = reason
+    if reason or note:
+        result["notes"] = reason or note
     return result
 
 
@@ -1278,8 +1291,8 @@ def calibration_references(inventory, pairs, members):
     )
     # BE-MC6 sets the 5% tolerance of the three administrative rows below. Their
     # selection, ageing and measures are the Belgium session's to settle, except
-    # that GRAPA waits for Max's ruling on legal pensions (d4553). No decision is
-    # recorded here yet, so each row keeps a pending status. ONSS contributions
+    # that GRAPA waits for the legal-pension step, which Max decided (d4553) and
+    # nobody has built. So each row keeps a pending status. ONSS contributions
     # and FPB net mixed income are holdouts.
     onem = inventory.one(
         spec="onem_rva.unemployment.complete_unemployment.country.v1", geography="BE"
@@ -1349,7 +1362,9 @@ def calibration_references(inventory, pairs, members):
             "requires_pension_route_d1902",
             PENSION_DECISION,
             "GRAPA is means-tested on pension income, and legal pensions are not "
-            "modelled while BE-MC3's pension route is open (d4553). "
+            "modelled. "
+            + PENSION_WAIT
+            + " "
             + RULES_REASON.format(
                 module="be/statutes/income_guarantee_for_elderly/payable_amount.yaml"
             ),
@@ -1504,7 +1519,7 @@ def _wage_classes(inventory, period=WAGE_PERIOD):
 
 
 def wage_surface_references(inventory, period=WAGE_PERIOD):
-    """Five parked precal rows, one per known-pay class, each summing 24 cells."""
+    """Five active precal rows, one per known-pay class, each summing 24 cells."""
 
     by_class, ages, sexes = _wage_classes(inventory, period)
     rows = []
@@ -1523,7 +1538,7 @@ def wage_surface_references(inventory, period=WAGE_PERIOD):
             method_card="BE-MC3",
             measure_kind="prepared_column",
             method_card_status=PAY_DECISION,
-            reason=WAGE_REASON,
+            note=WAGE_NOTE,
         )
         row["ledger_selector"] = _member_selector(members)
         row["value_operation"] = "sum"
@@ -1594,8 +1609,9 @@ def earnings_bands_document():
         "status": PAY_DECISION,
         "description": (
             "Annual pay bands in euros for transport.quantile_map@2: RSZ's daily "
-            "wage classes in quantile_surfaces.json times one annual factor. No "
-            "graph node reads this file until Max answers d4552."
+            "wage classes in quantile_surfaces.json times one annual factor. "
+            "be.earnings.map reads them after calibration. Max decided the map and "
+            "its factor on 2026-12-23 (d4552)."
         ),
         "surface_resource": SURFACE_RESOURCE,
         "source_period": WAGE_PERIOD,
@@ -1684,7 +1700,9 @@ def _mixed_rows(rows, by_class, weights):
 
 
 def pay_scenarios_document(inventory):
-    """The pay runs. None is packaged, and none may run while d4552 is open."""
+    """The pay runs. None is packaged. The five that change the pay rows can't run
+    until the closed list holds their own entries.
+    """
 
     rows, _, wages = wage_surface_references(inventory)
     q4_rows, _, _ = wage_surface_references(inventory, period="2025-Q4")
@@ -1714,8 +1732,9 @@ def pay_scenarios_document(inventory):
         "description": (
             "Sensitivity runs for the Belgian pay map. Each changes one thing "
             "from the main run and keeps its weights. They are assumptions, not "
-            "bounds or estimates. These rows are not in the package, and the "
-            "builder refuses them while the pay switch is off."
+            "bounds or estimates. These rows are not in the package. The builder "
+            "refuses every run while the pay switch is off, and rows that differ "
+            "from the main run's need their own decision."
         ),
         "class_rows": sets,
         "runs": {
@@ -1907,13 +1926,15 @@ def _surface_document(wage_rows, pension_rows, pensions):
         "country": "be",
         "generated_by": "tools/generate_be_target_references.py",
         "description": (
-            "BE-MC3's quantile-map surfaces (B4a). Neither is decided: pay is open "
-            "with Max in d4552 and legal pensions in d4553. Each band_document is the bands parameter transport.quantile_map@1 takes "
+            "BE-MC3's quantile-map surfaces (B4a). Max decided pay on 2026-12-23 "
+            "(d4552), and its rows are active. The legal-pension rows are parked. "
+            + PENSION_WAIT
+            + " Each band_document is the bands parameter transport.quantile_map@1 takes "
             "verbatim; its references name precal_references.json rows, which "
             "compile into the target surface the kernel reads. Everything else "
             "stays outside band_document, because the kernel refuses any key "
-            "beside its band lists. The diagnostic family-benefit graph leaves "
-            "these surfaces parked. Counts stay in Chronicle; "
+            "beside its band lists. The graph's pay map takes its annual bands from "
+            f"{EARNINGS_RESOURCE}, not from this file. Counts stay in Chronicle; "
             "reference_inventory.json records the evidence."
         ),
         "status": f"wages {PAY_DECISION}; legal pensions {PENSION_DECISION}",
@@ -1922,9 +1943,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
         "wages": {
             "status": PAY_DECISION,
             "activation": (
-                f"Parked: its references carry activation_status {WAGE_STATUS}. "
-                "Mapping donor pay onto these edges waits for Max's answer to "
-                "d4552."
+                "Active: Max decided d4552 on 2026-12-23. be.earnings.map maps donor "
+                f"pay onto these classes after calibration, through {EARNINGS_RESOURCE}."
             ),
             "ranked_entity": "person",
             "donor_column": "employment_income",
@@ -1953,7 +1973,7 @@ def _surface_document(wage_rows, pension_rows, pensions):
                 "The donor's employment_income is annual gross pay from all "
                 "employee jobs, bonuses included; these edges are euros a day. "
                 f"{EARNINGS_RESOURCE} multiplies them by {PAY_ANNUAL_FACTOR} "
-                "(choice 23, provisional, part of d4552)."
+                "(choice 23, provisional, decided with d4552)."
             ),
             "edge_closure": (
                 "Left-closed: each class runs from its printed lower bound up to "
@@ -1984,7 +2004,7 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "activation": (
                 f"Parked: its references carry activation_status {PENSION_STATUS} "
                 "and refuse compilation until shared rank_only support lands and "
-                "the pension route is decided (B4 choice 25, which waits for d4553)."
+                "the pension step is built (B4 choice 25). " + PENSION_WAIT
             ),
             "ranked_entity": "person",
             "donor_column": None,
@@ -2012,8 +2032,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "annualization": (
                 "Monthly euros, not annualized. Multiplying January by 12 repeats "
                 "one month's amount rather than observing an annual pension; it "
-                "belongs to B4 choice 25, which waits for d4553, and is not applied "
-                "here."
+                "belongs to B4 choice 25, part of the pension step (d4553), and is not "
+                "applied here."
             ),
             "edge_closure": (
                 "Chronicle bounds each band lower <= amount <= upper in cents; each "
@@ -2113,7 +2133,7 @@ def _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions):
                 == {label: workers(facts) for label, facts in by_class.items()},
                 "use": (
                     "Diagnostic only: T7 crosses NACE 2025 activity, worker status "
-                    "and sex. One parked diagnostic, rsz_people_with_pay, reads these "
+                    "and sex. One diagnostic, rsz_people_with_pay, reads these "
                     "cells. No target, pre-calibration row or holdout does."
                 ),
             },
@@ -2156,10 +2176,12 @@ def _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions):
 
 
 def holdout_references(inventory, pairs):
-    """Eight parked rows, compared and never fitted: none carries a tolerance.
+    """Eight rows, compared and never fitted: none carries a tolerance.
 
-    The first three have a planned Belgian measure. The five household-account
-    rows after them have none yet. They stay in this file because compose protects
+    Income tax and net mixed income are active: the Belgium session decided to
+    compare them after calibration. ONSS worker contributions stay parked until the
+    pinned facts hold ONSS's 2025 figure. The five household-account rows after them
+    have no measure yet. They stay in this file because compose protects
     only holdout_references.json: it refuses a target that measures a holdout's
     column.
     """
@@ -2201,13 +2223,14 @@ def holdout_references(inventory, pairs):
             "person",
             "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
             "income_tax",
-            "requires_holdout_measure",
+            "active",
             "BE-MC5",
             "Eurostat D51A_C1 taxes on individual or household income, 2025",
             "Accrual national-accounts revenue held out against assessed tax (BE-MC5). "
-            + HOLDOUT_RULES_REASON.format(
-                module="be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
-            ),
+            "be.rules.individual_income_tax writes the measure after calibration, "
+            "from be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, "
+            "and be.evidence.work_income_holdouts compares the total. The rule covers "
+            "work income only and assesses each person alone.",
         ),
         (
             onss,
@@ -2221,9 +2244,11 @@ def holdout_references(inventory, pairs):
             "BE-MC6",
             "ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2025",
             "The measure is the article 38 contribution before any reduction. "
-            + HOLDOUT_RULES_REASON.format(
-                module="be/regulations/social_security/workers/employee_contributions.yaml"
-            ),
+            "be.rules.worker_contributions writes it after calibration, from "
+            "be/regulations/social_security/workers/employee_contributions.yaml and "
+            "the pay that be.earnings.map writes. The row stays parked because the "
+            "pinned facts hold no ONSS figure for 2025: this one rolls the 2024 figure "
+            "forward. ONSS's 2025 figure follows in its own change.",
         ),
         (
             mixed,
@@ -2233,16 +2258,16 @@ def holdout_references(inventory, pairs):
             "person",
             SELF_EMPLOYMENT_INCOME,
             "self_employment",
-            "requires_work_income_comparison",
+            "active",
             "BE-MC3",
             "FPB household net mixed income, 2025",
-            "No node writes this column yet. be.money.normalize converts and ages "
-            "its two parts, non-farm and farm profit (choices 10, 20 and M4). FPB "
+            "be.money.normalize converts and ages the two parts, non-farm and farm "
+            "profit (choices 10, 20 and M4). be.encode.work adds them, and "
+            "be.evidence.work_income_holdouts compares the total. FPB "
             "gross wages grew 3.1993% and its mixed income 8.6046%. From an equal "
             "2024 base, the wage-indexed 2025 level is 4.98% below the "
             "mixed-income-indexed one. No comparison of real donor totals has "
-            "established the gap. The row waits for the node that adds the parts "
-            "and the node that compares the total.",
+            "established the gap.",
         ),
         (
             nbb,
@@ -2294,7 +2319,7 @@ def holdout_references(inventory, pairs):
             "requires_holdout_measure",
             "BE-MC5",
             "Eurostat household social contributions paid (D61), 2024, rolled to 2025",
-            "No producer: employer and self-employed contributions are not bound (W3).",
+            "No producer: employer contributions are not bound (W3), and no node adds contributions up by household.",
         ),
         (
             nasa("D5", "PAID"),
@@ -2307,7 +2332,7 @@ def holdout_references(inventory, pairs):
             "requires_holdout_measure",
             "BE-MC5",
             "Eurostat household current taxes on income and wealth paid (D5), 2024, rolled to 2025",
-            "No producer: needs the PIT binding (W3) aggregated to households.",
+            "No producer: no node adds income tax up by household (W3).",
         ),
     )
     for (
@@ -2321,8 +2346,10 @@ def holdout_references(inventory, pairs):
         status,
         method_card,
         label,
-        reason,
+        text,
     ) in declarations:
+        text = "Held out of calibration; compared, never fitted. " + text
+        active = status == "active"
         row = _reference(
             fact,
             name=name,
@@ -2335,7 +2362,9 @@ def holdout_references(inventory, pairs):
             status=status,
             method_card=method_card,
             measure_kind=_measure_kind(measure),
-            reason="Held out of calibration; compared, never fitted. " + reason,
+            method_card_status=SESSION_REVIEWED if active else SESSION_DECISION,
+            reason=None if active else text,
+            note=text if active else None,
         )
         if pair_id is None:
             _observed(row, fact)
@@ -2437,19 +2466,19 @@ def _people_with_pay_reference(inventory):
         measure=measure,
         family="wages",
         reference_set="diagnostic",
-        status="requires_holdout_measure",
+        status="active",
         method_card="BE-MC5",
+        method_card_status=SESSION_REVIEWED,
         measure_kind=_measure_kind(measure),
-        reason=(
+        note=(
             "Dependent diagnostic: compared, never fitted. RSZ table 7 counts "
             "employed people at the end of 2025-Q1, the unknown pay class included. "
             "It isn't independent of our inputs. Its counts by daily-wage class "
             "equal table 17's, which the pay surface reads. reuses_inputs is empty "
             "only because the two tables share no fact. RSZ includes people who "
             "work in Belgium and live abroad, and leaves out posted workers. "
-            "people_with_pay has no producer. It waits for Max's answer to d4552: a "
-            "yes would let a later node count the people whose mapped pay is above "
-            "zero."
+            "be.work.flags sets people_with_pay to 1 when mapped pay is above zero, "
+            "and be.evidence.work_income_diagnostics compares the count."
         ),
     )
     _combine(row, shared, operands)
@@ -2485,18 +2514,18 @@ def _rsz_pay_reference(inventory):
         measure=measure,
         family="wages",
         reference_set="diagnostic",
-        status="requires_holdout_measure",
+        status="active",
         method_card="BE-MC5",
+        method_card_status=SESSION_REVIEWED,
         measure_kind=_measure_kind(measure),
-        reason=(
+        note=(
             "Dependent diagnostic: compared, never fitted. RSZ's ordinary "
             "remuneration plus premiums for 2025. RSZ publishes both in thousands of "
             "euros, so each has weight 1,000. Severance and simple departure holiday "
             "pay are left out. It isn't independent of our inputs: both RSZ factors "
             "in reference_aging.json read the same ordinary total, as reuses_inputs "
-            "says. The euro wage column has no producer. It waits for Max's answer "
-            "to d4552: a yes would let a transport quantile map write it from "
-            "RSZ/ONSS's daily-wage classes."
+            "says. be.earnings.map writes the euro pay column from RSZ/ONSS's "
+            "daily-wage classes, and be.evidence.work_income_diagnostics compares it."
         ),
     )
     # Before _combine, which replaces the selector this compares.
@@ -2527,13 +2556,13 @@ def _rsz_pay_reference(inventory):
 
 
 def diagnostic_references(inventory):
-    """Parked rows, compared and never fitted, that may share facts with inputs.
+    """Active rows, compared and never fitted, that may share facts with inputs.
 
     FPB's gross wages, RSZ's count of people with pay and RSZ's pay. The last two
     are linear combinations: the row's selector holds what its operands share,
-    and each operand adds its own fields. The Belgium session decides which rows
-    are compared, so all three say pending_session_decision. Whether the two
-    measured columns ever exist is Max's to answer in d4552, so each reason says so.
+    and each operand adds its own fields. The Belgium session decided to compare all
+    three, so each names the pull request that puts it on. Max decided the pay map
+    that writes the two measured columns (d4552).
 
     Each names in reuses_inputs the resolved_reads entries it shares a fact or a
     semantic key with: pre-calibration rows, targets and factors. A test compares
@@ -2554,18 +2583,18 @@ def diagnostic_references(inventory):
         measure="employment_income",
         family="household_accounts",
         reference_set="diagnostic",
-        status="requires_holdout_measure",
+        status="active",
         method_card="BE-MC5",
+        method_card_status=SESSION_REVIEWED,
         measure_kind=_measure_kind("employment_income"),
-        reason=(
+        note=(
             "Diagnostic: compared, never fitted. It isn't a holdout, because the "
             "factor that ages donor money reads this same FPB series, as "
             "reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross "
-            "wages, not compensation including employer contributions. The euro wage "
-            "column has no producer. It waits for Max's answer to d4552: a yes would "
-            "let a transport quantile map write it from RSZ/ONSS's daily-wage "
+            "wages, not compensation including employer contributions. "
+            "be.earnings.map writes the euro pay column from RSZ/ONSS's daily-wage "
             "classes, ranking raw donor values that are never converted at the rate "
-            "(choice 18)."
+            "(choice 18), and be.evidence.work_income_diagnostics compares it."
         ),
     )
     _observed(row, fact)
@@ -3030,7 +3059,7 @@ def _standin_gaps(inventory, members):
         "zero_income_declarations_outside_a1": float(zero),
         "zero_handling": "The proxy's zeros (no professional income, or losses floored to zero) are not Statbel's zero-income declarations; the nil band is not fitted.",
         "stress_test": "Declared, not executable in B3: rerun with unemployment and sickness benefits left out of the measure (d1952); a measurement variant owed by B4/W3.",
-        "pension_gap": "Legal pensions are part of net professional income but are not modelled while BE-MC3's pension route is open (d4553), so the proxy cannot yet represent pensioner declarations.",
+        "pension_gap": "Legal pensions are part of net professional income but are not modelled because BE-MC3's pension step isn't built (d4553), so the proxy cannot yet represent pensioner declarations.",
     }
 
 
@@ -3445,16 +3474,18 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "its source period. The policy year is 2025: the Belgium session decided it on Max's "
             "delegation (d4540). The roll-forward method is BE-MC0's, adopted by Max under "
             "d1902. BE-MC6 also sets the 5% tolerance of three parked administrative "
-            "rows. method_card_status says who decides each parked row: Max for "
-            "GRAPA, which waits for the open ruling on legal pensions (pending_d4553), "
-            "and the Belgium session for the rest (pending_session_decision). No "
-            "decision on any of them is recorded here yet. ONSS worker contributions "
+            "rows. method_card_status says what each parked row waits for. GRAPA waits "
+            "for the legal-pension step (pending_d4553). " + PENSION_WAIT + " The rest "
+            "wait for the Belgium session (pending_session_decision), and no decision "
+            "on them is recorded here yet. ONSS worker contributions "
             "and FPB net mixed income are compared, never fitted, so they are in "
             "holdout_references.json."
         ),
-        "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Neither surface is decided: pay is open with Max in d4552 and legal pensions in d4553. Identity and sums only; no observation is carried.",
-        "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. Income tax, worker contributions and net mixed income wait for their Belgian measures. The five household-account rows have no planned measure yet. Every row is parked until its measure has a producer; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
-        "diagnostic": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. A linear_combination row's selector holds what its operands share; each operand adds its own fields and weight. No graph node reads this resource, and every row is parked until its measure has a producer.",
+        "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells. Max decided it on 2026-12-23 (d4552), and be.earnings.map reads it after calibration. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. "
+        + PENSION_WAIT
+        + " Identity and sums only; no observation is carried.",
+        "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. be.evidence.work_income_holdouts compares income tax and net mixed income after calibration. ONSS worker contributions are parked until the pinned facts hold ONSS's 2025 figure. The five household-account rows are parked until a node writes their measure; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
+        "diagnostic": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. A linear_combination row's selector holds what its operands share; each operand adds its own fields and weight. Every row is active, and be.evidence.work_income_diagnostics compares them after calibration.",
     }
     for reference_set, rows, labels, operations in (
         (
@@ -3590,7 +3621,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "legal_pensions",
-            "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled while BE-MC3's pension route is open (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1.",
+            "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled, because BE-MC3's pension step isn't built (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1.",
         ),
         (
             "family_allowances",
@@ -3598,7 +3629,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "rsz_wage_classes",
-            "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as precal rows parked until a wage quantile map reads them. Other quarters, the jobs and FTE measures and T17's unknown-pay class are not read. T7's 2025-Q1 cells are read by one parked diagnostic, rsz_people_with_pay, which counts every class, unknown pay included.",
+            "RSZ daily-wage classes (B2f): B4a's wage surface declares T17's five known-pay classes of employed workers at 2025-Q1 as active precal rows, which be.earnings.map reads. Other quarters, the jobs and FTE measures and T17's unknown-pay class are not read. T7's 2025-Q1 cells are read by one diagnostic, rsz_people_with_pay, which counts every class, unknown pay included.",
         ),
         (
             "usd_eur_rate",
@@ -3675,7 +3706,9 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "generated_by": "tools/generate_be_target_references.py",
         "feed_identity": feed_pin,
         "policy_year": POLICY_YEAR,
-        "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). No decision on its parked rows or on those of BE-MC3 to BE-MC5 is recorded here yet, and each row's method_card_status says who decides it: pending_d4552 (pay) and pending_d4553 (legal pensions and GRAPA) are open with Max, and pending_session_decision is the Belgium session's.",
+        "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which five rows are compared, and session_reviewed_pr2338 names the pull request that puts them on, subject to an independent review of each row. No decision on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, except that legal pensions and GRAPA (pending_d4553) wait for a step that isn't built. "
+        + PENSION_WAIT
+        + " pending_session_decision is the Belgium session's.",
         "reference_counts": counts,
         "regions": list(REGIONS),
         "age_bands": list(AGE_BANDS),
