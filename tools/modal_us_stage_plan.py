@@ -726,7 +726,7 @@ class HomeSeed:
     already there. Seeding the cache from a content-addressed input keeps the
     stage off the network; the tool still verifies the file itself.
     ``sha256`` is the digest the tool pins, and a plan whose input carries a
-    different digest is refused.
+    different digest, or is not on the inputs volume, is refused.
     """
 
     input: str
@@ -1840,6 +1840,11 @@ def parse_plan(data: object) -> Plan:
         raise PlanError("two inputs would stage to the same path")
     for seed in tool.home_seeds:
         ref = inputs.get(seed.input)
+        if ref is not None and ref.kind != "volume":
+            raise PlanError(
+                f"input {seed.input!r} must be a volume:// file: the runner places it "
+                f"at ~/{seed.path} so that no run downloads it"
+            )
         if ref is not None and ref.sha256 != seed.sha256:
             raise PlanError(
                 f"input {seed.input!r} is sha256 {ref.sha256}, but the runner seeds "

@@ -811,8 +811,9 @@ environment, reads every staged input (two volume files and one Hub file)
 and writes one state file, which goes through the same staging, mirroring
 and receipt code as a real stage.
 
-Next stage: copy the plan, change `stage`, keep the `run_id`, and drop `feed`
-if you like, since only materialize reads it. Run steps 3 and 4 again. Run
+Next stage: copy the plan, change `stage` and keep the `run_id`. You may drop
+`feed`, which only materialize reads, unless the plan has `county_facts`: the
+release tool refuses the county facts without the feed's digest. Run steps 3 and 4 again. Run
 one stage of a run at a time, because two concurrent stages would race on the
 same state directory. The attempt ledger enforces this, best effort (see
 "Preemption and restarts").
@@ -1131,9 +1132,10 @@ is this registration's, flag for flag.
 ### The base that draws census blocks
 
 `us-puf-support-base-block-v1` builds the base of a county or district build,
-or of any run with Route A's `LOCATION_RULE=block_v1`. It is the default-pool
-registration with one difference: each household gets a 2020 census block, and
-its district and county follow from the block. So the command passes
+or of any run with Route A's `LOCATION_RULE=block_v1`. It takes the
+default-pool registration's inputs, years and size, and differs in how it
+places households: each gets a 2020 census block, and its district and county
+follow from the block. So the command passes
 `--location-rule block_v1 --location-seed 0`, and leaves out
 `--assign-congressional-districts` and its seed. Its crosswalk is the 117th
 Congress's, the one `route_a.sh` passes for that rule. A test compares the
@@ -1814,10 +1816,14 @@ each one there first, so a staging run downloads none:
 | `org_2024_wages_gz` | `org/census_cps_org_2024_wages.csv.gz` | Overtime | Built from the twelve 2024 basic monthly CPS files |
 
 Any machine that has run staging has all five in that cache. The example plan
-holds each file's digest, and the runner refuses another. The first four
+holds each file's digest. The runner refuses another one, and a Hub address,
+which would be a download on every run. The first four
 digests are the ones the builder pins. For the wage file the builder pins the
 uncompressed bytes, and compressing them again can give another digest, so
-every plan must use the one copy whose digest starts `a7a895c5`.
+every plan must use the one copy whose digest starts `a7a895c5`. It is in the
+build machine's cache. Upload it from there once. After that, a machine whose
+own copy differs leaves `org_2024_wages_gz` out of the `upload-commands` call
+below: the check still verifies the file on the volume.
 
 Choose the certified donor and its matching manifest before making the
 plan. The builder requires exactly one microdata artifact in the donor
@@ -2096,9 +2102,9 @@ runbook). It reads that one small file and takes seconds, so no tool is
 registered for it.
 
 **The county check can be skipped on Modal.** It lists the counties for which
-materialize would refuse the staging. Materialize makes the same check itself
-after its first take-up passes, so a build can go straight to it, at the risk
-of paying for those passes. The check's plan takes the staging H5 and summary,
+materialize would refuse the staging. Materialize makes the same check itself,
+after its take-up passes and before its main engine pass, so a build can go
+straight to it, at the risk of paying for hours of take-up passes. The check's plan takes the staging H5 and summary,
 the PUMA ladder (`ladder`) and the feed, and these options: `county_column`
 (`county_fips_2023`), `county_min_support` (3), `seed` (0), `hh_chunk`
 (20000) and `batch`. Give it the values materialize will get. Its report is
@@ -2212,8 +2218,10 @@ about 2.8 hours. Before that it costs up to three times as much for a
 result that arrives on time. A `max_wall_seconds` budget also usually stops
 a long preemptible run before it finishes. Two preemptions in one run is a
 small sample: a 95% interval for the rate runs from about 0.08 to 2.4 an
-hour, so read the table as an order of magnitude. Light stages and short
-heavy stages (calibrate took 7 minutes locally) are cheaper preemptible.
+hour, so read the table as an order of magnitude. Stages of up to about an hour
+are cheaper preemptible, such as finalize and package. A county build's
+calibrate (4 to 7.2 hours by the estimate above) and qa (2 h 14 min on a Mac)
+are not: set `"nonpreemptible": true` for both, as the county example plan does.
 
 ## Data placement
 
