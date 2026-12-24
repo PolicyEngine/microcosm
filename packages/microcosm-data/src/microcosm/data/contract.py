@@ -724,7 +724,7 @@ _UK_CHECK_FILE_STAGES = (
 # The stages one full report of a build holds (``full_gates.uk_full_gate_manifest``):
 # the check file's, without ``calibration.household_base``, which a build
 # runs before its graph, ``national_feed.pin``, which only the national
-# build's targets node runs, the certifier's ``national_release.final``, and
+# build runs, after its graph, the certifier's ``national_release.final``, and
 # ``local_release.final``, which the candidate pre-flight decides.
 _UK_GATE_BATTERY_PHASES = (
     "spine.assembled",

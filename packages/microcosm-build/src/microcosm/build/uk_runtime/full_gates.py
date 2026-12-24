@@ -39,7 +39,7 @@ _LOCAL_FIT_GATES = frozenset(
 _LOCAL_LEVELS = frozenset({"constituency", "local_authority", "la", "brma"})
 #: The stages a full build's report leaves out: ``calibration.household_base``,
 #: which runs before the graph, ``national_feed.pin``, which only the national
-#: build's targets node runs, the certifier's ``national_release.final``, and
+#: build runs, after its graph, the certifier's ``national_release.final``, and
 #: ``local_release.final``, which the candidate pre-flight decides on the
 #: finished build.
 _OUTSIDE_THE_FULL_BUILD = frozenset(

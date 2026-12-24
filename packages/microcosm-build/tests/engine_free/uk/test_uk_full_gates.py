@@ -44,12 +44,14 @@ _NO_LOCAL_TARGETS = (
 
 
 def test_default_full_gate_scope_owns_every_gate_the_build_runs():
-    """Every entry but those of the three stages run outside the build's
-    graph: the household base's checks, which run before it, the certifier's
-    own (2.1 · 1), and the local_release part's, which the candidate
-    preflight runs on the finished build."""
+    """Every entry but those of the four stages run outside the build's
+    graph: the household base's checks, which run before it, the national
+    build's feed pin, which runs after it (2.1 · 4), the certifier's own
+    (2.1 · 1), and the local_release part's, which the candidate preflight
+    runs on the finished build."""
     outside = {
         "calibration.household_base",
+        "national_feed.pin",
         "national_release.final",
         "local_release.final",
     }
