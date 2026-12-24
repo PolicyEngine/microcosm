@@ -148,7 +148,7 @@ def _stored_input_contract_passes(monkeypatch):
     monkeypatch.setattr(
         stored_inputs,
         "require_h5_stored_inputs",
-        lambda path, *, engine: {
+        lambda path, *, engine, **options: {
             "register_sha256": stored_inputs.register_sha256(),
             "registered_non_variables": [],
         },

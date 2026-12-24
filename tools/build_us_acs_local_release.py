@@ -468,7 +468,6 @@ from microcosm.data.us_engine_variables import (
 )
 from microcosm.data.us_stored_names import (
     REPORTED_SOCIAL_SECURITY_NAMES,
-    old_name_failures,
     stored_tables,
 )
 from microcosm.frame.adapters.engine_release import (
@@ -14073,15 +14072,14 @@ def _require_stored_inputs(calibrated_h5: Path) -> dict[str, object]:
             f"the release records as built-with: {error}"
         ) from error
     try:
-        summary = stored_inputs.require_h5_stored_inputs(calibrated_h5, engine=engine)
-        old_names = old_name_failures(stored_inputs.h5_stored_tables(calibrated_h5))
+        summary = stored_inputs.require_h5_stored_inputs(
+            calibrated_h5, engine=engine, refuse_social_security_build_names=True
+        )
     except (
         stored_inputs.StoredInputRefusalError,
         stored_inputs.StoredTableLayoutError,
     ) as error:
         raise SystemExit(f"Refusing to package: {error}") from error
-    if old_names:
-        raise SystemExit("Refusing to package: " + " ".join(old_names))
     return {"passed": True, "failures": [], "engine": engine.label, **summary}
 
 
