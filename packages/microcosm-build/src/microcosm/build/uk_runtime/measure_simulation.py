@@ -1064,7 +1064,9 @@ def _engine_scratch_frame(
             ),
         )
         weights["household"] = scaled
-    engine_frame = Frame(
+    # The scratch frame shares the columns of every table it does not
+    # trim, keep or renumber.
+    engine_frame = Frame.adopt(
         {**tables, **{name: frame.link(name) for name in frame.links}},
         frame.schema,
         weights,

@@ -3094,6 +3094,7 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
             ("person", "take_up", "takes_up_head_start_if_eligible"),
             ("person", "take_up", "takes_up_medicaid_if_eligible"),
             ("person", "take_up", "takes_up_medicare_part_d_if_eligible"),
+            ("person", "take_up", "takes_up_part_d_lis_if_eligible"),
             ("person", "take_up", "takes_up_ssi_if_eligible"),
             (
                 "spm_unit",
@@ -9817,8 +9818,8 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 146
-    or len(set(_canonical_surface_keys)) != 146
+    len(_canonical_surface_keys) != 147
+    or len(set(_canonical_surface_keys)) != 147
     or len(_canonical_early_transfer_keys) != 51
     or len(_canonical_late_transfer_keys) != 74
     or len(_canonical_late_puf_producer_keys) != 51
@@ -9852,7 +9853,7 @@ if (
     raise RuntimeError(
         "Canonical stacked authority must partition the exact 125-target "
         "transfer surface into 51 early gap-fill and 74 post-PUF targets "
-        "inside an exact 146-target terminal surface and metric registry; "
+        "inside an exact 147-target terminal surface and metric registry; "
         "the late surface must be exactly covered by 51 PUF-clone and 32 "
         "ASEC-source producer targets with their declared nine-target overlap."
     )
@@ -14241,7 +14242,7 @@ class OriginBatterySpec:
     """Test-seam grouping for per-column battery metrics.
 
     Production never accepts these specs from a caller: it consumes the
-    immutable 143-column canonical registry. The explicit test-authority seam
+    immutable 145-column canonical registry. The explicit test-authority seam
     groups its digested registry into specs so the comparison engine can reuse
     the same loop. ``clone_index`` scopes a fixture comparison to one clone
     role: 0 compares native rows and 1 compares a PUF arm.
@@ -14295,7 +14296,7 @@ def by_origin_battery(
     *,
     tail_manifest: Mapping[str, object] | None = None,
 ) -> GateResult:
-    """Run the canonical 143-target plus joint by-origin battery."""
+    """Run the canonical 145-target plus joint by-origin battery."""
 
     return _by_origin_battery_evaluate(
         frame,

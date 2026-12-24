@@ -29,9 +29,11 @@ Draft, after build 1::
     python tools/draft_uk_dense_signoff.py --run-dir <build-1> \\
       --approved-by <reviewer> --approved-on <YYYY-MM-DD> [--gate-clock <date>]
 
-It reads the build's full gate report, its local gate report, its
-``*.targets.csv`` and ``*.area_support.csv`` and its Logbook row, and checks
-them against one another and against this checkout's ``checks.json``. It then
+It reads the build's full gate report, its ``local`` part file (which the
+candidate manifest, when the build exported one, lists with its SHA-256), its
+local gate report, its ``*.targets.csv`` and ``*.area_support.csv`` and its
+Logbook row, and checks them against one another and against this checkout's
+``checks.json``. It then
 drafts a ``release_lines: ["local"]`` entry for every signable failure, the
 removal of every entry build 2 would fail (stale, unknown or out of its
 window), and the test pins those registers move (``test_uk_terminal_gates.py``
@@ -167,6 +169,12 @@ LINE_LENGTH = 88
 #: ``full_build_cli.FULL_GATE_REPORT_FILENAME`` (lockstep-tested).
 FULL_GATE_REPORT_FILENAME = "uk.full.gates.calibrated.gate_report.json"
 LOCAL_REPORT_SUFFIX = ".local_gates.json"
+#: The build's file for the ``local`` part of ``uk/checks.json``
+#: (``<dataset stem>.local.check_results.json``), and the candidate
+#: manifest's ``outputs`` record of it.
+LOCAL_PART = "local"
+LOCAL_PART_SUFFIX = f".{LOCAL_PART}.check_results.json"
+LOCAL_PART_OUTPUT = f"{LOCAL_PART}_check_results"
 #: ``rowwise_cli.MANIFEST_FILENAME`` (lockstep-tested): the candidate manifest,
 #: whose measure exclusions assembly and upload validate on the day they run.
 CANDIDATE_MANIFEST_FILENAME = "rowwise_candidate_manifest.json"
@@ -595,6 +603,61 @@ def _one(paths: Sequence[Path], label: str) -> Path:
     return paths[0]
 
 
+def _local_part(run_dir: Path, stem: str) -> tuple[Any, Path]:
+    """The build's ``local`` part, read from its part file.
+
+    When the build exported a candidate manifest, the manifest lists the file
+    with its SHA-256, which must match, and the file is read under the name
+    the manifest records (in the run directory, as the candidate pre-flight
+    reads it in the candidate directory); a build its gates stopped before
+    the export leaves the file, named after the run's stem, without a
+    manifest, as it leaves its other files.
+
+    Returns:
+        The part (a ``microcosm.diagnostics.check_results.PartResultV1``)
+        and the file's path.
+    """
+
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    part_path = run_dir / f"{stem}{LOCAL_PART_SUFFIX}"
+    manifest_path = run_dir / CANDIDATE_MANIFEST_FILENAME
+    listed_sha256 = None
+    if manifest_path.is_file():
+        outputs = _read_json(manifest_path, CANDIDATE_MANIFEST_FILENAME).get("outputs")
+        record = (
+            outputs.get(LOCAL_PART_OUTPUT) if isinstance(outputs, Mapping) else None
+        )
+        if (
+            not isinstance(record, Mapping)
+            or not record.get("sha256")
+            or not record.get("path")
+        ):
+            raise InputError(
+                f"{CANDIDATE_MANIFEST_FILENAME} has no outputs.{LOCAL_PART_OUTPUT}: "
+                "the build did not list its local part file."
+            )
+        listed_sha256 = record["sha256"]
+        part_path = run_dir / Path(str(record["path"])).name
+    if not part_path.is_file():
+        raise InputError(f"the run directory has no {part_path.name}.")
+    if listed_sha256 is not None and listed_sha256 != _sha256(part_path):
+        raise InputError(
+            f"{part_path.name}'s SHA-256 is not the one "
+            f"{CANDIDATE_MANIFEST_FILENAME} lists in outputs.{LOCAL_PART_OUTPUT}."
+        )
+    try:
+        document = CheckResultsV1.model_validate(json.loads(part_path.read_bytes()))
+    except ValueError as error:
+        raise InputError(
+            f"{part_path.name} is not a check results file: {error}"
+        ) from error
+    found = [part for part in document.parts if part.part == LOCAL_PART]
+    if document.country != "uk" or len(found) != 1:
+        raise InputError(f"{part_path.name} holds no UK {LOCAL_PART!r} part.")
+    return found[0], part_path
+
+
 def _logbook_attempt(run_dir: Path) -> str:
     rows = sorted((run_dir / "logbook-spool").glob("*.json"))
     if not rows:
@@ -824,6 +887,7 @@ def load_build(run_dir: Path, *, allow_dev_build: bool = False) -> BuildEvidence
     for path in (targets_path, support_path):
         if not path.is_file():
             raise InputError(f"the run directory has no {path.name}.")
+    local_part, local_part_path = _local_part(run_dir, stem)
     local_report = _read_json(local_path, "local gate report")
     attempt_id = _logbook_attempt(run_dir)
     release_id = local_report.get("release_id")
@@ -836,8 +900,8 @@ def load_build(run_dir: Path, *, allow_dev_build: bool = False) -> BuildEvidence
     dev_build = not (
         document.get("release_candidate") is True
         and float(document.get("sample_fraction", 0.0)) == 1.0
-        and local_report.get("release_candidate") is True
-        and local_report.get("posture") == "local_candidate"
+        and local_part.run.release_candidate is True
+        and local_part.run.reduced_build is None
     )
     if dev_build and not allow_dev_build:
         raise InputError(
@@ -845,16 +909,20 @@ def load_build(run_dir: Path, *, allow_dev_build: bool = False) -> BuildEvidence
             "--allow-dev-build for a dry run (nothing is signable)."
         )
     outcomes = _phase_outcomes(document)
-    local_gates = local_report.get("gates")
-    if not isinstance(local_gates, Mapping) or not local_gates:
-        raise InputError("the local gate report carries no gates.")
-    for gate_id, entry in local_gates.items():
-        full = outcomes.get(str(gate_id))
+    local_outcomes = {
+        row.entry: row.model_dump(mode="json")
+        for stage in local_part.stages
+        for row in stage.outcomes
+    }
+    if not local_outcomes:
+        raise InputError(f"{local_part_path.name} records no outcome.")
+    for entry_id, row in local_outcomes.items():
+        full = outcomes.get(entry_id)
         if full is None or any(
-            entry.get(key) != full.get(key) for key in ("status", "failures", "details")
+            row.get(key) != full.get(key) for key in ("status", "failures", "details")
         ):
             raise InputError(
-                f"the local gate report's {gate_id} differs from the full gate report."
+                f"the local part's {entry_id} differs from the full gate report."
             )
     targets = _read_targets(targets_path)
     _check_targets(targets, document.get("target_diagnostics"))
@@ -906,6 +974,7 @@ def load_build(run_dir: Path, *, allow_dev_build: bool = False) -> BuildEvidence
         sha256={
             "full_gate_report": hashlib.sha256(payload).hexdigest(),
             "local_gate_report": _sha256(local_path),
+            "local_check_results": _sha256(local_part_path),
             "targets_csv": _sha256(targets_path),
             "area_support_csv": _sha256(support_path),
         },

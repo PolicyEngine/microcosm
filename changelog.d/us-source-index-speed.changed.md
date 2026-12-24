@@ -1,0 +1,1 @@
+The static index of policyengine-us source builds in about a third of the time on Python 3.13 and half on Python 3.14 with policyengine-us 2.247.2, whose long-term care formulas had made it slow. What it returns is unchanged.

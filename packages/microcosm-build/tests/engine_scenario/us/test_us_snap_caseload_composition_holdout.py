@@ -94,16 +94,22 @@ def simulation():
     test. Missouri (29) applies the federal limits alone, which rise each
     October. The unit without the take-up flag holds a third member, an
     undocumented adult, whom SNAP excludes.
+
+    From policyengine-us 2.239.23 the federal resource test leaves out the
+    resources of members who receive SSI or TANF cash (7 CFR 273.8(e)(17)).
+    ``within`` holds $10,000, under CalWORKs' 2024 limit of $11,634, so it
+    receives CalWORKs and passes the test. ``asset_only`` holds $12,000, over
+    that limit, so it receives no cash aid and its resources count.
     """
     from policyengine_us import Simulation
 
     households = (
-        _household("within", state_fips=6, earnings=12_000),
+        _household("within", state_fips=6, earnings=12_000, assets=10_000.0),
         _household(
             "asset_only",
             state_fips=6,
             earnings=12_000,
-            assets=10_000.0,
+            assets=12_000.0,
             reported=MONTHS,
         ),
         _household("income_failing", state_fips=53, earnings=32_000),
@@ -182,6 +188,13 @@ def test_holdout_groups_follow_the_engine_on_households(simulation) -> None:
     # unit over both income limits; the second gets the minimum allotment.
     assert units.loc["asset_only", "is_snap_eligible"]
     assert not units.loc["asset_only", "meets_snap_asset_test"]
+    # A CalWORKs recipient's resources do not count, so the holdout reads it
+    # as within the limits however much it holds.
+    tanf = np.asarray(simulation.calculate("tanf", PERIOD))
+    assert tanf[_NAMES.index("within")] > 0
+    assert tanf[_NAMES.index("asset_only")] == 0
+    assert units.loc["within", "snap_assets"] == 10_000
+    assert units.loc["within", "meets_snap_asset_test"]
     assert units.loc["income_failing", "is_snap_eligible"]
     assert not units.loc["income_failing", "meets_snap_gross_income_test"]
     assert not units.loc["income_failing", "meets_snap_net_income_test"]

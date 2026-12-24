@@ -18,6 +18,7 @@ from microcosm.build.gate_battery import (
     part_manifest,
 )
 from microcosm.build.gates import GateResult
+from test_support.microcosm_build.uk_check_parts import uk_conditions_holding
 from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_spine_geography,
@@ -108,11 +109,7 @@ def write_part(
         release_candidate=release_candidate,
         registry=registry,
         release_evidence=release_evidence or {},
-        conditions={
-            entry.applies_when.condition: True
-            for entry in manifest.gates
-            if entry.applies_when is not None
-        },
+        conditions=uk_conditions_holding(manifest),
     )
     for phase in phases:
         battery.run_phase(phase, EvidenceContext(artifacts={}))

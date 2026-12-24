@@ -35,7 +35,7 @@ from test_support.microcosm_build.us_base_check_places import (
     us_base_entries,
     us_base_part_stages,
 )
-from test_support.microcosm_build.us_gate_shadow import (
+from test_support.microcosm_build.us_tool_checks import (
     gate_namespace,
     load_us_gate_tool,
     part_check_specs,

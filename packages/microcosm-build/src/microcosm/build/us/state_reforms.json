@@ -95,7 +95,7 @@
    "state": "CO",
    "period": 2027,
    "budget_measure": "co_income_tax",
-   "description": "Removes the cap on Colorado's pension/annuity subtraction. LCS: -$530M gross deduction impact TY2027 (-$565M steady state). Bill was postponed indefinitely; the fiscal note remains a valid benchmark.",
+   "description": "Removes the cap on Colorado's pension/annuity subtraction. LCS: -$530M gross deduction impact TY2027 (-$565M steady state). Bill was postponed indefinitely; the fiscal note remains a valid benchmark. From policyengine-us 2.239.23 the 2027 baseline has graduated rates of 3.7% to 8.4% (policyengine-us#11906), so the reform is measured against a different baseline than before.",
    "parameter_changes": {
     "gov.states.co.tax.income.subtractions.pension.cap.older": {
      "2027-01-01.2100-12-31": 1000000000
@@ -328,7 +328,7 @@
    "category": "State reform",
    "period": 2026,
    "budget_measure": "ks_income_tax",
-   "description": "Raises the base standard deduction to $3,805 single / $8,640 joint / $6,480 HoH for TY2026. Benchmark is KDOR's single-tax-year liability simulation (-$10.4M on TY2024 data); the headline FY2027 figure (-$13.8M) blends TY2026 with 30% of TY2027 withholding and is NOT the comparator. SEPARATE/SURVIVING_SPOUSE amounts follow statutory ratios.",
+   "description": "Raises the base standard deduction to $3,805 single / $8,640 joint / $6,480 HoH for TY2026. Benchmark is KDOR's single-tax-year liability simulation (-$10.4M on TY2024 data); the headline FY2027 figure (-$13.8M) blends TY2026 with 30% of TY2027 withholding and is NOT the comparator. SEPARATE is half the joint amount. SURVIVING_SPOUSE takes the head-of-household amount, because the K-40 instructions have a qualifying surviving spouse file as head of household.",
    "parameter_changes": {
     "gov.states.ks.tax.income.deductions.standard.base_amount.JOINT": {
      "2026-01-01.2100-12-31": 8640
@@ -340,7 +340,7 @@
      "2026-01-01.2100-12-31": 4320
     },
     "gov.states.ks.tax.income.deductions.standard.base_amount.SURVIVING_SPOUSE": {
-     "2026-01-01.2100-12-31": 8640
+     "2026-01-01.2100-12-31": 6480
     },
     "gov.states.ks.tax.income.deductions.standard.base_amount.HEAD_OF_HOUSEHOLD": {
      "2026-01-01.2100-12-31": 6480

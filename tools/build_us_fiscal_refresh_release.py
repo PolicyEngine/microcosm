@@ -7541,7 +7541,7 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 #: 2.180.7 ``medicaid_slcsp_relative_cost_index`` returns the baseline's
 #: index on a reform branch; the others reach
 #: ``get_behavioral_response_measurements``, which measures a reform against
-#: ``get_branch("baseline")`` and would measure it against itself here. A reform
+#: ``simulation.baseline`` and would measure it against itself here. A reform
 #: pass refuses an engine that computed any of them, whatever its batch count;
 #: so does each JCT reform batch of target compilation, whose engines also get
 #: the reform's system alone (``_refuse_batch_baseline_branch_readers``).
@@ -7556,7 +7556,24 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
     "substitution_elasticity_lsr",
 )
 
-#: The other formulas that read ``simulation.baseline``, and the parameter
+#: Formulas that read current law and that a batch reform engine may still
+#: compute. Over a dataset, policyengine-us 2.247.2 takes the reported child
+#: care cost less the reform's change in two amounts: child care subsidies, and
+#: the charges that a subsidy program bars providers from collecting
+#: (``child_care_charges_providers_absorb``, which only Colorado's program has).
+#: An engine given the reform's system alone has no current law to compare with
+#: and keeps the reported cost, which the engine documents. So a batch pass
+#: leaves out one effect: how the reform moves those two amounts. Of the shipped
+#: reforms, those scored against a target or a benchmark can reach them only
+#: through filing status, the income-related Medicare Part B premium or Medicaid
+#: eligibility. Score a reform of child care subsidies, or of income they count,
+#: with ``reform=`` instead.
+POST_EXPORT_REPORTED_CHILD_CARE_READERS = (
+    "childcare_expenses",
+    "spm_unit_capped_work_childcare_expenses",
+)
+
+#: The other formulas that compare with current law, and the parameter
 #: subtree each response is computed from. Without a baseline branch each
 #: returns 0; with one it returns 0 at baseline parameter values (zero
 #: elasticities / zero employee share). Every reform pass, and each JCT reform
@@ -8026,9 +8043,14 @@ def _assert_post_export_scoring_is_batch_invariant(
     """Refuse an engine that computed a formula batching would score wrongly.
 
     ``known_at_load`` holds what the engine held before scoring (values the
-    written H5 stores as inputs, which batching does not change).
+    written H5 stores as inputs, which batching does not change). Scoring runs
+    inside ``record_engine_branches``, so a formula that ran in a branch the
+    engine has since emptied is refused too, as is one that ran again for a
+    stored value.
     """
-    computed = sorted(_engine_known_periods(simulation, watched) - known_at_load)
+    computed = sorted(
+        _engine_known_periods(simulation, watched, known_at_load=known_at_load)
+    )
     if not computed:
         return
     reasons = []
@@ -8867,19 +8889,20 @@ def _score_post_export_batches(
             try:
                 known_at_load = _engine_known_periods(simulation, watched)
                 engine = _AscendingPeriodEngine(simulation, label=label)
-                for key in keys:
-                    parts[key].append(
-                        _post_export_values_and_weights(engine.calculate(key), key)
+                with record_engine_branches(simulation) if watched else nullcontext():
+                    for key in keys:
+                        parts[key].append(
+                            _post_export_values_and_weights(engine.calculate(key), key)
+                        )
+                    # Before the release below drops the engine's holders.
+                    _assert_post_export_scoring_is_batch_invariant(
+                        simulation,
+                        watched,
+                        known_at_load,
+                        label=label,
+                        batched=batched,
+                        reform=reform_system is not None,
                     )
-                # Before the release below drops the engine's holders.
-                _assert_post_export_scoring_is_batch_invariant(
-                    simulation,
-                    watched,
-                    known_at_load,
-                    label=label,
-                    batched=batched,
-                    reform=reform_system is not None,
-                )
             finally:
                 # microcosm#456: free this batch engine's array mass by
                 # refcount before the next batch builds its own, also when a

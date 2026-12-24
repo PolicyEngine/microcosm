@@ -1748,6 +1748,7 @@ class TestUKGatesManifest:
             "national_release.final",
             "local.end",
             "local_diagnostic.end",
+            "local_release.final",
         )
 
     def test_declares_the_full_june_battery(self, manifest) -> None:
@@ -1855,6 +1856,8 @@ class TestUKGatesManifest:
             "uk_household_base_national_shape",
             "uk_household_base_isa_income_contract",
             "uk_national_area_basis_exclusion_signed",
+            # 2.1 · 2: a local-area release candidate's household base.
+            "uk_local_household_base_release_candidate",
             # 2.1 · 1: the certifier's own checks.
             "uk_national_household_base_geography",
             "uk_national_household_base_package",
@@ -1870,6 +1873,16 @@ class TestUKGatesManifest:
             # microcosm#1240: the two report-only high-value homes gates.
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
+            # The local-area release candidate's data checks, which the
+            # candidate preflight decides on the finished build.
+            "uk_local_doctrine",
+            "uk_local_size_doctrine",
+            "uk_local_measure_resolution",
+            "uk_local_holdout_record",
+            "uk_local_census_uprating",
+            "uk_local_measure_exclusions_in_force",
+            # 2.1 · 2: the candidate's household-base geography.
+            "uk_local_household_base_geography",
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the

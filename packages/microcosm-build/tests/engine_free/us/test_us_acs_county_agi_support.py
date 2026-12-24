@@ -23,6 +23,9 @@ import pandas as pd
 import pytest
 
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    staging_households_of,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -1087,10 +1090,21 @@ def test_agi_batches_preserve_order_and_check_both_id_vectors(
     )
 
     def agi(batch):
+        # The pass reads each chunk's other columns from the staging H5
+        # (tracker task 3.1 · 8); the frame holds every column it stores.
         sizes.clear()
-        return release._household_agi(
-            frame, tmp_path / "summary.json", hh_chunk=4, batch=batch
-        )
+        with staging_households_of(release, frame, tmp_path / "staging") as (
+            staging,
+            staging_h5,
+        ):
+            return release._household_agi(
+                frame,
+                staging,
+                tmp_path / "summary.json",
+                staging_h5=staging_h5,
+                hh_chunk=4,
+                batch=batch,
+            )
 
     whole = agi(10)
     assert sizes == [4, 2]

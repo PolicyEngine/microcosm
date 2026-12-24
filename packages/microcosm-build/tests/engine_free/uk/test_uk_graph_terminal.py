@@ -1234,6 +1234,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
             "engine_identity": "fixture",
             "review_date": "2026-09-10",
             "sample_fraction": 1.0,
+            "household_base_from_file": True,
             "release_candidate": False,
             "spine_stage_names": ("frs_spine",),
             "gate_manifest": canonical_json(
@@ -1279,6 +1280,7 @@ def test_the_final_gate_kernel_writes_one_report_per_end_stage(monkeypatch):
     declared order, and its document holds one report per stage (1.1 · 4)."""
     import json
 
+    from microcosm.build.uk_runtime import full_gates
     from microcosm.build.uk_runtime.graph_terminal import (
         FULL_GATE_REPORT_TYPE,
         decode_full_gate_report,
@@ -1300,6 +1302,29 @@ def test_the_final_gate_kernel_writes_one_report_per_end_stage(monkeypatch):
     reports, enforcement = decode_full_gate_report(document)
     assert [report.phase for report in reports] == list(_END_STAGES)
     assert enforcement == document["enforcement"]
+    # Each stage also runs in a check run of the node's own, saved as the
+    # node's ``check_results_<part>`` (2.1 · 2): unfinished, in the settings
+    # every run of its part states, with the outcomes of its stage report.
+    for report in document["stage_reports"]:
+        part_name = report["phase"].split(".", 1)[0]
+        (saved,) = json.loads(stored.artifacts[f"check_results_{part_name}"])["parts"]
+        assert (saved["part"], saved["finished"]) == (part_name, False)
+        assert saved["run"]["release_candidate"] is False
+        assert saved["run"]["reduced_build"] is None
+        assert saved["run"]["conditions"] == (
+            full_gates.uk_full_build_part_conditions(
+                part_name,
+                document["selection_receipt"],
+                household_base_from_file=True,
+            )
+            or {}
+        )
+        decided = {
+            stage["stage"]: [outcome["entry"] for outcome in stage["outcomes"]]
+            for stage in saved["stages"]
+            if stage["status"] != "pending"
+        }
+        assert decided == {report["phase"]: [row["id"] for row in report["outcomes"]]}
     document["stage_reports"][2]["gates_manifest_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="manifest"):
         decode_full_gate_report(document)
@@ -1604,6 +1629,106 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
     gate_phase_codes.uk_terminal_only_code_hash.__wrapped__()
     assert {high_value_home_gates.__name__, *publication} <= hashed_module_names[-1]
     assert geography_constants_module.__name__ not in hashed_module_names[-1]
+
+
+def test_an_edit_to_the_check_runner_re_keys_only_the_post_solve_checks(
+    monkeypatch,
+):
+    """Only the calibrated node saves its stages through the shared check
+    runner; the source preflight evaluates its stage as before and the build
+    records its outcomes into the part after the graph (2.1 · 2). So an edit
+    to the check runner or the check-results file model changes the
+    calibrated node's key (the kernel's hash with its ``end_code``) and
+    leaves the preflight's key (the same hash with its ``preflight_code``),
+    and with it the dense solve's, as it was."""
+    import hashlib
+
+    import microcosm.build.check_run as check_run_module
+    import microcosm.build.trace as trace_module
+    import microcosm.diagnostics.check_results as check_results_module
+    import microcosm.diagnostics.schema as diagnostics_schema_module
+    from microcosm.build.uk_runtime import (
+        gate_phase_codes,
+        graph_check_runs,
+        graph_terminal,
+    )
+
+    check_runner = {
+        check_run_module.__name__,
+        graph_check_runs.__name__,
+        check_results_module.__name__,
+        diagnostics_schema_module.__name__,
+        trace_module.__name__,
+    }
+    real_source_hash = graph_terminal.source_hash
+
+    def keys() -> dict[str, tuple[str, str]]:
+        kernels = {
+            "preflight": graph_terminal.UKFullPreflightGateKernel,
+            "end": graph_terminal.UKFullGateKernel,
+        }
+        own = {
+            "preflight": gate_phase_codes.uk_preflight_only_code_hash,
+            "end": gate_phase_codes.uk_terminal_only_code_hash,
+        }
+        return {
+            phase: (
+                kernel(
+                    coverage_engine=object(), engine_identity="fixture"
+                ).implementation_hash(),
+                own[phase].__wrapped__(),
+            )
+            for phase, kernel in kernels.items()
+        }
+
+    before = keys()
+
+    def edited_source_hash(*objects, **dependencies):
+        digest = real_source_hash(*objects, **dependencies)
+        if {getattr(item, "__name__", None) for item in objects} & check_runner:
+            return hashlib.sha256(f"edited {digest}".encode()).hexdigest()
+        return digest
+
+    monkeypatch.setattr(graph_terminal, "source_hash", edited_source_hash)
+    monkeypatch.setattr(gate_phase_codes, "source_hash", edited_source_hash)
+    after = keys()
+    assert after["preflight"] == before["preflight"]
+    assert after["end"][0] == before["end"][0]
+    assert after["end"][1] != before["end"][1]
+
+
+def test_only_the_calibrated_check_node_saves_its_stages() -> None:
+    """The source preflight's node outputs its report alone and states no
+    household-base setting, so its key, which the dense solve's includes,
+    is as before 2.1 · 2; the calibrated node outputs one saved stage per part
+    of its step, in the settings it states."""
+    from microcosm.build.uk_runtime.graph import uk_spine_endpoint, uk_spine_graph
+    from microcosm.build.uk_runtime.graph_build import UKFullBuildConfig, uk_full_graph
+    from microcosm.build.uk_runtime.graph_terminal import (
+        append_uk_full_gate_nodes,
+        check_results_outputs,
+    )
+
+    raw = uk_spine_graph(source_mode="split")
+    full = uk_full_graph(UKFullBuildConfig(calibration_year=2025), spine=raw)
+    graph = append_uk_full_gate_nodes(
+        full.graph,
+        calibration=full.calibration,
+        spine_stage_names=uk_spine_endpoint(raw).stage_names,
+        engine_identity="fixture-engine",
+        review_date="2026-09-10",
+    )
+    preflight = graph.node("uk.full.gates.preflight")
+    final = graph.node("uk.full.gates.calibrated")
+    assert [output.name for output in preflight.artifact_outputs] == ["gate_report"]
+    assert "household_base_from_file" not in preflight.params
+    saved = [
+        output.name
+        for output in final.artifact_outputs
+        if output.name.startswith("check_results_")
+    ]
+    assert saved == [output.name for output in check_results_outputs("end")]
+    assert final.params["household_base_from_file"] is False
 
 
 @pytest.mark.parametrize("phase", ["preflight", "end"])

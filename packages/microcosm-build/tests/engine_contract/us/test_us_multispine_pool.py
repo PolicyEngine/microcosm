@@ -9,9 +9,9 @@ def test_simulation_projection_defaults_match_pinned_engine_surface() -> None:
     receipt = pool_engine_input_projection_receipt(PolicyEngineUSEngine())
 
     assert receipt == {
-        "engine_version": "2.180.7",
-        "input_count": 1421,
-        "default_count": 1420,
+        "engine_version": "2.247.2",
+        "input_count": 1837,
+        "default_count": 1836,
         "defaults_sha256": (POOL_ENGINE_INPUT_PROJECTION_CONTRACT.defaults_sha256),
     }
 
@@ -31,6 +31,9 @@ def test_production_operator_invocations_are_total_and_guarded(
             POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
             {
                 "PoolStageOutput",
+                # Makes the hours-worked operator, which grades its output
+                # with the check the pool tool passes in.
+                "_gated_us_hours_worked_operator",
                 "_pool_bedroom_diagnostics",
                 "_pool_bedroom_household_mask",
                 "_run_source_operator_chain",
@@ -130,7 +133,7 @@ def test_production_operator_invocations_are_total_and_guarded(
         lambda current, _receipt: current,
     )
     frame = _source_frame()
-    multispine_pool_module.prepare_multispine_source_inputs_for_clone(
+    prepare_multispine_source_inputs_for_clone(
         frame,
         acs_rent_donor=pd.DataFrame(),
     )
@@ -213,11 +216,11 @@ def test_derive_stage_keeps_whole_pool_qbi_reconciliation() -> None:
     derived = result.frame.table("person")
 
     assert result.receipt["operator_order"] == list(POOL_DERIVE_OPERATOR_ORDER)
-    assert result.receipt["remaining_stage_input_manifest"]["entry_count"] == 2198
+    assert result.receipt["remaining_stage_input_manifest"]["entry_count"] == 2905
     assert result.receipt["remaining_stage_input_manifest"]["stage_counts"] == {
         "derive": 34,
-        "seed": 38,
-        "simulate": 2126,
+        "seed": 39,
+        "simulate": 2832,
     }
     assert (
         result.receipt["qbi_input_reconciliation"]["recipient_source_universe"][

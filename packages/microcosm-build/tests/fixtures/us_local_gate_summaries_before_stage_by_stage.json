@@ -85,15 +85,15 @@
           "detail": {
             "issue": "microcosm#1022",
             "register": "acs_local_reviewed_fill_consumers.yaml",
-            "register_sha256": "b0aeab8d72ae1f99e914e0cf6b65aa92297f48c27cc35639aab5cfe7c6938d97",
+            "register_sha256": "170ce098a4792ee5c711d50a5d9ddc99f0074eb227f2d2503a7b1502a2440eef",
             "manifests": {
               "reviewed_null_fills.json": 0,
               "consumer_reviewed_null_fills.json": 0
             },
             "applied_fills": 0,
-            "installed_policyengine_us": "2.180.7",
+            "installed_policyengine_us": "2.247.2",
             "reviewed_against": {
-              "policyengine_us": "2.180.7"
+              "policyengine_us": "2.247.2"
             },
             "register_entries": 36,
             "engine_matches_review": true,
@@ -268,7 +268,7 @@
           "affected_spines": [
             "acs_2024_1yr"
           ],
-          "reason": "TANF take-up on ACS rows is seeded by the local runtime and gated by acs_local_take_up_signal (microcosm#1019), Medicare take-up is native ACS HINS3 and Head Start take-up a keyed draw at the donor spine's share among ages 3-5 (acs_engine_free_default_fills), SSI and Medicaid take-up are assigned after an engine pre-pass (acs_local_ssi_medicaid_take_up), ACA take-up with the Marketplace plan ratio after one more (acs_local_aca_take_up, microcosm#1720), and SNAP take-up after one more by the fiscal lane's state stage, over the local runtime's first draw (acs_local_snap_take_up, microcosm#1712; its reporters are the native household FS anchor, acs_snap_receipt_anchor). EITC take-up is the take-up contract's seeded draw by number of qualifying children (microcosm#1675), and WIC take-up the national generator's draw, made in staging (microcosm#1154). The other runtime-owned takes_up_* flags (Early Head Start, CHIP and the rest) are neither transferred nor seeded on ACS rows, so they ship at the engine default, universal take-up; the reviewed-fill consumer register records their known biases (acs_reviewed_default_fill_consumers). The QA probe's SNAP take-up table is a December-eligible snapshot (unit- and person-weighted), informational and never graded; it is not the FNS fiscal-year participation rate, which is among eligible people over a federal fiscal year.",
+          "reason": "TANF take-up on ACS rows is seeded by the local runtime and gated by acs_local_take_up_signal (microcosm#1019), Medicare take-up is native ACS HINS3 and Head Start take-up a keyed draw at the donor spine's share among ages 3-5 (acs_engine_free_default_fills), SSI and Medicaid take-up are assigned after an engine pre-pass (acs_local_ssi_medicaid_take_up), ACA take-up with the Marketplace plan ratio after one more (acs_local_aca_take_up, microcosm#1720), and SNAP take-up after one more by the fiscal lane's state stage, over the local runtime's first draw (acs_local_snap_take_up, microcosm#1712; its reporters are the native household FS anchor, acs_snap_receipt_anchor). EITC take-up is the take-up contract's seeded draw by number of qualifying children (microcosm#1675), and WIC take-up the national generator's draw, made in staging (microcosm#1154). The other runtime-owned takes_up_* flags (CHIP and the rest) are neither transferred nor seeded on ACS rows, so they ship at the engine default, universal take-up; the reviewed-fill consumer register records their known biases (acs_reviewed_default_fill_consumers). Early Head Start's flag is not stored either, and from policyengine-us 2.239.23 a dataset without it pays no Early Head Start. The QA probe's SNAP take-up table is a December-eligible snapshot (unit- and person-weighted), informational and never graded; it is not the FNS fiscal-year participation rate, which is among eligible people over a federal fiscal year.",
           "treatment": "Tracked via microcosm#1720.",
           "calibration_blocker": false
         },
@@ -542,8 +542,8 @@
           "id": "acs_reviewed_default_fill_consumers",
           "status": "reviewed_modeling_decision",
           "register": "acs_local_reviewed_fill_consumers.yaml",
-          "register_sha256": "b0aeab8d72ae1f99e914e0cf6b65aa92297f48c27cc35639aab5cfe7c6938d97",
-          "reason": "The engine inputs the lane still fills with their policyengine-us defaults are listed in acs_local_reviewed_fill_consumers.yaml (36 entries, reviewed against policyengine-us 2.180.7; microcosm#1022), each with the means-tested programs that read it in the engine's static dependency graph and, for every one of them, a note that the default is harmless there (and why) or biases it in a stated direction. Known biases: person.attends_eligible_educational_institution_for_american_opportunity_credit (ctc); person.educational_assistance (general_assistance, snap, wic); person.has_american_opportunity_credit_1098_t_or_exception (ctc); person.has_american_opportunity_credit_institution_ein (ctc); person.is_enrolled_at_least_half_time_for_american_opportunity_credit (ctc); person.is_pursuing_credential_for_american_opportunity_credit (ctc); person.pre_subsidy_rent (aca_ptc, general_assistance, head_start, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); person.s_corp_income (aca_ptc, chip, ctc, eitc, head_start, housing_assistance, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); household.household_vehicles_owned (general_assistance, snap); household.household_vehicles_value (aca_ptc, chip, general_assistance, head_start, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); spm_unit.spm_unit_energy_subsidy (liheap).",
+          "register_sha256": "170ce098a4792ee5c711d50a5d9ddc99f0074eb227f2d2503a7b1502a2440eef",
+          "reason": "The engine inputs the lane still fills with their policyengine-us defaults are listed in acs_local_reviewed_fill_consumers.yaml (36 entries, reviewed against policyengine-us 2.247.2; microcosm#1022), each with the means-tested programs that read it in the engine's static dependency graph and, for every one of them, a note that the default is harmless there (and why) or biases it in a stated direction. Known biases: person.attends_eligible_educational_institution_for_american_opportunity_credit (ctc); person.educational_assistance (general_assistance, snap, wic); person.has_american_opportunity_credit_1098_t_or_exception (ctc); person.has_american_opportunity_credit_institution_ein (ctc); person.is_enrolled_at_least_half_time_for_american_opportunity_credit (ctc); person.is_pursuing_credential_for_american_opportunity_credit (ctc); person.pre_subsidy_rent (aca_ptc, general_assistance, head_start, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); person.s_corp_income (aca_ptc, chip, ctc, eitc, head_start, housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, state_benefits, tanf, wic); household.household_vehicles_owned (general_assistance, snap); household.household_vehicles_value (aca_ptc, chip, general_assistance, head_start, lifeline, medicaid, msp, part_d_lis, school_meals, snap, state_benefits, tanf, wic); spm_unit.spm_unit_energy_subsidy (liheap).",
           "treatment": "Gated by acs_local_reviewed_fill_consumers at finalize and package: a fill either engine pass applied without an entry, an entry whose fill value or spines differ from the fill manifests, a declared consumer without a note, a Medicaid, CHIP, SSI or TANF known bias that leaves the PTC or SNAP harmless, and a policyengine-us other than the one the register was reviewed against fail; an entry the release did not use is reported. The engine-tier test recomputes every entry's consumers from the installed engine.",
           "known_bias": {
             "person.attends_eligible_educational_institution_for_american_opportunity_credit": [
@@ -587,6 +587,8 @@
               "housing_assistance",
               "lifeline",
               "medicaid",
+              "msp",
+              "part_d_lis",
               "school_meals",
               "snap",
               "state_benefits",
@@ -604,6 +606,8 @@
               "head_start",
               "lifeline",
               "medicaid",
+              "msp",
+              "part_d_lis",
               "school_meals",
               "snap",
               "state_benefits",
@@ -743,15 +747,15 @@
           "detail": {
             "issue": "microcosm#1022",
             "register": "acs_local_reviewed_fill_consumers.yaml",
-            "register_sha256": "b0aeab8d72ae1f99e914e0cf6b65aa92297f48c27cc35639aab5cfe7c6938d97",
+            "register_sha256": "170ce098a4792ee5c711d50a5d9ddc99f0074eb227f2d2503a7b1502a2440eef",
             "manifests": {
               "reviewed_null_fills.json": 0,
               "consumer_reviewed_null_fills.json": 0
             },
             "applied_fills": 0,
-            "installed_policyengine_us": "2.180.7",
+            "installed_policyengine_us": "2.247.2",
             "reviewed_against": {
-              "policyengine_us": "2.180.7"
+              "policyengine_us": "2.247.2"
             },
             "register_entries": 36,
             "engine_matches_review": true,

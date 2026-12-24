@@ -21,7 +21,7 @@ rule has one definition (microcosm#1585):
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -52,17 +52,36 @@ POPULATION_AGGREGATE_VARIABLES = (
 
 
 def engine_known_periods(
-    simulation: Any, variables: Sequence[str]
+    simulation: Any,
+    variables: Sequence[str],
+    *,
+    known_at_load: Collection[tuple[str, str]] = (),
 ) -> set[tuple[str, str]]:
     """The ``(variable, period)`` values an engine, or any engine it reaches, holds.
 
     The walk covers live branches, the ``_target_materialization_branches``
-    the release tool's target materialization records, and a ``reform=``
-    engine's ``baseline``, each engine once. An undefined variable raises
-    from ``get_holder``.
+    that ``household_batches.record_engine_branches`` records, and a
+    ``reform=`` engine's ``baseline``, each engine once. An undefined variable
+    raises from ``get_holder``.
+
+    From PolicyEngine/policyengine-us#12747, a formula empties a temporary
+    branch once it has read it, so a recorded branch can hold nothing by the
+    time of the walk. What such a branch computed comes from
+    ``_target_materialization_counts``, policyengine-core's count of the
+    formulas each engine ran, which outlives the branch. An emptied engine
+    that count does not cover raises: nothing would say what it computed. Core
+    counts the engine it was asked to count, that engine's ``branches`` and
+    the branches made from them, so not a ``baseline`` assigned from outside.
+
+    ``known_at_load`` names values the engine held before it calculated. They
+    are left out of what the engines hold, never out of the formulas counted:
+    a branch can compute again a value that was loaded. A ``baseline`` outside
+    the count that does so is not seen. policyengine-us makes every baseline
+    from a branch, which is counted.
     """
 
     known: set[tuple[str, str]] = set()
+    counts = getattr(simulation, "_target_materialization_counts", None)
     stack = [simulation]
     seen: set[int] = set()
     while stack:
@@ -70,11 +89,22 @@ def engine_known_periods(
         if id(current) in seen:
             continue
         seen.add(id(current))
-        for variable in variables:
-            known.update(
-                (variable, str(period))
-                for period in current.get_holder(variable).get_known_periods()
-            )
+        # Never the engine asked about: emptied, it must not pass as clean.
+        if current is not simulation and getattr(current, "populations", None) == {}:
+            # Core leaves its count on every engine it counts.
+            if counts is None or (
+                getattr(current, "_calculation_counts", None) is not counts
+            ):
+                raise RuntimeError(
+                    "An engine's branch was emptied before it was checked, and "
+                    "no count of the formulas it ran was kept."
+                )
+        else:
+            for variable in variables:
+                known.update(
+                    (variable, str(period))
+                    for period in current.get_holder(variable).get_known_periods()
+                )
         branches = getattr(current, "branches", None)
         if isinstance(branches, dict):
             stack.extend(branches.values())
@@ -82,6 +112,14 @@ def engine_known_periods(
         baseline = getattr(current, "baseline", None)
         if baseline is not None:
             stack.append(baseline)
+    known.difference_update(known_at_load)
+    if counts is not None:
+        watched = frozenset(variables)
+        known.update(
+            (record["variable"], record["period"])
+            for record in counts.to_dict()["formulas"]
+            if record["variable"] in watched and record["formula_runs"] > 0
+        )
     return known
 
 

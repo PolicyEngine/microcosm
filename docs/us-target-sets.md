@@ -172,8 +172,8 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,825 | `83e1771a534a` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,545 | `0a328c34252f` | 6,347 | 6,197 | 6,102 |
+| `national` | `full` | 34,824 | `83e1771a534a` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,544 | `0a328c34252f` | 6,347 | 6,197 | 6,102 |
 | `local` | `state` | 4,737 compiled + 487 population = **5,224** | `db4d55120858` (without population), `de06a3dd6d15` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `full` | 33,017 compiled | `e178b611c68f` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 33,017 compiled | `e178b611c68f` | 25,941 | 25,463 | 26,425 |
@@ -471,16 +471,27 @@ table moves (`f849da149439`, `cd15957e187c`, `bc678c780e81`,
 `dae3ab86fac4`, `d66615e14fb6` and `4a8f12f3a26a` before), `state_county`
 on the pinned county facts.
 
+Then the engine moved to policyengine-us 2.239.23 (22 December 2026), which
+encodes Oregon as an M-CHIP state from 2024. Oregon's CHIP enrollment row
+stops binding, as in the other M-CHIP states. The national counts go from
+34,738 and 6,458 to 34,737 and 6,457, and their versions move
+(`bea881165cf3` and `0e77d160e04c` before). No other target moves, and the
+local modes bind no CHIP row.
+
+That update then joined the fix that gives the Medicaid row standing in for
+Rhode Island its own state's name (microcosm#2297, 23 December 2026). No
+count or value moves. Every version measured from the pinned feed does
+(`8dabea77d5cb`, `961cbfaa6a6c`, `fb4907bb22e7`, `5959a2b0411f` and
+`85ec12b04df8` before; with the `age` clause, `da86efe7c1e5`,
+`641866f5536d` and `4187cc2c840d`). The move to policyengine-us 2.247.2
+changes no row. The two `state` versions with population rows moved for the
+same label (`1e01235179c8` and, with the `age` clause, `d0d5e1db6998`
+before).
+
 Then the 87 national rows above joined (23 December 2026). The national
-counts go from 34,738 and 6,458 to 34,825 and 6,545; no local count moves,
-and no value of an earlier target moves. Every version without population
-rows moves (`bea881165cf3`, `0e77d160e04c`, `fb4907bb22e7`, `5959a2b0411f`
-and `85ec12b04df8` before; with the `age` clause `da86efe7c1e5`,
-`641866f5536d` and `4187cc2c840d`), for two reasons. The aging model goes
-from 1.3.0 to 1.4.0, which every aged row records, and Rhode Island's
-Medicaid row carries its own state's name (microcosm#2253). The two versions
-with population rows move for the same reasons (`1e01235179c8` and, with the
-`age` clause, `d0d5e1db6998` before).
+counts go from 34,737 and 6,457 to 34,824 and 6,544; no local count moves,
+and no value of an earlier target moves. Every version moves again, because
+the aging model goes from 1.3.0 to 1.4.0, which every aged row records.
 
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a

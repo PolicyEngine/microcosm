@@ -151,6 +151,10 @@ when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
 ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned PUMA ladder. The
 county mode (``state_county``) needs the pinned county facts and a household
 frame for its support moves; it is not pinned here.
+The registry digests of every mode were measured again when the Medicaid row
+that stands in for Rhode Island took its own state's name in place of
+Virginia's (microcosm#2297). No count, value, role, receipt or population
+digest moves.
 """
 
 from __future__ import annotations

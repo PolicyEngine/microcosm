@@ -350,6 +350,7 @@ def test_later_stages_refuse_a_state_cd_checkpoint_without_the_pass(
     identity = {
         "soi_mode": "state_cd",
         "staging_sha256": hashlib.sha256(b"staging").hexdigest(),
+        "engine_versions": {"policyengine_us": module._installed_engine_version()},
     }
     (tmp_path / "run_identity.json").write_text(json.dumps(identity))
     (tmp_path / "staging.summary.json").write_text(

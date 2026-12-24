@@ -7,10 +7,6 @@ import pytest
 
 from microcosm.build.uk_runtime import graph_calibration
 from microcosm.build.uk_runtime.full_build_cli import _through
-from microcosm.build.uk_runtime.full_certification import (
-    append_uk_full_certification_node,
-    register_uk_full_certification_kernel,
-)
 from microcosm.build.uk_runtime.gate_phase_codes import uk_terminal_only_code_hash
 from microcosm.build.uk_runtime.graph_build import (
     SPINE_PROVENANCE_TYPE,
@@ -105,7 +101,7 @@ class IncompleteSource(Source):
         )
 
 
-def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certification(
+def test_real_full_graph_preflight_replays_and_blocks_dense_export(
     target_inputs, toy_ladder, tmp_path, monkeypatch, gate_only_register_trap
 ):
     """Source adapters are synthetic; gate, solver and terminal owners are real.
@@ -180,11 +176,7 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certifica
         manifest_binding={"kind": "fixture", "target_scope": "all"},
         artifact_inputs=(final_gate,),
     )
-    graph = append_uk_full_certification_node(
-        graph, population=full.calibration.population, spine_provenance=provenance
-    )
     compiled = compile_graph(graph)
-    assert "uk.full.package" in compiled.predecessors["uk.full.certification"]
     assert "uk.full.gates.calibrated" in compiled.predecessors["uk.full.export.prepare"]
     assert "uk.full.gates.preflight" in compiled.predecessors["uk.full.dense"]
 
@@ -196,7 +188,6 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certifica
             result, coverage_engine=object(), engine_identity="fixture-engine"
         )
         register_uk_terminal_kernels(result)
-        register_uk_full_certification_kernel(result)
         return result
 
     sources = {
@@ -256,10 +247,10 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certifica
             kernels=registry(),
         )
     # The authenticated failure survives the rejected continuation. No later
-    # gate, export, or certification result has been created by this attempt.
+    # gate or export result has been created by this attempt.
     assert store.load_bytes(key) == payload
     assert not any(
         json.loads(path.read_text()).get("node_id")
-        in {"uk.full.export.prepare", "uk.full.package", "uk.full.certification"}
+        in {"uk.full.export.prepare", "uk.full.package"}
         for path in (store.root / "objects").glob("*/*/payload.json")
     )

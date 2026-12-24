@@ -121,8 +121,9 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
         "7332f11c4ef3d6acc4884e6d4ed78929244cbf53beabd07a6d6e21b00e8d6685"
     ),
+    # Oregon joined with policyengine-us 2.239.23 (c952168e... before).
     ("fiscal_targets", "_M_CHIP_STATE_FIPS"): (
-        "c952168ebc0e0c1d346306e248ff51a570e163a8bc5b26cdbecdaf8ec99346e8"
+        "6435950455d11f162327acc1ccf12597c0fb356344a8eaa50256aa365e59045a"
     ),
     ("source_vintage", "US_RESTAMPED_SOURCE_PACKAGES"): (
         "42adf0d3280d340b19fe97e4e275dfe458029cfa2c8f287e44f0099b444fed47"
@@ -218,24 +219,27 @@ PINNED_REGISTERS = {
 #: rows, and its 102 state rows and 858 district rows move by the pair's
 #: factor; the age 0 population row joins. One target more under each flag
 #: set.
+#: Measured again for policyengine-us 2.239.23 (22 December 2026; 34,737
+#: and 34,867 before): Oregon is an M-CHIP state from 2024, so its CHIP
+#: enrollment row stops binding. No other target moves.
 PINNED_COMPILES = {
     "unaged": (
-        34_824,
+        34_823,
         "268849de4147",
         "5ca63c6c1b1c234ef740fc4edb94b1e437bbe41a99e2055e048fc998e6cc865c",
     ),
     "aged": (
-        34_824,
+        34_823,
         "f20c050d53bb",
         "5cd67928da8bf83441b5a522c12a3f7d083d81d0969ea46155147881fa18e7ba",
     ),
     "unaged_student_loans": (
-        34_954,
+        34_953,
         "83516f403d30",
         "b38f6253ba54993877c0b1dbae85a7d6650cdc222e1ce4c6c54d0cf150f4c04e",
     ),
     "aged_student_loans": (
-        34_954,
+        34_953,
         "a905e99ddd3a",
         "1682b979fada57eafae85af8fd8d37f4fdd6f302b15d36f4cbdba009559ef959",
     ),
@@ -257,9 +261,10 @@ COMPILE_FLAGS = {
 #: the deferred district facts of four measures, not fourteen. Measured
 #: again for the merge of microcosm#1994 (``4632475…`` before): the
 #: deferral reason of the premium tax credit says what the local ``aca``
-#: family binds.
+#: family binds. Measured again for policyengine-us 2.239.23
+#: (``2e3c63c2…`` before): the receipt names Oregon's two CHIP ids.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "2e3c63c2e0d8dee394a88a8d7250510c6319f43a6f80a2d151346acf3fb3e5c8"
+    "ae999d689d68d749b988fbef650274d74a46b7ea58dbc38fa7812600b2832b55"
 )
 
 #: The register sections of the file, and the names the code gives them.

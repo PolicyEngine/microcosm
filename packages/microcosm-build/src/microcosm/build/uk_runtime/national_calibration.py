@@ -33,6 +33,7 @@ from microcosm.calibrate import (
     TargetRegistry,
 )
 from microcosm.frame import Frame, Weights
+from microcosm.frame.table_copies import copy_table
 
 __all__ = [
     "CalibrationFrameAdapter",
@@ -77,48 +78,62 @@ class CalibrationFrameAdapter(UKFrameTargetAdapter):
     """The shared UK adapter plus the prepared-frame/restore lifecycle.
 
     Prepared measure columns are scratch state: they exist for constraint
-    compilation only, and ``restore`` rebuilds pristine entity tables around
-    the calibrated weights so the staged frame survives the HDFStore writer
-    (slash-named scratch columns crash it).
+    compilation only, and ``restore`` returns the frame the adapter was given
+    under the calibrated weights, so the staged frame survives the HDFStore
+    writer (slash-named scratch columns crash it).
+
+    The working tables share the given frame's columns, and the restored
+    frame shares them too, so the adapter holds no copy of the frame's tables;
+    only the prepared frame copies them, once.
     """
 
-    def __init__(self, frame: Frame) -> None:
-        super().__init__(frame)
-        self._source_frame = frame
-        self._original_tables = {
-            name: table.copy() for name, table in self.tables.items()
-        }
-
     def prepared_frame(self) -> Frame:
-        return Frame(
-            {**self.tables, **self.link_tables},
-            self._source_frame.schema,
-            {
-                entity: self._source_frame.weights_for(entity)
-                for entity in self._source_frame.weighted_entities
-            },
-            self._source_frame.strata,
-            mass_log=self._source_frame.mass_log,
-            metadata=self._source_frame.metadata,
+        """The frame with the working tables, its measures included.
+
+        Each table is copied once, in the block layout a deep copy gives, as
+        the ``Frame`` constructor's copy gave it: the constraint matrix's sums
+        of products over the measured columns then read the same layout, and
+        give the same last digit.
+
+        Raises:
+            SharedColumnChangedError: If a raw write changed a column of the
+                given frame that the copies replace.
+        """
+
+        tables = {**self.tables, **self.link_tables}
+        return self.frame.replace_tables(
+            **{name: copy_table(table) for name, table in tables.items()}
         )
 
     def restore(self, calibrated: Frame) -> Frame:
-        tables = {name: table.copy() for name, table in self._original_tables.items()}
-        tables.update({name: table.copy() for name, table in self.link_tables.items()})
-        return Frame(
-            tables,
-            calibrated.schema,
-            {
+        """The frame the adapter was given, under ``calibrated``'s weights.
+
+        Its tables are the given frame's, without the measures; the weights,
+        the mass log and the metadata are ``calibrated``'s. The schema and the
+        strata are the given frame's, which ``calibrated`` got them from. The
+        restored tables share their columns with the adapter's working tables,
+        so a raw write into one would reach the other: the shared columns are
+        compared with the digests recorded when the adapter was built before
+        the frame is returned.
+
+        Raises:
+            SharedColumnChangedError: If a raw write changed a column the
+                restored frame shares.
+        """
+
+        restored = self.frame.replace_tables(
+            weights={
                 entity: Weights(
                     calibrated.weights_for(entity).values,
                     calibrated.weights_for(entity).kind,
                 )
                 for entity in calibrated.weighted_entities
             },
-            calibrated.strata,
             mass_log=calibrated.mass_log,
             metadata=calibrated.metadata,
         )
+        restored.check_shared_columns()
+        return restored
 
 
 def prepare_uk_target_frame(

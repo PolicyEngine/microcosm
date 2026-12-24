@@ -2352,6 +2352,7 @@ def test_measured_local_quality_failure_blocks_release(
         report_path=report_path,
         release_candidate=True,
         registry=UK_BINDINGS,
+        conditions=uk_conditions_holding(manifest),
     )
     battery.run_phase(
         "local.end",

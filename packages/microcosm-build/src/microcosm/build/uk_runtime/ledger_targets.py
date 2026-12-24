@@ -93,7 +93,11 @@ from microcosm.calibrate.geography_constants import (
     UK_REGION_TIER_ENUM,
 )
 from microcosm.calibrate.target_sets import select_target_set
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 
 @dataclass(frozen=True)
@@ -1830,12 +1834,29 @@ UK_TRANSLATED_HOUSEHOLD_REDUCTIONS: Mapping[str, str] = {
 
 
 class UKFrameTargetAdapter:
-    """Frame-backed target materialization adapter for UK calibration stages."""
+    """Frame-backed target materialization adapter for UK calibration stages.
+
+    The working tables share the given frame's columns, so they accept writes
+    through pandas only: a raw write into their memory reaches the given
+    frame too. The adapter records the digests of the shared columns when it
+    is built, so every frame sharing them then refuses such a write
+    (``Frame.check_shared_columns``).
+    """
 
     def __init__(self, frame: Frame):
-        self.frame = frame
-        self.tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-        self.link_tables = {name: frame.link(name).copy() for name in frame.links}
+        # replace_tables records the digests of the columns it starts sharing.
+        self.frame = frame.replace_tables()
+        # The working tables share the frame's columns: the measures and the
+        # injected inputs are set through pandas, which writes to the working
+        # table alone.
+        self.tables = {
+            entity: copy_for_pandas_writes(self.frame.table(entity))
+            for entity in self.frame.entities
+        }
+        self.link_tables = {
+            name: copy_for_pandas_writes(self.frame.link(name))
+            for name in self.frame.links
+        }
         # The columns the frame itself stores, and the period they hold
         # (microcosm#1324): a stored column is the frame's own year, so a
         # value read at another period goes to the measure provider.
@@ -1911,7 +1932,9 @@ class UKFrameTargetAdapter:
         return np.asarray(table[variable])
 
     def set_column(self, entity: str, variable: str, values: object) -> None:
-        self.tables[entity][variable] = np.asarray(values)
+        # The working table keeps the frame's blocks, which may be many.
+        with fragmentation_warnings_silenced():
+            self.tables[entity][variable] = np.asarray(values)
 
     def parameter(self, parameter: str, period: int | str) -> float:
         if parameter == "gov.hmrc.cgt.annual_exempt_amount":
@@ -2044,19 +2067,9 @@ class UKFrameTargetAdapter:
         return np.asarray(matched, dtype=bool)
 
     def to_frame(self) -> Frame:
-        tables = {**self.tables, **self.link_tables}
-        weights = {
-            entity: self.frame.weights_for(entity)
-            for entity in self.frame.weighted_entities
-        }
-        return Frame(
-            tables,
-            self.frame.schema,
-            weights,
-            self.frame.strata,
-            mass_log=self.frame.mass_log,
-            metadata=self.frame.metadata,
-        )
+        """The frame with the working tables, sharing every column they share."""
+
+        return self.frame.replace_tables(**self.tables, **self.link_tables)
 
 
 @lru_cache(maxsize=2)

@@ -23,6 +23,7 @@ from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_geography_binding,
 )
+from test_support.microcosm_build.uk_local_candidate import write_build_part_files
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -468,6 +469,10 @@ def _candidate_dir(
             "full_gate_report": {"path": str(full_report), "sha256": _sha(full_report)},
         },
     }
+    # The build's four part files, which the pre-flight reads.
+    manifest["outputs"].update(
+        write_build_part_files(candidate, stem="microcosm_uk_2024_25_local")
+    )
     (candidate / "rowwise_candidate_manifest.json").write_text(json.dumps(manifest))
     if not with_incumbent:
         return candidate, spine, None

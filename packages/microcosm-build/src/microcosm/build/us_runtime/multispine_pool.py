@@ -24,7 +24,6 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
-from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import GateResult
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
 from microcosm.build.us_runtime.acs_bedrooms import with_cps_bedrooms
@@ -53,10 +52,8 @@ from microcosm.build.us_runtime.eligibility_inputs import (
 from microcosm.build.us_runtime.energy_subsidy import (
     with_us_energy_subsidy_input,
 )
-from microcosm.build.us_runtime.gate_shadow import shadow_gate
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS,
-    us_hours_worked_signal_gate,
     with_us_hours_worked_inputs,
 )
 from microcosm.build.us_runtime.housing_inputs import (
@@ -106,7 +103,6 @@ from microcosm.build.us_runtime.retirement_distributions import (
 )
 from microcosm.build.us_runtime.spine_agreement import (
     default_spine_agreement_registry,
-    spine_agreement_gate,
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from microcosm.build.us_runtime.spm_independence_role import (
@@ -351,29 +347,29 @@ class PoolEngineInputProjectionContract:
 
 
 POOL_SSI_DEPENDENCY_CONTRACT = PoolSsiDependencyContract(
-    engine_version="2.180.7",
+    engine_version="2.247.2",
     root="ssi",
-    input_leaf_count=693,
-    formula_node_count=2385,
-    edge_count=9223,
-    sha256="c56b98c1ee83e878588e992a6316b353fadb9c35a86ee11e80faa91ab79d064f",
+    input_leaf_count=983,
+    formula_node_count=2888,
+    edge_count=11456,
+    sha256="b8e69d0e263d7bf72805f6dd0abadb5aff927dd61f3105a20793193888aa1ca1",
 )
 """Exact static graph consumed by the terminal SSI agreement simulation."""
 
 POOL_ENGINE_INPUT_PROJECTION_CONTRACT = PoolEngineInputProjectionContract(
-    engine_version="2.180.7",
-    input_count=1421,
-    default_count=1420,
-    sha256="3f04418d484ffbd6860c476c31ab0239af7436a0c2e29b7280974363a5beb7ae",
-    defaults_sha256="3a15b8823107c2a0007f3ef583fa423e351c457560ae39320e20ca6fcda4980c",
+    engine_version="2.247.2",
+    input_count=1837,
+    default_count=1836,
+    sha256="4a24462ad29f86c664b6d1ccbe60807dc83d25f045134916cf8870958901f183",
+    defaults_sha256="7c543ed12efaf38e31c40707359f1ab60631afd686115619ab14b1c84f036cdc",
 )
 """Exact installed input registry scanned by the disposable projection."""
 
 POOL_SSI_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_person_input", 1),
-    ("declared_absent_engine_input", 570),
+    ("declared_absent_engine_input", 856),
     ("declared_deferred_null_input", 3),
-    ("materialized_pool_input_surface", 113),
+    ("materialized_pool_input_surface", 117),
     ("seed_stage_program_contract", 6),
 )
 """How each SSI input leaf is provisioned, by count.
@@ -386,14 +382,14 @@ is asserted.
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1243),
+    ("declared_absent_engine_input", 1658),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
     ("materialized_pool_input_surface", 127),
     ("pre_clone_source_and_acs_native_engine_input", 2),
     ("preserved_stacked_engine_input", 5),
-    ("seed_stage_program_contract", 22),
+    ("seed_stage_program_contract", 23),
     ("unprovisioned_source_input", 1),
 )
 """How every installed engine input is provisioned, by count.
@@ -405,7 +401,7 @@ tool re-derives every engine-pinned quantity this module carries.
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
     "632141d6089931022e264b1c83efd6960db718580af66c608ebe493b8b3aa284"
 )
-"""Pinned content digest of all 2,198 post-transfer consumer/input rows."""
+"""Pinned content digest of all 2,905 post-transfer consumer/input rows."""
 
 
 @dataclass(frozen=True)
@@ -1837,6 +1833,7 @@ def prepare_multispine_source_inputs_for_clone(
     *,
     acs_rent_donor: pd.DataFrame,
     acs_bedroom_donor: pd.DataFrame | None = None,
+    hours_worked_check: Callable[[Frame], GateResult],
 ) -> PoolStageOutput:
     """Prepare source-derived values whose grain would be corrupted by cloning.
 
@@ -1844,7 +1841,15 @@ def prepare_multispine_source_inputs_for_clone(
     stage. It runs only after assembly and on a CPS-evidence projection with
     support-role metadata removed. Physical cloning then copies the outputs,
     including the transient prior-year wage target needed by the later PUF QRF.
+
+    ``hours_worked_check`` grades the hours-worked operator's output before
+    the next operator runs, and stops the preparation by raising when it
+    fails: the pool tool (``tools/build_us_multispine_pool.py``) passes its
+    ``_pool_hours_worked_check``, which runs the pool's ``pool.hours_worked``
+    stage. Its verdict goes into the operator's receipt.
     """
+
+    hours_worked_inputs = _gated_us_hours_worked_operator(hours_worked_check)
 
     def housing_inputs(current: Frame) -> Frame | PoolStageOutput:
         housed = with_us_housing_inputs(
@@ -1873,7 +1878,7 @@ def prepare_multispine_source_inputs_for_clone(
 
     operators: Mapping[str, SourceFrameOperator] = {
         "derive_us_cps_carried_inputs": derive_us_cps_carried_inputs,
-        "with_us_hours_worked_inputs": _with_gated_us_hours_worked_inputs,
+        "with_us_hours_worked_inputs": hours_worked_inputs,
         "with_us_prior_year_income_inputs": lambda current: (
             with_us_prior_year_income_inputs(
                 current,
@@ -1991,42 +1996,47 @@ def _pool_bedroom_diagnostics(
     }
 
 
-def _with_gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
-    """Run the shared hours kernel, then keep only pool-owned input leaves."""
+def _gated_us_hours_worked_operator(
+    hours_worked_check: Callable[[Frame], GateResult],
+) -> SourceFrameOperator:
+    """The pre-clone hours-worked operator: run the shared hours kernel,
+    grade its output with ``hours_worked_check``, then keep only pool-owned
+    input leaves."""
 
-    produced = with_us_hours_worked_inputs(
-        frame,
-        seed=POOL_RANDOM_SEED,
-        time_period=POOL_TIME_PERIOD,
-    )
-    # The pool builder's stacked path observes this gate for its shadow
-    # battery (microcosm#1585 item 11); with no shadow armed it is the call.
-    gate = shadow_gate(
-        "us_pool_hours_worked",
-        lambda: us_hours_worked_signal_gate(produced),
-        lambda: EvidenceContext(frame=produced),
-    )
-    if not gate.passed:
-        raise ValueError(
-            "Pool pre-clone hours-worked signal gate failed:\n  "
-            + "\n  ".join(gate.failures)
+    def gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
+        produced = with_us_hours_worked_inputs(
+            frame,
+            seed=POOL_RANDOM_SEED,
+            time_period=POOL_TIME_PERIOD,
         )
-    pool_surface, removed = _drop_source_output_columns(
-        produced,
-        {"person": US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS},
-    )
-    return PoolStageOutput(
-        pool_surface,
-        {
-            "hours_worked_signal_gate": {
-                "name": gate.name,
-                "passed": True,
-                "failures": [],
-                "details": dict(gate.details),
+        # The pool's hours-worked stage (microcosm#1585 item 11): a failure
+        # stops the build here. The pool tool's check raises when it fails;
+        # one that returns a failure stops it too, so the receipt below
+        # records only a passing verdict.
+        gate = hours_worked_check(produced)
+        if not gate.passed:
+            raise ValueError(
+                "Pool pre-clone hours-worked signal gate failed:\n  "
+                + "\n  ".join(gate.failures)
+            )
+        pool_surface, removed = _drop_source_output_columns(
+            produced,
+            {"person": US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS},
+        )
+        return PoolStageOutput(
+            pool_surface,
+            {
+                "hours_worked_signal_gate": {
+                    "name": gate.name,
+                    "passed": True,
+                    "failures": [],
+                    "details": dict(gate.details),
+                },
+                "pool_excluded_outputs_removed": removed,
             },
-            "pool_excluded_outputs_removed": removed,
-        },
-    )
+        )
+
+    return gated_us_hours_worked_inputs
 
 
 def complete_multispine_source_inputs(
@@ -3734,7 +3744,7 @@ def run_multispine_pool_path(
     derive: PoolOperator,
     seed: PoolOperator,
     simulate: PoolOperator,
-    agreement_gate: AgreementGate | None = None,
+    agreement_gate: AgreementGate,
     checkpoint: Callable[[MultispinePoolCheckpoint], None] | None = None,
     resume: MultispinePoolCheckpoint | None = None,
 ) -> MultispinePoolResult:
@@ -3748,10 +3758,13 @@ def run_multispine_pool_path(
     evaluation frame: formula-owned outputs on that copy are visible to the
     terminal gate but never enter :attr:`MultispinePoolResult.frame`.
 
-    ``agreement_gate`` is an injection seam for small synthetic tests only.
-    Production callers omit it, which invokes
+    ``agreement_gate`` grades the simulated frame. The pool tool
+    (``tools/build_us_multispine_pool.py``) passes its
+    ``_pool_legacy_spine_agreement``, which runs the pool's ``pool.end``
+    stage: its spine agreement entry calls
     :func:`~microcosm.build.us_runtime.spine_agreement.spine_agreement_gate`
-    with the immutable pool-specific registry and fixed tolerances.
+    with the immutable pool-specific registry and fixed tolerances. Small
+    synthetic tests pass their own.
 
     ``checkpoint`` observes fresh expensive boundaries in
     :data:`POOL_CHECKPOINT_STAGE_ORDER`. ``resume`` starts from one such state,
@@ -3941,14 +3954,8 @@ def run_multispine_pool_path(
         boundary="multispine pool pre-agreement output",
     )
 
-    agreement = (
-        spine_agreement_gate(
-            simulation_frame,
-            registry=POOL_SPINE_AGREEMENT_REGISTRY,
-        )
-        if agreement_gate is None
-        else agreement_gate(simulation_frame)
-    )
+    # A failed agreement marks the pool not ready.
+    agreement = agreement_gate(simulation_frame)
     if not isinstance(agreement, GateResult):
         raise TypeError(
             "Pool agreement operator must return GateResult, got "

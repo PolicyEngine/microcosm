@@ -23,6 +23,9 @@ import pytest
 
 from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    staging_households_of,
+)
 from test_support.microcosm_build.us_batched_target_materialization import (
     ACA_INPUTS,
     _load_builder_module,
@@ -325,11 +328,11 @@ def test_a_formula_that_returns_before_reading_passes_on_no_read() -> None:
 def test_the_behavioral_responses_read_nothing_in_a_pass_without_a_reform() -> None:
     """Through the engine's ``get_behavioral_response_measurements`` helper,
     the behavioral responses read ``household_net_income``, and through it
-    the take-up flags R2's stages fill. An engine pass without a reform has no
-    baseline, so the responses return 0 before reading anything and the labor
-    supply elasticity effects are never computed (microcosm#1675). The check's
-    probe runs them as such a pass does, so their reads drop out of the AGI's
-    inputs in R2's year."""
+    the take-up flags R2's stages fill. An engine pass without a reform does
+    not compare with current law, so the responses return 0 before reading
+    anything and the labor supply elasticity effects are never computed
+    (microcosm#1675). The check's probe runs them as such a pass does, so their
+    reads drop out of the AGI's inputs in R2's year."""
 
     from policyengine_core.periods import period as engine_period
     from policyengine_us import CountryTaxBenefitSystem, Simulation
@@ -377,7 +380,12 @@ def test_the_behavioral_responses_read_nothing_in_a_pass_without_a_reform() -> N
             "households": {"household": {**members, "state_code_str": {y: "TX"}}},
         }
     )
+    # The probe's stand-in simulation says what a real one does.
+    stand_in = check._ReadRefusingPopulation().simulation
+    assert simulation.compares_with_current_law is False
+    assert stand_in.compares_with_current_law is False
     assert simulation.baseline is None
+    assert stand_in.baseline is None
     for name in (
         "labor_supply_behavioral_response",
         "capital_gains_behavioral_response",
@@ -489,7 +497,13 @@ def test_r2s_own_agi_pass_stores_the_soi_rows_agi(tmp_path) -> None:
         )
     )
 
-    agi = release._household_agi(_frame(with_nulls=True), summary, hh_chunk=2)
+    # The pass reads each chunk's other columns from the staging H5 (tracker
+    # task 3.1 · 8); the frame holds every column it stores.
+    frame = _frame(with_nulls=True)
+    with staging_households_of(release, frame, tmp_path) as (staging, staging_h5):
+        agi = release._household_agi(
+            frame, staging, summary, staging_h5=staging_h5, hh_chunk=2
+        )
 
     np.testing.assert_array_equal(agi, _EXPECTED_AGI)
 
@@ -513,8 +527,11 @@ def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
         )
     summary = tmp_path / "summary.json"
     summary.write_text("{}")
-    with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
-        release._household_agi(frame, summary)
+    with (
+        staging_households_of(release, frame, tmp_path) as (staging, staging_h5),
+        pytest.raises(RuntimeError, match=rf"{missing}.*#1644"),
+    ):
+        release._household_agi(frame, staging, summary, staging_h5=staging_h5)
     with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
         check.household_agi(frame, summary, release=release)
 

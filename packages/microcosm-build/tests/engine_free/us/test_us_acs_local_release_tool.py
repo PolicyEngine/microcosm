@@ -17,6 +17,7 @@ import subprocess
 import sys
 import textwrap
 import tracemalloc
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,6 +49,7 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     no_formula_outputs_or_reviewed_nulls,
     open_local_check_run,
     save_passing_local_check_results,
+    staging_households_of,
     take_up_engine_runs,
     unused_take_up_engine_runs,
 )
@@ -135,6 +137,12 @@ def _the_release_runs_the_reviewed_engine(monkeypatch):
         return module
 
     monkeypatch.setitem(globals(), "_load_tool_module", load_with_the_reviewed_engine)
+
+
+def _this_engine(module) -> dict[str, str]:
+    """The ``engine_versions`` that staging and materialize record here."""
+
+    return {"policyengine_us": module._installed_engine_version()}
 
 
 @pytest.fixture(autouse=True)
@@ -267,9 +275,9 @@ def _stub_esi_premium_gates(
     )
 
 
-def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) -> None:
-    module = _load_tool_module()
-    import build_us_fiscal_refresh_release as release
+def _batched_materialization_fixtures():
+    """The fixtures of ``test_us_batched_target_materialization.py``: a frame
+    of five households and a stand-in for policyengine-us."""
 
     fixture_spec = importlib.util.spec_from_file_location(
         "batched_materialization_fixtures",
@@ -278,6 +286,24 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
     fixtures = importlib.util.module_from_spec(fixture_spec)
     assert fixture_spec.loader is not None
     fixture_spec.loader.exec_module(fixtures)
+    return fixtures
+
+
+@pytest.mark.parametrize(
+    ("hh_chunk", "first_batch"),
+    ((2, "1/1"), (5, "1/3")),
+    ids=("several-chunks", "one-chunk-of-several-batches"),
+)
+def test_household_chunks_refuse_population_aggregates(
+    hh_chunk, first_batch, monkeypatch, tmp_path
+) -> None:
+    """A formula that adds up the whole population is refused when the
+    households are divided, into chunks or into one chunk's engine batches."""
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _batched_materialization_fixtures()
     aggregate = "medicaid_slcsp_state_denominator"
     ledger = fixtures._install_fake_engine(
         release,
@@ -285,25 +311,84 @@ def test_household_chunks_refuse_population_aggregates(monkeypatch, tmp_path) ->
         reform_specs=(),
         aggregate_reads={"aggregate_probe": (aggregate,)},
     )
-    monkeypatch.setattr(module, "project_input_only", lambda frame, **kw: (frame, {}))
-    monkeypatch.setattr(
-        module, "fill_reviewed_nulls", lambda frame, *args, **kw: (frame, [], [])
-    )
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
     specs = (fixtures._variable("aggregate_total", base_variable="aggregate_probe"),)
 
-    with pytest.raises(
-        ValueError,
-        match=rf"household batch 1/1 computed .*{aggregate}@2024",
+    with (
+        staging_households_of(module, fixtures._nested_frame(), tmp_path) as (
+            staging,
+            staging_h5,
+        ),
+        pytest.raises(
+            ValueError,
+            match=rf"household batch {first_batch} computed .*{aggregate}@2024",
+        ),
     ):
         module.materialize_chunked(
             fixtures._nested_frame(),
             specs,
-            hh_chunk=2,
+            staging=staging,
+            staging_h5=staging_h5,
+            hh_chunk=hh_chunk,
             batch=2,
             summary_path=tmp_path / "summary.json",
+            batch_parent=tmp_path,
         )
     assert len(ledger.simulations) == 1
     assert ledger.simulations[0].dataset is None
+
+
+def test_a_group_in_two_chunks_is_refused_once_the_fills_are_decided(
+    monkeypatch, tmp_path
+) -> None:
+    """policyengine-us would compute a group that two chunks share twice, each
+    time with some of its members. Writing the chunk files keeps that failure
+    until the reviewed-null fills are decided, so that a refused fill comes
+    first; then it stops the stage before any chunk runs, and the chunk files
+    are removed (tracker task 3.1 · 8)."""
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _batched_materialization_fixtures()
+    ledger = fixtures._install_fake_engine(release, monkeypatch, reform_specs=())
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
+    persons = list(fixtures._PERSONS)
+    # Person 5, of household 3 (second chunk), joins household 2's marital
+    # unit 20000 (first chunk).
+    persons[4] = (5, 3, 30, 300, 3000, 20000)
+    frame = fixtures._nested_frame(tuple(persons))
+    decide_fills = module.decide_reviewed_fills
+    decisions = []
+
+    def recorded_decision(*arguments, **options):
+        decision = decide_fills(*arguments, **options)
+        decisions.append(decision)
+        return decision
+
+    monkeypatch.setattr(module, "decide_reviewed_fills", recorded_decision)
+    chunk_directory = tmp_path / "chunks"
+    chunk_directory.mkdir()
+
+    with (
+        staging_households_of(module, frame, tmp_path) as (staging, staging_h5),
+        pytest.raises(
+            ValueError, match=r"marital_unit units must be nested .*\[20000\]"
+        ),
+    ):
+        module.materialize_chunked(
+            frame,
+            (fixtures._variable("household_total", base_variable="household_input"),),
+            staging=staging,
+            staging_h5=staging_h5,
+            hh_chunk=2,
+            batch=2,
+            summary_path=tmp_path / "summary.json",
+            batch_parent=chunk_directory,
+        )
+    assert len(decisions) == 1
+    assert ledger.constructions == []
+    assert list(chunk_directory.iterdir()) == []
 
 
 def test_spine_composition_reports_per_spine_weight_and_size() -> None:
@@ -1124,7 +1209,12 @@ def test_do_qa_records_ssi_against_ssa_by_state_and_age_band(
         {"age_band": "65_plus", "label": "Ages 65+", "national_target": 8.0},
     ]
     (tmp_path / "run_identity.json").write_text(
-        json.dumps({"acs_local_ssi_medicaid_take_up": {"ssi": {"bands": bands}}})
+        json.dumps(
+            {
+                "engine_versions": _this_engine(module),
+                "acs_local_ssi_medicaid_take_up": {"ssi": {"bands": bands}},
+            }
+        )
     )
 
     calls, payload = _run_snap_qa(module, frame, tmp_path, monkeypatch, hh_chunk=2)
@@ -1503,7 +1593,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         assert fragment in ssi["reason"]
     defaults = by_id["acs_take_up_engine_defaults"]["reason"]
     # microcosm#1720: ACA take-up left the engine defaults.
-    assert "(Early Head Start, CHIP and the rest)" in defaults
+    assert "(CHIP and the rest)" in defaults
+    # A dataset that does not store Early Head Start's flag pays none of it.
+    assert "without it pays no Early Head Start" in defaults
     assert "(acs_local_aca_take_up, microcosm#1720)" in defaults
     assert "ACA, Early Head Start" not in defaults
     assert by_id["acs_take_up_engine_defaults"]["treatment"] == (
@@ -1665,6 +1757,8 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "head_start",
         "lifeline",
         "medicaid",
+        "msp",
+        "part_d_lis",
         "school_meals",
         "snap",
         "state_benefits",
@@ -3290,19 +3384,32 @@ def _another_staging_file(summary: dict) -> str:
     return "describes another file"
 
 
+def _another_staging_engine(summary: dict) -> str:
+    summary["engine_versions"] = {"policyengine_us": "0.0.1"}
+    return "re-run staging on this engine"
+
+
 @pytest.mark.parametrize("stage", ["finalize", "package"])
-@pytest.mark.parametrize("spoil", [_older_dependents_step, _another_staging_file])
+@pytest.mark.parametrize(
+    "spoil", [_older_dependents_step, _another_staging_file, _another_staging_engine]
+)
 def test_the_last_stages_refuse_staging_without_dependents_answers(
     tmp_path, monkeypatch, stage, spoil
 ) -> None:
     """Both stages state that dependents hold their own answers, so a resumed
-    run can't reach them on staging that doesn't show it."""
+    run can't reach them on staging that doesn't show it, or that another
+    policyengine-us made."""
 
     module = _load_tool_module()
     if stage == "finalize":
         args = _finalize_args(module, tmp_path)
         (args.checkpoint_dir / "run_identity.json").write_text(
-            json.dumps({"staging_sha256": module._sha256(args.staging_h5)})
+            json.dumps(
+                {
+                    "staging_sha256": module._sha256(args.staging_h5),
+                    "engine_versions": _this_engine(module),
+                }
+            )
         )
         monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
         run = module.do_finalize
@@ -3326,7 +3433,13 @@ def _no_dependents_step(summary: dict) -> str:
 
 @pytest.mark.parametrize("stage", ["calibrate", "export"])
 @pytest.mark.parametrize(
-    "spoil", [_no_dependents_step, _older_dependents_step, _another_staging_file]
+    "spoil",
+    [
+        _no_dependents_step,
+        _older_dependents_step,
+        _another_staging_file,
+        _another_staging_engine,
+    ],
 )
 def test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it(
     tmp_path, monkeypatch, stage, spoil
@@ -3393,7 +3506,12 @@ def test_the_last_stages_judge_the_summary_they_loaded(
     if stage == "finalize":
         args = _finalize_args(module, tmp_path)
         (args.checkpoint_dir / "run_identity.json").write_text(
-            json.dumps({"staging_sha256": module._sha256(args.staging_h5)})
+            json.dumps(
+                {
+                    "staging_sha256": module._sha256(args.staging_h5),
+                    "engine_versions": _this_engine(module),
+                }
+            )
         )
         monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
         run = module.do_finalize
@@ -3799,6 +3917,47 @@ def test_materialize_accepts_a_staging_run_on_its_own_engine() -> None:
     )
 
 
+@pytest.mark.parametrize("stage", ["calibrate", "qa", "finalize", "package"])
+@pytest.mark.parametrize("engine", [None, "0.0.1"], ids=["no-record", "another-engine"])
+def test_each_later_stage_refuses_a_checkpoint_of_another_engine(
+    tmp_path, monkeypatch, stage, engine
+) -> None:
+    """The target matrix and the take-up are answers of the engine materialize
+    ran on, so a stage resumed on another one stops before it reads them, and
+    so does one whose run identity records no engine."""
+
+    module = _load_tool_module()
+    args = _package_evidence_args(module, tmp_path, monkeypatch, hours_report=None)
+    identity_path = args.checkpoint_dir / "run_identity.json"
+    identity = json.loads(identity_path.read_text())
+    if engine is None:
+        del identity["engine_versions"]
+    else:
+        identity["engine_versions"] = {"policyengine_us": engine}
+    identity_path.write_text(json.dumps(identity))
+    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
+    for name in (
+        "load_checkpoint_surface",
+        "_recorded_take_up",
+        "_recorded_ssi_medicaid_take_up",
+        "_recorded_aca_take_up",
+        "_recorded_snap_take_up",
+        "_open_calibrated_households",
+        "_load_calibrated_columns",
+    ):
+        monkeypatch.setattr(
+            module, name, lambda *a, **k: pytest.fail("the stage read the checkpoint")
+        )
+    # Staging and materialize record the same engine, so another one's
+    # checkpoint starts again at staging.
+    first = "--stage materialize" if engine is None else "staging"
+    with pytest.raises(SystemExit, match=f"Re-run {first} on this engine") as refused:
+        getattr(module, f"do_{stage}")(args)
+    # The other way out: finish the checkpoint on the engine that made it.
+    way_out = "run the stage where policyengine-us 0.0.1 is installed"
+    assert (way_out in str(refused.value)) is (engine is not None)
+
+
 def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
     tmp_path, monkeypatch
 ) -> None:
@@ -3912,6 +4071,8 @@ def _staging_spm_unit_summary(**overrides) -> dict:
             "passed": True,
             "failures": [],
         },
+        # Every tool this module loads reports this engine.
+        engine_versions={"policyengine_us": _REVIEWED_ENGINE},
         transfer_coverage={"registered_inputs": pensions},
         orchestration={
             "provenance": {
@@ -4973,7 +5134,9 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch.setattr(
         module,
         "_snap_fill_reviewed_income_nulls",
-        lambda path, *, dtypes: read.append((path, dtypes)) or ("s_corp_income",),
+        lambda path, *, dtypes, summary: (
+            read.append((path, dtypes, summary)) or ("s_corp_income",)
+        ),
     )
     calls = []
 
@@ -4989,14 +5152,17 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
+    engine = unused_take_up_engine_runs(module, tmp_path, hh_chunk=10)
+    engine.summary = {"checked": "by materialize"}
     with open_local_check_run(module, tmp_path):
-        module._with_local_snap_take_up(
-            frame,
-            seed=3,
-            targets=targets,
-            engine=unused_take_up_engine_runs(module, tmp_path, hh_chunk=10),
+        module._with_local_snap_take_up(frame, seed=3, targets=targets, engine=engine)
+    assert read == [
+        (
+            tmp_path / "unread-staging.summary.json",
+            person.dtypes.to_dict(),
+            {"checked": "by materialize"},
         )
-    assert read == [(tmp_path / "unread-staging.summary.json", person.dtypes.to_dict())]
+    ]
     assert str(read[0][1]["is_household_head"]) == "Int64"
     assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
 
@@ -5100,6 +5266,13 @@ def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
         "is_household_head",
         "rental_income",
         "s_corp_income",
+    )
+
+    # A summary the caller has already read is used instead of the file.
+    assert module._snap_fill_reviewed_income_nulls(
+        tmp_path / "no.summary.json", engine=Engine(), system=system, summary=stored
+    ) == module._snap_fill_reviewed_income_nulls(
+        summary, engine=Engine(), system=system
     )
 
     # The probe takes each column's own type. A nullable integer or float
@@ -6450,12 +6623,16 @@ def _record_current_materialization(module, args, identity: dict) -> dict:
     identity: the staging summary, and any checkpoint files.
     """
 
+    identity["engine_versions"] = _this_engine(module)
     identity["acs_local_take_up"] = dict(_TAKE_UP_RECEIPT)
     summary = module._staging_summary_path(args)
     summary.parent.mkdir(parents=True, exist_ok=True)
     summary.write_text(
         json.dumps(
-            _staging_spm_unit_summary(output={"sha256": identity.get("staging_sha256")})
+            _staging_spm_unit_summary(
+                output={"sha256": identity.get("staging_sha256")},
+                engine_versions=_this_engine(module),
+            )
         )
     )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
@@ -6496,6 +6673,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
                 **_dependent_income_summary(),
                 "output": {"sha256": module._sha256(staging)},
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -6585,6 +6763,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
             "staging_sha256": module._sha256(staging),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -7141,6 +7320,7 @@ def _package_args_before_evidence(
         "acs_local_ssi_disability": _staged_ssi_criteria(),
         **_dependent_income_summary(),
         "output": {"sha256": module._sha256(staging)},
+        "engine_versions": _this_engine(module),
     }
     if max_households is not _UNSET:
         summary["orchestration"] = {
@@ -7171,6 +7351,7 @@ def _package_args_before_evidence(
                 "staging_sha256": module._sha256(staging),
                 "population_cells_dropped": [],
                 "sampling": _FULL_RUNG,
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -7242,6 +7423,7 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
                 **_dependent_income_summary(),
                 "output": {"sha256": module._sha256(staging)},
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -7268,6 +7450,7 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
                 "staging_sha256": module._sha256(staging),
                 "population_cells_dropped": [],
                 "sampling": _FULL_RUNG,
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -7756,6 +7939,7 @@ def _finalize_args(module, tmp_path: Path):
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
                 **_dependent_income_summary(),
                 "output": {"sha256": module._sha256(staging)},
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -9111,6 +9295,7 @@ def test_the_district_ess_gate_ships_in_both_manifests(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9163,6 +9348,7 @@ def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9226,6 +9412,7 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
         "ladder_sha256": module._sha256(args.ladder),
         "population_cells_dropped": [],
         "sampling": _FULL_RUNG,
+        "engine_versions": _this_engine(module),
         "target_registry_sha256": module._sha256(ckpt / "target_registry.json"),
         "target_roles_sha256": module._sha256(ckpt / module.TARGET_ROLES_FILENAME),
         "target_matrix": {
@@ -9434,6 +9621,7 @@ def _package_args_with_hours(
             "staging_sha256": module._sha256(args.staging_h5),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -10760,6 +10948,8 @@ def test_do_finalize_hard_fails_on_an_engine_other_than_the_reviewed_one(
     none) block simulation readiness, even when the engine tier is skipped."""
 
     module = _load_tool_module()
+    # Set before the fixture, so staging and materialize ran on it too.
+    monkeypatch.setattr(module, "_installed_engine_version", lambda: engine_version)
     args = _finalize_args(module, tmp_path)
     fills = [_reviewed_fill("household", "household_vehicles_value")]
     for name in module.REVIEWED_FILL_MANIFESTS:
@@ -10767,7 +10957,6 @@ def test_do_finalize_hard_fails_on_an_engine_other_than_the_reviewed_one(
             json.dumps({"columns_filled": 1, "fills": fills})
         )
     _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
-    monkeypatch.setattr(module, "_installed_engine_version", lambda: engine_version)
     with pytest.raises(SystemExit):
         module.do_finalize(args)
     gate = json.loads(args.gate_report.read_text())["gates"][
@@ -10795,8 +10984,9 @@ def test_package_refuses_an_engine_other_than_the_reviewed_one(tmp_path, monkeyp
     so a finalize verdict from the reviewed engine cannot carry a later one."""
 
     module = _load_tool_module()
-    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    # Set before the fixture, so staging and materialize ran on it too.
     monkeypatch.setattr(module, "_installed_engine_version", lambda: "2.3.0")
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
     with pytest.raises(
         SystemExit, match="the release runs policyengine-us 2.3.0 but the register"
     ):
@@ -14429,6 +14619,42 @@ def test_materialize_outputs_change_with_what_a_stand_in_is_handed(
     assert len(set(changed.values())) == len(changed)
 
 
+@requires_pytables
+@pytest.mark.parametrize("configuration", ["f001", _COUNTY_CONFIGURATION])
+def test_materialize_fills_nulls_from_the_summary_it_checked(
+    configuration, monkeypatch, tmp_path
+) -> None:
+    """The take-up runs, the county AGI pass and the target matrix fill the
+    nulls the staging summary registered when materialize checked it.
+
+    Once checked, the summary is replaced by one that registers no null. Read
+    again from its path, it would refuse the first null.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    staging = stand_ins.write_staging(tmp_path / "staging", stand_ins.staging_frame())
+    summary_path = staging.with_suffix(".summary.json")
+
+    def prepare(module) -> None:
+        staging_rung = module._staging_rung
+
+        def replaced_then_loaded(*arguments, **options):
+            summary = json.loads(summary_path.read_text())
+            summary_path.write_text(
+                json.dumps({**summary, "reviewed_engine_input_nulls": []})
+            )
+            return staging_rung(*arguments, **options)
+
+        monkeypatch.setattr(module, "_staging_rung", replaced_then_loaded)
+
+    digests = _run_materialize_for_outputs(
+        monkeypatch, staging, tmp_path / "checkpoint", configuration, prepare=prepare
+    )
+    assert json.loads(summary_path.read_text())["reviewed_engine_input_nulls"] == []
+    assert digests == _MATERIALIZE_OUTPUT_DIGESTS[configuration]
+
+
 class _StoppedAfterTakeUpError(Exception):
     """Raised after the SNAP take-up step to end a materialize run there."""
 
@@ -14823,3 +15049,375 @@ def test_take_up_runs_get_the_batches_the_whole_frame_gives(
             )
             compared += 1
     assert compared >= 16
+
+
+# ---------------------------------------------------------------------------
+# The target matrix's chunks from the staging file (tracker task 3.1 · 8)
+# ---------------------------------------------------------------------------
+
+#: Each run of :func:`test_sampled_materialize_never_loads_the_whole_staging_frame`:
+#: its sample fraction, workers setting, county setting and --hh-chunk, each
+#: --hh-chunk below the fixture's 400 households. The county configuration
+#: runs at full size, so the county AGI pass reads every household's rows,
+#: chunk by chunk.
+_WHOLE_LOAD_CONFIGURATIONS = {
+    "f001": _MATERIALIZE_CONFIGURATIONS["f001"],
+    "f010": _MATERIALIZE_CONFIGURATIONS["f010"],
+    "f025": _MATERIALIZE_CONFIGURATIONS["f025"],
+    "f100": _MATERIALIZE_CONFIGURATIONS["f100"],
+    "county-f100": (1.0, "serial", True, _MATERIALIZE_CONFIGURATIONS["county-f025"][3]),
+}
+
+
+@requires_pytables
+@pytest.mark.parametrize("configuration", sorted(_WHOLE_LOAD_CONFIGURATIONS))
+def test_sampled_materialize_never_loads_the_whole_staging_frame(
+    configuration, materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """No step of materialize holds every staging column of every household
+    (tracker tasks 3.1 · 7 and 3.1 · 8), at full size either.
+
+    Neither the stage's whole load nor the loaders' whole-load fallback runs
+    (``_load_staging_frame``, ``h5_io.load_legacy_calibrated_us_h5``): the
+    column loader and the household reader load the whole file only when it
+    has a table they cannot read in parts, and this fixture has none. And no
+    read of some households' rows of every column
+    (``LegacyCalibratedUSH5Households.select``) covers every household: the
+    take-up batches, the county AGI pass's chunks and the target matrix's
+    chunks each read some of them. The frame the target matrix's chunks are
+    made from, the last the stage holds of every household, lacks stored
+    person and tax-unit columns, so the column load didn't load them all.
+    """
+
+    import microcosm.build.us_runtime.h5_io as h5_io
+
+    fraction, workers, county, hh_chunk = _WHOLE_LOAD_CONFIGURATIONS[configuration]
+    loader = h5_io.load_legacy_calibrated_us_h5
+    stored = loader(materialize_staging)
+    assert hh_chunk < stored.n("household")
+    stored_columns = {
+        entity: set(stored.table(entity).columns) for entity in stored.entities
+    }
+    del stored
+    unloaded_columns: dict[str, set[str]] = {}
+    whole_loads: list[str] = []
+    selections: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        h5_io,
+        "load_legacy_calibrated_us_h5",
+        lambda path, **options: (
+            whole_loads.append(str(path)),
+            loader(path, **options),
+        )[1],
+    )
+    select = h5_io.LegacyCalibratedUSH5Households.select
+
+    def recorded_select(reader, household_positions):
+        selections.append((len(household_positions), reader.n_households))
+        return select(reader, household_positions)
+
+    monkeypatch.setattr(h5_io.LegacyCalibratedUSH5Households, "select", recorded_select)
+
+    def prepare(module) -> None:
+        from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+        stage_load = module._load_staging_frame
+        monkeypatch.setattr(
+            module,
+            "_load_staging_frame",
+            lambda path, **options: (
+                whole_loads.append(str(path)),
+                stage_load(path, **options),
+            )[1],
+        )
+        # A full-size county run refuses a ladder without every county of the
+        # country; the fixture's ladder has four.
+        monkeypatch.setattr(
+            module.county_surface,
+            "REQUIRED_COUNTY_COUNT",
+            len(stand_ins.COUNTY_POPULATIONS),
+        )
+        prepare_chunks = module.prepare_materialize_chunks
+
+        def recorded_prepare(frame, *arguments, **options):
+            for entity, columns in stored_columns.items():
+                unloaded_columns[entity] = columns - set(frame.table(entity).columns)
+            return prepare_chunks(frame, *arguments, **options)
+
+        monkeypatch.setattr(module, "prepare_materialize_chunks", recorded_prepare)
+
+    _run_materialize_for_outputs(
+        monkeypatch,
+        materialize_staging,
+        tmp_path / "checkpoint",
+        None,
+        settings=(fraction, workers, county, hh_chunk),
+        prepare=prepare,
+    )
+    assert whole_loads == []
+    assert selections
+    assert all(selected < households for selected, households in selections), selections
+    assert unloaded_columns["person"]
+    assert unloaded_columns["tax_unit"]
+
+
+@requires_pytables
+def test_the_staging_reader_is_dropped_before_the_chunks_pool_is_planned(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """The chunks' pool is planned from this process's memory footprint, so
+    the open staging H5, which keeps text columns of every household, has to
+    be closed and out of memory by then (tracker task 3.1 · 8)."""
+
+    opened: list[weakref.ref] = []
+    readers_when_planned: list[list[object]] = []
+
+    def prepare(module) -> None:
+        open_staging = module._open_staging_households
+        plan_chunks = module._plan_materialize_chunks
+
+        def recorded_open(*arguments, **options):
+            reader = open_staging(*arguments, **options)
+            opened.append(weakref.ref(reader))
+            return reader
+
+        def recorded_plan(*arguments, **options):
+            readers_when_planned.append(
+                [reader() for reader in opened if reader() is not None]
+            )
+            return plan_chunks(*arguments, **options)
+
+        monkeypatch.setattr(module, "_open_staging_households", recorded_open)
+        monkeypatch.setattr(module, "_plan_materialize_chunks", recorded_plan)
+
+    _run_materialize_for_outputs(
+        monkeypatch,
+        materialize_staging,
+        tmp_path / "checkpoint",
+        "f001",
+        prepare=prepare,
+    )
+    assert opened
+    assert readers_when_planned == [[]]
+
+
+@requires_pytables
+def test_the_columns_materialize_loads_give_the_whole_files_county_measures(
+    tmp_path,
+) -> None:
+    """The county validation counts a person income column the frame lacks as
+    not stored, without an error, so materialize has to load each one the
+    staging H5 stores (tracker task 3.1 · 8)."""
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    module = _load_tool_module()
+    county_surface = module.county_surface
+    frame = stand_ins.staging_frame()
+    person = frame.table("person")
+    # A different whole amount per column, none of them zero, so that leaving
+    # any one out changes a measure.
+    amounts = {
+        column: (person["person_id"].to_numpy() % 5 + 1.0) * 2.0**position
+        for position, column in enumerate(county_surface.VALIDATION_PERSON_COLUMNS)
+    }
+    staging = stand_ins.write_staging(
+        tmp_path / "staging", frame.replace_tables(person=person.assign(**amounts))
+    )
+    loaded = module._load_staging_columns(
+        staging,
+        module._materialize_columns(),
+        column_prefixes=module._MATERIALIZE_COLUMN_PREFIXES,
+        expected_sha256=hashlib.sha256(staging.read_bytes()).hexdigest(),
+    )
+
+    measures, report = county_surface.household_validation_measures(loaded)
+    whole_measures, whole_report = county_surface.household_validation_measures(
+        module._load_staging_frame(staging)
+    )
+    assert report == whole_report
+    assert measures.keys() == whole_measures.keys()
+    for name, values in whole_measures.items():
+        np.testing.assert_array_equal(measures[name], values, err_msg=name)
+
+
+#: A registered person input of integer type that the chunk test adds to the
+#: staging fixture.
+_REGISTERED_COUNT = "stand_in_registered_count"
+
+
+def _staging_with_a_failing_chunk_fill(directory: Path, monkeypatch) -> Path:
+    """The materialize staging fixture with :data:`_REGISTERED_COUNT`: null on
+    the ACS persons only, a whole number on each donor person but one, and
+    infinite on that one, registered for a fill, whose engine variable is an
+    integer with a default of 0."""
+
+    from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    frame = stand_ins.staging_frame()
+    person = frame.table("person")
+    acs = person["person_spine"].astype(str).eq(ACS_2024_1YR_SPINE).to_numpy()
+    counts = np.where(acs, np.nan, (person["person_id"].to_numpy() % 5) * 1.0)
+    counts[int(np.flatnonzero(~acs)[0])] = np.inf
+    staging = stand_ins.write_staging(
+        directory,
+        frame.replace_tables(person=person.assign(**{_REGISTERED_COUNT: counts})),
+    )
+    summary_path = staging.with_suffix(".summary.json")
+    summary = json.loads(summary_path.read_text())
+    summary["reviewed_engine_input_nulls"].append(
+        {
+            "entity": "person",
+            "column": _REGISTERED_COUNT,
+            "missing_rows": int(acs.sum()),
+        }
+    )
+    summary_path.write_text(json.dumps(summary))
+    monkeypatch.setitem(
+        stand_ins.StandInSystem.variables,
+        _REGISTERED_COUNT,
+        SimpleNamespace(default_value=0, value_type=int),
+    )
+    return staging
+
+
+def _recording_chunk_directories(module, monkeypatch) -> list[Path]:
+    """The matrix chunks' directories the run makes, recorded as it makes
+    them."""
+
+    made: list[Path] = []
+    new_directory = module.new_household_batch_directory
+
+    def recorded(parent, *, prefix, **options):
+        directory = new_directory(parent, prefix=prefix, **options)
+        if prefix == module.MATERIALIZE_CHUNK_DIRECTORY_PREFIX:
+            made.append(Path(directory[0]))
+        return directory
+
+    monkeypatch.setattr(module, "new_household_batch_directory", recorded)
+    return made
+
+
+def _runs_by_population(calls: dict) -> set[tuple[str, bool]]:
+    """Each stand-in's run, with whether it ran on ACS households."""
+
+    return {
+        (event["run"], bool(event["acs_households"]))
+        for events in calls.values()
+        for event in events
+    }
+
+
+@requires_pytables
+def test_a_chunk_fill_that_fails_stops_materialize_before_any_chunk_runs(
+    monkeypatch, tmp_path
+) -> None:
+    """A registered column whose fill fails on the matrix chunks stops the
+    stage once the chunk files are written and counted: before any chunk
+    runs and before the fill manifest is written, and the chunk files are
+    removed (tracker task 3.1 · 8).
+
+    The registered integer input is null on the ACS persons only and
+    infinite on one donor person. Neither take-up set decides a fill that
+    fails: the donor households' batches hold no null of it, and the ACS
+    households' no infinity, so all eight take-up runs run. The chunks hold
+    every household, so their decision fills the column, and the infinity
+    cannot become an integer, as when the whole frame was filled. The county
+    AGI pass, which decides its fills chunk by chunk and would refuse first,
+    does not run in this configuration.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    staging = _staging_with_a_failing_chunk_fill(tmp_path / "staging", monkeypatch)
+    log_directory = tmp_path / "calls"
+    log_directory.mkdir()
+    monkeypatch.setenv(stand_ins.CALL_LOG, str(log_directory))
+    recorded: dict[str, list[Path]] = {}
+
+    def prepare(module) -> None:
+        recorded["chunk directories"] = _recording_chunk_directories(
+            module, monkeypatch
+        )
+
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(ValueError, match="non-finite") as refused:
+        _run_materialize_for_outputs(
+            monkeypatch, staging, checkpoint, "f100", prepare=prepare
+        )
+    assert any(_REGISTERED_COUNT in note for note in refused.value.__notes__)
+    take_up_runs = {
+        stand_ins.STAND_IN_RUNS[name]
+        for name in (
+            "_december_ssi_batch",
+            "_medicaid_eligibility_batch",
+            "_aca_source_input_batch",
+            "_snap_eligibility_batch",
+        )
+    }
+    assert _runs_by_population(stand_ins.call_log(log_directory)) == {
+        (run, acs) for run in take_up_runs for acs in (False, True)
+    }
+    assert not (checkpoint / "reviewed_null_fills.json").exists()
+    made = recorded["chunk directories"]
+    assert made
+    assert not any(directory.exists() for directory in made)
+
+
+@requires_pytables
+def test_a_staging_file_that_changes_while_the_chunks_are_written_is_refused(
+    monkeypatch, tmp_path
+) -> None:
+    """The target matrix's chunks are read from the staging file, and a file
+    that changes while they are written is refused before any chunk runs,
+    with the chunk files removed (tracker task 3.1 · 8), as the calibrated
+    export refuses one that changes while it writes
+    (``test_a_staging_file_that_changes_during_the_write_is_refused``).
+
+    Bytes are appended to the staging file once the first chunk has read its
+    rows; the reader reads the other chunks as before, and the check that the
+    file is unchanged, before the reader closes, refuses it.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    staging = stand_ins.write_staging(tmp_path / "staging", stand_ins.staging_frame())
+    log_directory = tmp_path / "calls"
+    log_directory.mkdir()
+    monkeypatch.setenv(stand_ins.CALL_LOG, str(log_directory))
+    recorded: dict[str, list] = {"chunk reads": []}
+
+    def prepare(module) -> None:
+        recorded["chunk directories"] = _recording_chunk_directories(
+            module, monkeypatch
+        )
+        prepare_chunks = module.prepare_materialize_chunks
+        with_stored_columns = module._with_stored_columns
+        chunks_started: list[bool] = []
+
+        def recorded_prepare(*arguments, **options):
+            chunks_started.append(True)
+            return prepare_chunks(*arguments, **options)
+
+        def then_change(*arguments, **options):
+            selected = with_stored_columns(*arguments, **options)
+            if chunks_started:
+                recorded["chunk reads"].append(selected.n("household"))
+                if len(recorded["chunk reads"]) == 1:
+                    with open(staging, "ab") as handle:
+                        handle.write(b"appended")
+            return selected
+
+        monkeypatch.setattr(module, "prepare_materialize_chunks", recorded_prepare)
+        monkeypatch.setattr(module, "_with_stored_columns", then_change)
+
+    with pytest.raises(ValueError, match="changed while being read"):
+        _run_materialize_for_outputs(
+            monkeypatch, staging, tmp_path / "checkpoint", "f100", prepare=prepare
+        )
+    assert len(recorded["chunk reads"]) > 1
+    assert recorded["chunk directories"]
+    assert not any(directory.exists() for directory in recorded["chunk directories"])
+    runs = {run for run, _acs in _runs_by_population(stand_ins.call_log(log_directory))}
+    assert stand_ins.CHUNK_ENGINE_RUN not in runs

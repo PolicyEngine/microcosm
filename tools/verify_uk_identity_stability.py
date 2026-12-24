@@ -86,6 +86,7 @@ from microcosm.build.uk_runtime.spine_geography import (
 from microcosm.build.uk_runtime.was_wealth import (
     allocate_student_loan_balance_to_people,
 )
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 
 def identity_stability_receipt(
@@ -200,7 +201,7 @@ def e4_identity_receipt(
     )
 
     person = frame.table("person")
-    benunit = frame.table("benunit").copy()
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
     household = frame.table("household")
     if population_policy is None:
         population_policy = uk_take_up_population_policy(uk_time_period(frame))
@@ -286,7 +287,8 @@ def e4_identity_receipt(
         raise ValueError("LHA_category materialization must align to benunit rows.")
     # Carried as a column, so a row permutation moves each unit's category
     # with it.
-    benunit["LHA_category"] = [_enum_name(value) for value in lha_category]
+    with fragmentation_warnings_silenced():
+        benunit["LHA_category"] = [_enum_name(value) for value in lha_category]
     if brma_layer is None:
         brma_layer, _ = load_committed_brma_layer()
 
@@ -478,7 +480,7 @@ def _brma_stage_lha_category(
     dropped: set[str] = set()
     restored: list[str] = []
     for entity, id_column in id_columns.items():
-        table = frame.table(entity).copy()
+        table = frame.table(entity)
         drop = [column for column in table.columns if column in first_later]
         dropped.update(drop)
         table = table.drop(columns=drop)
@@ -715,7 +717,7 @@ def e5_identity_receipt(
         person_t, benunit_t, household_t, household_weights
     ) -> dict[str, pd.DataFrame]:
         del benunit_t
-        household = household_t.copy()
+        household = copy_for_pandas_writes(household_t)
         person = pd.DataFrame(index=person_t["person_id"].to_numpy())
         household_out = pd.DataFrame(index=household_t["household_id"].to_numpy())
         if {"corporate_wealth_excl_isa", "stocks_and_shares_isa"} <= set(
@@ -726,7 +728,10 @@ def e5_identity_receipt(
             ].to_numpy(dtype=float) + household["stocks_and_shares_isa"].to_numpy(
                 dtype=float
             )
-            household["corporate_wealth"] = household_out["corporate_wealth"].to_numpy()
+            with fragmentation_warnings_silenced():
+                household["corporate_wealth"] = household_out[
+                    "corporate_wealth"
+                ].to_numpy()
         if area_resources is not None and uprating_columns <= set(household.columns):
             household_out["main_residence_value"] = _area_home_values_uprated(
                 household,
@@ -979,8 +984,9 @@ def _area_home_values_uprated(
         household[RANK_BASIS_COLUMN].to_numpy(dtype=float),
         resources=resources,
     )
-    staged = household.copy()
-    staged["main_residence_value"] = localised.value
+    staged = copy_for_pandas_writes(household)
+    with fragmentation_warnings_silenced():
+        staged["main_residence_value"] = localised.value
     uprated = uprate_household_property_by_region(
         staged, resource, denominator_column=RANK_BASIS_COLUMN
     )
@@ -1019,7 +1025,7 @@ def e6_identity_receipt(
 
     def recompute(person_t, benunit_t, household_t) -> dict[str, pd.DataFrame]:
         del benunit_t
-        household = household_t.copy()
+        household = household_t
         household_out = pd.DataFrame(index=household_t["household_id"].to_numpy())
         person_out = pd.DataFrame(index=person_t["person_id"].to_numpy())
         if {"electricity_consumption", "gas_consumption"} <= set(household.columns):
@@ -1040,7 +1046,7 @@ def e6_identity_receipt(
                     no_fuel, 0.0, household[column].to_numpy(dtype=float)
                 )
         if {"age", "gender"} <= set(person_t.columns):
-            nhs_person = person_t.copy()
+            nhs_person = copy_for_pandas_writes(person_t)
             nhs_person["age"] = (
                 pd.to_numeric(nhs_person["age"], errors="coerce")
                 .fillna(0)
@@ -1058,8 +1064,9 @@ def e6_identity_receipt(
 
     person = frame.table("person")
     benunit = frame.table("benunit")
-    household = frame.table("household").copy()
-    household["household_weight"] = frame.weights_for("household").values
+    household = copy_for_pandas_writes(frame.table("household"))
+    with fragmentation_warnings_silenced():
+        household["household_weight"] = frame.weights_for("household").values
     # Scope to the rows the E6 stages actually saw, and restore the grossing
     # scale they saw them at. Every stacking stage that runs after E6 copies
     # its source row's consumption/services values onto the new rows, so those
@@ -1396,9 +1403,9 @@ def _e8_clone_pairs(
     pre[original_positions] = halves
     pre[clone_positions] = halves
     pre_frame = uk_national_frame(
-        person=person.copy(),
-        benunit=benunit.copy(),
-        household=household.copy(),
+        person=person,
+        benunit=benunit,
+        household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
         household_weights=pre,
@@ -4370,7 +4377,7 @@ def _pre_salary_sacrifice_frame(frame):
     converted = carrier > 0.0
     if not converted.any():
         return frame
-    person = person.copy()
+    person = copy_for_pandas_writes(person)
     pay = pd.to_numeric(person["employment_income"], errors="raise").to_numpy(
         dtype=float, copy=True
     )
@@ -4668,7 +4675,7 @@ def _engine_safe_frame(frame):
 
     tables = {}
     for entity in ("person", "benunit", "household"):
-        table = frame.table(entity).copy()
+        table = copy_for_pandas_writes(frame.table(entity))
         for column in table.columns:
             if table[column].dtype.kind == "f" and table[column].isna().any():
                 table[column] = table[column].fillna(0.0)
@@ -4692,8 +4699,8 @@ def _reverse_rows(frame):
 
     return uk_national_frame(
         person=frame.table("person").iloc[::-1].reset_index(drop=True),
-        benunit=frame.table("benunit").copy(),
-        household=frame.table("household").copy(),
+        benunit=frame.table("benunit"),
+        household=frame.table("household"),
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
         household_weights=frame.weights_for("household").values,

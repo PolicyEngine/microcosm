@@ -697,9 +697,19 @@ _RECORDED_OUTPUT_SHA256 = {
     "calibration_diagnostics.build.post_export_scoring": (
         "0d59afba136684711ab1cf6f42a83c0c5a301f34a830c1a8b866abee7dc2f5a5"
     ),
+    # Measured again for policyengine-us 2.239.23: the prior-year
+    # self-employment probe's reason, which its failure message quotes, now
+    # names Oklahoma's EITC as a second reader. And for 2.247.2: the reasons
+    # of the employer-premium and rent probes name the new version.
     "reform_coverage_smoke": (
         "53f25a40cb892fa0ab057a19afc50ed150352bd3fc5e1ca5c8f643e16a4e8e2e"
     ),
+    # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
+    # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
+    # before), and the stand-in reform's effect is a function of its id. And
+    # for policyengine-us 2.239.23: two state reforms' descriptions, which
+    # their rows carry (Colorado HB1062's baseline and Kansas HB2629's
+    # surviving-spouse amount).
     # Every reform row now says whether it is scored only. The four JCT
     # comparisons also carry their scope notes. The IRS rows for the education
     # and child tax credits are now marked in sample, because the build

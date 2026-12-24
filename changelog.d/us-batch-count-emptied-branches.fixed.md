@@ -1,0 +1,1 @@
+Post-export scoring and the household measures tool now count the formulas that run inside branches the engine has already emptied. A household batch that computed a whole-population formula in such a branch is refused, also when the file stores that variable.

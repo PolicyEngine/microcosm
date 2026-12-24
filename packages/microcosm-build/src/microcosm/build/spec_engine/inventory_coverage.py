@@ -105,6 +105,7 @@ EXPECTED_PROGRAM_IDS = (
     "basic_health_program",
     "medicare",
     "medicare_part_d",
+    "part_d_lis",
     "ssi",
     "dc_ptc",
     "head_start",
@@ -144,6 +145,7 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
     ),
     "medicare": ("measured", ("measured_map",), "out_of_scope"),
     "medicare_part_d": ("engine", ("engine_default",), "rate_unsourced"),
+    "part_d_lis": ("engine", ("engine_default",), "rate_unsourced"),
     "ssi": (
         "modeled",
         ("probability_seed", "delivery_gate"),
@@ -567,7 +569,7 @@ EXPECTED_HASHES = {
     "seed_map": '37726f164f8a43b8f567fa579b8250f2aa771d3368dfffe240164e5f7d153df1',
     "seed_protocol": '2fb7ca62886ab0c18126dbc0fd3315d6a07fa308c0328ad356e0313355772067',
     "source_manifest": 'cec39b71dad078c0d9d7568ee33205884bfef0b8464a1ca3f32215f2f2d08a91',
-    "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
+    "take_up": "67af3896deea5684d23c85457cb51f4b9032ef49d2d72998e48c276bd0160de6",
     "tail": '322db477b5061f1513b808a4462864ab3e44ca3cdcc204eaff562845a2279e3b',
 }
 
@@ -648,11 +650,11 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 945,
-    "take_up_pipeline_steps": 37,
-    "take_up_programs": 24,
+    "tail_control_fields": 946,
+    "take_up_pipeline_steps": 38,
+    "take_up_programs": 25,
     "typed_artifacts": 84,
-    "typed_columns": 186,
+    "typed_columns": 187,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -1476,7 +1478,7 @@ def build_inventory_coverage(
         "take_up_program_order_exact",
         clauses={
             "program order differs": program_ids == EXPECTED_PROGRAM_IDS,
-            "legacy program count differs": len(legacy_programs) == 24,
+            "legacy program count differs": len(legacy_programs) == 25,
             "legacy variable order differs": [
                 _mapping(value, "legacy program")["variable"]
                 for value in legacy_programs
@@ -1499,7 +1501,7 @@ def build_inventory_coverage(
             "pipeline step count differs": sum(
                 len(value) for value in step_map.values()
             )
-            == 37,
+            == 38,
             "legacy contract differs from typed projection": _json_equal(
                 actual_take_up, expected_take_up
             ),
@@ -1632,7 +1634,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 945,
+            "tail terminal field count differs": tail_count == 946,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1660,7 +1662,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 945, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 946, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(

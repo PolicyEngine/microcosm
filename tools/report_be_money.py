@@ -20,6 +20,10 @@ PEOPLE_LABEL = (
 RENTAL_LABEL = (
     "US rental income in this donor is about three times its official total. Don't use."
 )
+GAINS_LABEL = (
+    "The US donor's extreme-gains records start at ordinary weights here, so this "
+    "total means nothing. Don't use."
+)
 PAY_LABEL = "Raw US dollars. Nothing converts, maps or exports it."
 DEPENDENT_BASIS = (
     "The donor carries no dependent flag. Likely dependents are people with a "
@@ -98,6 +102,8 @@ def money_report(person, household, weights, columns):
                 }
             if name == "rental_income":
                 row["label"] = RENTAL_LABEL
+            if name == "realized_capital_gains":
+                row["label"] = GAINS_LABEL
             if name == PAY:
                 row["label"] = PAY_LABEL
             result[f"{entity}.{name}"] = row

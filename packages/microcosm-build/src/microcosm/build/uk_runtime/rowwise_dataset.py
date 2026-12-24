@@ -59,7 +59,14 @@ from microcosm.build.uk_runtime.rowwise_geography import (
     clone_entity_frame,
     id_multiplier_for_values,
 )
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, engine_tables
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    copy_for_pandas_writes,
+    engine_tables,
+    fragmentation_warnings_silenced,
+)
 
 #: Declared bound for the clone operator's exact mass conservation: dividing
 #: each household weight by ``n_clones`` and duplicating rows changes the
@@ -229,9 +236,11 @@ def clone_uk_dataset_tables_with_rowwise_geography(
     """Clone UK person/benunit/household tables and assign row-wise geography."""
 
     _validate_weight_metadata(household_weight_kind, mass_log)
-    person_frame = person.copy()
-    benunit_frame = benunit.copy()
-    household_frame = household.copy()
+    # Every step below reads these tables or copies them itself, so they are
+    # not copied here.
+    person_frame = person
+    benunit_frame = benunit
+    household_frame = household
     _validate_input_tables(
         person_frame,
         benunit_frame,
@@ -404,9 +413,11 @@ def expand_uk_geographic_pool(
     """
 
     _validate_weight_metadata(household_weight_kind, mass_log)
-    person_frame = person.copy()
-    benunit_frame = benunit.copy()
-    household_frame = household.copy()
+    # Dropped columns and the source lineage are written through pandas, so
+    # each table shares the columns it keeps with the caller's.
+    person_frame = copy_for_pandas_writes(person)
+    benunit_frame = copy_for_pandas_writes(benunit)
+    household_frame = copy_for_pandas_writes(household)
     _validate_input_tables(
         person_frame,
         benunit_frame,
@@ -448,7 +459,10 @@ def expand_uk_geographic_pool(
             household_frame,
             modulus=source_lineage_modulus,
         )
-    household_frame = _attach_source_lineage(household_frame, source_year=source_year)
+    with fragmentation_warnings_silenced():
+        household_frame = _attach_source_lineage(
+            household_frame, source_year=source_year
+        )
     weight_values = np.asarray(
         pd.to_numeric(household_frame["household_weight"], errors="raise"),
         dtype=np.float64,
@@ -1254,8 +1268,9 @@ def apply_uk_source_lineage_modulus(
             "would be an identity mapping; pass the pool's real clone-tier "
             "offset."
         )
-    frame = household.copy()
-    frame[POOL_SOURCE_LINEAGE_COLUMN] = ids % modulus
+    frame = copy_for_pandas_writes(household)
+    with fragmentation_warnings_silenced():
+        frame[POOL_SOURCE_LINEAGE_COLUMN] = ids % modulus
     return frame
 
 

@@ -1,4 +1,4 @@
-"""Engine-backed contract tests for PolicyEngine-US 2.180.7 ACA PR A2/A3 wiring."""
+"""Engine-backed contract tests for the ACA PR A2/A3 wiring of PolicyEngine-US."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def test_option_e1_and_unsubsidized_outputs_round_trip_through_policyengine_us()
     None
 ):
     """Run aca_marketplace_inputs and verify 2024 baseline identity and PR A2
-    unsubsidized enrollment directly against policyengine-us 2.180.7."""
+    unsubsidized enrollment directly against the installed policyengine-us."""
     from policyengine_us import Simulation
 
     # 1. Measure statutory 2024 ACA inputs directly from PolicyEngine-US for

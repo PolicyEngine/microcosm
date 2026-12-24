@@ -46,7 +46,13 @@ RELEASE_PARTS = {
     "microcosm-us-2024-national": ("base", "pool", "national"),
     "microcosm-us-2024-local": ("local",),
     "microcosm-uk-2024-25-national": ("spine", "calibration", "national"),
-    "microcosm-uk-2024-25-dense": ("local", "local_diagnostic"),
+    "microcosm-uk-2024-25-dense": (
+        "calibration",
+        "national",
+        "local",
+        "local_diagnostic",
+        "local_release",
+    ),
 }
 
 US_NATIONAL = "microcosm-us-2024-national"
@@ -59,7 +65,8 @@ UK_LOCAL = "microcosm-uk-2024-25-dense"
 # failure let through as size dependent. US local: its first stage, decided by
 # its own call; the first of finalize's stages, which local.finalize decides;
 # the failure of a diagnostic entry; and local.finalize, which holds no entry.
-# UK local-area: the dry run's failed stage and its blocking entry.
+# UK local-area: the local part's failed stage and its blocking entry, which
+# stopped the part's run (2.1 · 2).
 BASE = ("parts", 0)
 BASE_PASSED = (*BASE, "stages", 0, "outcomes", 0)
 BASE_WAIVED = (*BASE, "stages", 4, "outcomes", 0)
@@ -72,7 +79,7 @@ LOCAL = ("parts", 0)
 LOCAL_FIRST_STAGE = (*LOCAL, "stages", 0)
 LOCAL_WAITING_STAGE = (*LOCAL, "stages", 2)
 LOCAL_DIAGNOSTIC_FAILURE = (*LOCAL, "stages", 4, "outcomes", 0)
-DENSE_LOCAL = ("parts", 0)
+DENSE_LOCAL = ("parts", 2)
 DENSE_FAILED_STAGE = (*DENSE_LOCAL, "stages", 0)
 DENSE_BLOCKING = (*DENSE_FAILED_STAGE, "outcomes", 2)
 
@@ -142,6 +149,15 @@ def _without_evidence(path: tuple[object, ...], *, blocking: bool) -> DocumentMu
         set_value((*path, "evidence_sha256"), None),
         set_value((*path, "blocking"), blocking),
     )
+
+
+def _dense_local_in_report_mode(document: dict) -> None:
+    """The UK local-area build's local part, run in report mode: its failed
+    stage stopped nothing."""
+
+    local = document["parts"][DENSE_LOCAL[1]]
+    local["run"]["mode"] = "report"
+    local["stopped_at"] = None
 
 
 def _stopped_uk_national_part(document: dict) -> None:
@@ -819,7 +835,10 @@ GAP_CASES = [
     pytest.param(
         "stage-status",
         UK_LOCAL,
-        set_value((*DENSE_FAILED_STAGE, "status"), "passed"),
+        all_of(
+            _dense_local_in_report_mode,
+            set_value((*DENSE_FAILED_STAGE, "status"), "passed"),
+        ),
         "a passed stage has no blocking outcome",
         id="passed-stage-with-blocking-outcome",
     ),
@@ -857,7 +876,7 @@ GAP_CASES = [
     pytest.param(
         "finished-part",
         UK_LOCAL,
-        set_value((*DENSE_LOCAL, "stages"), []),
+        all_of(_dense_local_in_report_mode, set_value((*DENSE_LOCAL, "stages"), [])),
         "a finished part has at least one stage",
         id="finished-part-in-report-mode-without-stages",
     ),
@@ -914,6 +933,7 @@ GAP_CASES = [
         "release-candidate-outcomes",
         UK_LOCAL,
         all_of(
+            _dense_local_in_report_mode,
             set_value((*DENSE_FAILED_STAGE, "status"), "passed"),
             set_value((*DENSE_BLOCKING, "blocking"), False),
         ),
@@ -940,7 +960,7 @@ GAP_CASES = [
     pytest.param(
         "stopped-at",
         UK_LOCAL,
-        set_value((*DENSE_LOCAL, "stopped_at"), "local.end"),
+        set_value((*DENSE_LOCAL, "run", "mode"), "report"),
         "only a run in enforce mode stops",
         id="stop-on-a-run-that-does-not-enforce",
     ),

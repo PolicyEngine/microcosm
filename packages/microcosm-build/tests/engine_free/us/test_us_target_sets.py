@@ -180,13 +180,20 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: stop binding beside the 2 Table 1.4 rows, and its 102 state rows and, in
 #: ``full``, 858 district rows move by the pair's factor. The age 0
 #: population row (chronicle#464, microcosm#1888) joins both surfaces.
-#: Measured again on 23 December 2026 (34,738 ``bea881165cf3`` and 6,458
-#: ``0e77d160e04c`` before): 87 national rows join both surfaces, and no
-#: earlier value moves. Aging model 1.4.0 changes the metadata of every aged
-#: row.
+#: Measured again for policyengine-us 2.239.23 (22 December 2026; 34,738
+#: ``bea881165cf3`` and 6,458 ``0e77d160e04c`` before): the engine encodes
+#: Oregon as an M-CHIP state from 2024, so Oregon's CHIP enrollment row stops
+#: binding in both surfaces. No other row moves.
+#: Measured again when that update joined microcosm#2297's fix (23 December
+#: 2026; ``8dabea77d5cb`` and ``961cbfaa6a6c`` before): the Medicaid row that
+#: stands in for Rhode Island carries its own state's name. No count or value
+#: moves, and the engine's move to 2.247.2 changes no row.
+#: Measured again when the 87 national rows of 23 December 2026 joined (34,737
+#: ``1dde64c64242`` and 6,457 ``7142c569e357`` before): no earlier value moves.
+#: Aging model 1.4.0 changes the metadata of every aged row.
 PINNED_NATIONAL = {
-    "full": (34_825, "83e1771a534a"),
-    "national_state": (6_545, "0a328c34252f"),
+    "full": (34_824, "83e1771a534a"),
+    "national_state": (6_544, "0a328c34252f"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -430,7 +437,8 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("cms_aca", "country"): 2,
     ("cms_aca", "state"): 153,
     ("cms_medicaid", "country"): 3,
-    ("cms_medicaid", "state"): 132,
+    # 132 before Oregon became an M-CHIP state (policyengine-us 2.239.23).
+    ("cms_medicaid", "state"): 131,
     ("cms_medicare", "country"): 1,
     ("federal_reserve", "country"): 1,
     ("hhs_acf_liheap", "country"): 1,

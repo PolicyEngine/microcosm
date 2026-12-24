@@ -84,6 +84,13 @@ class PeriodFrameStub:
     def link(self, name):
         raise KeyError(name)
 
+    def replace_tables(self):
+        """The adapter's frame. ``Frame.replace_tables`` called with no
+        arguments returns a frame over the same tables and records the
+        digests of their columns; the stub records none and is that frame."""
+
+        return self
+
 
 class SimulationStub:
     def __init__(self, values):

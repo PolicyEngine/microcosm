@@ -4,7 +4,10 @@ A UK check node runs inside ``run_graph``, which keeps its result and reuses
 it when a build resumes, so the node cannot stop the build itself. It runs
 its stage in a check run of its own that records the stage without stopping
 (:func:`run_stage_in_node`) and returns the stage's saved results as bytes,
-which the node stores as an artifact. After the graph the build hands those
+which the node stores as an artifact. A stage a node evaluated outside any
+check run, such as the UK source preflight whose key the dense solve's
+holds, is saved after the graph from its outcomes
+(:func:`saved_stage_from_outcomes`). After the graph the build hands those
 bytes to :func:`finish_part`, which carries them into the part's run and
 finishes it: that writes the part file and raises
 :class:`~microcosm.build.check_run.StageBlockedError` when a stage blocks.
@@ -25,6 +28,7 @@ from microcosm.build.check_run import StageResult, open_check_run
 from microcosm.build.gate_battery import (
     EvidenceContext,
     GateBinding,
+    GateOutcome,
     GatesManifest,
     ReducedBuild,
 )
@@ -35,6 +39,7 @@ __all__ = [
     "NODE_RUN_RELEASE_ID",
     "finish_part",
     "run_stage_in_node",
+    "saved_stage_from_outcomes",
     "saved_without_stages",
 ]
 
@@ -107,6 +112,59 @@ def run_stage_in_node(
         result = run.run_stage(stage, evidence, artifacts=artifacts)
         run.save()
         return result, save_path.read_bytes()
+
+
+def saved_stage_from_outcomes(
+    manifest: GatesManifest,
+    part: str,
+    stage: str,
+    outcomes: Iterable[GateOutcome],
+    *,
+    release_id: str,
+    release_candidate: bool,
+    reduced_build: ReducedBuild | None,
+    synthetic_smoke: bool,
+    conditions: Mapping[str, bool] | None,
+) -> bytes:
+    """``stage`` of ``part``, saved from outcomes evaluated elsewhere.
+
+    Records the outcomes in a run that records without stopping, evaluating
+    nothing (:meth:`~microcosm.build.check_run.CheckRun.record_stage`), and
+    returns the saved file's bytes, which :func:`finish_part` carries as it
+    carries a stage :func:`run_stage_in_node` saved.
+
+    Args:
+        manifest: The part's manifest (``part_manifest``).
+        part: The part's name.
+        stage: The stage, one of ``manifest``'s.
+        outcomes: The stage's outcomes: exactly its entries', each once.
+        release_id: The build the stage belongs to.
+        release_candidate, reduced_build, synthetic_smoke, conditions: The
+            settings of every run of the part, as the build states them.
+
+    Raises:
+        ValueError: The outcomes are not the stage's entries', or an outcome
+            does not resolve an entry ``manifest`` declares.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="microcosm-check-stage-") as folder:
+        save_path = Path(folder) / f"{stage}.json"
+        run = open_check_run(
+            manifest,
+            part,
+            release_id=release_id,
+            results_path=Path(folder) / f"{part}.check_results.json",
+            save_path=save_path,
+            release_candidate=release_candidate,
+            registry={},
+            reduced_build=reduced_build,
+            synthetic_smoke=synthetic_smoke,
+            conditions=conditions,
+            enforcing=False,
+        )
+        run.record_stage(stage, outcomes)
+        run.save()
+        return save_path.read_bytes()
 
 
 def saved_without_stages(

@@ -827,9 +827,11 @@ MONEY_READERS = {
     "be.encode.work": {PAY, NONFARM, FARM},
     PAY_COMPARISON: {PAY},
 }
-# Only the normalizer may read these. US rental income in this donor is about
-# three times its official total.
-BARRED_MONEY = {("person", "rental_income")}
+# Only the normalizer may read these from the population, so no node can copy them
+# on to the export. US rental income in this donor is about three times its official
+# total. The donor's extreme-gains records start at ordinary weights here, so the
+# Belgian total of realized capital gains means nothing.
+BARRED_MONEY = {("person", "rental_income"), ("person", "realized_capital_gains")}
 
 
 def money_node(money, resource=MONEY):
@@ -964,8 +966,10 @@ def check_money_inputs(graph, bindings, closure, mapping, money):
 
 
 def calibration_ancestors(graph):
-    """Each calibration node, and every node that runs before one.
+    """Each node that sets weights, and every node that runs before one.
 
+    A node sets weights if it is the calibration endpoint, runs a ``calibrate``
+    kernel or reweights a population under any kernel's name.
     A structural node waits for its base and for every node on it. Any other
     node waits for its population, for the artifacts it reads and for the nodes
     on that population that write a column it reads. A rewrite reads the column.
@@ -989,7 +993,9 @@ def calibration_ancestors(graph):
         return found | {version}
 
     waiting = {graph["endpoints"]["calibration"]} | {
-        name for name, row in rows.items() if row["kernel"].startswith("calibrate.")
+        name
+        for name, row in rows.items()
+        if row["kernel"].startswith("calibrate.") or row.get("structural") == "reweight"
     }
     ancestors = set()
     while waiting:

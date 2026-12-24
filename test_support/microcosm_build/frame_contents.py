@@ -6,7 +6,8 @@ each table's class, columns and their order, data types, values, row labels,
 column-index name and ``attrs`` (and, for a table that refuses columns it did
 not load, which ones), the weights, strata, mass log and metadata. It does
 not see how pandas splits a table into internal blocks, which a shallow copy
-keeps and a deep copy merges. :func:`h5_datasets_sha256` digests every group,
+keeps and a deep copy merges. :func:`table_contents_sha256` digests one table
+the same way. :func:`h5_datasets_sha256` digests every group,
 dataset and attribute of an HDF5 file: the stored blocks themselves, without
 the write times that make two writes of the same data differ in their bytes.
 
@@ -94,6 +95,15 @@ def frame_contents_sha256(frame: Frame) -> str:
     _update_series(digest, frame.strata)
     _update(digest, "mass_log", repr(tuple(frame.mass_log)))
     _update(digest, "metadata", repr(_plain(frame.metadata)))
+    return digest.hexdigest()
+
+
+def table_contents_sha256(table: pd.DataFrame) -> str:
+    """SHA-256 of what ``table`` holds, as :func:`frame_contents_sha256`
+    digests each table of a frame."""
+
+    digest = hashlib.sha256()
+    _update_table(digest, table)
     return digest.hexdigest()
 
 

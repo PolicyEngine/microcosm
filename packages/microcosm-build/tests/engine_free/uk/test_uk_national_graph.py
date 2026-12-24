@@ -487,7 +487,10 @@ def test_national_gates_evaluate_the_calibration_part_and_record_the_evidence(
         False,
         "report",
     )
-    assert part["run"]["conditions"] == {"uk_national_role": True}
+    assert part["run"]["conditions"] == {
+        "uk_national_role": True,
+        "uk_household_base_from_file": True,
+    }
     assert [row["stage"] for row in part["stages"]] == ["calibration.end"]
     assert report["artifact_permitted"] is True
     assert manifest.nodes[NATIONAL_GATES_NODE].receipt["outcome"] == "pass"
@@ -807,7 +810,7 @@ def _household_base_stage(tmp_path):
         save_path=tmp_path / "household_base" / "calibration.household_base.json",
         release_candidate=False,
         reduced_build=None,
-        conditions={"uk_national_role": True},
+        conditions={"uk_national_role": True, "uk_household_base_from_file": True},
         registry=passing_registry(manifest),
     )
 
@@ -835,7 +838,10 @@ def test_the_replay_records_both_calibration_stages(tmp_path, monkeypatch):
     for report in (payload, written):
         assert report["phases"] == ["calibration.household_base", "calibration.end"]
         assert set(report["gates"]) == set(uk_part_ids("calibration"))
-        assert report["conditions"] == {"uk_national_role": True}
+        assert report["conditions"] == {
+            "uk_national_role": True,
+            "uk_household_base_from_file": True,
+        }
         assert report["blocked_at_phase"] is None
         assert report["posture"] == "calibration_seam"
 
@@ -926,7 +932,10 @@ def test_uk_national_build_writes_its_part(tmp_path, monkeypatch):
         None,
     )
     assert part["run"]["mode"] == "enforce"
-    assert part["run"]["conditions"] == {"uk_national_role": True}
+    assert part["run"]["conditions"] == {
+        "uk_national_role": True,
+        "uk_household_base_from_file": True,
+    }
     assert [(row["stage"], row["status"]) for row in part["stages"]] == [
         ("calibration.household_base", "passed"),
         ("calibration.end", "passed"),

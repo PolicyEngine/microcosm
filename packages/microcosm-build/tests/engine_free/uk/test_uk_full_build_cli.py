@@ -883,31 +883,6 @@ def test_national_preparation_binds_a_one_clone_geography_first_spine(
     assert not (tmp_path / _CALIBRATION_PART_FILE).exists()
 
 
-def test_a_spine_request_keeps_its_roster_checks_before_the_graph(
-    tmp_path, monkeypatch
-):
-    """A local-area build on a spine request has no household-base file
-    before its graph composes one, so its roster check stays before the
-    graph in code (2.1 · 2 moves it). A household base read from a file is
-    checked by the household-base stage instead, so the early check no
-    longer reads its sidecar."""
-    pre_areas = ["frs_spine", "geographic_expand", "geographic_identity"]
-    monkeypatch.setattr(
-        cli,
-        "_spine_request_roster",
-        lambda: (pre_areas, {name: [] for name in pre_areas}),
-    )
-    with pytest.raises(ValueError, match="the spine request's stage roster lacks"):
-        cli._require_geography_first_spine(SimpleNamespace(input_h5=None))
-    unread = tmp_path / "no-such-household-base.h5"
-    assert (
-        cli._require_geography_first_spine(
-            SimpleNamespace(input_h5=unread, input_sidecar=None)
-        )
-        is None
-    )
-
-
 def test_candidate_clone_counts_are_dry_run_only(tmp_path):
     """Candidate clone counts plan a spine request per count, in a dry run only;
     on a bound spine, whose K is fixed, they are refused first (microcosm#931)."""
@@ -1002,7 +977,9 @@ def _packaged_sidecar_roster() -> dict:
     """The packaged spec's stages and kinds as sidecar fields (lists), with no
     geography block: the names a spine built on this code records, without the
     block its writer adds where the spine drew its areas."""
-    stages, operations = cli._spine_request_roster()
+    from microcosm.build.uk_runtime.spine_posture import spec_roster
+
+    stages, operations = spec_roster(load_country_spec("uk"))
     return {
         "stages": list(stages),
         "operations": {stage: list(kinds) for stage, kinds in operations.items()},
@@ -1277,129 +1254,6 @@ def test_a_bound_spine_is_checked_on_the_sidecar_it_authenticates(
     assert calls == []
 
 
-def test_a_spine_request_that_does_not_assign_areas_is_refused_before_it_is_read(
-    tmp_path, monkeypatch
-):
-    """``--spine-request``: the roster the request runs is checked, its stage
-    names and operation kinds only, before the request is parsed or its spine
-    composed; the request's spine has no sidecar block to read
-    (microcosm#931)."""
-    calls = _record_preparation(monkeypatch)
-    pre = _PRE_GEOGRAPHY_ROSTER
-    monkeypatch.setattr(
-        cli,
-        "_spine_request_roster",
-        lambda: (tuple(pre["stages"]), dict(pre["operations"])),
-    )
-    args = _request_arguments(tmp_path)
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_full_build(args)
-    message = str(refused.value)
-    assert message == _posture_refusal(pre, from_sidecar=False)
-    assert "the spine request's stage roster lacks:" in message
-    assert "geography block" not in message and "geography key" not in message
-    assert calls == []
-    # A geography-first roster passes; the preparation goes on to pin the
-    # ladder, its first input, and has parsed no request.
-    first = _without_geography(geography_first_sidecar_fields("frs_spine"))
-    monkeypatch.setattr(
-        cli,
-        "_spine_request_roster",
-        lambda: (tuple(first["stages"]), dict(first["operations"])),
-    )
-    with pytest.raises(_StandInStopError):
-        cli.prepare_full_build(args)
-    assert calls == ["_pin"]
-
-
-def test_a_spine_request_reads_its_roster_without_composing_a_graph(
-    tmp_path, monkeypatch
-):
-    """The real request-roster reader runs under the recording stand-ins, so a
-    reader that composed the spine graph to read its roster would be caught.
-    The packaged roster has every geography-first name (microcosm#931), so
-    the dense line accepts it and the preparation goes on to pin the ladder
-    before anything is read or composed."""
-    from microcosm.build.country_spec import load_country_spec
-    from microcosm.build.uk_runtime.spine_posture import roster_failures, spec_roster
-
-    stages, operations = spec_roster(load_country_spec("uk"))
-    assert roster_failures(stages, operations, from_sidecar=False) == ()
-    calls = _record_preparation(monkeypatch)
-    with pytest.raises(_StandInStopError):
-        cli.prepare_full_build(_request_arguments(tmp_path))
-    assert calls == ["_pin"]
-
-
-def test_a_spine_request_is_checked_again_on_the_spine_it_composes(
-    tmp_path, monkeypatch
-):
-    """The spine a request composes is the one the build runs, so its own
-    roster is checked again: a composed spine that lacks the area stages is
-    refused before the build reads it, though the roster read early passed."""
-    from microcosm.build.uk_runtime import graph as uk_graph
-    from microcosm.build.uk_runtime import spine_build
-
-    pin = cli._pin
-    calls = _record_preparation(monkeypatch)
-    first = _without_geography(geography_first_sidecar_fields("frs_spine"))
-    monkeypatch.setattr(
-        cli,
-        "_spine_request_roster",
-        lambda: (tuple(first["stages"]), dict(first["operations"])),
-    )
-    pre = _PRE_GEOGRAPHY_ROSTER
-    composed = SimpleNamespace(
-        graph=None,
-        kernels=None,
-        sources={},
-        stages=tuple(
-            SimpleNamespace(
-                stage=name,
-                operations=tuple(
-                    SimpleNamespace(kind=kind) for kind in pre["operations"][name]
-                ),
-            )
-            for name in pre["stages"]
-        ),
-    )
-    # Past the early check the ladder is pinned for real, and the request
-    # composes the stand-in spine.
-    monkeypatch.setattr(cli, "_pin", pin)
-    monkeypatch.setattr(
-        spine_build,
-        "parse_uk_spine_args",
-        lambda argv: SimpleNamespace(release_candidate=False),
-    )
-    monkeypatch.setattr(spine_build, "prepare_uk_spine_execution", lambda raw: composed)
-    monkeypatch.setattr(
-        uk_graph,
-        "uk_spine_endpoint",
-        lambda graph: pytest.fail("the build read a spine its roster check missed"),
-    )
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_full_build(_request_arguments(tmp_path))
-    assert str(refused.value) == _posture_refusal(pre, from_sidecar=False)
-    assert calls == []
-
-
-def test_a_spine_request_is_checked_on_the_packaged_roster_it_runs():
-    """No spine argument selects stages: a request runs the packaged UK spec's
-    whole roster, the one the spine build derives and composes, so the check
-    reads that spec's stage names and each stage's operation kinds."""
-    from microcosm.build.country_spec import load_country_spec
-    from microcosm.build.uk_runtime.spine_build import _uk_spine_stage_names
-
-    spec = load_country_spec("uk")
-    stages, operations = cli._spine_request_roster()
-    assert stages == tuple(stage.stage for stage in spec.sources.stages)
-    assert set(stages) == set(_uk_spine_stage_names(spec))
-    assert operations == {
-        stage.stage: tuple(operation.kind for operation in stage.operations)
-        for stage in spec.sources.stages
-    }
-
-
 def test_a_dense_build_on_a_spine_without_areas_fails_before_any_graph_runs(
     tmp_path, monkeypatch, capsys
 ):
@@ -1446,6 +1300,328 @@ def test_a_dense_build_on_a_spine_without_areas_fails_before_any_graph_runs(
     assert stopped.value.stopped_at == "calibration.household_base"
     assert stopped_line in str(stopped.value)
     assert not (tmp_path / "dry").exists()
+
+
+#: The lead of a local-area release candidate's refusal of its household base.
+_RELEASE_CANDIDATE_SPINE = (
+    "--release-candidate builds only on a release-candidate spine (microcosm#931): "
+)
+
+
+def _calibration_part(out: Path) -> dict:
+    """The calibration part file a local-area build writes under ``out``."""
+    (part,) = json.loads((out / f"{STEM}.calibration.check_results.json").read_text())[
+        "parts"
+    ]
+    return part
+
+
+def _outcome_statuses(part: dict) -> dict[str, str]:
+    return {
+        row["entry"]: row["status"]
+        for stage in part["stages"]
+        for row in stage["outcomes"]
+    }
+
+
+def test_a_release_candidate_on_a_non_release_household_base_is_a_failed_entry(
+    tmp_path, monkeypatch
+):
+    """``--input-h5`` with ``--release-candidate``: the build's check that a
+    release candidate's household base is a release's is entry
+    ``uk_local_household_base_release_candidate`` of stage
+    ``calibration.household_base`` (2.1 · 2), decided once the household base
+    is authenticated and before any graph is composed. A household base of
+    one clone that was not built as a release candidate fails it with the
+    refusal's own message, which names its K beside the doctrine's and its
+    posture, and the calibration part file is stopped at the stage."""
+    supports, _ = release_spine_supports(monkeypatch, tmp_path / "supports")
+    fields = geography_first_sidecar_fields("frs_spine")
+    calls, prepare = _bound_household_base_preparation(
+        tmp_path, monkeypatch, fields, "--release-candidate", *supports
+    )
+    failures = _local_household_base_stop(prepare)
+    assert set(failures) == {"uk_local_household_base_release_candidate"}
+    (message,) = failures["uk_local_household_base_release_candidate"]
+    assert message.startswith(_RELEASE_CANDIDATE_SPINE)
+    assert "its geographic clone count is K = 1, not the doctrine's K = 5" in message
+    assert "it was not built as a release candidate" in message
+    assert calls == []
+    part = _calibration_part(tmp_path / "out")
+    assert part["stopped_at"] == "calibration.household_base"
+    assert part["run"]["release_candidate"] is True
+    # Not a release candidate, the same household base passes the entry.
+    calls, prepare = _bound_household_base_preparation(tmp_path, monkeypatch, fields)
+    with pytest.raises(_StandInStopError):
+        prepare()
+    assert calls == ["bound_spine_graph"]
+
+
+def _composed_spine_request(monkeypatch, roster) -> list[str]:
+    """A spine request's preparation with its composed spine standing in:
+    ``roster`` (sidecar fields ``stages`` and ``operations``) is the composed
+    spine's, at the request's ``--n-clones`` (1 if it names none), and it
+    composes no geography block. The ladder is pinned for real, and the
+    committed Chronicle feed stands in with the request's pins, so the first
+    step after stage ``calibration.household_base`` that the recording
+    stand-ins hold is the full graph's composer (``uk_full_graph``)."""
+    from microcosm.build.uk_runtime import graph as uk_graph
+    from microcosm.build.uk_runtime import spine_build
+
+    pin = cli._pin
+    calls = _record_preparation(monkeypatch)
+    monkeypatch.setattr(cli, "_pin", pin)
+
+    def parse(argv):
+        clones = int(argv[argv.index("--n-clones") + 1]) if "--n-clones" in argv else 1
+        return SimpleNamespace(
+            n_clones=clones,
+            sample_fraction=1.0,
+            sample_seed=None,
+            smoke="--smoke" in argv,
+            release_candidate=False,
+        )
+
+    composed = SimpleNamespace(
+        graph=None,
+        kernels=None,
+        sources={},
+        stages=tuple(
+            SimpleNamespace(
+                stage=name,
+                operations=tuple(
+                    SimpleNamespace(kind=kind)
+                    for kind in roster["operations"].get(name, ())
+                ),
+            )
+            for name in roster["stages"]
+        ),
+        stage_names=tuple(roster["stages"]),
+        engine_identity="fixture",
+        frs_release=SimpleNamespace(time_period="2023"),
+        geography=None,
+    )
+    monkeypatch.setattr(spine_build, "parse_uk_spine_args", parse)
+    monkeypatch.setattr(spine_build, "prepare_uk_spine_execution", lambda raw: composed)
+    monkeypatch.setattr(
+        uk_graph,
+        "uk_spine_endpoint",
+        lambda graph: SimpleNamespace(population="uk.spine.population"),
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_uk_chronicle_feed",
+        lambda: SimpleNamespace(facts_sha256=PIN, manifest_sha256=PIN),
+    )
+    return calls
+
+
+def test_a_spine_request_decides_the_household_base_stage_in_the_preparation(
+    tmp_path, monkeypatch
+):
+    """``--spine-request``: stage ``calibration.household_base`` is decided in
+    the preparation on the roster of the spine the request composes, before
+    any graph is composed or run (2.1 · 2). A composed roster without the
+    area stages stops the preparation there: the roster entry's one failure
+    is the posture check's own refusal of a spine request's roster, and the
+    calibration part file under ``--out`` is stopped at the stage, with the
+    two checks of a household-base file not applicable. A geography-first
+    roster passes the stage, which is saved for the part the build finishes
+    after the graph, and the preparation goes on to compose its graph."""
+    from microcosm.build.check_run import StageBlockedError
+
+    pre = _PRE_GEOGRAPHY_ROSTER
+    calls = _composed_spine_request(monkeypatch, pre)
+    args = _request_arguments(tmp_path)
+    with pytest.raises(StageBlockedError) as stopped:
+        cli.prepare_full_build(args)
+    assert stopped.value.stopped_at == "calibration.household_base"
+    (result,) = stopped.value.results
+    assert result.blocking == ("uk_household_base_roster",)
+    refusal = _posture_refusal(pre, from_sidecar=False)
+    assert "the spine request's stage roster lacks:" in refusal
+    assert result.verdicts["uk_household_base_roster"].failures == (refusal,)
+    assert calls == []
+    part = _calibration_part(args.out)
+    assert part["stopped_at"] == "calibration.household_base"
+    assert part["run"]["conditions"] == {
+        "uk_household_base_from_file": False,
+        "uk_national_role": False,
+    }
+    statuses = _outcome_statuses(part)
+    for entry_id in (
+        "uk_household_base_spine_checks_passed",
+        "uk_household_base_isa_income_contract",
+    ):
+        assert statuses[entry_id] == "not_applicable"
+    first = _without_geography(geography_first_sidecar_fields("frs_spine"))
+    calls = _composed_spine_request(monkeypatch, first)
+    (tmp_path / "passing").mkdir()
+    passing = _request_arguments(tmp_path / "passing")
+    with pytest.raises(_StandInStopError):
+        cli.prepare_full_build(passing)
+    assert calls == ["uk_full_graph"]
+    saved = passing.out / ".check_runs" / "calibration.household_base.json"
+    (part,) = json.loads(saved.read_text())["parts"]
+    assert [stage["stage"] for stage in part["stages"]] == [
+        "calibration.household_base"
+    ]
+    assert part["stages"][0]["status"] == "passed"
+
+
+def test_a_spine_request_stopped_at_the_household_base_stage_writes_its_calibration_part(
+    tmp_path, monkeypatch, capsys
+):
+    """Through ``main``, a spine request whose composed roster does not assign
+    areas is stopped in its preparation by stage
+    ``calibration.household_base`` (2.1 · 2): the attempt closes failed, with
+    the stop as its message, as a refused household-base file does
+    (2.1 · 1), the calibration part file under ``--out`` is stopped at the
+    stage, and no graph is composed or run."""
+    from microcosm.build.logbook import load_spool_rows
+
+    monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
+    pre = _PRE_GEOGRAPHY_ROSTER
+    calls = _composed_spine_request(monkeypatch, pre)
+    monkeypatch.setattr(
+        cli, "run_graph", lambda *a, **k: pytest.fail("run_graph ran before the stop")
+    )
+    stopped_line = (
+        f"  - [uk_household_base_roster] {_posture_refusal(pre, from_sidecar=False)}"
+    )
+    args = _request_arguments(tmp_path)
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    assert cli.main([]) == 1
+    assert stopped_line in capsys.readouterr().err
+    failure = json.loads((args.out / "failure.json").read_text())
+    assert failure["error_type"] == "StageBlockedError"
+    assert stopped_line in failure["message"]
+    rows = load_spool_rows(args.out / "logbook-spool")
+    assert len(rows) == 1 and rows[0].disposition == "failed"
+    assert _calibration_part(args.out)["stopped_at"] == "calibration.household_base"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("request_arguments", "dense_arguments"),
+    [
+        pytest.param(("--smoke", "--n-clones", "1"), (), id="n-clones"),
+        pytest.param(
+            ("--smoke",),
+            ("--candidate-clone-counts", "1"),
+            id="candidate-clone-counts",
+        ),
+    ],
+)
+def test_a_spine_request_release_candidate_dry_run_is_still_refused(
+    tmp_path, monkeypatch, request_arguments, dense_arguments
+):
+    """A release candidate on a spine request at K = 1 was refused in a dry
+    run, before the graph, and still is (2.1 · 2): stage
+    ``calibration.household_base`` runs in the preparation, in a temporary
+    folder, and its release-candidate entry fails with the refusal's own
+    message, naming every failure; so does the same request planned over
+    candidate clone count 1. The dry run writes nothing under ``--out``."""
+    from microcosm.build.check_run import StageBlockedError
+
+    first = _without_geography(geography_first_sidecar_fields("frs_spine"))
+    calls = _composed_spine_request(monkeypatch, first)
+    args = _request_arguments(
+        tmp_path,
+        "--release-candidate",
+        "--dry-run",
+        *dense_arguments,
+        request_arguments=request_arguments,
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    with pytest.raises(StageBlockedError) as stopped:
+        cli.main([])
+    assert stopped.value.stopped_at == "calibration.household_base"
+    (result,) = stopped.value.results
+    assert result.blocking == ("uk_local_household_base_release_candidate",)
+    assert result.verdicts["uk_local_household_base_release_candidate"].failures == (
+        _RELEASE_CANDIDATE_SPINE
+        + "; ".join(
+            [
+                "its geographic clone count is K = 1, not the doctrine's K = 5",
+                "its FRS years are ['2024_25'], not the doctrine's "
+                "['2022_23', '2023_24', '2024_25']",
+                "it was not built as a release candidate",
+                "it records no geography binding (a spine that runs no area "
+                "draw writes none)",
+            ]
+        )
+        + ".",
+    )
+    assert calls == []
+    assert not args.out.exists()
+
+
+#: The parts a local-area build finishes after its graph, and their stages.
+_BUILD_PARTS = {
+    "calibration": ["calibration.household_base", "calibration.end"],
+    "national": ["national.preflight", "national.end"],
+    "local": ["local.end"],
+    "local_diagnostic": ["local_diagnostic.end"],
+}
+
+
+def test_uk_dense_build_writes_its_parts(tmp_path, monkeypatch):
+    """The local-area build finishes its four parts after the graph (2.1 · 2):
+    ``calibration`` with the household-base stage its preparation saved and
+    the calibrated check node's ``calibration.end``, ``national`` with the
+    source preflight's stage, recorded from its report's outcomes, and the
+    calibrated node's, ``local`` and ``local_diagnostic``. Each part file is
+    written beside the dataset, finished in a run that enforces, every stage
+    passed, and listed in the candidate manifest's outputs with its SHA-256
+    and size."""
+    pytest.importorskip("tables")
+    status, out = run_dense_main(tmp_path, monkeypatch)
+    assert status == 0
+    manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
+    for part, stages in _BUILD_PARTS.items():
+        path = out / f"{STEM}.{part}.check_results.json"
+        data = path.read_bytes()
+        assert manifest["outputs"][f"{part}_check_results"] == {
+            "path": str(out.resolve() / path.name),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "bytes": len(data),
+        }
+        (result,) = json.loads(data)["parts"]
+        assert result["part"] == part
+        assert (result["finished"], result["stopped_at"]) == (True, None)
+        assert result["run"]["mode"] == "enforce"
+        assert result["run"]["release_candidate"] is False
+        assert [stage["stage"] for stage in result["stages"]] == stages
+        assert {stage["status"] for stage in result["stages"]} == {"passed"}
+
+
+def test_dense_local_fit_failures_still_export(tmp_path, monkeypatch):
+    """The three local fit entries never stop the export
+    (``classify_full_gate_outcomes``): a full-sample build whose local fit
+    entries fail still exports its candidate, the gate report permitting the
+    artifact, while its local part file records the failures, stopped at
+    ``local.end`` in the part's run, which enforces (2.1 · 2)."""
+    from microcosm.build.uk_runtime.full_gates import _LOCAL_FIT_GATES
+
+    pytest.importorskip("tables")
+    failed = tuple(
+        (entry_id, "synthetic local fit failure")
+        for entry_id in sorted(_LOCAL_FIT_GATES)
+    )
+    _, out = run_dense_main(tmp_path, monkeypatch, failed=failed)
+    report = json.loads((out / cli.FULL_GATE_REPORT_FILENAME).read_text())
+    assert report["enforcement"]["artifact_permitted"] is True
+    manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
+    assert (out / Path(manifest["outputs"]["dataset"]["path"]).name).exists()
+    (local,) = json.loads((out / f"{STEM}.local.check_results.json").read_text())[
+        "parts"
+    ]
+    assert local["stopped_at"] == "local.end"
+    statuses = _outcome_statuses(local)
+    assert {entry_id: statuses[entry_id] for entry_id in _LOCAL_FIT_GATES} == {
+        entry_id: "failed" for entry_id in _LOCAL_FIT_GATES
+    }
 
 
 def test_the_full_build_samples_nothing_of_its_own():
@@ -1679,6 +1855,8 @@ def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
     )
     assert json.loads(path.read_text()) == report
     assert set(report["gates"]) == set(uk_part_ids("local"))
+    # The replay runs only on a build whose selection claims local fit.
+    assert report["conditions"] == {"uk_local_targets_selected": True}
     assert report["posture"] == "local_candidate"
     assert report["shippable"] is True
     failures: list[str] = []
@@ -1772,6 +1950,31 @@ def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
         is None
     )
     assert not path.exists()
+
+
+def test_a_filtered_build_lists_no_inapplicable_entry_as_failing(tmp_path, monkeypatch):
+    """A build without local targets records the three local fit entries
+    not_applicable; its candidate manifest neither lists them as failing nor
+    holds them in its local scope, as when the build left them out."""
+    pytest.importorskip("tables")
+    national_only = {
+        **support.SELECTION,
+        "selector": {"geography_levels": ["country"], "explicit": False},
+        "included": [{"name": "count", "period": 2025, "geography_level": "country"}],
+    }
+    monkeypatch.setattr(support, "SELECTION", national_only)
+    args = arguments(tmp_path)
+    assert cli.execute_full_build(prepared(tmp_path), args) == 0
+    manifest = json.loads((args.out / "rowwise_candidate_manifest.json").read_text())
+    local_fit_entries = {
+        "uk_local_area_support",
+        "uk_local_target_fit",
+        "uk_local_per_family_fit",
+    }
+    assert manifest["failing_gate_ids"] == []
+    assert manifest["local_gate_scope"] == sorted(
+        set(uk_part_ids("local")) - local_fit_entries
+    )
 
 
 def test_a_release_candidate_needs_local_targets(tmp_path):
@@ -4176,7 +4379,6 @@ def test_national_interrupt_records_a_discarded_row_and_re_raises(
 def test_dense_interrupt_records_a_discarded_row_and_re_raises(tmp_path, monkeypatch):
     """The dense line closes an interrupted attempt the same way."""
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
-    patch_certification(monkeypatch)
     args = arguments(tmp_path)
     build = prepared(tmp_path)
     monkeypatch.setattr(cli, "parse_args", lambda argv: args)
@@ -4915,7 +5117,9 @@ def test_a_gate_block_closes_the_staging_run_as_blocked(tmp_path, monkeypatch):
 def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkeypatch):
     """Refused before solving, the run closes ``blocked`` at ``national.preflight``
     with the refusing gate, and its Logbook receipts resolve in the preflight
-    gate document."""
+    gate document. The ``national`` part file records the refusal: the
+    preflight's outcomes, recorded from its report (2.1 · 2), stop the part
+    at that stage with the refusing entry failed."""
     pytest.importorskip("tables")
     gate = "uk_target_surface_local_default_2025"
     staging_dir = tmp_path / "staging-bundle"
@@ -4946,6 +5150,20 @@ def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkey
     assert receipt.endswith(f"#/stage_reports/0/outcomes/{index}")
     outcome = stage_report["outcomes"][index]
     assert outcome["id"] == gate and row.gate_verdicts[gate]["verdict"] == "failed"
+    (national,) = json.loads((out / f"{STEM}.national.check_results.json").read_text())[
+        "parts"
+    ]
+    assert (national["finished"], national["stopped_at"]) == (
+        True,
+        "national.preflight",
+    )
+    (preflight,) = [
+        stage for stage in national["stages"] if stage["stage"] == "national.preflight"
+    ]
+    failed = {
+        row["entry"] for row in preflight["outcomes"] if row["status"] == "failed"
+    }
+    assert failed == {gate}
 
 
 def _check_document(upstream: dict[str, list[str]], own: dict[str, list[str]]) -> dict:

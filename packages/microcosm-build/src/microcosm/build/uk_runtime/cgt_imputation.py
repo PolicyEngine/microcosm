@@ -168,6 +168,7 @@ __all__ = [
     "impute_uk_capital_gains_with_report",
     "summarize_uk_cgt_imputation",
     "uk_cgt_spine_stage_transform",
+    "uk_cgt_component_sum_columns",
     "uk_cgt_component_sum_income",
     "uk_cgt_policy_parameters",
     "uk_cgt_taxable_income_proxy",
@@ -419,6 +420,21 @@ def uk_cgt_component_sum_income(person: pd.DataFrame) -> np.ndarray:
             )
         total += values
     return total
+
+
+def uk_cgt_component_sum_columns(person: pd.DataFrame) -> list[str]:
+    """The columns of ``person`` that :func:`uk_cgt_component_sum_income` reads.
+
+    Every proxy component ``person`` holds, and the losses brought forward
+    where it holds them. A caller that sums the income of some of its rows
+    can select these columns of those rows; a component ``person`` lacks is
+    left for the sum to refuse by name.
+    """
+    return [
+        column
+        for column in (*UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS, LOSS_RELIEF_COLUMN)
+        if column in person.columns
+    ]
 
 
 def uk_cgt_taxable_income_proxy(

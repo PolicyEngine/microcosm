@@ -1232,10 +1232,11 @@ def build_catalogs() -> dict[str, Any]:
     # policyengine-us 2.180.7 (the two new state formula-owned flags are
     # model_simulated and never enter the pool input surface).
     # microcosm#776 adds years_since_us_entry to the catalog, and
-    # microcosm#2173 the federal pension subset. The two Lifetime Learning
-    # facts (microcosm#253) make 186.
-    if len(seen) != 186:
-        raise ValueError(f"Closed US catalog must contain 186 keys, got {len(seen)}.")
+    # microcosm#2173 the federal pension subset. 185 adds
+    # takes_up_part_d_lis_if_eligible on policyengine-us 2.239.23. The two
+    # Lifetime Learning facts (microcosm#253) make 187.
+    if len(seen) != 187:
+        raise ValueError(f"Closed US catalog must contain 187 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

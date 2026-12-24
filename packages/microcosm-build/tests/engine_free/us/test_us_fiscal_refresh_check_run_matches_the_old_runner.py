@@ -4,7 +4,7 @@
 ``us_national_check_outcomes_before_stage_by_stage.json`` holds what the
 national tool's old runner decided for each national entry, in each of several
 cases, with the stand-in check functions of
-``test_support/microcosm_build/us_gate_shadow.py``, and what each place of the
+``test_support/microcosm_build/us_tool_checks.py``, and what each place of the
 build got back. These tests run the same cases through the tool's
 ``run_stage`` places, with the degraded-mode rule ``_main`` uses, and compare
 each entry's status, failure lines, details, reduced-build record, whether it
@@ -29,12 +29,6 @@ import pytest
 from microcosm.build.check_run import StageBlockedError, current_check_run
 from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
 from microcosm.diagnostics.check_results import CheckResultsV1
-from test_support.microcosm_build.us_gate_shadow import (
-    gate_namespace,
-    load_us_gate_tool,
-    stage_places_in_call_order,
-    stand_in_gates,
-)
 from test_support.microcosm_build.us_national_gate_battery import (
     NATIONAL_END_STAGE,
     NATIONAL_LAST_STAGE_BEFORE_THE_SOLVE,
@@ -48,6 +42,12 @@ from test_support.microcosm_build.us_national_gate_battery import (
     us_national_entries,
     us_national_part_stages,
     waits_for_the_end,
+)
+from test_support.microcosm_build.us_tool_checks import (
+    gate_namespace,
+    load_us_gate_tool,
+    stage_places_in_call_order,
+    stand_in_gates,
 )
 
 _RECORDED = json.loads(

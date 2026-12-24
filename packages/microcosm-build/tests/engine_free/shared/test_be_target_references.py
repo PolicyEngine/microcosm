@@ -71,6 +71,11 @@ from microcosm.build.transport.target_kernels import (
     parse_reference_document,
 )
 from microcosm.frame.transport import quantile_map
+from test_support.microcosm_build.be_comparisons import (
+    COMPARED_FILES,
+    permitted_comparisons,
+    switched_on_spec,
+)
 from test_support.paths import paths_for
 from tools import generate_be_target_references as generator
 
@@ -196,10 +201,31 @@ def _documents():
 
 
 def _graph_reference_resources(spec):
+    """The reference files that the graph selects.
+
+    A comparison node after the fit names the digest of the file it compares, and
+    that doesn't count. Any other selection of the file does. This sees no rows
+    that a node carries as text: test_be_decided_rows does.
+    """
+
     resources = spec["resources"]
+    permitted = permitted_comparisons(spec)
+    nodes = [
+        {
+            **node,
+            "params": {
+                name: value
+                for name, value in node["params"].items()
+                if name != "references_sha256"
+            },
+        }
+        if node["id"] in permitted
+        else node
+        for node in resources["transport_graph"]["nodes"]
+    ]
     selected = {
         selection["resource"].removesuffix(".json")
-        for selection in _declared_resource_selections(resources["transport_graph"])
+        for selection in _declared_resource_selections({"nodes": nodes})
     }
     return {
         name: resources[name]
@@ -1059,8 +1085,17 @@ def test_ageing_receipts_adopt_the_method_but_not_each_series():
     }
 
 
-def test_reference_sets_are_separated():
-    spec = load_transport_spec(_SPEC)
+_STATES = {
+    "packaged": lambda: load_transport_spec(_SPEC),
+    "compared": switched_on_spec,
+}
+
+
+@pytest.mark.parametrize("state", _STATES)
+def test_reference_sets_are_separated(state):
+    """Holds as packaged, and with the pay rows and both comparisons on."""
+
+    spec = _STATES[state]()
     references = _graph_reference_resources(spec)
     assert references.keys() == {
         "mass_references",
@@ -1450,6 +1485,58 @@ def test_role_mutants_are_caught(mutant, kind):
         node["params"]["probe"] = {"resource": SETS[reference_set]}
     violations = _role_violations(documents, _graph_reference_resources(spec))
     assert [violation[0] for violation in violations] == [kind]
+
+
+def _graph_node(spec, node_id):
+    (node,) = (
+        node
+        for node in spec["resources"]["transport_graph"]["nodes"]
+        if node["id"] == node_id
+    )
+    return node
+
+
+@pytest.mark.parametrize("state", _STATES)
+@pytest.mark.parametrize("encoding", ["json", "sha256"])
+@pytest.mark.parametrize("node_id", ["be.facts.precal", "be.calibrate"])
+@pytest.mark.parametrize("resource", COMPARED_FILES.values())
+def test_a_calibration_node_that_selects_a_compared_file_is_caught(
+    state, encoding, node_id, resource
+):
+    spec = _STATES[state]()
+    params = _graph_node(spec, node_id)["params"]
+    params["compared"] = {"resource": resource, "path": [], "encoding": encoding}
+    references = _graph_reference_resources(spec)
+    assert _role_violations(_documents(), references) == [("graph_read", resource)]
+
+
+@pytest.mark.parametrize("population", ["be.open", "be.central"])
+@pytest.mark.parametrize(("node_id", "resource"), COMPARED_FILES.items())
+def test_a_comparison_node_before_the_fit_is_caught(node_id, resource, population):
+    spec = switched_on_spec()
+    _graph_node(spec, node_id)["population"] = population
+    references = _graph_reference_resources(spec)
+    assert _role_violations(_documents(), references) == [("graph_read", resource)]
+
+
+@pytest.mark.parametrize(("node_id", "resource"), COMPARED_FILES.items())
+def test_a_comparison_node_selects_only_its_digest(node_id, resource):
+    spec = switched_on_spec()
+    params = _graph_node(spec, node_id)["params"]
+    params["more"] = {"resource": resource, "path": [], "encoding": "json"}
+    references = _graph_reference_resources(spec)
+    assert _role_violations(_documents(), references) == [("graph_read", resource)]
+
+
+@pytest.mark.parametrize(("node_id", "resource"), COMPARED_FILES.items())
+@pytest.mark.parametrize("rows", [[], {}, None])
+def test_a_comparison_node_without_rows_is_caught(node_id, resource, rows):
+    spec = switched_on_spec()
+    params = _graph_node(spec, node_id)["params"]
+    carried = json.loads(params["references"])
+    params["references"] = json.dumps({**carried, "target_references": rows})
+    references = _graph_reference_resources(spec)
+    assert _role_violations(_documents(), references) == [("graph_read", resource)]
 
 
 def test_compared_rows_keep_their_series_and_periods():

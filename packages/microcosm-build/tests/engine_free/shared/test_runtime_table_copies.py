@@ -10,10 +10,11 @@ does an entry whose function no longer copies.
 - The two US lists hold functions that stay as they are, each with the reason:
   those that call ``Frame`` and those that copy a table. A function that may do
   one may not start to do the other.
-- The UK waiting list holds functions that still copy, under the conversion
-  that removes each copy. A conversion deletes its functions from the list.
 - The UK kept list holds functions whose ``Frame`` call stays, each with the
-  reason. One that also copies a table is on the waiting list for that copy.
+  reason. No UK function copies a whole table, and no other calls ``Frame``.
+
+The UK tools that people run by hand on a built frame
+(``_UK_TOOLS_SHARING_COLUMNS``) copy no whole table and call no ``Frame``.
 """
 
 from __future__ import annotations
@@ -138,58 +139,6 @@ _UK_TABLE_NAMES = {
     "spi_support.fill_support_channel_from_source": "frame",
 }
 
-#: UK functions that still copy, under the conversion that removes the copies.
-_UK_WAITING: dict[str, frozenset[str]] = {
-    "row-adding and geography steps": frozenset(
-        {
-            "cgt_residential_split.split_cgt_residential_households",
-            "cgt_structure.anchor_cgt_incidence",
-            "cgt_structure.clone_cgt_incidence",
-            "cgt_support.split_cgt_support_households",
-            "geographic_expand._with_source_year_and_key",
-            "geographic_identity.key_uk_households_by_clone_path",
-            "geography_ladder.derive_uk_ladder_locations",
-            "high_value_home_support._with_tables",
-            "high_value_home_support.split_high_value_support_households",
-            "rowwise_geography._prepare_households",
-            "rowwise_geography.assign_household_geography",
-            "rowwise_geography.clone_entity_frame",
-            "spi_band_donors.stack_spi_income_band_donors",
-            "spine_council_tax.localise_uk_spine_council_tax",
-            "spine_geography._with_household",
-            "spine_geography.assign_uk_spine_areas",
-            "spine_geography.assign_uk_spine_brmas",
-            "spine_geography.flag_uk_spine_rfdr",
-            "spine_geography.place_uk_copies",
-            "spine_geography.resolve_uk_spine_local_authorities",
-            "spine_private_rent.localise_uk_spine_private_rents",
-        }
-    ),
-    "calibration, its reports and the UK tools": frozenset(
-        {
-            "council_tax_collection_check.with_council_tax_after_reduction",
-            "full_build_cli._materialize_size_checkpoint",
-            "full_measure._engine_block_frames",
-            "graph_calibration.restore_uk_graph_result",
-            "graph_national.decode_national_result",
-            "graph_national.national_result_from_manifest",
-            "graph_terminal.UKFullGateKernel.run",
-            "hmrc_calibration._person_with_interest_outside_isas",
-            "hmrc_calibration.materialize_uk_hmrc_calibration_frame",
-            "ledger_targets.UKFrameTargetAdapter.__init__",
-            "ledger_targets.UKFrameTargetAdapter.to_frame",
-            "local_rowwise.finish_uk_full_solve",
-            "measure_simulation._engine_scratch_frame",
-            "national_calibration.CalibrationFrameAdapter.__init__",
-            "national_calibration.CalibrationFrameAdapter.prepared_frame",
-            "national_calibration.CalibrationFrameAdapter.restore",
-            "rowwise_dataset.apply_uk_source_lineage_modulus",
-            "rowwise_dataset.clone_uk_dataset_tables_with_rowwise_geography",
-            "rowwise_dataset.expand_uk_geographic_pool",
-        }
-    ),
-}
-
 #: UK functions whose ``Frame`` call stays, and why.
 _UK_KEPT = {
     "cgt_calibration.materialize_uk_cgt_calibration_frame": (
@@ -235,12 +184,11 @@ def test_us_runtime_copies_a_whole_table_only_where_listed() -> None:
     assert found == listed, _difference(found, listed)
 
 
-def test_uk_runtime_copies_whole_tables_only_where_listed() -> None:
+def test_uk_runtime_copies_no_whole_table() -> None:
     found = scan_package(_RUNTIME_PARENT / "uk_runtime", table_names=_UK_TABLE_NAMES)
     copying = (found.calling_frame - set(_UK_KEPT)) | found.copying_a_table
-    waiting = set().union(*_UK_WAITING.values())
 
-    assert copying == waiting, _difference(copying, waiting)
+    assert not copying, _difference(copying, set())
 
 
 def test_each_kept_uk_function_still_calls_the_frame_constructor() -> None:
@@ -249,10 +197,22 @@ def test_each_kept_uk_function_still_calls_the_frame_constructor() -> None:
     assert set(_UK_KEPT) <= found, _difference(found, found | set(_UK_KEPT))
 
 
-def test_each_uk_function_waits_for_one_conversion() -> None:
-    entries = [function for functions in _UK_WAITING.values() for function in functions]
+#: The UK tools people run by hand on a built frame, which share its columns
+#: too.
+_UK_TOOLS_SHARING_COLUMNS = (
+    "emit_uk_brma_distribution",
+    "preflight_uk_frame_linkage",
+    "verify_uk_identity_stability",
+)
 
-    assert sorted(entries) == sorted(set(entries))
+
+@pytest.mark.parametrize("tool", _UK_TOOLS_SHARING_COLUMNS)
+def test_the_uk_tools_copy_no_whole_table(tool: str) -> None:
+    source = paths_for("microcosm-build").repository / "tools" / f"{tool}.py"
+    found = scan_module(ast.parse(source.read_text(encoding="utf-8")), tool)
+    copying = found.calling_frame | found.copying_a_table
+
+    assert not copying, _difference(copying, set())
 
 
 # ---------------------------------------------------------------------------

@@ -101,8 +101,9 @@ engine pre-pass by
 :mod:`~microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up`, ACA
 take-up and the Marketplace plan ratio after one more by
 :mod:`~microcosm.build.us_runtime.acs_local_aca_take_up` (microcosm#1720),
-and Early Head Start and the rest still ship at the engine default
-(microcosm#1022); the gate here does not grade them.
+and the rest still ship at the engine default (microcosm#1022). Early Head
+Start's flag is not stored either, and from policyengine-us 2.239.23 a dataset
+without it pays no Early Head Start. The gate here does not grade them.
 
 The gate's own thresholds (the discretionary and Head Start share factors
 and the Medicare share floor at 65+) are the take-up entry's in
