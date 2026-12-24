@@ -359,6 +359,10 @@ def corrected_map(rows: list[dict], mean: float, median: float) -> dict:
         "pareto_alpha": tail,
         "printed_mean_nis_a_month": mean,
         "printed_median_nis_a_month": median,
+        # The name is misleading, and the plan is committed, so it stays. This
+        # is the mean with even bands (power 1) AND round two's cut at the
+        # median. Round one's own map had no such cut: ``explain.py`` gives its
+        # implied mean and the mean its earners had.
         "round_one_mean_nis_a_month": (12 * mean + gap(1.0)) / 12,
     }
 

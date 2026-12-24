@@ -26,6 +26,8 @@ CELL = (
     "source_households",
     "effective_source_households",
     "largest_source_share",
+    "largest_source_wage_share",
+    "wage_contribution_cv",
     "share_of_families",
     "mean_parents_wages_nis_a_month",
 )

@@ -82,6 +82,7 @@ def main() -> None:
     parser.add_argument("--run", required=True)
     parser.add_argument("--share", type=float, default=1.0)
     args = parser.parse_args()
+    donor.refuse_repo(args.cache)
     import torch
 
     torch.set_num_threads(4)
@@ -257,7 +258,9 @@ def main() -> None:
         path = args.cache / f"sample-fit-{args.run}.json"
     else:
         path = donor.HERE.parent / "outputs" / f"fit-{args.run}.json"
-        np.savez(args.cache / f"weights-{args.run}.npz", weights=weights, start=start)
+        name = f"weights-{args.run}.npz"
+        np.savez(args.cache / name, weights=weights, start=start)
+        donor.bind(args.cache, name, plan["donor"]["sha256"])
     path.write_text(json.dumps(out, indent=1, default=float) + "\n")
     print(path)
     print(json.dumps(gates, indent=1, default=float))

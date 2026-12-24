@@ -3,8 +3,8 @@
 It reads the cached donor and the saved weights of the first-round fits and
 writes ``outputs/explanations.json``: likely repeat interviews among large
 families, the share of large families in the donor and in Israel, the weight
-ratio without them, and the held-out wage bands that the wage map and the
-fitted wage totals force between them. It runs no fit.
+ratio without them, and a decomposition of the held-out wage bands' errors
+that holds fixed the band means of one fit. It runs no fit.
 
     python explain.py --cache <folder outside the repository>
 """
@@ -94,6 +94,19 @@ def repeats(data: dict) -> list[dict]:
     return rows
 
 
+def implied_mean(rows: list[dict], alpha: float) -> float:
+    """The monthly mean of round one's map: even inside a band, then Pareto."""
+
+    whole = sum(row["share_percent"] for row in rows)
+    means = [(row["lower"] + row["upper"]) / 2 for row in rows[:-1]]
+    means.append(rows[-1]["lower"] * alpha / (alpha - 1))
+    return (
+        sum(row["share_percent"] * m for row, m in zip(rows, means, strict=True))
+        / whole
+        / 12
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
@@ -106,7 +119,8 @@ def main() -> None:
     )
     wage, receipt = donor.map_wages(data, start, plan)
     source = data["hh_source"]
-    with np.load(args.cache / "weights-no_cap.npz") as stored:
+    saved = donor.verify_cache(args.cache, "weights-no_cap.npz")
+    with np.load(saved) as stored:
         fitted = stored["weights"]
 
     largest = np.zeros(source.max() + 1, dtype=int)
@@ -158,7 +172,7 @@ def main() -> None:
         total = value[f"wages.{sex}"]
         bands[sex] = {
             "held_out_band": held,
-            "error_forced_by_the_fitted_wage_total": (total - needed)
+            "error_if_the_other_bands_fit_at_these_means": (total - needed)
             / held_mean
             / held_count
             - 1,
@@ -182,10 +196,23 @@ def main() -> None:
         "no_cap_weight_over_median": ratio,
         "wage_map": {
             "mean_at_start_nis_a_month": receipt["mean_nis_a_month"],
+            "mean_the_map_implies_nis_a_month": implied_mean(
+                plan["wage_bands_nis_a_year"], receipt["pareto_alpha"]
+            ),
+            "implied_mean_note": "Each band's printed share times its midpoint, "
+            "with the fitted Pareto tail's mean for the open band. The mean at "
+            "start is what the file's earners gave.",
             "published_mean_nis_a_month": 12511,
             "published_source": "National Insurance Institute, survey 326, table 33",
         },
-        "held_out_wage_bands": bands,
+        "held_out_wage_bands": {
+            "note": "A conditional decomposition, not a test of cause. It takes "
+            "every band's mean wage from the finished no_cap fit, the held-out "
+            "band's included, sets the other bands to their published counts, "
+            "and solves the wage total for the held-out band. Other weights "
+            "would give other means.",
+            **bands,
+        },
     }
     path = donor.HERE.parent / "outputs" / "explanations.json"
     path.write_text(json.dumps(out, indent=1, default=float) + "\n")

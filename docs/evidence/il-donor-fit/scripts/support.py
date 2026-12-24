@@ -42,6 +42,7 @@ def main() -> None:
             }
         )
     receipt = json.loads((args.cache / "receipt.json").read_text())
+    receipt.pop("cache_sha256")
     children = data["u_children"]
     lone = {}
     for year in np.unique(data["p_year"]):

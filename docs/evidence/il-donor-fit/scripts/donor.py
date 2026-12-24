@@ -73,8 +73,127 @@ FAMILY_RULE = BenefitUnitRule(
 )
 
 
+#: Family types. Each family has exactly one.
+SINGLE, COUPLE, COUPLE_MINOR, LONE_MINOR, COUPLE_GROWN, LONE_GROWN = range(6)
+
+
 def load_plan() -> dict:
     return json.loads(PLAN.read_text())
+
+
+def file_sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def verify_donor(path: Path, plan: dict) -> str:
+    """The donor's SHA-256, after checking it against New Zealand's pin."""
+
+    if path.stat().st_size != plan["donor"]["size_bytes"]:
+        raise SystemExit("The donor's size differs from New Zealand's pin.")
+    digest = file_sha256(path)
+    if digest != plan["donor"]["sha256"]:
+        raise SystemExit("The donor's SHA-256 differs from New Zealand's pin.")
+    return digest
+
+
+def refuse_repo(cache: Path) -> None:
+    """Stop if the cache is the repository's folder or anything under it."""
+
+    if cache.resolve().is_relative_to(HERE.parents[3]):
+        raise SystemExit("The cache holds donor records: put it outside the repo.")
+
+
+def bind(cache: Path, name: str, digest: str, extra: dict | None = None) -> dict:
+    """Record a cached file's SHA-256 beside that of the verified donor."""
+
+    path = cache / "receipt.json"
+    receipt = extra if extra is not None else json.loads(path.read_text())
+    if receipt["donor_sha256"] != digest:
+        raise SystemExit("The cache comes from another donor: build it again.")
+    receipt.setdefault("cache_sha256", {})[name] = file_sha256(cache / name)
+    path.write_text(json.dumps(receipt, indent=1) + "\n")
+    return receipt
+
+
+def verify_cache(cache: Path, name: str) -> Path:
+    """The cached file, after checking it came from the pinned donor."""
+
+    receipt = json.loads((cache / "receipt.json").read_text())
+    if receipt["donor_sha256"] != load_plan()["donor"]["sha256"]:
+        raise SystemExit("The cache doesn't come from New Zealand's pinned donor.")
+    if receipt.get("cache_sha256", {}).get(name) != file_sha256(cache / name):
+        raise SystemExit(f"{name} isn't the file built from the pinned donor.")
+    return cache / name
+
+
+def build_families(concept: pd.DataFrame, homes: pd.DataFrame) -> dict:
+    """Families, each with one type and with every child in one family.
+
+    A child under 18 belongs to the family the shared builder puts them in. A
+    grown child, 18 or over, counts for the family of the first parent they
+    live with, the builder's own rule for a minor whose parents live apart.
+    The youngest assigned child sets the type: under 18 first, then grown.
+    """
+
+    units, membership = build_benefit_units(concept, homes, FAMILY_RULE)
+    unit = pd.Index(units["family_id"]).get_indexer(membership)
+    index = pd.Index(concept["person_id"])
+    age = concept["age"].to_numpy(float)
+    partner = reciprocal_partner_rows(concept, homes)
+    child = (
+        (age < 18)
+        & (membership.to_numpy() != concept["person_id"].to_numpy())
+        & (partner < 0)
+    )
+    # The head's partner sits in the head's family; no other partner pair can.
+    head = index.get_indexer(units["family_head_person_id"])
+    couple = partner[head] >= 0
+    children = np.bincount(unit[child], minlength=len(units))
+
+    parent = np.full(len(concept), -1)
+    named = np.zeros(len(concept), dtype=bool)
+    grown_named = np.zeros(len(units), dtype=bool)
+    for column in ("parent_2_person_id", "parent_1_person_id"):
+        rows = np.flatnonzero(concept[column].notna().to_numpy())
+        parent[rows] = index.get_indexer(concept[column].iloc[rows].to_numpy(np.int64))
+        named[parent[rows]] = True
+        grown_named[unit[parent[rows[age[rows] >= 18]]]] = True
+    grown = (age >= 18) & (parent >= 0)
+    has_grown = np.bincount(unit[parent[grown]], minlength=len(units)) > 0
+    own_family = (partner >= 0) | (children[unit] > 0)
+    has_unattached = (
+        np.bincount(unit[parent[grown & ~own_family]], minlength=len(units)) > 0
+    )
+    kind = np.select(
+        [
+            couple & (children > 0),
+            children > 0,
+            couple & has_grown,
+            has_grown,
+            couple,
+        ],
+        [COUPLE_MINOR, LONE_MINOR, COUPLE_GROWN, LONE_GROWN, COUPLE],
+        SINGLE,
+    )
+    return {
+        "units": units,
+        "unit": unit,
+        "head": head,
+        "child": child,
+        "children": children,
+        "couple": couple,
+        "kind": kind,
+        "parent": parent,
+        # The rest is for ``family_fault.py``. No total uses it. A grown child
+        # names the head or partner as either parent; the family has a grown
+        # child with no partner or children of their own; and the first
+        # version's flag, anyone at home of any age naming the head or partner.
+        "grown_named": grown_named,
+        "has_unattached": has_unattached,
+        "named_as_parent": named[head] | np.where(couple, named[partner[head]], False),
+        "partner": partner,
+    }
 
 
 def read_donor(path: Path, chunk: int = 60_000) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -96,13 +215,8 @@ def read_donor(path: Path, chunk: int = 60_000) -> tuple[pd.DataFrame, pd.DataFr
 
 
 def build_cache(donor: Path, cache: Path) -> dict:
-    plan = load_plan()
-    if donor.stat().st_size != plan["donor"]["size_bytes"]:
-        raise SystemExit("The donor's size differs from New Zealand's pin.")
-    with donor.open("rb") as handle:
-        digest = hashlib.file_digest(handle, "sha256").hexdigest()
-    if digest != plan["donor"]["sha256"]:
-        raise SystemExit("The donor's SHA-256 differs from New Zealand's pin.")
+    refuse_repo(cache)
+    digest = verify_donor(donor, load_plan())
     person, household = read_donor(donor)
     staged = _donor_extras(person, household)
     concept = pd.DataFrame(
@@ -120,25 +234,8 @@ def build_cache(donor: Path, cache: Path) -> dict:
             "reference_person_id": staged["reference_person_id"],
         }
     )
-    units, membership = build_benefit_units(concept, homes, FAMILY_RULE)
-    unit = pd.Index(units["family_id"]).get_indexer(membership)
-    person_index = pd.Index(concept["person_id"])
-    child = (concept["age"].to_numpy(float) < 18) & (
-        membership.to_numpy() != concept["person_id"].to_numpy()
-    )
-    partner = reciprocal_partner_rows(concept, homes)
-    # The head's partner sits in the head's family; no other partner pair can.
-    head = person_index.get_indexer(units["family_head_person_id"])
-    child &= partner < 0
-    couple = partner[head] >= 0
-    children = np.bincount(unit[child], minlength=len(units))
-    named = np.zeros(len(concept), dtype=bool)
-    for column in ("parent_1_person_id", "parent_2_person_id"):
-        present = concept[column].notna().to_numpy()
-        named[person_index.get_indexer(concept[column][present].to_numpy(np.int64))] = (
-            True
-        )
-    child_at_home = named[head] | np.where(couple, named[partner[head]], False)
+    family = build_families(concept, homes)
+    units = family["units"]
     home = pd.Index(household["household_id"])
     source, _ = pd.factorize(staged["source_household_ids"], sort=False)
     arrays = {
@@ -146,8 +243,8 @@ def build_cache(donor: Path, cache: Path) -> dict:
         "hh_clone": (staged["support_strata"] == "us:puf_tax_detail"),
         "hh_design_us": staged["weights"],
         "p_hh": home.get_indexer(person["person_household_id"]),
-        "p_unit": unit,
-        "p_child": child,
+        "p_unit": family["unit"],
+        "p_child": family["child"],
         "p_age": person["age"].to_numpy(float),
         "p_female": person["is_female"].to_numpy(bool),
         "p_wage_usd": person["employment_income_before_lsr"].to_numpy(float),
@@ -162,9 +259,12 @@ def build_cache(donor: Path, cache: Path) -> dict:
         .sum(axis=1),
         "p_year": person["source_year"].to_numpy(int),
         "u_hh": home.get_indexer(units["family_household_id"]),
-        "u_children": children,
-        "u_couple": couple,
-        "u_child_at_home": child_at_home,
+        "u_children": family["children"],
+        "u_couple": family["couple"],
+        "u_kind": family["kind"],
+        "u_named_as_parent": family["named_as_parent"],
+        "u_grown_named": family["grown_named"],
+        "u_has_unattached": family["has_unattached"],
     }
     cache.mkdir(parents=True, exist_ok=True)
     np.savez(cache / "donor.npz", **arrays)
@@ -189,8 +289,7 @@ def build_cache(donor: Path, cache: Path) -> dict:
         },
         "family_rule": FAMILY_RULE.to_dict(),
     }
-    (cache / "receipt.json").write_text(json.dumps(receipt, indent=1) + "\n")
-    return receipt
+    return bind(cache, "donor.npz", digest, receipt)
 
 
 def load_cache(
@@ -198,7 +297,7 @@ def load_cache(
 ) -> dict[str, np.ndarray]:
     """The cached arrays, or those of a random share of source households."""
 
-    with np.load(cache / "donor.npz") as stored:
+    with np.load(verify_cache(cache, "donor.npz")) as stored:
         data = {name: stored[name] for name in stored.files}
     if share >= 1:
         return data
@@ -324,8 +423,6 @@ def main() -> None:
     parser.add_argument("--donor", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     args = parser.parse_args()
-    if HERE.parents[3] in args.cache.resolve().parents:
-        raise SystemExit("The cache holds donor records: put it outside the repo.")
     print(json.dumps(build_cache(args.donor, args.cache), indent=1))
 
 

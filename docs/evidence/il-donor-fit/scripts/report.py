@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import donor
+import measures
 
 OUT = donor.HERE.parent / "outputs"
 CELLS = {
@@ -142,10 +143,6 @@ def main() -> None:
         for cell in fit["families_by_children_and_wages"]:
             if cell["children"] not in ("4", "5", "6+", "7+"):
                 continue
-            thin = (
-                cell["effective_source_households"] < limits["cell_ess_min"]
-                or cell["largest_source_share"] > limits["cell_single_donor_share_max"]
-            )
             rows.append(
                 [
                     f"{cell['children']}: {CELLS[cell['cell']]}",
@@ -153,7 +150,7 @@ def main() -> None:
                     f"{cell['effective_source_households']:,.0f}",
                     f"{cell['share_of_families']:.1%}",
                     f"{cell['mean_parents_wages_nis_a_month']:,.0f}",
-                    "too few" if thin else "enough",
+                    "enough" if measures.enough([cell], limits) else "too few",
                 ]
             )
         lines += table(
@@ -163,7 +160,7 @@ def main() -> None:
                 "Effective",
                 "Share of these families",
                 "Mean parents' wages, NIS a month",
-                "NZ cell floor",
+                "NZ cell limits",
             ],
             rows,
         )

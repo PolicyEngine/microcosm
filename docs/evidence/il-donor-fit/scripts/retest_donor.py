@@ -17,7 +17,6 @@ import numpy as np
 import pandas as pd
 
 from microcosm.frame.transport import _donor_extras, _drop_two_person_parent_cycles
-from microcosm.frame.unit_construction import build_benefit_units
 
 #: Current Population Survey status: at work, or with a job but not at work.
 EMPLOYED_NOW = (1, 2)
@@ -44,7 +43,8 @@ def build(path: Path) -> dict[str, np.ndarray]:
             "reference_person_id": staged["reference_person_id"],
         }
     )
-    units, membership = build_benefit_units(concept, homes, donor.FAMILY_RULE)
+    family = donor.build_families(concept, homes)
+    units, unit, head = family["units"], family["unit"], family["head"]
     index = pd.Index(concept["person_id"])
     age = concept["age"].to_numpy()
     young = age <= OWN_CHILD_MAX_AGE
@@ -55,23 +55,17 @@ def build(path: Path) -> dict[str, np.ndarray]:
         parent = index.get_indexer(concept[column].iloc[rows].to_numpy(np.int64))
         np.add.at(own, parent, 1)
         np.minimum.at(youngest, parent, age[rows])
-    head = index.get_indexer(units["family_head_person_id"])
     home = pd.Index(household["household_id"])
-    unit = pd.Index(units["family_id"]).get_indexer(membership)
-    parent_unit = np.full(len(units), -1)
-    for column in ("parent_2_person_id", "parent_1_person_id"):
-        named = concept[column].iloc[head]
-        rows = np.flatnonzero(named.notna().to_numpy())
-        parent = index.get_indexer(named.iloc[rows].to_numpy(np.int64))
-        parent_unit[rows] = unit[parent]
+    parent = family["parent"][head]
     return {
         "p_employed_now": person["PEMLR"].isin(EMPLOYED_NOW).to_numpy(),
         "p_own_children": own,
         "p_youngest_own_child": youngest,
         "u_head_age": age[head],
         "u_head_female": person["is_female"].to_numpy(bool)[head],
-        "u_parent_unit": parent_unit,
+        "u_parent_unit": np.where(parent >= 0, unit[parent], -1),
         "check_p_unit": unit,
+        "check_u_kind": family["kind"],
         "check_p_age": person["age"].to_numpy(float),
         "check_u_hh": home.get_indexer(units["family_household_id"]),
     }
@@ -81,7 +75,7 @@ def load(cache: Path) -> dict[str, np.ndarray]:
     """Round one's arrays with round two's added."""
 
     data = donor.load_cache(cache)
-    with np.load(cache / "retest.npz") as stored:
+    with np.load(donor.verify_cache(cache, "retest.npz")) as stored:
         return data | {name: stored[name] for name in stored.files}
 
 
@@ -90,16 +84,15 @@ def main() -> None:
     parser.add_argument("--donor", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     args = parser.parse_args()
-    if donor.HERE.parents[3] in args.cache.resolve().parents:
-        raise SystemExit("The cache holds donor records: put it outside the repo.")
-    if args.donor.stat().st_size != donor.load_plan()["donor"]["size_bytes"]:
-        raise SystemExit("The donor's size differs from New Zealand's pin.")
+    donor.refuse_repo(args.cache)
+    digest = donor.verify_donor(args.donor, donor.load_plan())
     arrays = build(args.donor)
     first = donor.load_cache(args.cache)
     for name in [key for key in arrays if key.startswith("check_")]:
         if not np.array_equal(arrays.pop(name), first[name.removeprefix("check_")]):
             raise SystemExit(f"{name} doesn't line up with the first cache.")
     np.savez(args.cache / "retest.npz", **arrays)
+    donor.bind(args.cache, "retest.npz", digest)
     print(args.cache / "retest.npz", {k: len(v) for k, v in arrays.items()})
 
 

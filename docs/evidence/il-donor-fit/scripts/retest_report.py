@@ -4,10 +4,22 @@ from __future__ import annotations
 
 import json
 
+import measures
 import numpy as np
 from report import CELLS, OUT, table
 
 OURS = "†"
+#: The plan's names for one figure and its topic say more than the figure
+#: measures, and the plan is committed. The tables use these names instead.
+CLEARER = {
+    "People aged 65 or over living alone": "People aged 65 or over who are a "
+    "one-person family",
+    "Older people living alone": "Older people in one-person families",
+}
+
+
+def clear(name: str) -> str:
+    return CLEARER.get(name, name)
 
 
 def show(value: float, unit: str) -> str:
@@ -89,7 +101,7 @@ def main() -> None:
         topics.setdefault(row["topic"], []).append(passed == len(draws))
         rows.append(
             [
-                row["name"],
+                clear(row["name"]),
                 israel(row),
                 show(np.mean([g["start"] for g in got]), row["unit"]),
                 show(np.mean(after), row["unit"]),
@@ -110,7 +122,7 @@ def main() -> None:
             "After, mean of draws",
             "After, range",
             "Mark",
-            "Pinned by fitted totals",
+            "Local link to fitted totals",
         ],
         rows,
     )
@@ -130,9 +142,48 @@ def main() -> None:
     lines += table(
         ["Topic", "Held-out totals that pass", "Result"],
         [
-            [name, f"{sum(got)} of {len(got)}", "pass" if all(got) else "**fail**"]
+            [
+                clear(name),
+                f"{sum(got)} of {len(got)}",
+                "pass" if all(got) else "**fail**",
+            ]
             for name, got in topics.items()
         ],
+    )
+
+    fixed = json.loads((OUT / "family-fault.json").read_text())["round_two"]
+    lines += [
+        "## Before and after the family-type correction",
+        "",
+        "A review found a fault in how the code gave families a type, after "
+        "every result was known. The plan, the pass marks and the ten seeds are "
+        "unchanged. Means and draws that pass, of ten.",
+        "",
+    ]
+    rows = []
+    for row, moved in zip(plan["held_out"], fixed["held_out"], strict=True):
+        assert row["id"] == moved["id"]
+        old, new = moved["before"], moved["after"]
+        rows.append(
+            [
+                clear(row["name"]),
+                israel(row),
+                show(old["mean"], row["unit"]),
+                show(new["mean"], row["unit"]),
+                str(old["draws_passing"]),
+                str(new["draws_passing"]),
+            ]
+        )
+    lines += table(
+        [
+            "Total",
+            "Israel",
+            "First version",
+            "Corrected",
+            "First version, draws that pass",
+            "Corrected, draws that pass",
+        ],
+        rows,
     )
 
     after = json.loads((OUT / "retest-followup.json").read_text())
@@ -152,7 +203,7 @@ def main() -> None:
         joined = [draw["joined"][row["id"]] for draw in after["draws"]]
         rows.append(
             [
-                kind["name"],
+                clear(kind["name"]),
                 show(scale * implied, "ratio") + OURS if count else israel(kind),
                 show(scale * row["apart"]["mean"], kind["unit"]),
                 show(scale * row["joined"]["mean"], kind["unit"]),
@@ -221,11 +272,6 @@ def main() -> None:
     for at, cell in enumerate(draws[0]["families_by_children_and_wages"]):
         got = [draw["families_by_children_and_wages"][at] for draw in draws]
         least = min(g["effective_source_households"] for g in got)
-        largest = max(g["largest_source_share"] or 0 for g in got)
-        enough = (
-            least >= limits["cell_ess_min"]
-            and largest <= limits["cell_single_donor_share_max"]
-        )
         rows.append(
             [
                 f"{cell['children']}: {CELLS[cell['cell']]}",
@@ -233,7 +279,7 @@ def main() -> None:
                 f"{least:,.0f}",
                 f"{np.mean([g['share_of_families'] for g in got]):.1%}",
                 f"{np.mean([g['mean_parents_wages_nis_a_month'] for g in got]):,.0f}",
-                "enough" if enough else "too few",
+                "enough" if measures.enough(got, limits) else "too few",
             ]
         )
     lines += table(
@@ -243,7 +289,7 @@ def main() -> None:
             "Fewest effective",
             "Share of these families",
             "Mean parents' wages, NIS a month",
-            "NZ cell floor",
+            "NZ cell limits",
         ],
         rows,
     )

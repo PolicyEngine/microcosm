@@ -66,6 +66,8 @@ def figures(data: dict, wage: np.ndarray, own: np.ndarray, weights: np.ndarray, 
         alone = data["u_members"] == 1
         old = data["p_age"] >= 65
         size = len(weights)
+        # Here a family of one is a single person with no grown child at home.
+        # They can still share the household with others.
         sums["older.alone"] = tuple(
             np.bincount(data["p_hh"][mask], minlength=size).astype(float)
             for mask in (old & alone[data["p_unit"]], old)
@@ -125,7 +127,8 @@ def main() -> None:
                 (data["p_self_usd"] > 0) & adult,
                 plan["self_employment_map"],
             )
-            with np.load(args.cache / f"retest-weights-{seed}.npz") as stored:
+            saved = donor.verify_cache(args.cache, f"retest-weights-{seed}.npz")
+            with np.load(saved) as stored:
                 weights = stored["weights"]
             rows.append(figures(data, wage, own, weights, plan))
             if whole is full:

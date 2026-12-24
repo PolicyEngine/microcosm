@@ -92,17 +92,11 @@ def map_money(
 
 
 def fitted_columns(data: dict, wage: np.ndarray, plan: dict) -> dict[str, np.ndarray]:
-    """Round one's columns and the six that round two adds."""
+    """Round one's columns and the four that round two adds."""
 
     first = donor.load_plan()
     out = measures.household_columns(data, wage, first)
     n = len(data["hh_source"])
-    grown = data["u_child_at_home"] & (data["u_children"] == 0)
-    couple = data["u_couple"]
-    for name, mask in (("couple", couple), ("lone_parent", ~couple)):
-        out[f"families.type.{name}_youngest_18_plus"] = np.bincount(
-            data["u_hh"][grown & mask], minlength=n
-        ).astype(float)
     adult = data["p_age"] >= 17
     own = (data["p_self_usd"] != 0) & adult
     for sex, is_sex in (("men", ~data["p_female"]), ("women", data["p_female"])):
@@ -235,11 +229,13 @@ def figure(sums: tuple, weights: np.ndarray, unit: str) -> float:
 
 
 def explained(sums: tuple, weights: np.ndarray, columns: np.ndarray) -> float:
-    """How much of a held-out figure the fitted columns pin down, 0 to 1.
+    """How closely a small move in a held-out figure tracks the fitted columns.
 
-    The figure moves with weights along one household column, its influence.
-    This is the weighted share of that column's variation that a linear mix of
-    the fitted columns explains. At 1, the fitted totals would imply the figure.
+    The figure's first-order response to the weights is one household column,
+    its influence. This is the weighted share of that column's variation that
+    a linear mix of the fitted columns explains, at the fitted weights. It is
+    a local measure. Even at 1 the fitted totals would not fix the figure: the
+    influence itself changes as the weights move.
     """
 
     totals = [float(weights @ column) for column in sums]
@@ -313,7 +309,9 @@ def one_draw(full: dict, plan: dict, seed: int, cache: Path | None = None) -> di
         raise SystemExit(f"The calibrator skipped {len(result.skipped)} totals.")
     weights = np.asarray(result.weights, dtype=float)
     if cache is not None:
-        np.savez(cache / f"retest-weights-{seed}.npz", weights=weights)
+        name = f"retest-weights-{seed}.npz"
+        np.savez(cache / name, weights=weights)
+        donor.bind(cache, name, plan["donor"]["sha256"])
     source = data["hh_source"]
     quality = measures.weight_quality(source, weights)
     fits = [
@@ -403,6 +401,7 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    donor.refuse_repo(args.cache)
     import torch
 
     torch.set_num_threads(4)
