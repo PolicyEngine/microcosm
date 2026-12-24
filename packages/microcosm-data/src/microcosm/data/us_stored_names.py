@@ -10,7 +10,8 @@ policyengine-us, stores the ``_reported`` names; the build code keeps its own.
 
 This module is Microcosm's own list of the four pairs, so no Microcosm code
 reads policyengine-us's list. Writers rename with :func:`stored_tables` (or
-:func:`stored_columns` for a list of names), readers rename back with
+:func:`stored_columns` for a list of names, :func:`stored_layout` for a
+record of each table's names), readers rename back with
 :func:`build_tables` (or :func:`build_columns`), and the release checks refuse
 a file that stores an old name with :func:`old_name_failures`. The renames
 touch the person table only, keep each column at its position, and never
@@ -31,6 +32,7 @@ __all__ = [
     "build_tables",
     "old_name_failures",
     "stored_columns",
+    "stored_layout",
     "stored_tables",
 ]
 
@@ -103,6 +105,22 @@ def build_columns(columns: Iterable[object]) -> list[object]:
     return _renamed(columns, BUILD_SOCIAL_SECURITY_NAMES)
 
 
+def stored_layout(
+    columns_by_table: Mapping[str, Iterable[object]],
+) -> dict[str, list[object]]:
+    """A record of each table's column names, as a release file written now
+    stores them: the person table's names through :func:`stored_columns`,
+    every other table's as they are, each as a new list in the same order.
+
+    Raises ``ValueError`` if the person table holds both names of one amount.
+    """
+
+    return {
+        table: stored_columns(columns) if table == _PERSON_TABLE else list(columns)
+        for table, columns in columns_by_table.items()
+    }
+
+
 def _renamed_tables(
     tables: Mapping[str, Any], names: Mapping[str, str]
 ) -> dict[str, Any]:
@@ -148,11 +166,11 @@ def build_tables(tables: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def old_name_failures(
-    stored_tables: Mapping[str, Iterable[object]],
+    columns_by_table: Mapping[str, Iterable[object]],
 ) -> list[str]:
     """One failure line for each old name a release file stores.
 
-    ``stored_tables`` maps each stored table to its column names. Every table
+    ``columns_by_table`` maps each stored table to its column names. Every table
     is searched, not only the person table, since a release file must not
     store an old name anywhere. Each line quotes the old name as
     ``stored column '<name>'``, names every table that stores it, and names
@@ -161,7 +179,7 @@ def old_name_failures(
     """
 
     tables_by_column: dict[str, set[str]] = {}
-    for table, columns in stored_tables.items():
+    for table, columns in columns_by_table.items():
         for column in columns:
             if column in REPORTED_SOCIAL_SECURITY_NAMES:
                 tables_by_column.setdefault(str(column), set()).add(str(table))

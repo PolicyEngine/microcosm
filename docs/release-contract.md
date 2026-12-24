@@ -168,10 +168,13 @@ from which it computes `social_security_retirement` and the other three.
 Microcosm's build code uses the names without `_reported`.
 `microcosm.data.us_stored_names` holds the four pairs. Every writer of a US
 release file, and every place that hands tables to policyengine-us, renames
-the person table's columns with `stored_tables` (or `stored_columns`), at the
-same positions; every reader of a release file renames them back with
-`build_tables` (or `build_columns`). A file written before this rule stores
-the names without `_reported`, and the readers accept it.
+the person table's columns with `stored_tables` (or `stored_columns`, or
+`stored_layout` for a record of each table's columns), at the same positions,
+except the local-area release, whose streamed write stores the four renamed
+columns at the end of the person table; every reader of a release file,
+the household samplers and the post-export probe included, renames them back
+with `build_tables` (or `build_columns`). A file written before this rule
+stores the names without `_reported`, and the readers accept it.
 
 The national release's stored-input check (`_stored_input_gate_failures` on
 the export frame, `_written_stored_input_verdict_mismatch` on the written

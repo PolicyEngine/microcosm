@@ -848,7 +848,9 @@ class TestMigratedSocialSecurityInputs:
     def test_both_stored_names_give_the_same_values(self, adapter, tmp_path) -> None:
         """policyengine-us 2.180.7 calculates the same arrays from a dataset
         storing the ``_reported`` names as from one storing the old names,
-        whether the dataset is a written file or ``build_microsimulation``'s."""
+        whether the dataset is a written file or ``build_microsimulation``'s,
+        in the dataset's own year and in a later year, which policyengine-us
+        reaches by uprating whichever name the dataset stores."""
 
         from policyengine_us import Microsimulation
         from policyengine_us.data import USSingleYearDataset
@@ -867,15 +869,19 @@ class TestMigratedSocialSecurityInputs:
             "household_net_income",
         ]
 
-        def arrays(simulation) -> dict[str, np.ndarray]:
+        years = (2024, 2026)
+
+        def arrays(simulation) -> dict[tuple[str, int], np.ndarray]:
             return {
-                name: np.asarray(simulation.calculate(name, 2024)) for name in variables
+                (name, year): np.asarray(simulation.calculate(name, year))
+                for name in variables
+                for year in years
             }
 
         def assert_identical(found, expected) -> None:
-            for name in variables:
-                assert found[name].dtype == expected[name].dtype, name
-                assert np.array_equal(found[name], expected[name]), name
+            for key in expected:
+                assert found[key].dtype == expected[key].dtype, key
+                assert np.array_equal(found[key], expected[key]), key
 
         written = tmp_path / "reported.h5"
         adapter.write_dataset(bundle, written, period=2024)

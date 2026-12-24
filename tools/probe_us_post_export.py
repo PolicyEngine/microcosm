@@ -1701,8 +1701,15 @@ def source_columns_frame(
     and the household weights (resolved to each entity), so this frame gives
     their exact full-scale results without loading the source's 900k-row
     person table whole. Columns no table stores are simply absent, as they
-    are from the source.
+    are from the source. A release stores the four Social Security amounts
+    under their ``_reported`` names; asked for by build name, they are read
+    under either name and returned under the build name
+    (``microcosm.data.us_stored_names``).
     """
+    from microcosm.data.us_stored_names import (
+        BUILD_SOCIAL_SECURITY_NAMES,
+        build_tables,
+    )
     from microcosm.frame import Frame, WeightKind, Weights
     from microcosm.frame.units import US_SCHEMA
 
@@ -1718,7 +1725,18 @@ def source_columns_frame(
             )
             if entity == "household":
                 structural.append(sampler.HOUSEHOLD_WEIGHT_COLUMN)
-            selected = [*structural, *[column for column in stored if column in wanted]]
+            selected = [
+                *structural,
+                *[
+                    column
+                    for column in stored
+                    if column in wanted
+                    or (
+                        entity == "person"
+                        and BUILD_SOCIAL_SECURITY_NAMES.get(column) in wanted
+                    )
+                ],
+            ]
             tables[entity] = sampler.read_table_rows(
                 store,
                 entity,
@@ -1726,6 +1744,7 @@ def source_columns_frame(
                 chunk_bytes=chunk_bytes,
                 chunk_rows=chunk_rows,
             )
+    tables = build_tables(tables)
     weights = tables["household"].pop(sampler.HOUSEHOLD_WEIGHT_COLUMN)
     return Frame(
         tables,

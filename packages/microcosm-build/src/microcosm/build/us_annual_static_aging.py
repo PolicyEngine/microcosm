@@ -140,7 +140,7 @@ from microcosm.calibrate.static_aging import (
 from microcosm.data.contract import US_LOCAL_RELEASE_ID, US_NATIONAL_RELEASE_ID
 from microcosm.data.us_stored_names import (
     build_tables,
-    stored_columns,
+    stored_layout,
     stored_tables,
 )
 from microcosm.frame import US_SCHEMA, Frame, SignedScale, WeightKind, Weights
@@ -1544,7 +1544,7 @@ def write_local_year(
         _period(store, year)
         stored = {entity: _stored_columns(store, entity) for entity in columns}
         stored_attributes = local_root_attributes(store)
-    if stored != _stored_layout(columns):
+    if stored != stored_layout(columns):
         raise ValueError(f"{path} does not keep the base's columns in order")
     if stored_attributes != dict(root_attributes):
         raise ValueError(f"{path} does not keep the base's root attributes")
@@ -1555,16 +1555,6 @@ def write_local_year(
         "metadata_row": True,
         "root_attributes": True,
         "carried_columns": True,
-    }
-
-
-def _stored_layout(columns: Mapping[str, Iterable[str]]) -> dict[str, list[str]]:
-    """A base's stored columns as a projected year stores them: in the same
-    order, with the four Social Security amounts under their ``_reported``
-    names."""
-    return {
-        entity: stored_columns(names) if entity == "person" else list(names)
-        for entity, names in columns.items()
     }
 
 
@@ -2579,7 +2569,7 @@ def build_annual_static_aging(
                     )
                     projected_tables = {
                         entity: getattr(dataset, entity).loc[
-                            :, _stored_layout(columns)[entity]
+                            :, stored_layout(columns)[entity]
                         ]
                         for entity in frame.entities
                     }
@@ -2600,7 +2590,7 @@ def build_annual_static_aging(
                 "rows": rows,
                 # The base year is the base's own bytes; a projected year
                 # stores the four Social Security amounts as ``_reported``.
-                "columns": columns if year == base_year else _stored_layout(columns),
+                "columns": columns if year == base_year else stored_layout(columns),
                 "round_trip": round_trip,
             }
             if projection_receipt:

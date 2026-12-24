@@ -18,7 +18,7 @@ from pandas.api.types import is_bool
 
 from microcosm.build.pinned_inputs import sha256_of_file
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
-from microcosm.data.us_stored_names import stored_columns, stored_tables
+from microcosm.data.us_stored_names import stored_layout, stored_tables
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.bundle import validate_entity_column_names
 
@@ -231,7 +231,7 @@ def _year_artifacts(
             rows != base_artifact["rows"]
             or any(type(count) is not int for count in rows.values())
             or entry.get("columns")
-            not in (base_artifact["columns"], _stored_layout(base_artifact["columns"]))
+            not in (base_artifact["columns"], stored_layout(base_artifact["columns"]))
         ):
             raise ValueError(
                 f"artifact {key} must describe the same entity rows and columns as the base"
@@ -328,15 +328,6 @@ def _check_builder_id_rules(native: USSingleYearDataset, path: Path) -> None:
         raise ValueError(f"{path} breaks the builder's rules: {error}") from error
 
 
-def _stored_layout(columns: dict) -> dict:
-    """An artifact's columns record with the person table's four Social
-    Security amounts under their ``_reported`` names."""
-    return {
-        entity: stored_columns(names) if entity == US_SCHEMA.person_entity else names
-        for entity, names in columns.items()
-    }
-
-
 def _check_alignment(
     native: USSingleYearDataset,
     reference: USSingleYearDataset | None,
@@ -350,7 +341,7 @@ def _check_alignment(
     """
     # ``_read_year`` hands every year to the engine under the ``_reported``
     # names, so the record is compared under them too.
-    expected_columns = _stored_layout(entry["columns"])
+    expected_columns = stored_layout(entry["columns"])
     for entity in US_SCHEMA.entities:
         table = getattr(native, entity)
         if (
