@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_core_calculation_count.py packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py
+# rule: a branch made before the count starts is counted (core's rule, undone here for the attached branches)
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py b/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/household_batches.py
+@@ -302,6 +302,8 @@
+     count_calculations = getattr(simulation, "count_calculations", nullcontext)
+     try:
+         with count_calculations() as counts:
++            for branch in getattr(simulation, "branches", {}).values():
++                vars(branch).pop("_calculation_counts", None)
+             # engine_known_periods reads these attributes.
+             simulation._target_materialization_branches = retained
+             simulation._target_materialization_counts = counts
