@@ -1,0 +1,33 @@
+{
+ "before": {
+  "feed": "consumer_facts_us_0015152.jsonl",
+  "feed_sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
+  "surface": {
+   "calibrated_targets": 6535,
+   "compiled_targets": 27522,
+   "dropped_congressional_district_targets": 20987,
+   "mode": "national_state"
+  },
+  "surface_version": "724b4c2c61f9",
+  "targets": 6535,
+  "targets_sha256": "81457e801d0ffd9c6e41909a2df9a0e1aa2695d0958d4c77b5b7a3104d0a9e5e"
+ },
+ "after": {
+  "feed": "consumer_facts_us_0015152_s1501.jsonl",
+  "feed_sha256": "525e2027db281968c78c999e03521c3dadd7b16dc4e395ff8a12009ce98f868d",
+  "surface": {
+   "calibrated_targets": 6535,
+   "compiled_targets": 27522,
+   "dropped_congressional_district_targets": 20987,
+   "mode": "national_state"
+  },
+  "surface_version": "724b4c2c61f9",
+  "targets": 6535,
+  "targets_sha256": "81457e801d0ffd9c6e41909a2df9a0e1aa2695d0958d4c77b5b7a3104d0a9e5e"
+ },
+ "names_only_before": [],
+ "names_only_after": [],
+ "changed_values": [],
+ "same_values": 6535,
+ "every_field_and_the_order_equal": true
+}

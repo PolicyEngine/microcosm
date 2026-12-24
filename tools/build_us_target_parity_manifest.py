@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_0015152.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_0015152_s1501.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -605,11 +605,9 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
         ),
     ),
-    # microcosm#297: the ACS S1501 state attainment package (chronicle#347)
-    # enters the feed at the re-pin that adds its record sets. Its cells bind
-    # only in a --cps-educational-attainment build, so the default compile
-    # turns none into a target; this entry lets that re-pin regenerate the
-    # manifest without a hand edit.
+    # microcosm#297 adds the ACS S1501 state attainment rows (chronicle#347)
+    # for ages 25 and over at 00151520. Only --cps-educational-attainment binds
+    # their detail cells, so the default compile turns none into a target.
     "census_acs.acs1_2024": (
         "off_by_default",
         "American Community Survey 2024 1-year tables. The S1501 state "
@@ -623,15 +621,16 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "compiler admits other ACS facts only at congressional-district "
         "geography.",
         "compile_us_fiscal_target_registry(age_targets=True) leaves out every "
-        "census_educational_attainment reference unless attainment_targets=True; "
-        "sample fact "
+        "census_educational_attainment reference unless attainment_targets=True. "
+        "The default compile skips all 408 acs1_2024 facts on the pinned feed, "
+        "every one an S1501 row. Sample fact "
         "census_acs.acs1_2024.s1501.state_attainment_25_plus.06.bachelors_degree."
         "population",
         _fence(
             origin=(
-                "microcosm#297 (chronicle#347's S1501 package): a source new to "
-                "the feed, bound as an opt-in family. Written before the re-pin "
-                "that adds it, as the jct.obbba_title_vii entry was."
+                "microcosm#297 adds chronicle#347's S1501 record sets for "
+                "people aged 25 and over in the 50 states and DC at Chronicle "
+                "00151520, bound as an opt-in family."
             ),
             purpose=(
                 "a default build has no attainment column, so it cannot "
@@ -642,8 +641,8 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             verdict_basis=(
                 "off by default until a default build carries the attainment "
                 "column. The family id also collects any other 2024 ACS table, "
-                "so a --cps-educational-attainment compile checks the S1501 "
-                "cells themselves: none, or exactly the reviewed 357 "
+                "so a --cps-educational-attainment compile checks that the "
+                "pinned feed binds exactly the 357 reviewed S1501 cells "
                 "(require_complete_us_s1501_attainment_cells)."
             ),
         ),

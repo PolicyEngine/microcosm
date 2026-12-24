@@ -5,8 +5,8 @@ commit, the scope file and the feed digest the US fiscal target registry
 compiles from. `us/chronicle_feed_scope.json` names, for every (record set,
 period) pair the feed keeps, the Chronicle source package that emits it and
 the year to build that package with. `tools/build_us_chronicle_feed.py`
-rebuilds the feed from those two, and two runs at the same commit produce the
-same bytes. The target-parity resources (`us/target_parity_manifest.json`,
+rebuilds the feed from those two. Two runs with the same scope and commit
+produce the same bytes. The target-parity resources (`us/target_parity_manifest.json`,
 `us/target_parity_feed_families.json`) restate the feed digest;
 `tools/build_us_target_parity_manifest.py` refuses to regenerate them against
 any other feed, and `test_us_chronicle_feed.py` fails if the parity resources,
@@ -107,9 +107,11 @@ the county pin in the same change.
 
 The two pins move together: a change that re-pins the main feed at a
 Chronicle commit also rebuilds the county facts at that commit and re-pins
-them, so a US build reads one Chronicle base. Both are at `e24e290e` since the
-re-pin of 7 December 2026, and were at `13294b93` from 30 November 2026
-(below); the county facts built at each have the bytes of the `3e9d3a0`
+them, so a US build reads one Chronicle base. Both are at `00151520` since the
+re-pin of 10 December 2026, were at `e24e290e` from 7 December 2026 and at
+`13294b93` from 30 November 2026 (below). Widening only the main feed's scope
+leaves the county pin unchanged, as it did for state attainment
+(microcosm#297). The county facts built at each have the bytes of the `3e9d3a0`
 build, so only their commit and scope digest moved.
 
 ## A re-pin onto a newer row contract
@@ -138,6 +140,45 @@ derived district row keeps any package wording keyed by the source row's value
 ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
+
+## ACS S1501 state attainment at 00151520 (microcosm#297)
+
+Chronicle `00151520` already includes the ACS 2024 1-year S1501 table. This
+re-pin widens the main feed's scope at that commit, for a release that keeps
+the `00151520` feed. The county facts keep their pin.
+
+- **Scope.** `us/chronicle_feed_scope.json` adds 51 calendar-year 2024 pairs
+  from `packages/census/acs_s1501_state_2024` at build year 2024: 810 pairs
+  and 78 package runs (759 and 77 before). Each record set covers people aged
+  25 and over in one of the 50 states or DC. The model excludes Puerto Rico.
+  The scope omits ages 18 to 24 because the ACS counts dormitory residents in
+  the state of their college and the CPS counts them in their parents'
+  households.
+- **Build.** `tools/build_us_chronicle_feed.py --skip-artifact`, in one run
+  from a clean checkout at `00151520`: 64,755 rows, 278,218,909 bytes, all on
+  `chronicle.consumer_fact.v5`, `facts_sha256` `525e2027…`. Default name:
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_0015152_s1501.jsonl`.
+- **The rows.** The new record sets add 408 rows. In each state and DC, the
+  seven attainment classes sum to the published total. Without those record
+  sets the feed is the previous one byte for byte (64,347 rows, `facts_sha256`
+  `6742db93…`).
+  [The feed comparison](../experiments/us-feed-00151520-s1501/compare.json)
+  and [the added rows](../experiments/us-feed-00151520-s1501/added_rows.json)
+  show that the feed gained only S1501 rows.
+- **Default build.** [The registry comparison](../experiments/us-feed-00151520-s1501/registry_comparison.md)
+  found the same 27,392 targets and values on both feeds. The national
+  release's own surface (`--scf-education-debt`, `--target-surface
+  national_state`) keeps
+  [the same 6,535 targets](../experiments/us-feed-00151520-s1501/release_surface.json),
+  field for field. The parity manifest has `census_acs.acs1_2024` as a fenced
+  `off_by_default` exclusion.
+- **Opt-in build.** `--cps-educational-attainment` adds the
+  `census_educational_attainment` targets. Census PEP already supplies the
+  population levels, so the compiler skips the S1501 totals.
+  [The attainment check](../experiments/us-feed-00151520-s1501/check_attainment.py)
+  compares every state and class with the feed and with the `target` in
+  `experiments/receipts/297-cps-educational-attainment-s1501.json`
+  ([results](../experiments/us-feed-00151520-s1501/attainment_comparison.json)).
 
 ## The 2026-12-10 re-pin: Chronicle 00151520 (microcosm#1760)
 
@@ -872,15 +913,20 @@ the first labelled US export.
 
 | Field | Value |
 |---|---|
-| Chronicle commit | `e24e290e131a067b82c04b591c5d1378b341dcad` (Chronicle main, the merge of chronicle#461) |
-| Feed file | `consumer_facts_us_e24e290_ty2023_age.jsonl`, 60,834 rows, 258,044,749 bytes |
-| `facts_sha256` | `db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86` |
+| Chronicle commit | `00151520f356529d93725ccda1167d9fa2cb6454` (Chronicle main, with the S1501 scope of microcosm#297) |
+| Feed file | `consumer_facts_us_0015152_s1501.jsonl`, 64,755 rows, 278,218,909 bytes |
+| `facts_sha256` | `525e2027db281968c78c999e03521c3dadd7b16dc4e395ff8a12009ce98f868d` |
 | Consumer fact schema | `chronicle.consumer_fact.v5`, schema file sha256 `acd33a09…` |
-| Scope | 705 (record set, period) pairs; 72 package runs over build years 2020 to 2029 |
+| Scope | 810 (record set, period) pairs; 78 package runs over build years 2020 to 2029 |
 | Consumer artifact | none: refused at this commit, see below |
 
-The previous pins were `e24e290e131a067b82c04b591c5d1378b341dcad` with the
-scope of tax year 2023 (`consumer_facts_us_e24e290_ty2023.jsonl`, 60,018 rows,
+The previous pins were `00151520` without the S1501 state tables
+(`consumer_facts_us_0015152.jsonl`, 64,347 rows, 276,426,680 bytes,
+`facts_sha256` `6742db93…`, 759 pairs, 77 runs),
+`e24e290e131a067b82c04b591c5d1378b341dcad` with the Vintage 2025 age groups
+(`consumer_facts_us_e24e290_ty2023_age.jsonl`, 60,834 rows, 258,044,749
+bytes, `facts_sha256` `db8c24db…`, 705 pairs, 72 runs), the same commit with
+the scope of tax year 2023 (`consumer_facts_us_e24e290_ty2023.jsonl`, 60,018 rows,
 246,432,477 bytes, `facts_sha256` `b49adecb…`, 654 pairs, 71 runs), the same
 commit with the scope of tax year 2022 (`consumer_facts_us_e24e290.jsonl`,
 62,290 rows, 255,780,715 bytes, `facts_sha256` `26655814…`, 705 pairs, 72
@@ -907,7 +953,7 @@ without them (a file of the same name, 62,268 rows, 255,695,534 bytes,
 this document describes the 2026-09-18 rebuild unless it says otherwise.
 
 The feed is too large for the repository. Its home on the build machine is
-`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290_ty2023_age.jsonl`,
+`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_0015152_s1501.jsonl`,
 beside the previous pins; `tools/build_us_target_parity_manifest.py` reads it
 there by default. A holder of the Chronicle commit regenerates it byte for
 byte with the commands below.

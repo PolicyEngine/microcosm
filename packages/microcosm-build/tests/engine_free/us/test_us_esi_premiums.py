@@ -1168,6 +1168,16 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
     # 54 fenced record sets of four other sources, and moves the record-set
     # hash of the Table 1.4 rows.
     (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
+    # microcosm#297 adds only ACS S1501 state attainment rows for ages 25 and up.
+    (
+        _KEEPS_ROWS,
+        "experiments/us-feed-00151520-s1501/compare.json",
+        (
+            "experiments/us-feed-00151520-s1501/added_rows.json",
+            "census_acs",
+            "census_acs.acs1_2024.s1501.state_attainment_25_plus.",
+        ),
+    ),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.

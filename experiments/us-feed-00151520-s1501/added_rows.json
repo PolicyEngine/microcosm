@@ -1,0 +1,3738 @@
+{
+ "compare_report": "compare.json",
+ "new_feed": {
+  "name": "consumer_facts_us_0015152_s1501.jsonl",
+  "sha256": "525e2027db281968c78c999e03521c3dadd7b16dc4e395ff8a12009ce98f868d"
+ },
+ "row_count": 408,
+ "by_source": {
+  "census_acs": 408
+ },
+ "by_record_set": {
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.01": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.02": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.04": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.05": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.06": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.08": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.09": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.10": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.11": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.12": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.13": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.15": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.16": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.17": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.18": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.19": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.20": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.21": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.22": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.23": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.24": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.25": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.26": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.27": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.28": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.29": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.30": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.31": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.32": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.33": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.34": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.35": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.36": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.37": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.38": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.39": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.40": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.41": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.42": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.44": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.45": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.46": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.47": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.48": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.49": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.50": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.51": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.53": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.54": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.55": 8,
+  "census_acs.acs1_2024.s1501.state_attainment_25_plus.56": 8
+ },
+ "rows": [
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:016e26f97de9553b988f4af2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:01932b2efaa130d5790d2592",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:01be19587a6abc8f6f7f6719",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:02178acf58a6aa03ef4bc366",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:024b821ff0f76808a9a141ac",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:02919c5c4f183241fe88a198",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:040c07685469063d47299a43",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:046c4ffeb12ca565341fbdb8",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:056c2b41f45b4927b52cacb2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:058df62185607fd02ff68091",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:05f2daefe59634a70834aac4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:05fed6f4a4d8dad4519c645a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:05fef2a0e88e3aa241229028",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:06a9ef7038b4cb2bd151af74",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:071d358b6236d5d84d560af6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:07bdb71d2728349a5e708bd4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0840994a7111196f4d6077a2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:09840e74d9582b70eb1c9aa5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0a3adb834bfa0e50582de93a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0a9521eeaf27c83cb6475fd3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0ace6df8eef8b4991abd150a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0be2be98ad286dba10d5e2d5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0c12506ffaade1c43baf9481",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0cdea05c73c142046c629f77",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0d9bdb17c371f5e32d8a6cc2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0dd64a5edd18b77660ca9ad3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0df24b39f54f3112657d66ca",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:0e3cef798c95a0a8bf8eeee5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:101e82800117513381d3e383",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:10691f0ee82098bd52161fa1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:10d9bb9a1f859a3b1df65aab",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:111ce3037dd62b9b035b2fce",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:11e3d25bcca86a64b373bed4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:12d1c53117ffb9be2a807d94",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:130c9e347200883445049412",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1391f0c62ebc2b26f51abee9",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:140190e29ba480c7455afa1f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1557ec236672c50abd646f41",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:157b7f20fe6729132e3dc755",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:15a5c77f0d675d95ccbe0b2c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:166df8abd7c8308adf0b7e89",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1730343a5f3a0e0b3697853a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:18063fdff66a6a2ec99939c2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1827f97d8bb323848cc40ed1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1918f509d2d58f89ac5c1769",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1a772406a55aae693c85f1e0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1ad19086852a823207ac0dcc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1b05479ecc6692ea5964283f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1b550e977e62904fd64bd507",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1b696f836a6b5def8d5be58f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1ba175fc953dd0d208d88ba5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1bb67cc0b2dc3006c13c389d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1bc446d214626a5e3edbf3f6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1c22623e19176384b7bad4cd",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1dbcce6248345d05a5b22ef0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1e65a7813f49d65bc5a5d08b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1f7d60979d38e4e5bea0a1b3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1f8b9f60d95c4befedf89948",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:1fae0975b63eb2db0f4b35d7",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:20a7f1c255b2827fd4a9a208",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:215e1a400cbe6fb2ed767f97",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:21cc9bf452d9d6c33847ceb1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:21ebbdbcfa2b763973c7ae40",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:22c055b172972f9c7e523a6f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:22f0b8c12debc99c06409db4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:23a7c80b62b27a5ea56b20f0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2439c832618ca1f12e6006c3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:245e85d77ce32efd49fc53ef",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:24b6262a85eea6e7b2aed346",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:256b98dba47f9f97efa5df2d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2697e312bba4368310372cfe",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:275efff69a723e171de3da8a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:27e0305e46620216abadf898",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:284bb69105bfd80aa8edb967",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2863f04fa692b078c4c37775",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:29158bec77445945fa4b09d1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2a9f21aacf329f5d99e77b09",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2b02badaecca9fb3ecaf6541",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2c4ed339d6abc95abee102cf",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2c81039f7a8889a2ab578115",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2d2ea7fb77c2cbe665bbc9df",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2d82e47df8d6f3e2f6b8f912",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2f724e243e57380733eb6369",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:2ff13d49c5b83a21ba74a637",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3296283bf57687cd495c8b02",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:335a5d68ede753b755fb4100",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:33e1be0e947f22627cc6abfd",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:33e32042b803abf1f3bc5e1b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:33e80fd17a8c4062e4232121",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3433de56cb35371f62ef7185",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:34612e2f542d6acb77dff1b6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:348513fdc6c9791dc1a23343",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:349cb75bd60fa598d038d70e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:34fb1f3e6ac04af9f7478439",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3515dbabb77da564a153171d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:361fec0cf461793376c30001",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:36574678490f8544f5c11dd1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:37aeca427f2dbe2c47ca83c2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:388ba9beda8914f56cddeac6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3961b27d4e007112f09b5c6c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3a0909400b89c12394eaecf6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3a4724f014fd490fbd3de43e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3a67814d4486411beff91645",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3bcab9e4e1d8f8b158ee9c8e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3d025ee40a51aef0bab82c7d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3d39a0f09b213d4aafc3e242",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:3d8e5c9bfb80eb2e7bd7d865",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:405f02e18ff9fca4f2535f64",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:40d75b502fd150c545989363",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:416e201fa5205a43dcb87e2d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:41b2d73680ddbf98d00ce2f1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4272bc94c35a0fdd10b9f020",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4522b021af0ca46252e8ba1f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:458eebd2314c0498431bc2d0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:46092ad23b0ad0ab117f4c1d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:460fe73b531f7e55aec81e74",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:46335d2d06ed81fa3d37c9ec",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:47b7bc340215d7d7c98ddf55",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4b3aed2a0936fba4c227d507",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4b3d08f8cf3c11b26ff05d46",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4bdf7b8cffced1f0822b1bf4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4c86fcf3797a4b93afee0c6d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4ca767998a647518b254a5b2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4e1700aff45fb144d8224465",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4f04246baed2a2f36862e9d4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:4f214c45a0ecc246c15577f1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:500c5576bf97e36dda426ef6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5057a8bb0b4c1017165a7af5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:51147a705fea2c12dfba43a7",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:51212c57686a9206668c6ec1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5159b3fe423c9b198ec47e97",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:52d1a3ea283cd53047791e8a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:52d695f77c1a5be117b5d5ce",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:53a96e5d7eb72d1b332abb06",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5607039cc5b4e8772a3b8c6b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:562c3c42a2d03183123e3956",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:56434b9844941b817effc40c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:56ea84bcb4266c0d11a6003e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5728f9443fdb10a4bf397a56",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:574fff09d3336de38969a37c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:580229e4f4bc81786518af30",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:58f2294477d470dbefe7b5c3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:596f975ef4a1a05b732eb0d5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:599d3f9631e83ca0113b7e4f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5abbcfd0915a3c771c21aa43",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5aee802a28083719c2b84812",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5b11e867429c549dcbb69b84",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5b6146bea8c1c4d5df7e149e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5bc71694ceb2649a4f398e6f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5dac323f20b8b3f90eb1c7bb",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5e254480ab7e51114ec0965a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5e33bc8c3ae051cd88c1175e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5e54ffe74f1b76ff3de8cd2c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5e7a6975cc35f8178108fd19",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5ef1e6080589c7adb06c9778",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5f417ba7d6cd063e5110a06e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5f48f3dfcfb4eb7fc00c3b18",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:5ff27366361c897a411b6bbf",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:603df8a5e73a00a105a9e5a2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:609744961eaa920d062912eb",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:61af6bad66f500f27d14e524",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6226e5549e95ccbc5c9e1f9e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:625392f0ccbe71b9d4731ee4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:633c3bae343204a76ca9aefb",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:63b0c4d997139f13a39b6ac0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:63ccf2fe12ea5525c53b2d42",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:63f1abc4913472e304f3c7e5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6433db329ce2e8b00913e918",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:646838e74ba290fe5dd4e5af",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:655fd80710d5b1c1de1dd877",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6792a8d42c31fd54c2683d28",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:68115b8e6ac1d6cc69a47884",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:68440efb2a8f536825673b50",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:688b937e221d1b84dcd1c00f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:68ba6c3b9fa81f0b52197295",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:696c18983484e5e6467bf7ec",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:697153b5353d363e446d7ffe",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:698d323a4b3eb3e06b2facad",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:69d33d1782d3bc21bcc7ea3f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:69d61f3fc78b354f5632bf4d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:69f5b08adf6a1817f85d7909",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6be3101a05452e45a0a14ca0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6c0075d695f12922789f1b4a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6c47c0039e04a1fa4e2ef0ea",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6cb416e3446fa97b27af50fb",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6e5e270e62ff81d1f38e0f27",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6f7262cb4e304ae6dacd1b34",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6fbf538d7f8948377c515bbf",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6fe9b457f5b58e67bf6e3926",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:6ff29c311867507e59d58eb1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:7056ba33faae9c923e2f8c45",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:711eda0fe0b79bbd25bdefec",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:713637819d23c58a0881e7d2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:72199b4aa00fc8e3996ca45a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:72f51225d798287cd0dbea60",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:731bf5405a0f7132adaf2107",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:732f9e296a8957bd2f4035db",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:733de1c2602503748a05e5d0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:73a0951b99c75accef0d6603",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:73dc617b4483a0bc3d406a22",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:748058c1309d563c840e5422",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:74d141209ac9cb2f5fd41ad3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:7591fea0bc91b2a37dc2a550",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:761cff5895b2e9e45f22c72b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.04",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:797f26d77534bda4b8ee8b14",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:79f7ef7182ce3733edf5e988",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:7b384694422f39e49fc2d5ea",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:7d09bb517463e543c51b224b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:7f5605975180a812ebdc855a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:80598edde8315def19fce257",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:829d6df7bc7563adf50426ce",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8316bc053f1ff8ff705605a5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:83bafdddaea52fd0ba50b49b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8450ebc53798c16f0b7d947e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:84b2a399315dda54114d5e5e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:84c97e660f871354022a64f3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:85f1c788b80baf770fe02623",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:874b5214cca92832e66ee613",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8848ab99091171a0f49c923b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:88689284989f2c1e0b23aecc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:88f8e90a1801975e30e2e5d1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:89313c9dd9327b92eb1ba572",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8a203a5926c9488387ffd32c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8a71694cc3b105cc2788a4ce",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8b26f851da5c99dace82d779",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8b8ae73fcee8a05c01ae64bc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8ba214ef10057166a34b9e59",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8c07533aad40ec715d93eebd",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8c2340aa660b8e6e3bbd2df3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.08",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8c84e79f2fe5f0d899ed2b4f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8cbe9e18a317c66ad202f5da",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8d1b887a798702415ac436de",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.09",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8d669b82f2f86f1365e45077",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:8fdadc119af86f0715fd4cfe",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:918d4d72c4bedd836294c505",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:91bec9838bfce3770606746b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:920be66d05d31f618190c933",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:923251f7fd520d13b8026392",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:9286bfd6d006f688b09836aa",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:92de19f18e9d591feb11e46c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:93e8b4a095a0bc0229088a86",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:946907d7857f169defa910f1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:94fd89a2894cdedd88dd634f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:971582220ac19efdb8cb976b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.32",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:971af71182f2f3d270b79d4a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:972cfb43283a16f48a906f77",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:97f0855c4353fe9c8572c3cc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:98f67b4cc4a6d717a0a3265f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:9b74bdb0eb977ff7607570a7",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:9c9c7dc610a5a6d857f3670d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:9d8678e82c3777f822dc025e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:9db79d11d71e1e0fd227313f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:9e5d48b1c9fdb6423d03946e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a080ee54a7e746b1080eb551",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a0ce2136e0d84301ce9f1358",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a237a1fc36f8678b3f248ff9",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a266c8c33e67990a5a8428c0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a41317c98861caa6d06db418",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a425a2c564005c9f551d7c18",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a437290f4535a3133d62b85f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a48f0c749e6f86801579b9ac",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a4a014a85e50c547ed8f1097",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a6c06a47586b9cb523ed51f8",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a6ec81025a80a9ae9a6354d3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a806d2f3aec4898ebf2ce6d6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a927a997f498613937e5a680",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:a9a3e0eb0bb7f578007b31e4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ab69b5a3e764959838cb8381",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ab923a0b46d98ef03f8cc334",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:abbeed982b88852accedc295",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:abd18a47cde05ed93f7ac001",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ac2a7503482c0b8e4d6d7923",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ad1072ace112c9daba19129f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ad5cf41b64dcf95cb0be6f4d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:adbc60e833295734b36ce405",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ae2c715b2ae1e013171007be",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:aedc73b2f48ead910db849a1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:aff59d35e45d05a7a33a7275",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b014053c3409a0b46845332b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b02d36fd0da0c65a300afef9",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b0756e1ca687954afcf33b89",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b08737e4fac615fedd716d5b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b153d984fdc39953a92630cf",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b1585d0ddb621ffaf5cfff7f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b3051347667c797104ef2978",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b33306910a6c16d53d8700ca",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b4032fb63d9171be894e78db",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b412019ef1d14e486fd0e748",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b42fc502ec9ec5893b805bea",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b485304e8e522ffb98196931",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b4a24961edb8279909b72a32",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b54bc859184d84872d722fb7",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b64e2db1192acd31fef4dc61",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b65cb83c05baee6d83b4a213",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b762b2568baaa702ac56fdf6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b98ae5b4764b6c7f17472bd2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b9b7907918276abb25aabf56",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:b9c1355992365f6062ab1f46",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ba659861de89b0085e4bc06d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bab1a219f094ef53339f7972",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bb6e7e5bddd3f18a6b9452e8",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bbd5f032ebb0b640fc251892",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.44",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bc1b117778d01868cf9e23b5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bc4dc9ca5ab48d600bcce1a5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bc97c40faf6e3196600d3c1f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bcf2060672764d629439c377",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bd364393f4c38ce0ea7d3615",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bd9061b519a569d647f5d145",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bdbeaa28ece52ecdb730d1c2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.16",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:be283f9c5a8697f5f8500366",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bec17de5a86477f496071f33",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bf0bcfbccb0eab0349a6555c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:bfb7d26b4cfb8f5bd8c8be8e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c178d96693ac91ec8ba13797",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c2349b9d435ddb336715f379",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c25b5fc2ba48c01e981a4a14",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.50",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c28efa68e3b52757cacd6d0f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c481c7931296e48be94a0126",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c4e69c19ecde06112cf49d7f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c50fdb23c6be5d64ea72371b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.40",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c53e07a376fc57a672f7fcea",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c5933c7866b10fbe191035fb",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.51",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c5cff27880202d0ef511b06f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.26",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c616e4599681a57439d0d63b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c6cec3bdffea33e74420cd28",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.01",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c6fb75d7948aab38f44cdca0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c8963feda9585bed7fdd4d9c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c8f82d56603b7b5e68569cab",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:c93898cc0a50fc096877ee73",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cb520aac737c0eae83bb6100",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cb55f428953b26af3877d9e0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cb968ec846a2ae0ae727ec47",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cbaeb1ea10637922974264ac",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cbbfa35254841e5f46c281ce",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cbe763179d1affcae7b1020f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.48",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cbe95cf3e82b89a336fb260c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cc436d64a72cd80baae25be9",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cc9b65c0b5c90299da0d922b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cd215d1f2aa1a5870cc65e92",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cd62dbd476c6e6bea4b61efa",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ce010c7dcb50568aea78643e",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.12",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cec2eb6996306d285fca21ef",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:cedcfdcb0be2f94c55e9f765",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d0276c1a2e2325e045716a5f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.27",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d0d1da75d36a84c433db1e05",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.28",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d113c9b8bb9089ad4444ea61",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.36",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d3f95f5b39e2b7d69f38dcf8",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d470894630cc45f3645f97e2",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.41",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d4bb367fcc2d2fc7163d1061",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.38",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d4e12f409d015c5f33ee0788",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d589630a96d6e5e315f706df",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.53",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d608b8defe96ee5931e955c3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d697c7eb66ce33a579b1c9d3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.31",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d69d202b65436c6f6cb3adc0",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d7aa98fbd1d52e828a4eb342",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.45",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d7b2f8d14a6eebcc2c7332ce",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:d91b5218754ebd8a8b4e16c4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:dab542c90496d6a7d610fb20",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:dab7f7aee3d639717babd4e3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:dc18005bbfa8cb0499f6e003",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:dc733f6d9ac74e90f7d1dc26",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:dc8a64b840c77ba8fa76cb4a",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ddfdacf91a03ea1b858c4ad4",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:de10cd9418d17d444e40f4fc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.05",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:df8cc0816a0a042113630afc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:dfe5be0c8ed1fb64c2252ee3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.18",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:dfe68386c0c1560e00972197",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e03b281fdb79c65350dc81f5",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.37",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e053ebc96b60522a21856e33",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e094e77a8b47351299a7ef15",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e0bdacad33fa88293e426396",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e18b96971109e29df7ad71de",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e207d5879c86ee1098abd95f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.02",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e233f90d663a093fd3e3e642",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.33",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e28ca3b95da054fac3528463",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e45f9b8767fafcf030da56de",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.34",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e4d7da91534d38cdacfd8c0d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e4f508200de7969ebc84a47b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e5f1dca6fb553ec1d1fe6bd3",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.10",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e6ba5d70b09c6f424ee04053",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.15",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e6dc8f21ec71c7feed669444",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.21",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e6faa6ecc6cecbc28b210a5c",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e9a486efca5efbf226adcba7",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.35",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:e9c0f4755a3691a0e807672d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:eb58a1a0a6ad39eb79b553c7",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.55",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:eb95f9cb53d967c4db769d49",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.49",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:eca90c91495c05b030d9f8f8",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.46",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ecc6cba283ee929ac68fae93",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ecf0c2f96145e43181223991",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.17",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:edcb019254d8f33812af4a88",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.25",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ee88ad757a7f7ca933fa56fc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.54",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ef41d864534637873ee725b6",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.13",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ef8d27bc9109802aa1cff33f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f0b073ae3058538839f0461f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f21922635e5d919342c60029",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.22",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f21ab9f5f73643f2164094dc",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.47",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f2e5296944c5bf65a5c6b26d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.06",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f2f7db90da1e1d0c01e1fc28",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.23",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f49d79e40ebf668730133278",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.11",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f6408b53f8670e90f4f79755",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.20",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f6fc9407a64ff28f9be9529f",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.29",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f881552110b24d68ebc23ff1",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.39",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f89d7bdc90d8dfacab7984b8",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.30",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f90129a3974d14dd92847b75",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:f9b16bbb7129dc95fa1fcefb",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.24",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:fb591a369e271ce13a3cbb7d",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.42",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:fdf294ef0de455e3148d4b7b",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.19",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  },
+  {
+   "aggregate_fact_key": "ledger.aggregate_fact.v2:ff409b59de134512f2b84b03",
+   "source_name": "census_acs",
+   "record_set_id": "census_acs.acs1_2024.s1501.state_attainment_25_plus.56",
+   "period": {
+    "type": "calendar_year",
+    "value": 2024
+   }
+  }
+ ]
+}
