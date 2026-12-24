@@ -16,7 +16,9 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 
 from microcosm.build import build_folder_staging
 from microcosm.build.staging_dataset import (
@@ -108,11 +110,45 @@ class MultiRepositoryHub:
 
     def hf_hub_download(self, *, repo_id, filename, repo_type, **_options):
         if (repo_id, filename) not in self.files:
-            raise FileNotFoundError(filename)
+            raise _not_found(repo_id, filename)
         destination = self.cache / repo_id / filename
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(self.files[(repo_id, filename)])
         return str(destination)
+
+
+def _not_found(repo_id: str, filename: str) -> RemoteEntryNotFoundError:
+    """The error huggingface_hub raises when the Hub answers 404 for a file."""
+    url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/{filename}"
+    response = httpx.Response(404, request=httpx.Request("HEAD", url))
+    return RemoteEntryNotFoundError(
+        f"{filename} is not in {repo_id}", response=response
+    )
+
+
+class UnreachableHub:
+    """A Hub that cannot be reached, read as ``hf_hub_download`` reads one.
+
+    Without ``force_download`` it returns the copy an earlier download left
+    in ``cache``, or raises ``LocalEntryNotFoundError`` when there is none;
+    with it, it raises the ``ValueError`` huggingface_hub raises then.
+    """
+
+    def __init__(self, cache: Path):
+        self.cache = cache
+
+    def hf_hub_download(
+        self, *, repo_id, filename, repo_type, force_download=False, **_options
+    ):
+        if force_download:
+            raise ValueError("Force download failed due to the above error.")
+        cached = self.cache / repo_id / filename
+        if cached.is_file():
+            return str(cached)
+        raise LocalEntryNotFoundError(
+            "An error happened while trying to locate the file on the Hub and we "
+            "cannot find the requested files in the local cache."
+        )
 
 
 def _sha(data: bytes) -> str:
@@ -148,9 +184,7 @@ def _hub(tmp_path: Path) -> MultiRepositoryHub:
 @pytest.fixture(autouse=True)
 def _staging_reads_the_fake_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Staging reads ``staged/<run ID>/`` from the test's fake Hub, never the Hub."""
-    monkeypatch.setattr(
-        build_folder_staging, "_hub_api", lambda: _hub(tmp_path), raising=False
-    )
+    monkeypatch.setattr(build_folder_staging, "_hub_api", lambda: _hub(tmp_path))
     yield
     _HUBS.pop(tmp_path, None)
 
@@ -537,6 +571,92 @@ def test_a_bundle_staged_with_another_report_is_refused(
     )
 
     assert delivery["status"] == "uploaded"
+
+
+def test_a_build_verified_again_names_the_repository_it_was_staged_in(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """Refused in a repository named with ``--repo-id``, the suggested command
+    names that repository too, and stages the folder there."""
+    folder, root = us_national
+    repository = "policyengine/populace-us-staging-trial"
+    emitter, hub = _emitter(tmp_path)
+    build_folder_staging.stage_build_folder(
+        folder,
+        emitter=emitter,
+        artifact_root=root,
+        run_id="route-a-run-7",
+        repository=repository,
+    )
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    emitters: list[FakeEmitterClient] = []
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
+    )
+
+    exit_code = build_folder_staging.main(
+        [
+            str(folder),
+            "--artifact-root",
+            str(root),
+            "--run-id",
+            "route-a-run-7",
+            "--repo-id",
+            repository,
+        ]
+    )
+
+    assert exit_code == 1
+    message = capsys.readouterr().err
+    assert f"staged/route-a-run-7/ in {repository}" in message
+    suggested = re.search(r"microcosm-stage-release-build (.+)$", message.strip())
+    assert suggested is not None
+    arguments = suggested.group(1).split()
+    assert arguments[arguments.index("--repo-id") + 1] == repository
+    named = arguments[arguments.index("--run-id") + 1]
+    assert named == f"{RELEASE_ID}-v20261225T080000Z"
+
+    delivery = build_folder_staging.stage_build_folder(
+        folder,
+        emitter=emitter,
+        artifact_root=root,
+        run_id=named,
+        repository=repository,
+    )
+
+    assert (delivery["status"], delivery["repository"]) == ("uploaded", repository)
+    assert (repository, f"staged/{named}/{STAGED_MANIFEST_FILENAME}") in hub.files
+
+
+@pytest.mark.parametrize("cached", [True, False], ids=["cached copy", "no copy"])
+def test_a_staged_manifest_the_hub_cannot_confirm_is_warned_about_and_not_used(
+    us_national, tmp_path, monkeypatch, capsys, cached
+):
+    """When the Hub cannot be reached, ``staged/<run ID>/`` reads as
+    ``absent`` with a warning: never as a missing file without one, and
+    never from a copy an earlier read left in the cache, which may name a
+    bundle deleted since."""
+    folder, root = us_national
+    emitter, hub = _emitter(tmp_path)
+    build_folder_staging.stage_build_folder(folder, emitter=emitter, artifact_root=root)
+    assert (
+        build_folder_staging.staged_report_state(folder, run_id=RUN_ID) == "same_report"
+    )
+    if not cached:
+        for copy in hub.cache.rglob(STAGED_MANIFEST_FILENAME):
+            copy.unlink()
+    monkeypatch.setattr(
+        build_folder_staging, "_hub_api", lambda: UnreachableHub(hub.cache)
+    )
+    capsys.readouterr()
+
+    state = build_folder_staging.staged_report_state(folder, run_id=RUN_ID)
+
+    assert state == "absent"
+    assert (
+        f"warning: could not read staged/{RUN_ID}/{STAGED_MANIFEST_FILENAME} in "
+        f"{US_STAGING_REPOSITORY}"
+    ) in capsys.readouterr().err
 
 
 def _us_local_build_folder(tmp_path: Path) -> tuple[Path, Path]:
