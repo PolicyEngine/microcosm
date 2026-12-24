@@ -24,7 +24,6 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
-from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import GateResult
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
 from microcosm.build.us_runtime.acs_bedrooms import with_cps_bedrooms
@@ -52,10 +51,8 @@ from microcosm.build.us_runtime.eligibility_inputs import (
 from microcosm.build.us_runtime.energy_subsidy import (
     with_us_energy_subsidy_input,
 )
-from microcosm.build.us_runtime.gate_shadow import shadow_gate
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS,
-    us_hours_worked_signal_gate,
     with_us_hours_worked_inputs,
 )
 from microcosm.build.us_runtime.housing_inputs import (
@@ -99,7 +96,6 @@ from microcosm.build.us_runtime.retirement_distributions import (
 )
 from microcosm.build.us_runtime.spine_agreement import (
     default_spine_agreement_registry,
-    spine_agreement_gate,
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from microcosm.build.us_runtime.spm_independence_role import (
@@ -1825,6 +1821,7 @@ def prepare_multispine_source_inputs_for_clone(
     *,
     acs_rent_donor: pd.DataFrame,
     acs_bedroom_donor: pd.DataFrame | None = None,
+    hours_worked_check: Callable[[Frame], GateResult],
 ) -> PoolStageOutput:
     """Prepare source-derived values whose grain would be corrupted by cloning.
 
@@ -1832,7 +1829,15 @@ def prepare_multispine_source_inputs_for_clone(
     stage. It runs only after assembly and on a CPS-evidence projection with
     support-role metadata removed. Physical cloning then copies the outputs,
     including the transient prior-year wage target needed by the later PUF QRF.
+
+    ``hours_worked_check`` grades the hours-worked operator's output before
+    the next operator runs, and stops the preparation by raising when it
+    fails: the pool tool (``tools/build_us_multispine_pool.py``) passes its
+    ``_pool_hours_worked_check``, which runs the pool's ``pool.hours_worked``
+    stage. Its verdict goes into the operator's receipt.
     """
+
+    hours_worked_inputs = _gated_us_hours_worked_operator(hours_worked_check)
 
     def housing_inputs(current: Frame) -> Frame | PoolStageOutput:
         housed = with_us_housing_inputs(
@@ -1861,7 +1866,7 @@ def prepare_multispine_source_inputs_for_clone(
 
     operators: Mapping[str, SourceFrameOperator] = {
         "derive_us_cps_carried_inputs": derive_us_cps_carried_inputs,
-        "with_us_hours_worked_inputs": _with_gated_us_hours_worked_inputs,
+        "with_us_hours_worked_inputs": hours_worked_inputs,
         "with_us_prior_year_income_inputs": lambda current: (
             with_us_prior_year_income_inputs(
                 current,
@@ -1979,42 +1984,47 @@ def _pool_bedroom_diagnostics(
     }
 
 
-def _with_gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
-    """Run the shared hours kernel, then keep only pool-owned input leaves."""
+def _gated_us_hours_worked_operator(
+    hours_worked_check: Callable[[Frame], GateResult],
+) -> SourceFrameOperator:
+    """The pre-clone hours-worked operator: run the shared hours kernel,
+    grade its output with ``hours_worked_check``, then keep only pool-owned
+    input leaves."""
 
-    produced = with_us_hours_worked_inputs(
-        frame,
-        seed=POOL_RANDOM_SEED,
-        time_period=POOL_TIME_PERIOD,
-    )
-    # The pool builder's stacked path observes this gate for its shadow
-    # battery (microcosm#1585 item 11); with no shadow armed it is the call.
-    gate = shadow_gate(
-        "us_pool_hours_worked",
-        lambda: us_hours_worked_signal_gate(produced),
-        lambda: EvidenceContext(frame=produced),
-    )
-    if not gate.passed:
-        raise ValueError(
-            "Pool pre-clone hours-worked signal gate failed:\n  "
-            + "\n  ".join(gate.failures)
+    def gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
+        produced = with_us_hours_worked_inputs(
+            frame,
+            seed=POOL_RANDOM_SEED,
+            time_period=POOL_TIME_PERIOD,
         )
-    pool_surface, removed = _drop_source_output_columns(
-        produced,
-        {"person": US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS},
-    )
-    return PoolStageOutput(
-        pool_surface,
-        {
-            "hours_worked_signal_gate": {
-                "name": gate.name,
-                "passed": True,
-                "failures": [],
-                "details": dict(gate.details),
+        # The pool's hours-worked stage (microcosm#1585 item 11): a failure
+        # stops the build here. The pool tool's check raises when it fails;
+        # one that returns a failure stops it too, so the receipt below
+        # records only a passing verdict.
+        gate = hours_worked_check(produced)
+        if not gate.passed:
+            raise ValueError(
+                "Pool pre-clone hours-worked signal gate failed:\n  "
+                + "\n  ".join(gate.failures)
+            )
+        pool_surface, removed = _drop_source_output_columns(
+            produced,
+            {"person": US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS},
+        )
+        return PoolStageOutput(
+            pool_surface,
+            {
+                "hours_worked_signal_gate": {
+                    "name": gate.name,
+                    "passed": True,
+                    "failures": [],
+                    "details": dict(gate.details),
+                },
+                "pool_excluded_outputs_removed": removed,
             },
-            "pool_excluded_outputs_removed": removed,
-        },
-    )
+        )
+
+    return gated_us_hours_worked_inputs
 
 
 def complete_multispine_source_inputs(
@@ -3718,7 +3728,7 @@ def run_multispine_pool_path(
     derive: PoolOperator,
     seed: PoolOperator,
     simulate: PoolOperator,
-    agreement_gate: AgreementGate | None = None,
+    agreement_gate: AgreementGate,
     checkpoint: Callable[[MultispinePoolCheckpoint], None] | None = None,
     resume: MultispinePoolCheckpoint | None = None,
 ) -> MultispinePoolResult:
@@ -3732,10 +3742,13 @@ def run_multispine_pool_path(
     evaluation frame: formula-owned outputs on that copy are visible to the
     terminal gate but never enter :attr:`MultispinePoolResult.frame`.
 
-    ``agreement_gate`` is an injection seam for small synthetic tests only.
-    Production callers omit it, which invokes
+    ``agreement_gate`` grades the simulated frame. The pool tool
+    (``tools/build_us_multispine_pool.py``) passes its
+    ``_pool_legacy_spine_agreement``, which runs the pool's ``pool.end``
+    stage: its spine agreement entry calls
     :func:`~microcosm.build.us_runtime.spine_agreement.spine_agreement_gate`
-    with the immutable pool-specific registry and fixed tolerances.
+    with the immutable pool-specific registry and fixed tolerances. Small
+    synthetic tests pass their own.
 
     ``checkpoint`` observes fresh expensive boundaries in
     :data:`POOL_CHECKPOINT_STAGE_ORDER`. ``resume`` starts from one such state,
@@ -3925,14 +3938,8 @@ def run_multispine_pool_path(
         boundary="multispine pool pre-agreement output",
     )
 
-    agreement = (
-        spine_agreement_gate(
-            simulation_frame,
-            registry=POOL_SPINE_AGREEMENT_REGISTRY,
-        )
-        if agreement_gate is None
-        else agreement_gate(simulation_frame)
-    )
+    # A failed agreement marks the pool not ready.
+    agreement = agreement_gate(simulation_frame)
     if not isinstance(agreement, GateResult):
         raise TypeError(
             "Pool agreement operator must return GateResult, got "

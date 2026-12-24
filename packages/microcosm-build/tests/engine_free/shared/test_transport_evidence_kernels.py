@@ -187,9 +187,6 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1585: the US keyed draws call
         # stochastic_assignment.stable_identity_uniforms.
         "microcosm.build.stochastic_assignment",
-        # microcosm#1585 item 11: us_runtime.multispine_pool's shadow sites
-        # import us_runtime.gate_shadow.
-        "microcosm.build.us_runtime.gate_shadow",
         # microcosm#1676: the policyengine-us 2.145.3 frame adapter keeps the
         # static consumer index's helper reviews in their own module, which
         # microcosm.frame.adapters.policyengine_us imports.

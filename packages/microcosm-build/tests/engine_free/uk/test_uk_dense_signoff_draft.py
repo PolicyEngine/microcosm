@@ -29,6 +29,7 @@ from microcosm.build.gate_battery import (
     GateOutcome,
     GatePhaseReport,
     GateStatus,
+    ReducedBuild,
     gate_phase_report_payload,
 )
 from microcosm.build.gates import (
@@ -53,6 +54,7 @@ from test_support.microcosm_build.uk_full_build_cli import (
     SELECTION,
     STEM,
 )
+from test_support.microcosm_build.uk_local_candidate import part_file_from_outcomes
 from test_support.paths import paths_for
 
 REPOSITORY = paths_for("microcosm-build").repository
@@ -554,6 +556,24 @@ def write_run(
         report_path=path / f"{STEM}.local_gates.json",
         release_id=attempt_id,
         release_candidate=release_candidate,
+    )
+    # The local part's file, as the build writes it from the same outcomes.
+    (path / f"{STEM}.local.check_results.json").write_text(
+        json.dumps(
+            part_file_from_outcomes(
+                "local",
+                {
+                    "local.end": next(
+                        r for r in reports if r.phase == "local.end"
+                    ).outcomes
+                },
+                release_candidate=release_candidate,
+                reduced_build=None
+                if sample_fraction == 1.0
+                else ReducedBuild(sample_fraction=sample_fraction),
+            ),
+            indent=2,
+        )
     )
     pd.DataFrame(targets).to_csv(path / f"{STEM}.targets.csv", index=False)
     support_frame.to_csv(path / f"{STEM}.area_support.csv", index=False)
@@ -1328,6 +1348,128 @@ def test_inconsistent_inputs_are_refused(
     tamper(build_1)
     assert draft(build_1, repo, tmp_path / "draft") == 2
     assert message in capsys.readouterr().err
+
+
+def _local_part_path(build: Path) -> Path:
+    return build / f"{STEM}.local.check_results.json"
+
+
+def _without_the_local_part(build: Path) -> None:
+    _local_part_path(build).unlink()
+
+
+def _local_part_differs(build: Path) -> None:
+    path = _local_part_path(build)
+    document = json.loads(path.read_text())
+    (stage,) = document["parts"][0]["stages"]
+    row = next(
+        row for row in stage["outcomes"] if row["entry"] == "uk_local_weight_ess"
+    )
+    row["details"] = {"stand_in": 1}
+    path.write_text(json.dumps(document))
+
+
+def _local_part_not_a_release_candidate(build: Path) -> None:
+    path = _local_part_path(build)
+    document = json.loads(path.read_text())
+    document["parts"][0]["run"]["release_candidate"] = False
+    path.write_text(json.dumps(document))
+
+
+def _local_part_listed_with_another_digest(build: Path) -> None:
+    (build / TOOL.CANDIDATE_MANIFEST_FILENAME).write_text(
+        json.dumps(
+            {
+                "measure_exclusions": MEASURE_EXCLUSIONS,
+                "outputs": {
+                    "local_check_results": {
+                        "path": str(_local_part_path(build)),
+                        "sha256": "0" * 64,
+                        "bytes": 0,
+                    }
+                },
+            }
+        )
+    )
+
+
+def _local_part_not_listed(build: Path) -> None:
+    (build / TOOL.CANDIDATE_MANIFEST_FILENAME).write_text(
+        json.dumps({"measure_exclusions": MEASURE_EXCLUSIONS, "outputs": {}})
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_without_the_local_part, "local.check_results.json"),
+        (_local_part_differs, "uk_local_weight_ess differs from the full gate report"),
+        (_local_part_not_a_release_candidate, "--allow-dev-build"),
+        (_local_part_listed_with_another_digest, "outputs.local_check_results"),
+        (_local_part_not_listed, "outputs.local_check_results"),
+    ],
+    ids=[
+        "missing",
+        "differs",
+        "not_a_release_candidate",
+        "listed_with_another_digest",
+        "not_listed",
+    ],
+)
+def test_signoff_draft_reads_the_local_part(
+    build_1, repo, tmp_path, capsys, change, message
+):
+    """The draft reads the local entries' outcomes and the run's posture from
+    the local part file, which a candidate manifest, when the build wrote
+    one, lists with its SHA-256."""
+    change(build_1)
+    assert draft(build_1, repo, tmp_path / "draft") == 2
+    assert message in capsys.readouterr().err
+
+
+def test_signoff_draft_reads_a_local_part_the_manifest_lists(build_1, repo, tmp_path):
+    import hashlib
+
+    part_path = _local_part_path(build_1)
+    (build_1 / TOOL.CANDIDATE_MANIFEST_FILENAME).write_text(
+        json.dumps(
+            {
+                "measure_exclusions": MEASURE_EXCLUSIONS,
+                "outputs": {
+                    "local_check_results": {
+                        "path": str(part_path),
+                        "sha256": hashlib.sha256(part_path.read_bytes()).hexdigest(),
+                        "bytes": part_path.stat().st_size,
+                    }
+                },
+            }
+        )
+    )
+    assert draft(build_1, repo, tmp_path / "draft") == 0
+
+
+def test_signoff_draft_reads_the_part_file_at_the_listed_name(build_1, repo, tmp_path):
+    """With a candidate manifest, the draft reads the part file the manifest
+    lists, as the candidate pre-flight does, not one named after the stem."""
+    import hashlib
+
+    listed_path = build_1 / "listed-under-another-name.check_results.json"
+    _local_part_path(build_1).rename(listed_path)
+    (build_1 / TOOL.CANDIDATE_MANIFEST_FILENAME).write_text(
+        json.dumps(
+            {
+                "measure_exclusions": MEASURE_EXCLUSIONS,
+                "outputs": {
+                    "local_check_results": {
+                        "path": str(listed_path),
+                        "sha256": hashlib.sha256(listed_path.read_bytes()).hexdigest(),
+                        "bytes": listed_path.stat().st_size,
+                    }
+                },
+            }
+        )
+    )
+    assert draft(build_1, repo, tmp_path / "draft") == 0
 
 
 def test_an_unbound_report_is_refused(repo, tmp_path, capsys):

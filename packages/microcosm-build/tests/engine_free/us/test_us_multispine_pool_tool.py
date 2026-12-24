@@ -869,7 +869,7 @@ def test_stacked_resume_rejects_noncanonical_post_puf_transfer_receipt(
             "authority is forbidden"
         ),
     ):
-        pool_tool.build_stacked_pool(
+        in_pool_check_run(pool_tool.build_stacked_pool, tool=pool_tool)(
             assigned,
             expected_stack_receipt=stack.receipt,
             geography_assignment_receipt=None,
@@ -1062,7 +1062,8 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["source_native_inputs"] == {"acs": loaded.acs_native_inputs}
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
-    checkpoint_store = keywords["checkpoint"].__self__
+    # The pool saves its check results before each checkpoint's write.
+    checkpoint_store = keywords["checkpoint"].__wrapped__.__self__
     assert checkpoint_store.base_identity["materializer_version"] == 6
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
@@ -1755,7 +1756,7 @@ def test_pool_imputation_binds_and_publishes_acs_target_bank(
     monkeypatch.setattr(pool_tool, "AcsTransferTargetBankStore", _RecordingBank)
     monkeypatch.setattr(pool_tool, "transfer_acs_inputs", fake_transfer)
 
-    result = pool_tool._impute_pool(
+    result = in_pool_check_run(pool_tool._impute_pool, legacy_two_spine=True)(
         frame,
         puf_donor=pd.DataFrame(),
         primary_qrf_checkpoint_dir=primary_qrf_dir,
@@ -3371,7 +3372,7 @@ def test_wired_path_uses_real_raw_preserving_transfer_before_gate(
         person["ssi"] = person["fixture_transfer"]
         return PoolStageOutput(_replace_person(frame, person))
 
-    result = pool_tool.build_multispine_pool(
+    result = in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
         _transfer_source_frame([10.0, 20.0]),
         _transfer_source_frame([np.nan, np.nan]),
         puf_donor=pd.DataFrame(),
@@ -3891,7 +3892,7 @@ def test_clone_safe_id_error_surfaces_unchanged_through_tool(
         raise AssertionError("Assembly errors must precede every pool stage.")
 
     with pytest.raises(ValueError, match="Spine 'asec'.*clone-safe bound"):
-        pool_tool.build_multispine_pool(
+        in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
             invalid,
             _source_frame(),
             puf_donor=pd.DataFrame(),
@@ -3923,7 +3924,7 @@ def test_assembly_receipt_loss_surfaces_unchanged_through_tool(
         ValueError,
         match="multispine pool derive output:.*no assembly manifest",
     ):
-        pool_tool.build_multispine_pool(
+        in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
             _source_frame(),
             _source_frame(),
             puf_donor=pd.DataFrame(),

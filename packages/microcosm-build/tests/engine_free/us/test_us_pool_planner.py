@@ -1247,7 +1247,7 @@ def test_the_environment_supplies_the_budget_and_the_model_at_stage_start() -> N
         maximum_batch_size=2_000,
     )
     # The plan of the same budget from the packaged model, whatever it holds
-    # (64 GiB less 22.03 GiB leaves six 6 GiB workers while it is unmeasured).
+    # (64 GiB less 22.03 GiB leaves six workers at a planned 6.4 GiB).
     assert plan.budget_bytes == 64 * GIB
     assert (
         plan.record()

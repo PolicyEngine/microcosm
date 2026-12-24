@@ -3,6 +3,7 @@ from __future__ import annotations
 # ruff: noqa: F401
 import ast
 import copy
+import functools
 import hashlib
 import importlib
 import inspect
@@ -104,6 +105,8 @@ from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
 )
 from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
+from test_support.microcosm_build.us_pool_check_run import in_pool_check_run
+from test_support.microcosm_build.us_tool_checks import load_us_gate_tool
 
 _FIXTURE_SEED_PERSON_COLUMN = "takes_up_medicaid_if_eligible"
 
@@ -188,7 +191,7 @@ def _overlap_person_table() -> pd.DataFrame:
 
 
 _EXPECTED_SOURCE_OPERATOR_WRAPPERS = {
-    "with_us_hours_worked_inputs": "_with_gated_us_hours_worked_inputs",
+    "with_us_hours_worked_inputs": "hours_worked_inputs",
     "with_us_housing_inputs": "housing_inputs",
     "with_us_qbi_input_reconciliation": "reconcile_qbi_with_receipt",
 }
@@ -1156,5 +1159,36 @@ def _assembled_cloned_with_partial_take_up() -> Frame:
 
     return clone_us_frame_for_puf_support(assembled)
 
+
+def pool_hours_worked_check(frame: Frame) -> GateResult:
+    """The pool tool's hours-worked stage, which the tool passes to
+    ``prepare_multispine_source_inputs_for_clone``."""
+
+    return load_us_gate_tool("pool")._pool_hours_worked_check(frame)
+
+
+def pool_legacy_spine_agreement(frame: Frame) -> GateResult:
+    """The pool tool's legacy end stage, which the tool passes to
+    ``run_multispine_pool_path``."""
+
+    return load_us_gate_tool("pool")._pool_legacy_spine_agreement(frame)
+
+
+# The pool's check places run their stages through the ``pool`` check run,
+# which the tool opens around its build and whose checks it passes in; a test
+# that calls them directly passes the tool's checks unless it gives its own,
+# and runs each call in a run of its own.
+prepare_multispine_source_inputs_for_clone = in_pool_check_run(
+    functools.partial(
+        prepare_multispine_source_inputs_for_clone,
+        hours_worked_check=pool_hours_worked_check,
+    )
+)
+run_multispine_pool_path = in_pool_check_run(
+    functools.partial(
+        run_multispine_pool_path, agreement_gate=pool_legacy_spine_agreement
+    ),
+    legacy_two_spine=True,
+)
 
 __all__ = [name for name in globals() if not name.startswith("__")]
