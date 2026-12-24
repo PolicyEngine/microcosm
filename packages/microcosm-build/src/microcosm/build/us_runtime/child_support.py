@@ -4,8 +4,9 @@ The retired eCPS pipeline carried annual person-level child support received
 directly from ASEC ``CSP_VAL`` and annual child support paid from ``CHSP_VAL``.
 After its PUF support clone received PUF-imputed income, one second-stage QRF
 jointly replaced both child-support leaves on the clone half using eight
-documented predictors and at most 5,000 ASEC training people.  Immutable
-archived source coordinates are exposed below.
+documented predictors and at most 5,000 ASEC training people.  Here every
+ASEC person trains: a sample of 5,000 holds about 30 payers, and they set the
+draw (microcosm#417).  Immutable archived source coordinates are exposed below.
 
 This port preserves the annual positive-dollar semantics, observed top-coded
 values, and person grain.  It does not balance paid against received, negate
@@ -144,15 +145,15 @@ _NONZERO_SHARE_BANDS: dict[str, tuple[float, float]] = {
     "child_support_expense": (0.003, 0.15),
 }
 #: A degeneracy floor per support channel, not a prevalence check. The PUF
-#: tax-detail channel's share is a noisy draw: the QRF trains on at most 5,000
-#: ASEC people (about 30 payers), and its default in-sample sign gate draws a
-#: rare class below its rate on recipients. The floor was 0.002 against the
-#: one July 2026 measurement (0.272%); the first base on the income-year
-#: 2023-2025 ASEC pool (27 November 2026, at ba410438e) drew 0.18% for
-#: child_support_expense and stopped there. 0.001 keeps the check against a
-#: dead channel. The fix is to move this draw to a cross-fitted sign gate after
-#: that build; tools/diagnose_us_child_support_gate.py measures how far the
-#: share moves with the seed and under that gate.
+#: tax-detail channel's share was a noisy draw while the QRF trained on at most
+#: 5,000 ASEC people (about 30 payers). The floor was 0.002 against the one
+#: July 2026 measurement (0.272%); the first base on the income-year 2023-2025
+#: ASEC pool (27 November 2026, at ba410438e) drew 0.18% for
+#: child_support_expense and stopped there, so it went to 0.001. Every ASEC
+#: person trains now, and the draw no longer swings with the seed
+#: (microcosm#417). 0.001 stays, as the check against a dead channel.
+#: tools/diagnose_us_child_support_gate.py measures how far the share moves
+#: with the seed and under a cross-fitted sign gate.
 _CHANNEL_NONZERO_SHARE_BAND = (0.001, 0.15)
 
 

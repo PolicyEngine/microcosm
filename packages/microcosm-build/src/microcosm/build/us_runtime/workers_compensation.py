@@ -5,6 +5,8 @@ workers' compensation out of its separate two-slot disability-benefits sum.
 It then used the common eight-predictor, at-most-5,000-person QRF to replace
 this CPS-only leaf on the PUF support half.  This port preserves that source
 separation and uses typed person weights under Microcosm's weighting contract.
+Here every ASEC person trains: a sample of 5,000 can hold as few as 8
+recipients, and they set the draw (microcosm#417).
 """
 
 from __future__ import annotations

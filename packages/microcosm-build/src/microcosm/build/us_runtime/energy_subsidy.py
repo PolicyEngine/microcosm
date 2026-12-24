@@ -4,7 +4,8 @@ The retired eCPS pipeline carried measured annual SPM-unit energy subsidies
 from ASEC ``SPM_ENGVAL`` and then QRF-imputed that CPS-only input onto the PUF
 clone half. The QRF used eight person predictors, at most 5,000 ASEC training
 rows, and reduced non-person outputs with ``value_from_first_person``.
-Immutable archived source coordinates are exposed below.
+Immutable archived source coordinates are exposed below. Here every ASEC
+person trains (microcosm#417).
 
 The ASEC value is replicated on every member of an SPM unit. This port refuses
 missing, nonfinite, negative, or internally inconsistent replicas rather than

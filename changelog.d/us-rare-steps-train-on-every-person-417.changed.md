@@ -1,0 +1,1 @@
+The US base trains four steps on every CPS ASEC person when it draws them for the tax-record half: child support, disability benefits, energy subsidies and workers' compensation. Each used at most 5,000 people, and so few of them had the payment that the draw swung with the seed (microcosm#417).

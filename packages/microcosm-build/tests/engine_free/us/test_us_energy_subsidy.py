@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_us_energy_subsidy.py."""
 
 # ruff: noqa: F403, F405
+from dataclasses import replace
+
 from test_support.microcosm_build.us_energy_subsidy import *
 
 
@@ -43,7 +45,7 @@ def test_stage_manifest_pins_exact_source_qrf_and_reduction_contract() -> None:
         "self_employment_income",
         "social_security",
     )
-    assert impute.parameters["max_train_samples"] == 5_000
+    assert impute.parameters["max_train_samples"] == 10_000_000
     assert impute.parameters["n_estimators"] == 100
     assert impute.parameters["seed_from_build_config"] is True
     assert impute.parameters["weight"] == "person_weight"
@@ -207,8 +209,9 @@ def test_puf_half_uses_weighted_qrf_and_first_person_spm_reduction(
     assert puf[_OUTPUT].tolist() == [100.0, 102.0, 103.0, 104.0, 105.0]
 
 
-def test_puf_qrf_caps_training_at_5000_and_keeps_aligned_weights(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("cap", "training_rows"), [(None, 5_010), (5_000, 5_000)])
+def test_puf_qrf_trains_on_every_asec_row_unless_capped_and_keeps_weights_aligned(
+    monkeypatch: pytest.MonkeyPatch, cap: int | None, training_rows: int
 ) -> None:
     operation = next(
         operation
@@ -216,6 +219,11 @@ def test_puf_qrf_caps_training_at_5000_and_keeps_aligned_weights(
         if operation.kind == "impute_energy_subsidy_to_puf_support"
     )
     predictors = tuple(operation.parameters["predictors"])
+    if cap is not None:
+        operation = replace(
+            operation,
+            parameters={**operation.parameters, "max_train_samples": cap},
+        )
     asec_rows = 5_010
     puf_rows = 2
     frame = pd.DataFrame(
@@ -267,7 +275,7 @@ def test_puf_qrf_caps_training_at_5000_and_keeps_aligned_weights(
     impute_us_energy_subsidy_to_puf_support_from_manifest(frame, operation, context)
 
     assert calls["init"] == {"n_estimators": 100, "seed": 19}
-    assert calls["training_rows"] == 5_000
+    assert calls["training_rows"] == training_rows
     assert calls["test_rows"] == 2
     np.testing.assert_allclose(
         calls["weights"],

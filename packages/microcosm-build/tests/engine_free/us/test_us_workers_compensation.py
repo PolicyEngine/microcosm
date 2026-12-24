@@ -2,6 +2,7 @@
 
 # ruff: noqa: F403, F405
 import re
+from dataclasses import replace
 
 from test_support.microcosm_build.us_workers_compensation import *
 
@@ -53,7 +54,7 @@ def test_stage_manifest_pins_direct_wc_val_formula_and_one_output_qrf() -> None:
     }
     assert spec.operations[2].parameters == {
         "predictors": list(_PREDICTORS),
-        "max_train_samples": 5_000,
+        "max_train_samples": 10_000_000,
         "n_estimators": 100,
         "seed_from_build_config": True,
         "weight": "person_weight",
@@ -227,10 +228,16 @@ def test_puf_half_uses_one_output_qrf_and_preserves_asec(
     assert gate.passed, gate.failures
 
 
-def test_puf_qrf_caps_training_at_5000_and_keeps_weights_aligned(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("cap", "training_rows"), [(None, 5_010), (5_000, 5_000)])
+def test_puf_qrf_trains_on_every_asec_row_unless_capped_and_keeps_weights_aligned(
+    monkeypatch: pytest.MonkeyPatch, cap: int | None, training_rows: int
 ) -> None:
     operation = us_workers_compensation_stage_spec().operations[2]
+    if cap is not None:
+        operation = replace(
+            operation,
+            parameters={**operation.parameters, "max_train_samples": cap},
+        )
     asec_rows = 5_010
     puf_rows = 2
     rows = asec_rows + puf_rows
@@ -285,7 +292,7 @@ def test_puf_qrf_caps_training_at_5000_and_keeps_weights_aligned(
     )
 
     assert calls["init"] == {"n_estimators": 100, "seed": 19}
-    assert calls["training_rows"] == 5_000
+    assert calls["training_rows"] == training_rows
     assert calls["test_rows"] == 2
     np.testing.assert_allclose(
         calls["weights"],

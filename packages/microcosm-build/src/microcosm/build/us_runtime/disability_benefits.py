@@ -4,7 +4,8 @@ The retired eCPS pipeline summed the two annual ASEC disability-income slots
 only when their source code was not 1 (workers' compensation).  It then used
 the common eight-predictor, at-most-5,000-person QRF to replace this CPS-only
 leaf on the PUF support half.  Immutable archived coordinates are exposed
-below.
+below.  Here every ASEC person trains: a sample of 5,000 holds about 40
+recipients, and they set the draw (microcosm#417).
 
 This port preserves positive annual dollars at person grain.  It does not fold
 Social Security disability or workers' compensation into this leaf, and it
