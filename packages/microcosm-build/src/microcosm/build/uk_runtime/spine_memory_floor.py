@@ -20,8 +20,8 @@ steps. Newer builds record a footprint that counts those too
 The figure is for that recipe, on that commit's code and survey files. Another
 recipe can need more or less: a spine of one survey year at 15 copies, which
 holds fewer FRS household rows, peaked at 68.4 GiB on 24 November 2026, on
-older code.
-``--min-memory-gib`` sets another floor for one run or, at 0, removes it.
+older code. ``--min-memory-gib`` sets another floor for one run or, at 0,
+removes it.
 """
 
 from __future__ import annotations
