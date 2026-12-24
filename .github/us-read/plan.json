@@ -1,0 +1,172 @@
+{
+ "pa": {
+  "file": "n3",
+  "sets": [
+   {
+    "blocks": 34,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "t1",
+     "t3",
+     "r7",
+     "wt",
+     "wn"
+    ],
+    "wanted": [
+     "income_tax",
+     "state_income_tax"
+    ]
+   }
+  ]
+ },
+ "pb": {
+  "file": "n3",
+  "sets": [
+   {
+    "blocks": 34,
+    "years": [
+     2027
+    ],
+    "names": [
+     "none",
+     "o45",
+     "o38",
+     "o37"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pc": {
+  "file": "s3",
+  "sets": [
+   {
+    "fips": 53,
+    "blocks": 5,
+    "years": [
+     2028
+    ],
+    "names": [
+     "none",
+     "wa"
+    ],
+    "wanted": [
+     "wa_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 8,
+    "blocks": 4,
+    "years": [
+     2027
+    ],
+    "names": [
+     "none",
+     "co"
+    ],
+    "wanted": [
+     "co_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 6,
+    "blocks": 20,
+    "years": [
+     2031
+    ],
+    "names": [
+     "none",
+     "ca"
+    ],
+    "wanted": [
+     "ca_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 30,
+    "blocks": 2,
+    "years": [
+     2028,
+     2029
+    ],
+    "names": [
+     "none",
+     "mt",
+     "mr"
+    ],
+    "wanted": [
+     "mt_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pd": {
+  "file": "n1",
+  "sets": [
+   {
+    "fips": 6,
+    "blocks": 2,
+    "years": [
+     2031
+    ],
+    "names": [
+     "none",
+     "cx"
+    ],
+    "wanted": [
+     "ca_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pe": {
+  "file": "n1",
+  "sets": [
+   {
+    "fips": 6,
+    "blocks": 2,
+    "years": [
+     2031
+    ],
+    "names": [
+     "none",
+     "ca"
+    ],
+    "wanted": [
+     "ca_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pf": {
+  "file": "n2",
+  "sets": [
+   {
+    "fips": 6,
+    "blocks": 2,
+    "years": [
+     2031
+    ],
+    "names": [
+     "none",
+     "ca"
+    ],
+    "wanted": [
+     "ca_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ }
+}
