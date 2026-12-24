@@ -12,6 +12,7 @@ from microcosm.build.transport.artifact_types import COMPARISON_TYPE
 from microcosm.build.transport.target_kernels import TAKEUP_COMPARE
 from microcosm.frame import WeightKind, Weights
 from microcosm.graph import ArtifactOutput, KernelContext, Node, Slice
+from test_support.microcosm_build.be_pay_off import turn_pay_off
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import report_be_work_income as report
@@ -37,38 +38,12 @@ PUBLISHED = {
 READ = builder.read
 
 
-def _without(value, names):
-    """A copy of an exemption document that drops the named rows."""
-    if isinstance(value, dict):
-        return {key: _without(item, names) for key, item in value.items()}
-    if isinstance(value, list):
-        return [
-            _without(item, names)
-            for item in value
-            if not (isinstance(item, dict) and item.get("name") in names)
-        ]
-    return value
-
-
 @pytest.fixture
-def switch_on(monkeypatch):
-    """Activate the five RSZ pay rows in copies; the package doesn't change."""
-    references = READ("precal_references")
-    names = set()
-    for row in references["target_references"]:
-        if row["metadata"].get("precal_use") == builder.PAY_USE:
-            row["metadata"]["activation_status"] = "active"
-            names.add(row["name"])
-    changed = {
-        "precal_references": references,
-        "reference_selection": _without(READ("reference_selection"), names),
-    }
-    monkeypatch.setattr(
-        builder,
-        "read",
-        lambda name: deepcopy(changed[name]) if name in changed else READ(name),
-    )
-    return changed
+def switch_on():
+    """The packaged pay rows and exemptions, which hold the switch on."""
+    references, selection = READ("precal_references"), READ("reference_selection")
+    assert builder.pay_step_released(references, selection) is True
+    return {"precal_references": references, "reference_selection": selection}
 
 
 @pytest.fixture
@@ -186,13 +161,17 @@ def test_no_active_row_means_no_node(references):
 
 def test_an_active_exempt_row_is_refused(references):
     selection = builder.read("reference_selection")
+    name = "eurostat_d51a_c1_individual_income_tax"
     changed = deepcopy(references)
     (row,) = (
         row
         for row in changed["holdout_references"]["target_references"]
-        if row["name"] == "eurostat_d51a_c1_individual_income_tax"
+        if row["name"] == name
     )
-    row["metadata"]["activation_status"] = "active"
+    assert row["metadata"]["activation_status"] == "active"
+    held = selection["resources"]["holdout_references"]["exempt"]
+    assert name not in {entry["name"] for entry in held}
+    held.append({"name": name, "activation_status": "active", "reason": "test"})
     with pytest.raises(
         ValueError, match="holdout_references rows are active and exempt"
     ):
@@ -209,15 +188,15 @@ def test_a_household_row_is_refused_by_name(references):
 
 
 @pytest.mark.parametrize("resource", builder.COMPARISON_NODES)
-def test_no_compared_row_is_active_while_the_switch_is_off(monkeypatch, resource):
-    document = READ(resource)
-    row = document["target_references"][0]
+def test_no_compared_row_is_active_while_the_switch_is_off(
+    monkeypatch, tmp_path, resource
+):
+    # The builder reads whatever this dictionary holds.
+    off = turn_pay_off(monkeypatch, tmp_path)
+    builder.documents()
+    row = off[resource]["target_references"][0]
+    assert row["metadata"]["activation_status"] != "active"
     row["metadata"]["activation_status"] = "active"
-    monkeypatch.setattr(
-        builder,
-        "read",
-        lambda name: deepcopy(document) if name == resource else READ(name),
-    )
     with pytest.raises(
         ValueError,
         match=f"{resource} rows are active while the pay switch is off.*{row['name']}",
@@ -432,7 +411,7 @@ def test_each_comparator_names_its_accounts_and_its_people():
     contributions = text("onss_worker_personal_contributions")
     assert "employers declare for the workers it covers" in contributions
     assert "residents who have pay" in contributions
-    # As in be_work_income.json: a condition on the 108%, and the excluded contribution.
+    # As in the packaged binding's notes: a condition on the 108%, and the excluded contribution.
     assert "holiday pay comes through a holiday fund pay on 108%" in contributions
     assert "a line of its own: EUR 1,333.3m in 2025" in contributions
     assert "special social security contribution is in neither figure" in contributions
@@ -674,7 +653,8 @@ def test_each_run_has_its_text():
     assert "not bounds" in report.RUNS_BASIS
 
 
-def test_a_run_needs_the_switch():
+def test_a_run_needs_the_switch(monkeypatch, tmp_path):
+    turn_pay_off(monkeypatch, tmp_path)
     with pytest.raises(ValueError, match="refused while the pay switch is off"):
         builder.run_documents("no_ageing")
 

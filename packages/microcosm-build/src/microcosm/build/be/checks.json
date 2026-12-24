@@ -100,7 +100,15 @@
       "criticality": "release_blocking",
       "parameters": {
         "formula_owned_columns": [
+          "belgium_employee_social_security_article_38_contribution_before_reductions",
+          "belgium_employee_social_security_article_38_total_worker_reduction",
+          "belgium_employee_social_security_ordinary_worker_contribution",
           "belgium_lgaf_selected_monthly_indexed_amount",
+          "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+          "belgium_pit_self_employment_local_additional_tax",
+          "belgium_pit_self_employment_reduced_state_tax_after_autonomy_factor",
+          "belgium_pit_self_employment_regional_additional_tax",
+          "belgium_self_employed_selected_annual_social_contribution",
           "brussels_family_benefits_article_7_base_monthly_amount",
           "brussels_family_benefits_article_9_social_supplement_monthly_amount",
           "brussels_family_benefits_child_entitlement",
@@ -117,7 +125,7 @@
           "wallonia_family_benefits_selected_monthly_amount"
         ]
       },
-      "notes": "No Axiom derived-rule output may persist as a dataset input (a stored engine output masks reforms) \u2014 enforced from day one; the adapter's writer refuses such columns and this gate re-checks the artifact. Until Belgium's export contract lists its formula-owned exclusions, formula_owned_columns is every variable a binding in axiom_rules_bindings.json requests, so the gate checks those outputs only."
+      "notes": "No Axiom derived-rule output may persist as a dataset input (a stored engine output masks reforms) — enforced from day one; the adapter's writer refuses such columns and this gate re-checks the artifact. Until Belgium's export contract lists its formula-owned exclusions, formula_owned_columns is every variable a binding in axiom_rules_bindings.json requests, so the gate checks those outputs only."
     },
     {
       "id": "nonnegative_columns",
@@ -145,7 +153,7 @@
           ]
         }
       },
-      "notes": "Broad release-blocking band against the NBB household-sector anchor \u2014 a levels sanity check, not a calibration target (the populace#212 lesson)."
+      "notes": "Broad release-blocking band against the NBB household-sector anchor — a levels sanity check, not a calibration target (the populace#212 lesson)."
     },
     {
       "id": "calibration_reference_inventory",

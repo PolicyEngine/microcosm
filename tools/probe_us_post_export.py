@@ -13,13 +13,17 @@ consumers, writers and file names:
    on the loaded frame. The release's written-H5 premise compares the
    pre-write export frame with the written bytes, so it is recorded as not
    reproducible rather than run against itself.
-2. ``qrf_tail_concentration``: the terminal QRF tail gate and register
+2. ``qrf_tail_concentration``: the QRF tail concentration measure and the
+   comparison with its list of reviewed exclusions
    (``_qrf_tail_concentration_gate``, ``_qrf_tail_gate_lines``), which the
-   release runs on the export frame just before the write.
+   release runs on the export frame just before the write. The release reads
+   the receipts that the committed list (``us/qrf_tail_reviewed_exclusions.json``)
+   holds for its base dataset; the probe grades the reference build's recorded
+   exclusions, or the flat ``column -> reason`` file ``--qrf-tail-register``
+   names, with the same thresholds.
 
-Both gates run through their gate battery bindings
-(``_national_gate_value``), with the thresholds the release's battery
-measures with.
+The stored-input check runs through its binding (``_national_gate_value``),
+with the thresholds the release measures with.
 3. ``take_up_participation``: ``us_take_up_participation_diagnostics`` and the
    stale count-calibrated check ``_main`` raises on.
 4. ``reform_coverage_smoke``: the release's smoke consumer on the
@@ -2373,14 +2377,14 @@ class ExportProbe:
         )
 
         def evaluate(frame) -> dict[str, Any]:
-            gate, surface = builder._national_gate_value(
-                "us_national_qrf_tail_concentration",
-                builder.EvidenceContext(
-                    frame=frame, artifacts={"qrf_tail_reviewed_exclusions": register}
-                ),
+            # The release's check reads the committed list's receipts for the
+            # build's base (_qrf_tail_concentration_check); the probe has no
+            # base, so it measures with the exclusions it was given.
+            gate, surface = builder._qrf_tail_concentration_gate(
+                frame, reviewed_exclusions=register
             )
             mismatch = builder._qrf_tail_register_mismatch(register, gate)
-            # The release's own terminal lines (no --allow-qrf-tail-concentration).
+            # The release's own lines for a failing column and a mismatch.
             gate_lines, register_lines = builder._qrf_tail_gate_lines(
                 gate, mismatch, allow_concentration=False
             )
@@ -3395,6 +3399,34 @@ def reference_paths(
     return paths
 
 
+def load_qrf_tail_register(path: Path) -> dict[str, str]:
+    """A flat QRF tail list: a JSON object of ``column -> reason``.
+
+    Each reason must be a non-empty string. The release builds no longer read
+    such a file: they read the receipts of the committed list
+    ``us/qrf_tail_reviewed_exclusions.json`` for their base. The probe keeps
+    it to grade a candidate set of exclusions on an export.
+
+    Raises:
+        ValueError: If the file is not such an object.
+    """
+
+    payload = json.loads(path.read_text())
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"QRF tail list {path} must be a JSON object of column -> reason."
+        )
+    register: dict[str, str] = {}
+    for column, reason in payload.items():
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(
+                "Every QRF tail exclusion needs a non-empty reason; "
+                f"{column!r} in {path} has {reason!r}."
+            )
+        register[str(column)] = reason
+    return register
+
+
 def _read_json(path: Path | None):
     return None if path is None else json.loads(Path(path).read_text())
 
@@ -3570,8 +3602,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--qrf-tail-register",
         type=Path,
         default=None,
-        help="the build's --qrf-tail-concentration-exclusions JSON (default: "
-        "the reference qrf_tail_concentration.json's reviewed exclusions)",
+        help="a JSON object of column -> reason to grade the QRF tail with "
+        "(default: the reference qrf_tail_concentration.json's reviewed "
+        "exclusions). A release reads the receipts the committed list "
+        "us/qrf_tail_reviewed_exclusions.json holds for its base instead.",
     )
     parser.add_argument("--release-id", default=None)
     parser.add_argument(
@@ -3641,9 +3675,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     register = None
     if args.qrf_tail_register is not None:
-        register = load_builder()._load_qrf_tail_concentration_exclusions(
-            args.qrf_tail_register
-        )
+        register = load_qrf_tail_register(args.qrf_tail_register)
     # As certification: pooled scoring unless MICROCOSM_POST_EXPORT_WORKERS
     # says serial; a bad setting, or a machine too small for one worker,
     # stops here, before the export is loaded.

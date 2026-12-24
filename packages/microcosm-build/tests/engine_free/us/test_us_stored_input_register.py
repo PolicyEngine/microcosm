@@ -454,7 +454,13 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
     details = position(
         lambda node: (
             isinstance(node, ast.Assign)
-            and ast.unparse(node.value) == f"{value_name}.value[1]"
+            # Under --checks skip the stage evaluates nothing and returns no
+            # details, so the build records it as skipped.
+            and ast.unparse(node.value)
+            == (
+                f"{value_name}.value[1] if {value_name}.returned "
+                "else {'evaluated': False, 'reason': 'skipped'}"
+            )
         ),
         "the gate's details",
     )

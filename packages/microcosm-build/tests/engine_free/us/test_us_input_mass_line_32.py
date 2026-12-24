@@ -201,7 +201,6 @@ def _preview(
         minimum_reference_total=policy.minimum_reference_total,
         maximum_relative_drop=policy.maximum_relative_drop,
         margin=0.1,
-        allow_drift=False,
         reference_label=record.label,
     )
 

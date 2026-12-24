@@ -230,9 +230,9 @@ def _green_uk_registry(gates: GatesManifest) -> dict[str, _GreenBinding]:
 def _exact_record_count_gates() -> GatesManifest:
     """The check file as an exact-record-count release's one
     ``terminal_gates.json`` declares it: every stage but
-    ``calibration.household_base``, ``national_release.final`` and
-    ``local_release.final``, which run outside the full build, and their
-    entries."""
+    ``calibration.household_base``, ``national_feed.pin``,
+    ``national_release.final`` and ``local_release.final``, which run
+    outside the full build, and their entries."""
 
     gates = load_country_spec("uk").gates
     return replace(
@@ -673,7 +673,8 @@ class TestCertificationMirrors:
         # outside certification beside the local battery: the local and
         # local_diagnostic parts; so do the local-area candidate's release
         # checks (local_release). The certifier's own checks are decided in
-        # their own part file (2.1 · 1): the national_release part.
+        # their own part file (2.1 · 1): the national_release part. So is the
+        # national build's feed pin (2.1 · 4): the national_feed part.
         assert data_contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS == frozenset(
             entry.id
             for part in (
@@ -681,6 +682,7 @@ class TestCertificationMirrors:
                 "local_diagnostic",
                 "local_release",
                 "national_release",
+                "national_feed",
             )
             for entry in _uk_part(part).gates
         )
@@ -696,9 +698,11 @@ class TestCertificationMirrors:
         assert data_contract._UK_GATE_BATTERY_PHASES == tuple(
             uk_full_gate_manifest().phases
         )
-        assert not {"calibration.household_base", "national_release.final"} & set(
-            data_contract._UK_GATE_BATTERY_PHASES
-        )
+        assert not {
+            "calibration.household_base",
+            "national_feed.pin",
+            "national_release.final",
+        } & set(data_contract._UK_GATE_BATTERY_PHASES)
 
     def test_part_digests_mirror_the_live_part_manifests(self) -> None:
         from microcosm.build.uk_runtime.release_certification import (

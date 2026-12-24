@@ -293,6 +293,7 @@ from microcosm.build.us_runtime.puf_support import (
 )
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.data.us_stored_names import build_tables
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
@@ -676,6 +677,20 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "default a failing geography-ladder gate (e.g. the NYC "
             "never-collapses-to-zero regression of microcosm #34) aborts the "
             "build."
+        ),
+    )
+    parser.add_argument(
+        "--checks",
+        choices=CHECK_GROUP_MODES,
+        default="enforce",
+        help=(
+            "How the base part's checks run. 'enforce' (the default) stops "
+            "the build at the first stage whose checks block. 'report' runs "
+            "every check, records each result in check_results.json, prints "
+            "the failed stages and still writes the base. 'skip' runs no "
+            "check and writes the base with a check_results.json that "
+            "records no stage. A checkpointed build resumes only with the "
+            "mode its first run used."
         ),
     )
     parser.add_argument(
@@ -1812,6 +1827,12 @@ def _gate_reduced_build(args: argparse.Namespace) -> ReducedBuild | None:
     return ReducedBuild(household_cap=cap)
 
 
+def _checks_mode(args: argparse.Namespace) -> CheckGroupMode:
+    """The run's ``--checks`` mode: ``enforce`` when the namespace has none."""
+
+    return getattr(args, "checks", "enforce")
+
+
 def _check_results_path(args: argparse.Namespace) -> Path:
     """``<out>/check_results.json``: the base part's check results."""
 
@@ -1850,6 +1871,7 @@ def _open_base_check_run(
         reduced_build=_gate_reduced_build(args),
         conditions=_gate_conditions(args),
         waivers=_gate_waivers(args),
+        mode=_checks_mode(args),
     )
 
 
@@ -1920,13 +1942,32 @@ def _finish_check_run() -> None:
     """Decide the part's remaining stages and write its check results.
 
     The build calls it after its last place and before it writes the base,
-    so a build its checks stop writes none.
+    so a build its checks stop writes none. Under ``--checks report`` no
+    stage stops the build: this prints each failed stage, and the build goes
+    on to write the base.
     """
 
+    check_run = current_check_run(US_BASE_PART)
     try:
-        current_check_run(US_BASE_PART).finish()
+        check_run.finish()
     except StageBlockedError as blocked:
         raise SystemExit(str(blocked)) from blocked
+    failed = check_run.report_block()
+    if failed is not None:
+        print(_failed_stages_message(failed), file=sys.stderr, flush=True)
+
+
+def _failed_stages_message(failed: StageBlockedError) -> str:
+    """What a ``--checks report`` run prints when its checks failed: each
+    failed stage, then each failure line."""
+
+    stages = ", ".join(result.stage for result in failed.results)
+    lines = "\n".join(f"  - {line}" for line in failed.failures)
+    return (
+        f"--checks report: the base part's checks failed at stage(s) "
+        f"{stages}; the build goes on and writes the base (results: "
+        f"{failed.report_path}):\n{lines}"
+    )
 
 
 def _stage_cli_args(args: argparse.Namespace, stage: str) -> list[str]:
@@ -1982,6 +2023,10 @@ def _stage_cli_args(args: argparse.Namespace, stage: str) -> list[str]:
     command.extend(("--geography-ladder-seed", str(args.geography_ladder_seed)))
     if args.allow_geography_ladder_gate_failures:
         command.append("--allow-geography-ladder-gate-failures")
+    if _checks_mode(args) != "enforce":
+        # Emitted only off the default, so enforcing child command lines stay
+        # byte-identical.
+        command.extend(("--checks", _checks_mode(args)))
     if _is_block_v1(args):
         # Emitted only off the legacy rule, so legacy child command lines
         # stay byte-identical.
@@ -2188,6 +2233,11 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
         "thread_environment": thread_environment,
         "without_block_ladder": bool(args.without_block_ladder),
     }
+    if _checks_mode(args) != "enforce":
+        # Recorded only off the default, so a run config locked before
+        # --checks existed still resumes at enforce, and a resume must use
+        # the mode the first run used.
+        config["checks"] = _checks_mode(args)
     if _is_block_v1(args):
         # Off the legacy rule only, so a legacy run config (and every legacy
         # checkpoint directory that locked one) is unchanged. The ladder's

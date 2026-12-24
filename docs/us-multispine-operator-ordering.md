@@ -1356,10 +1356,10 @@ The immigration composition gate uses the pool period to derive cohorts
 from ASEC and ACS evidence. It checks the weighted non-citizen share,
 unauthorized population and humanitarian stocks, including explicit zero
 targets. All three gates return `GateResult` records. A failure in any one
-leaves the pool marked `gate_failed`. Fiscal refresh can consume such a pool
-via `--base-h5` only with `--allow-gate-failed-base-pool` and preserves the
-failures in the release receipt. The exact-k `--pool-manifest` path always
-requires a simulation-ready pool.
+leaves the pool marked `gate_failed`. Fiscal refresh reads such a pool via
+`--base-h5` only in a run that does not enforce its checks (`--checks report`
+or `--checks skip`), and preserves the failures in the release receipt. The
+exact-k `--pool-manifest` path always requires a simulation-ready pool.
 
 ## Validation boundary
 

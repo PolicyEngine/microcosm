@@ -375,8 +375,11 @@ that uses `applies_when`.
 A build may also continue past a named gate on purpose, as with an allow
 flag. The entry is declared `waivable`, and the run names the entries it
 waives with the flags or reasons that waive them:
-`GateBatteryRun(waivers={"xx_input_mass": ["--allow-input-mass-drift"]})`.
-The run refuses an entry that is not declared waivable. A waiver of an
+`GateBatteryRun(waivers={"xx_ledger_feed_pin": ["--allow-unpinned-feed"]})`.
+The run refuses an entry that is not declared waivable. An entry is declared
+`waivable` only where a setting the tool still takes waives it; a diagnostic
+build that should go on past any other failure runs its checks in `report`
+mode instead (`--checks report`, below). A waiver of an
 entry that does not apply on the run, because its condition is false,
 would excuse nothing: the run checks it like any other, then drops it, so
 it neither acts nor appears in the report. The run passes its waivers to
@@ -503,30 +506,45 @@ no local targets records them `not_applicable`, and every build evaluates
 the same manifest.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 154 entries in four parts, one for each US
-build tool: `base` (Route A's base, 37), `pool` (the multispine pool's
-stacked path, 7), `national` (the national release, 81) and `local` (ACS
-local, 29). Each entry id still starts with `us_<part>`. The `base`,
-`national` and `local` parts have one stage per place where their tool hands
-its checks evidence, listed in the order the build reaches them
-(microcosm#2172): 36 `base` stages, 78 `national` ones, and 29 `local` ones,
-which are 28 places and `local.finalize`.
-A one-entry stage is named for its entry without the `us_<part>_` prefix,
-such as `base.relationship_inputs`. `base.location` holds the block-location
+`us/checks.json` now declares 162 entries in five parts, one for each US
+build tool: `base` (Route A's base, 37), `pool` (the multispine pool, 8),
+`release_check_preflight` (Route A's release-check preflight, 7),
+`national` (the national release, 81) and `local` (ACS local, 29). Each
+entry id starts with `us_<part>`, except the preflight's, which start with
+`us_preflight_`. Each part has one stage per place where its tool hands its
+checks evidence, listed in the order the build reaches them
+(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 78
+`national` ones, and 29 `local` ones, which are 28 places and
+`local.finalize`.
+A one-entry stage is usually named for its entry without the
+`us_<part>_` prefix, such as `base.relationship_inputs`; `pool.immigration`
+is the exception, a shorter name than its entry's
+(`us_pool_immigration_composition`). `base.location` holds the block-location
 check and the geography ladder, which the block draw evaluates together and
 the older location rule's places evaluate alone, and `local.package_frame`
 holds the two checks package runs together on the packaged frame.
 `local.finalize` holds no entry: its call decides the stages finalize ran
 before it. `national.release_checks` holds the four release checks, which
 read one solve, and `national.end`, the last one, holds the check of the
-written H5. The `pool` part's stages are `pool.assembled` and so on. For
+written H5. The pool's stages are `pool.location` (the PUMA ladder, and on
+`--location-rule block_v1` the block-location check after it, in the
+check file's order; the pool's receipt lists the block check first),
+`pool.hours_worked` (before the pool's clones are prepared),
+`pool.weights_audit` (after imputation), `pool.immigration` and `pool.end`
+(completeness and the by-origin comparison on the stacked path, the spine
+agreement on the legacy two-spine path), which decides `pool.immigration`
+with it. `release_check_preflight.inputs` holds the preflight's seven
+checks, which all read the run's inputs. For
 `us_national_infant_support`, the builder passes the release year as
 `period` so only national PEP age-0 targets with that year in their `cyYYYY`
 name or, for metadata-only matches, in `spec.period` count.
 
-Three tools have switched, and `us/checks.json` **decides** their parts'
+Every US tool has switched, and `us/checks.json` **decides** their parts'
 gates: Route A's base (`tools/build_us_puf_support_base.py`, the `base`
-part), the national release (`tools/build_us_fiscal_refresh_release.py`, the
+part), the multispine pool (`tools/build_us_multispine_pool.py`, the `pool`
+part), Route A's release-check preflight
+(`tools/preflight_us_release_gates.py`, the `release_check_preflight` part),
+the national release (`tools/build_us_fiscal_refresh_release.py`, the
 `national` part) and the ACS local release
 (`tools/build_us_acs_local_release.py`, the `local` part). Each runs its part
 through one check run (`microcosm.build.check_run`). Each place calls
@@ -542,8 +560,16 @@ A check run writes one results file, `check_results.json` (`CheckResultsV1`,
 removes an earlier run's file when it opens. When a stage blocks, the run
 decides every stage before it, records the stages after it that no call made
 as `unreached`, writes the file, and the tool exits with the run's message.
-The part's `run.mode` is `enforce`, or `report` for a run that records every
-stage without stopping, such as a dry run.
+The part's `run.mode` is the run's mode, which each tool takes from its
+`--checks` option (default `enforce`). `enforce` stops the tool where an entry
+blocks. `report` records every stage and stops at none: the tool writes its
+files, and once the run has finished, `report_block()` names the stop an
+enforcing run would have raised, every failed stage's lines with it, so the
+tool can still exit with its failure code. `skip` runs no stage: its results
+file records the part with no stages, and the run saves and carries no step
+file. A dry run records in `report` mode. `--checks` replaced the tools'
+options that skipped or relaxed one check (2.1 · 4): each tool's own
+paragraph below says what its modes write and how it exits.
 A tool whose steps run as separate processes opens one check run per step.
 Each step saves the stages it ran to
 `<checkpoint dir>/check_results/<step>.json` (`finished: false`) before it
@@ -579,8 +605,7 @@ while a check that could not measure still stops it. The results are
 the base. A resume after a change to the packaged code is refused before any
 step runs: the step run config records a digest of that code
 (`builder_code_identity`) and the household cap, and a step refuses a
-checkpoint directory locked with other values. The base reads no shadow
-switch.
+checkpoint directory locked with other values.
 
 The base keeps no stop of its own for a gate: every gate it runs stops it
 only through its check run, at its place. Its other refusals stop it as
@@ -610,11 +635,25 @@ do `national.degenerate_input` and `national.ecps_parity` when an earlier
 failure is on record. With earlier failures on record, a waiting check that
 raised is one more failure line, as before (microcosm#547). The
 frozen-support, exact-k, CPS educational-attainment and SCF education-debt
-entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
-`--allow-*` flag to the `waivable` entries it waives. The run measures
-with the thresholds `us/checks.json` declares. A dry run
-(`--dry-run-gates-report`) records every stage without blocking and stops
-where a build would stop. The results are `<out>/check_results.json`, from a
+entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps the
+two settings that waive a check to the `waivable` entries they waive:
+`--allow-unpinned-feed` waives the committed Chronicle feed pin
+(`us_national_ledger_feed_pin`) and the ESI anchor feed
+(`us_national_esi_anchor_feed`), and `--allow-unaged-dollar-targets` waives
+the dollar-target aging check (`us_national_dollar_target_aging`). The run
+measures with the thresholds `us/checks.json` declares. Under
+`--checks report` the build runs every stage and writes every file, a
+failure decided where it runs joins the failures reported at `national.end`,
+and the build exits 3 when any check failed, as one that stops there does,
+0 otherwise. A failure it goes on past counts as a failure on record, so a
+place that records a crashed check as one more line (microcosm#547) does so
+after it. A check that crashes where the build cannot go on without it
+stops the build as under `enforce`; the run then finishes, so its results
+record the failures it went on past and the crash. Under `--checks skip` it runs no check, writes every file, exits
+0 and records `settings.checks: skip` in its build record; certification
+refuses such a build. A dry run (`--dry-run-gates-report`) records every
+stage without blocking and stops where a build would stop, and refuses
+`--checks` other than `enforce`. The results are `<out>/check_results.json`, from a
 run opened once the build has refused to reuse a certified build's `--out`,
 or, for a dry run, `<report stem>.check_results.json` beside its report. The
 dry run's checks at base weights, the post-export probe and the US scorers
@@ -622,14 +661,17 @@ evaluate the same gates through the bindings, outside any run
 (`_national_gate_verdict`).
 
 The national release keeps one stop of its own for a gate. The QRF tail
-gate's per-run register (`--qrf-tail-concentration-exclusions`) may name
-only columns the gate finds concentrated: an entry for a column it checked
-and found at or below the threshold, or did not check, joins the build's
-failures even where the gate's own entry passes
-(`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
-waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
-own it. A sample build, where that entry declares `size_dependent`, lets the
-register's lines through and lists them in its build record's
+check reads the receipts that the committed list
+`us/qrf_tail_reviewed_exclusions.json` holds for the build's base dataset
+(keyed by its SHA-256): an in-force receipt lets its column stay
+concentrated, and an expired or premature one excludes nothing and fails
+beside its column. The receipts may name only columns the check finds
+concentrated: a receipt for a column it checked and found at or below the
+threshold, or did not check, joins the build's failures even where the
+check's own entry passes (`us_national_qrf_tail_concentration`,
+`_qrf_tail_gate_lines`), and no evidence-tier certification may own it. A
+sample build, where that entry declares `size_dependent`, lets the list's
+lines through and lists them in its build record's
 `sample.size_dependent_lines`. The release's other
 refusals stop it as before, such as an input whose digest does not match
 or a stage's own contract, and one of them checks a measured result that
@@ -653,10 +695,20 @@ step of one run states the same reduction. No entry of the `local` part
 declares `size_dependent`, so the reduction changes no outcome. The
 block-location check applies on
 `block_v1` staging (`staging_location_rule_block_v1`, from the location
-rule the staging summary records), and the two ESI premium entries are
-declared `waivable`, which `--allow-esi-premium-gaps` waives. The tool's
-steps materialize, calibrate, finalize and package each open their own check
-run, whether they run as separate processes or in one, and each first
+rule the staging summary records). No entry of the part is `waivable`: a
+diagnostic build that should go on past a failed check runs with
+`--checks report`, which records every failure, stops no step, and leaves
+finalize's summary saying `simulation_ready: false` and naming each failed
+entry among its blockers, an earlier step's included, each a failed result
+in `gate_summary.json`. Package adds a failed result there for each entry
+before its own stages that blocks without one, such as an entry of a step
+whose saved results never reached the later steps; `--checks skip` runs no check, and the
+summary names `checks_skipped` as its blocker. Package then writes the
+release folder, but the release contract refuses a build whose checks
+failed or did not run, so the folder stays without the record of its checks
+and upload refuses it. The tool's steps materialize, calibrate, finalize and
+package each open their own check run, whether they run as separate
+processes or in one, and each first
 removes the stages an earlier run saved for it and every later step, so a
 rerun step that stops leaves none of an earlier run's for a later step to
 take. Package, the last step, saves none. Finalize runs each of its stages
@@ -676,8 +728,8 @@ the release only through its check run, at its place. Its other refusals stop
 it as before, such as a checkpoint or input whose digest does not match, a
 sample build at package, a stage's own contract, or a finalize gate
 summary that does not vouch for the bytes package ships (each verdict
-there, bound to those bytes and passing, or, for an ESI premium check
-under the flag, waived by finalize). Two of them are finalize's own
+there bound to those bytes, and passing unless the run's checks do not
+enforce). Two of them are finalize's own
 checks, recorded in its gate summary, that `us/checks.json` does not
 declare (`do_finalize`). One checks a measured result: `calibration` stops
 finalize unless the solve's final loss is below its target loss cap and
@@ -686,32 +738,51 @@ to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
 export applied the engine-pass contract to the artifact and the QA probe
 loaded those bytes plain.
 
-For the remaining part, the multispine pool's (`pool`), the battery
-still runs **in shadow**: the pool tool
-still gates as it did, and beside each gate it evaluates the declared entry
-through its part's `GateBatteryRun` on the same evidence, with the
-record-without-enforce posture, then compares the verdicts
-(`us_runtime/gate_shadow.py`). Verdicts are compared, not enforcement: a
-gate an `--allow-*` flag waives today matches if it fails in both, a crash
-in today's code matches an `evaluation_error`, and a gate today's code did
-not evaluate matches `evidence_absent`. The shadow writes its part's
-report and the comparison beside the tool's outputs (never inside a
-release directory), and, once armed, never fails the build. A finished run flags a
-verdict difference in the comparison (`verdict_difference`) and prints a
-warning, because today's gates decide until the flip, and today's own
-exception always propagates unchanged. If the comparison cannot be
-written, the warning says so and still lists the differences. When today's code stops, the check stage it stopped in is recorded
-only if every entry there without an outcome is one today's code never
-reached. The run refuses a check stage that marks unreached an entry it
-evaluated, but a part rebuilt from tool stages run as separate processes
-holds only their outcomes, so each tool stage's saved observations also name
-every entry it reached, and a tool stage that ran and saved none leaves the
-stopped check stage unrecorded. A finished run names that stage where
-it would otherwise call an unobserved entry unwired. Real
-builds always arm the shadow. The test suite turns it off for every test
-(`MICROCOSM_US_GATE_SHADOW=off`, in `packages/microcosm-build/tests/conftest.py`),
-because its tests stand stubs in for whole stages, and the shadow's own
-tests turn it back on.
+The multispine pool runs its part through one check run per process, which
+is not a release candidate; a sample pool (`--sample-fraction` below 1) is a
+reduced build with that fraction. A blocking location, hours-worked or
+weights-audit stage stops the pool where it runs, as its own error did
+before. A blocking end stage marks the pool not ready, as its end checks'
+receipt did: the tool still writes its outputs, records the checks' failures
+by their record names (`us_stacked_completeness`, `us_by_origin_battery`,
+`immigration_composition`, `us_spine_agreement`) and exits 1. A check that
+raises now fails its entry, rather than the exception leaving the tool,
+and its stage then stops the pool or marks it not ready as above. The
+exception is a stacked completeness or by-origin check that raises: the
+pool's manifest accepts their results only as the checks seal them, so the
+build ends with a `RuntimeError` naming the check and its error's type and
+message, and the results file records the failed entry. All of this is
+the pool's default, `--checks enforce` (2.1 · 4). Under `--checks report`
+no stage stops it: the hours-worked step and the tool's checks of the
+location receipt let a failed verdict through, the receipts record it, and
+at the pool's end each failed verdict joins the end checks' in the
+manifest's `agreement_gate`, so the pool is written `gate_failed`, which
+only a run that doesn't enforce reads, and the tool exits 1. The release
+loader admits a failed location verdict, and failed verdicts beside the end
+checks, only on a manifest marked `gate_failed`. The pool refuses
+`--checks skip`, since its manifest records readiness from its checks'
+verdicts. The block-location entry applies only on
+`--location-rule block_v1` (`location_rule_block_v1`); the legacy two-spine
+path (`legacy_two_spine`) runs the spine agreement, and its weights audit
+and hours-worked check, and records its location, immigration, completeness
+and by-origin entries `not_applicable` or without an outcome, which a pool
+that is not a release candidate does not block on. The results are
+`<out dir>/<out stem>.check_results.json`. Before it writes each checkpoint,
+the pool saves the stages it ran since its previous checkpoint to
+`<checkpoint root>/check_results/<checkpoint stage>.json`, and a pool
+resumed from a checkpoint carries the files up to it and removes the later
+ones. A checkpoint written before the pool saved its check results has no
+file, so a pool resumed from it records the stages it holds without an
+outcome; a cold run records them.
+
+Route A's release-check preflight runs its part through one check run that
+records every stage without stopping (`report` mode, not a release
+candidate), and keeps its exit codes: 1 when a `release_blocking` entry
+fails, 2 when only a `diagnostic` one does, 0 otherwise. The selection
+carryover entry applies when a selection source is supplied
+(`selection_source_supplied`); a new-lineage run records it
+`not_applicable`. With `--json-out`, the results are written beside the
+report as `<report stem>.check_results.json`.
 
 Every US entry names its own check, `us_<check>`, or `us_local_<check>`
 where the local-area part's check calls another function or takes other
@@ -721,9 +792,9 @@ calls: a `tool:` reference, looked up in the tool's own globals
 (`check_bindings("us", checks=..., tool=globals())`), or a function on its
 runtime module. A test that patches a `tool:` function in the tool's
 globals reaches both verdicts. A function on its runtime module is looked
-up there, so where a site calls its own imported copy (the pool tool's
-PUMA ladder and block location checks, and the pool runtime's
-hours-worked check) a test patches both names. A
+up there, so a test patches the check on its own module, such as
+`microcosm.build.us_runtime.puma_ladder.us_puma_ladder_gate` or
+`microcosm.build.gates.weights_audit_gate`. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
@@ -739,8 +810,7 @@ threshold that other code still reads (the pool tool,
 the deprecated ACS staging builder, the release-gate preflight, the bundle
 contract, a stage's own helpers), such as the take-up check's TANF share
 band, stays pinned until no code reads it.
-The pool's switch, the verifier and head-to-head
-certification are the next steps.
+The verifier and head-to-head certification are the next steps.
 
 ## The reference rule
 

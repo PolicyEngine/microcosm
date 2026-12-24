@@ -1878,6 +1878,36 @@
       "transform": {
         "kind": "identity"
       }
+    },
+    {
+      "module": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "engine_input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "engine_entity": "Person",
+      "concepts": [
+        "fact:person.employment_income"
+      ],
+      "transform": {
+        "kind": "scale",
+        "factor": 1.1601963409192324
+      },
+      "relation": "approximate",
+      "canonical_input": "be:regulations/social_security/workers/work_bonus#input.belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "note": "Pay for a full-time year: pay x 260 / 224.1. 224.1 is the average paid days, premiums included, behind the RSZ pay map. 260 is a labelled assumption with no legal basis found. It gives everyone the average work time, so it misses part-time work. The factor belongs to the pay map, and each sensitivity run states its own."
+    },
+    {
+      "module": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "engine_input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "engine_entity": "Person",
+      "concepts": [
+        "fact:person.employment_income"
+      ],
+      "transform": {
+        "kind": "scale",
+        "factor": 1.1601963409192324
+      },
+      "relation": "approximate",
+      "canonical_input": "be:regulations/social_security/workers/work_bonus#input.belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "note": "Pay for a full-time year: pay x 260 / 224.1. 224.1 is the average paid days, premiums included, behind the RSZ pay map. 260 is a labelled assumption with no legal basis found. It gives everyone the average work time, so it misses part-time work. The factor belongs to the pay map, and each sensitivity run states its own."
     }
   ],
   "engine": "axiom:be",

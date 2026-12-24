@@ -1743,6 +1743,9 @@ class TestUKGatesManifest:
             # graph, and the certifier's own checks.
             "calibration.household_base",
             "calibration.end",
+            # 2.1 · 4: the national build's feed pin, which
+            # --allow-unpinned-feed waives.
+            "national_feed.pin",
             "national.preflight",
             "national.end",
             "national_release.final",
@@ -1858,6 +1861,8 @@ class TestUKGatesManifest:
             "uk_national_area_basis_exclusion_signed",
             # 2.1 · 2: a local-area release candidate's household base.
             "uk_local_household_base_release_candidate",
+            # 2.1 · 4: the national build's feed pin.
+            "uk_national_ledger_feed_pin",
             # 2.1 · 1: the certifier's own checks.
             "uk_national_household_base_geography",
             "uk_national_household_base_package",
