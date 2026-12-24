@@ -18,6 +18,7 @@ import pytest
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
     SelectionSource,
+    _parser,
     load_selection_source_from_h5,
     load_selection_source_from_manifest,
     select_frozen_support,
@@ -370,3 +371,11 @@ def test__given_informed_init_mode__then_drops_unmapped_without_raising() -> Non
     assert report.n_selected == 1
     assert report.n_unmapped == 1
     assert int(mask.sum()) == 1
+
+
+def test__given_manifest_parser__then_description_names_no_default_arm() -> None:
+    # A selection source picks the households, not the calibration arm.
+    description = _parser().description
+
+    assert "sparse default" not in description
+    assert "so the selection is reproducible" in description

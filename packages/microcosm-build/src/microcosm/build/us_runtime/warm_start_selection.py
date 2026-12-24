@@ -576,7 +576,7 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Distill a microcosm US H5's record set into a committed "
             "selection-source manifest (microcosm#328). The manifest names the "
-            "frozen support's stable record identities so the sparse default is "
+            "frozen support's stable record identities so the selection is "
             "reproducible without re-downloading the source H5."
         )
     )

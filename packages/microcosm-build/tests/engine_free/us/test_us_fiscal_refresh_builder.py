@@ -1052,6 +1052,20 @@ def test_the_l0_count_and_fence_are_refused_beside_exact_k(
     assert message in capsys.readouterr().err
 
 
+def test_selection_source_help_names_no_default_arm(monkeypatch, capsys) -> None:
+    """A selection source picks the households, not the calibration arm."""
+    monkeypatch.setenv("COLUMNS", "10000")
+    builder = _load_builder_module()
+    with pytest.raises(SystemExit) as raised:
+        builder._parse_args(["--help"])
+    assert raised.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())
+    assert "sparse default" not in text
+    assert "certified default's informed-L0" not in text
+    assert "does not choose the calibration arm" in text
+    assert "so the selection is reproducible on a laptop" in text
+
+
 def test_the_l0_refit_call_takes_the_household_count_and_records_its_search() -> None:
     """The L0+refit arm hands --l0-target-records to calibrate_l0_refit with
     the search's solve budget and keeps the fixed penalty as its first try.
