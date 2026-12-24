@@ -11,8 +11,8 @@
   "person_rows": 142125
  },
  "output": {
-  "path": "~/PolicyEngine/_build_artifacts/asec-processed-source-builder-20261011/census_cps_2024.h5",
-  "sha256": "9f53ddd7363e67b435276c4840fdb1a2182407c97d4bef60dae6e30345db61f6",
+  "path": "~/PolicyEngine/_build_artifacts/asec-processed-source-builder-20261011/r6_receipts/census_cps_2024.h5",
+  "sha256": "94245aeff441bd4119066da7ecf0bae63ecb55b7958462702023fbf2843e7b0b",
   "size_bytes": 323994539
  },
  "rows": {
@@ -42,8 +42,11 @@
   "households_not_contiguous": 0,
   "households_without_one_reference_person": 0,
   "missing_structure_columns": [],
+  "repeated_construction_columns": [],
+  "unsupported_dtype_columns": [],
   "non_integral_structure_columns": [],
   "non_numeric_input_columns": [],
+  "missing_index_labels": 0,
   "repeated_index_labels": 0,
   "persons_in_several_pairs": 0,
   "self_parent_pointer": 0,
@@ -69,6 +72,11 @@
    "candidate": [],
    "reference": []
   },
+  "named_datatypes": {
+   "candidate": [],
+   "reference": []
+  },
+  "outside_attributes_equal": true,
   "tables": {
    "family": {
     "equal": true,
@@ -89,6 +97,10 @@
     "only_reference": [],
     "dtype_mismatches": {},
     "value_mismatches": [],
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
     "hdf5_storage": {
      "equal": true,
      "columns": 85,
@@ -103,6 +115,10 @@
      "duplicate_labels": {
       "candidate": [],
       "reference": []
+     },
+     "labels_cover_axis": {
+      "candidate": true,
+      "reference": true
      },
      "unexpected_nodes": {
       "candidate": [],
@@ -130,6 +146,10 @@
     "only_reference": [],
     "dtype_mismatches": {},
     "value_mismatches": [],
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
     "hdf5_storage": {
      "equal": true,
      "columns": 157,
@@ -144,6 +164,10 @@
      "duplicate_labels": {
       "candidate": [],
       "reference": []
+     },
+     "labels_cover_axis": {
+      "candidate": true,
+      "reference": true
      },
      "unexpected_nodes": {
       "candidate": [],
@@ -193,6 +217,10 @@
     "only_reference": [],
     "dtype_mismatches": {},
     "value_mismatches": [],
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
     "hdf5_storage": {
      "equal": true,
      "columns": 162,
@@ -207,6 +235,10 @@
      "duplicate_labels": {
       "candidate": [],
       "reference": []
+     },
+     "labels_cover_axis": {
+      "candidate": true,
+      "reference": true
      },
      "unexpected_nodes": {
       "candidate": [],
@@ -234,6 +266,10 @@
     "only_reference": [],
     "dtype_mismatches": {},
     "value_mismatches": [],
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
     "hdf5_storage": {
      "equal": true,
      "columns": 39,
@@ -248,6 +284,10 @@
      "duplicate_labels": {
       "candidate": [],
       "reference": []
+     },
+     "labels_cover_axis": {
+      "candidate": true,
+      "reference": true
      },
      "unexpected_nodes": {
       "candidate": [],
@@ -297,6 +337,10 @@
     "only_reference": [],
     "dtype_mismatches": {},
     "value_mismatches": [],
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
     "hdf5_storage": {
      "equal": true,
      "columns": 1,
@@ -312,6 +356,10 @@
       "candidate": [],
       "reference": []
      },
+     "labels_cover_axis": {
+      "candidate": true,
+      "reference": true
+     },
      "unexpected_nodes": {
       "candidate": [],
       "reference": []
@@ -322,9 +370,9 @@
   }
  },
  "elapsed_seconds": {
-  "inputs": 0.5,
-  "build": 49.4,
-  "total": 51.2
+  "inputs": 0.3,
+  "build": 24.9,
+  "total": 26.9
  },
  "environment": {
   "python": "3.13.9",
@@ -332,11 +380,11 @@
   "numpy": "2.4.6",
   "tables": "3.11.1",
   "microunit": "0.1.0",
-  "microcosm_commit": "ea115830fd17fa8e164f740114841638af2c936b",
+  "microcosm_commit": "0d8ccb355491691d5fc85031211e8ff636274ce0",
   "microcosm_tree_dirty": false,
   "builder_sha256": {
-   "packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py": "6c7dbabb55ec7b77463d3c8fde899901b3cfd4a98e97716061f5c6f0f9533ad1",
-   "tools/build_us_asec_processed_source.py": "95a8f4ad92ec1411df9d26684b4156aee48c47cc4eb787eb00d4766774ec7b29"
+   "packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py": "5d899f4a38ac1055b32ad2f0cdbdfe0fc6b81a16ff6a84d1800353dc845649ef",
+   "tools/build_us_asec_processed_source.py": "65ac892337b799a851371a4dcad988fc8b7373603edd6bc8cd3fad18fed3556d"
   }
  }
 }

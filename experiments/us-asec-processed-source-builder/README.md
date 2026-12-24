@@ -35,9 +35,9 @@ Each input was hashed before use and matched its pin.
 
 ## Rebuilds against the pins
 
-`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-23 at commit `ea115830f` with a clean tree (`environment.microcosm_commit`, `environment.microcosm_tree_dirty`). Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). Both files have changed since, in the round-4 review fixes: refusals of inputs outside the Census files' domain, stricter path checks and stricter comparator checks. So every receipt here will be regenerated once, at the pull request's final commit. `receipts/characterize_YYYY.json` came from the same run.
+`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-23 and 2026-12-24 at commit `0d8ccb355` with a clean tree (`environment.microcosm_commit`, `environment.microcosm_tree_dirty`). Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). The pull request's later commits change only receipts, documentation and `scripts/compare_builder_revisions.py`. `receipts/characterize_YYYY.json` and `receipts/family_keys.json` came from the same runs.
 
-The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took between 50 seconds and 2.5 minutes (`elapsed_seconds`).
+The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group. Peak memory was at most 2.1 GB per build, and each build took between 26 and 33 seconds (`elapsed_seconds`).
 
 HDF5 files are not byte-deterministic, so a rebuilt file's SHA-256 (`output.sha256`) changes from run to run and identifies only that run's file. The comparison judges the tables.
 
@@ -79,10 +79,9 @@ The constructed units differ from Census's for 9,717 people in 2022 and 9,534 in
 
 The pins stay the build inputs. A rebuild of either year is a newer-schema file, not a replacement.
 
-
 ## Family keys
 
-`receipts/family_keys.json`, from `scripts/count_family_keys.py`, run on 2026-12-23 at commit `c0596a60a` with a clean tree. The script has changed since: it now also records the key columns' dtypes, the family rows with a person that the key drops, and whether the builder's guard accepts each file. The receipt will be regenerated with the others. It verifies each archive against its pin and counts how the loader's key, `FH_SEQ * 10 + FFPOS`, meets the (household, family) pairs. It records counts only.
+`receipts/family_keys.json` comes from `scripts/count_family_keys.py`. It verifies each archive against its pin and counts how the loader's key, `FH_SEQ * 10 + FFPOS`, meets the (household, family) pairs. It records counts, the key columns' dtypes (`int64` in every file) and whether the builder's guard accepts the file. It accepts all four, and the key drops no family row with a person.
 
 | Income year | Largest `FFPOS` | Pairs sharing a key | Family rows the key keeps without a person | Person pairs with no family row | Family rows with no person |
 |---|---|---|---|---|---|
@@ -91,7 +90,7 @@ The pins stay the build inputs. A rebuild of either year is a newer-schema file,
 | 2024 | 10 | 0 | 0 | 0 | 2,050 |
 | 2025 | 11 | 2, sharing one key; both have persons | 0 | 0 | 1,871 |
 
-So the builder's family-key check refuses no Census year, and in every year the key keeps exactly the family rows whose pair has a person. Their number (`family_rows_with_a_person`) equals the `family` rows in each `receipts/build_YYYY.json`. The key matches none of the family rows with no person, so the loader dropped them, and so does the builder.
+So the builder's family-key check refuses none of these four years, and in each of them the key keeps exactly the family rows whose pair has a person. Their number (`family_rows_with_a_person`) equals the `family` rows in each `receipts/build_YYYY.json`. The key matches none of the family rows with no person, so the loader dropped them, and so does the builder.
 
 ## Tax units against the archived construction
 
@@ -107,7 +106,16 @@ So the builder's family-key check refuses no Census year, and in every year the 
 Every household gets unique line numbers and contiguous rows, as Census
 files do.
 
-It assigns tax units twice for each income year 2022-2025:
+The receipt records the archived checkout, not the builder's commit. It was made
+on 2026-10-11 with the builder as of `b46a644b4`, and committed in `166f9d0cb`.
+It wasn't regenerated with the others, because its archived side needs the
+PolicyEngine-US 1.729.0 wheel, which is no longer on PyPI. Instead,
+`receipts/builder_revisions.json`, from `scripts/compare_builder_revisions.py`,
+compares the builder at `b46a644b4` with the current one on the same 20,000
+households. Every person gets the same `TAX_ID` and role from both, in all four
+years, so the agreement below holds for the current builder.
+
+The differential assigns tax units twice for each income year 2022-2025:
 - **Archived.** The loader's `tax_unit_construction.py` at `9f177ddd` (equal to
   `40314a75`), under pandas 2.3.3. Its rule helpers are
   `policyengine_us.tools.tax_unit_construction` from the PolicyEngine-US
@@ -130,8 +138,8 @@ The golden cases in
 are 400 of these households, with the archived construction's `TAX_ID` and
 role computed on that subset:
 - every household whose units change between years;
-- for each tolerated spouse-pointer anomaly, up to 20 of the
-  lowest-numbered households not already chosen;
+- for each kind of tolerated spouse-pointer anomaly, the 20 lowest-numbered
+  households that have it (all of them if fewer);
 - the lowest-numbered households, to make up the 400.
 
 The filler households carry anomalies too, so the fixture holds more than 20
@@ -140,14 +148,17 @@ of some kinds.
 ## Reproduce
 
 ```bash
-# characterize_older_pins.py and count_family_keys.py refuse an existing
-# receipt; the tool and the differential overwrite theirs.
+# characterize_older_pins.py, count_family_keys.py and
+# compare_builder_revisions.py refuse an existing receipt; the tool and the
+# differential overwrite theirs.
 # Rebuild and compare one year (the tool hashes the archive and the pin first).
 uv run python tools/build_us_asec_processed_source.py --income-year 2024 \
     --archive <dir>/asecpub25csv.zip --output /tmp/census_cps_2024.h5 \
     --compare-to-pinned --receipt /tmp/build_2024.json
 
-# Explain an older pin.
+# Explain an older pin. First rebuild 2022 as above, from asecpub23csv.zip to
+# /tmp/census_cps_2022.h5; that comparison exits 1, since person and tax_unit
+# differ by design.
 uv run python experiments/us-asec-processed-source-builder/scripts/characterize_older_pins.py \
     --year 2022 --rebuilt /tmp/census_cps_2022.h5 --pinned <pinned census_cps_2022.h5> \
     --receipt /tmp/characterize_2022.json
@@ -156,11 +167,15 @@ uv run python experiments/us-asec-processed-source-builder/scripts/characterize_
 uv run python experiments/us-asec-processed-source-builder/scripts/count_family_keys.py \
     --archive-dir <dir> --receipt /tmp/family_keys.json
 
+# Compare the builder with the revision the differential used.
+uv run python experiments/us-asec-processed-source-builder/scripts/compare_builder_revisions.py \
+    --receipt /tmp/builder_revisions.json
+
 # Tax-unit differential and golden cases.
 uv run python experiments/us-asec-processed-source-builder/scripts/differential_tax_units.py \
     --archived-python <checkout>/.venv/bin/python --archived-root <checkout at 9f177ddd> \
     --archived-policyengine-us <unpacked policyengine-us 1.729.0 wheel> \
-    --receipt receipts/tax_unit_differential.json \
+    --receipt experiments/us-asec-processed-source-builder/receipts/tax_unit_differential.json \
     --fixture packages/microcosm-build/tests/fixtures/us_asec_tax_unit_golden_cases.csv
 ```
 

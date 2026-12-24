@@ -1,13 +1,73 @@
 {
  "income_year": 2023,
  "pinned_sha256": "cb57817327799f42b741caed5f9be94d04021c2e6809c1ad7bd0686da5428d88",
- "rebuilt_sha256": "9998e76814556d9e8e57bb8df153dc923df20cfbfad3df4ae4f67e0a256c09b7",
+ "rebuilt_sha256": "3055c0dadfac3f156b0a91216929e2f58208e00ee244dea87e42b4cf61bd6e75",
  "tables_equal": {
   "family": true,
   "household": true,
   "person": false,
   "spm_unit": true,
   "tax_unit": false
+ },
+ "store_structure": {
+  "store_keys_equal": true,
+  "nodes_outside_frames": {
+   "candidate": [],
+   "reference": []
+  },
+  "named_datatypes": {
+   "candidate": [],
+   "reference": []
+  },
+  "outside_attributes_equal": true,
+  "differing_frames": {
+   "person": {
+    "group_attrs_equal": true,
+    "labels_cover_axis": {
+     "candidate": true,
+     "reference": true
+    },
+    "duplicate_labels": {
+     "candidate": [],
+     "reference": []
+    },
+    "unexpected_nodes": {
+     "candidate": [],
+     "reference": []
+    },
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
+    "mismatched_columns": [
+     "TAX_ID"
+    ]
+   },
+   "tax_unit": {
+    "group_attrs_equal": true,
+    "labels_cover_axis": {
+     "candidate": true,
+     "reference": true
+    },
+    "duplicate_labels": {
+     "candidate": [],
+     "reference": []
+    },
+    "unexpected_nodes": {
+     "candidate": [],
+     "reference": []
+    },
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
+    "mismatched_columns": [
+     "TAX_ID"
+    ]
+   }
+  },
+  "person_index_equal": true,
+  "sound": true
  },
  "person": {
   "rows": [

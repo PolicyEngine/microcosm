@@ -259,7 +259,9 @@ and `RECEIPT_QUALIFICATION_SOURCE_FILES`). Publication checks each file's bytes
 in the current checkout against the build's recorded hashes. The income-2025
 registry entries in the PR that pinned it changed those bytes, so any SPM-role or
 reported-receipt candidate built earlier must be certified and published from
-a checkout of its own recorded producer commit, not from `main`. The published
+a checkout of its own recorded producer commit, not from `main`. The same holds
+after any later change to one of these files, such as microcosm#1204's change to
+the archive cache. The published
 `populace-us-2024-spm-20260915` and `populace-us-2024-spm-receipts-20260923`
 are unaffected.
 
@@ -603,8 +605,8 @@ pointers, pointers to absent lines, invalid relationship codes and incomes
 on both sides of each year's limit. CI checks 400 of them as golden cases,
 chosen in this order:
 - every household whose units change with the income limit;
-- for each kind of spouse-pointer anomaly, up to 20 households not already
-  chosen;
+- for each kind of tolerated spouse-pointer anomaly, the 20 lowest-numbered
+  households that have it (all of them if fewer);
 - the lowest-numbered households, to make up the 400.
 
 The filler households carry anomalies too, so the fixture holds more than 20
@@ -615,9 +617,17 @@ of some kinds.
 For ASEC 2027 (income year 2026):
 
 1. **Pin the archive.** Add `asecpub27csv.zip` to
-   `ASEC_EDUCATION_ASSISTANCE_ARCHIVES`, with its size, SHA-256, person
-   member, CRC-32 and row count. The other year-keyed registries need the year
-   too.
+   `ASEC_EDUCATION_ASSISTANCE_ARCHIVES`. Every field is required, including the
+   person member's size and SHA-256 and the three `ED_VAL` figures. In the same
+   edit, add the year to:
+   - the `units` counts in `spm_role_source`: the number of distinct `SPM_ID`
+     values. Without it, importing the builder raises `KeyError`;
+   - `ASEC_PUBLIC_ASSISTANCE_TYPE_AUDIT_PINS`;
+   - `ASEC_PENSION_AUDIT_PINS`.
+
+   Then run each registry's loader on the archive. With `--archive`, the builder
+   doesn't check the member's SHA-256, the `ED_VAL`, `PAW_TYP` and pension
+   figures, or the SPM unit count.
 2. **Check the limit.** microunit must publish the year's dependent gross
    income limit. $5,300 for 2026 is published.
 3. **Control.** Rebuild the previous year with `--compare-to-pinned`; it must
@@ -630,4 +640,6 @@ For ASEC 2027 (income year 2026):
    as `SPM_BBSUBVAL` is for 2025, or to stop.
 5. **Pin the output.** Upload the file to `policyengine/microcosm-us-sources`
    in its own commit, and pin its bytes and revision in
-   `ASEC_SOURCE_ARTIFACTS`.
+   `ASEC_SOURCE_ARTIFACTS`. This moves the default pool to 2024-2026, so the
+   same PR must move Route A or say why not (see "The default pool" and
+   "Route A" above).
