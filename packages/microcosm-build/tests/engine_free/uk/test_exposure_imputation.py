@@ -477,6 +477,8 @@ def test_digit_donor_refuses_thousand_coded_target(target_frame) -> None:
     target, _ = target_frame
     with pytest.raises(ValueError, match="coding"):
         impute_exposure(fitted, target)
+    with pytest.raises(ValueError, match="coding"):
+        fitted.predict(target)
 
 
 def test_thousand_donor_refuses_digit_coded_target(donor_frame) -> None:

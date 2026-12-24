@@ -1,8 +1,7 @@
 """End-to-end driver for ESRI-style UK AI shock scenario analysis.
 
-Pipeline (modeled on :mod:`microcosm.build.uk_runtime.local_runner`'s runner
-conventions — frozen result dataclasses, lazy ``policyengine_uk`` imports
-behind the ``uk`` extra, JSON/CSV writers):
+Pipeline (frozen result dataclasses, lazy ``policyengine_uk`` imports behind
+the ``uk`` extra, JSON/CSV writers):
 
 1. Load a PolicyEngine-UK single-year H5 dataset
    (:func:`_load_uk_dataset`).

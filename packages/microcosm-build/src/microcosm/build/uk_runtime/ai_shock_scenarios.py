@@ -223,7 +223,7 @@ class ShockScenario:
         return self.capital_return_increase / self.base_capital_return
 
 
-#: Klein Teeselink (2025, SSRN 5516798) find that highly AI-exposed firms
+#: Klein Teeselink (2025, SSRN 5516798) finds that highly AI-exposed firms
 #: cut total employment by -4.5% and junior employment by -5.8%. The ratio
 #: 5.8 / 4.5 ~= 1.29 is a UK-evidence-calibrated value for
 #: ``youth_displacement_multiplier`` (juniors displaced ~1.3x as intensely
