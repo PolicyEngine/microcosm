@@ -2,7 +2,7 @@
 
 **For the totals we fit, yes. For mothers' employment, who lone parents are, and the income of lone parents and large families, no.**
 
-We reweighted the US household file that New Zealand's build uses until it matched Israeli totals for 2024. We ran two rounds. In round two it matched all 75 totals within 2%, in each of ten random draws, and passed the three limits tested here.
+We reweighted the US household file that New Zealand's build uses until it matched Israeli totals for 2024. We ran two rounds. In round two it matched all 75 totals within 2%, in each of ten random draws. It passed New Zealand's limits on effective source households, on the largest weight and on the size of errors.
 
 We then compared it with 33 figures of other kinds, on six topics. The fitted totals don't fix any of them. The plan we committed before the fit set a rule: "US records can stand in for a topic if every held-out total in it passes." A figure has to pass in every draw. **One topic of six passes**, and it has only one figure. Over all topics, 13 of the 33 figures pass.
 
@@ -53,18 +53,20 @@ A build could also fit mothers' employment by number of children, and lone paren
   - The total number of children in families isn't a target. The plan says it follows from the fitted family counts. The results don't give its error.
   - Families with six or more children, self-employed people and all workers are fitted through their parts.
   - The bureau's 20,200 "other" families are left out, because [the family builder doesn't form them](#how-us-records-map-to-israeli-concepts).
-- **The wage map has the right mean.** In round one the file's earners had a mean wage of 13,324 NIS a month, 6.5% above the published 12,511. The map itself implies 13,329. The new map keeps the published share of each band and passes through the published median. It bends wages inside each band until the mean it implies equals the published 12,511. At their start weights the ten draws have means of 12,497 to 12,501. We also fit the wage total of each sex. After the fit, men's is between 0.4% below and 0.1% above the published total, and women's between 0.1% below and 0.2% above.
+- **The wage map has the right mean.** In round one the file's earners had a mean wage of 13,324 NIS a month, 6.5% above the published 12,511. The map itself implies 13,329. The new map keeps the published share of each band and passes through the published median. It bends wages inside each band below the open top one until the mean it implies equals the published 12,511. At their start weights the ten draws have means of 12,497 to 12,501. We also fit the wage total of each sex. After the fit, men's is between 0.4% below and 0.1% above the published total, and women's between 0.1% below and 0.2% above.
 - **The file is thinned a little more.** It keeps every household with a family of five or more children and a random share of the rest, about 24,000 of 165,357 source households. Round one's rate would have left families with seven or more children needing about 4 times their start weight, above New Zealand's cap of 3.
 - **Ten draws, not one.** We declared the ten random seeds in advance.
 
 The solver settings are New Zealand's, unchanged. We committed [`retest-plan.json`](outputs/retest-plan.json) before any round-two fit and before computing any of its 33 held-out measures on the file. It gives the wage map, the fit list, the held-out list and the pass marks. It also lists what we had already seen, including all of round one's results. That list leaves one thing out. It names our count of people by current employment status, but a script had also cross-tabulated current employment against yearly wages for people aged 15 or over. Neither is a held-out figure.
 
-The plan has four other slips. We leave it as committed and correct them here:
+The plan has six other slips. We leave it as committed and correct them here:
 
 - It says we fit the bureau's count of lone parents "as in round one". Round one held that count out.
 - Its field `round_one_mean_nis_a_month`, 13,316.89, isn't round one's mean. It is the mean of evenly spread bands after round two's cut at the median.
 - Its field `wage_total_if_every_band_fits_over_printed` gives 1.006 for men and 0.992 for women. That assumes men and women have the same mean wage inside each band. The plan doesn't say so, and the fit doesn't ensure it.
 - It names one topic "Older people living alone". The figure counts older people in one-person families, and we use that name here.
+- It says the women's median wage "follows closely from the fitted wage bands". It comes out 3.9% to 5.3% below the published one.
+- It says the wage map "bends every band by one power". The open top band is unchanged.
 
 ### A correction made after the results
 
@@ -82,10 +84,10 @@ We ran every fit and follow-up again. The plans, pass marks, seeds and solver se
 
 A second review found two faults in how we checked the [cells of parents' wages](#parents-wages-by-family-size). We said we applied New Zealand's limits, but:
 
-- We counted a source household once for each of its families in a cell. New Zealand counts it once. The difference changes no result. No cell crosses the limit of 100 in any draw of round two, or in the two runs of round one that report cells.
+- We counted a source household once for each of its families in a cell. New Zealand counts it once. The effective size of some cells moves a little, but no cell's verdict changes for this reason. No cell crosses the limit of 100 in any draw of round two, or in the two runs of round one that report cells.
 - We let cells with no wages pass limits on wages. New Zealand suppresses them. Families where no parent has wages now have their own label. Before, four of the seven such cells in round two read "meets". So did two of the four in each of those runs of round one.
 
-The check now calls New Zealand's own code and reads its limits from its own file. We measured the cells again on the saved weights, with no new fit. Nothing else in the results changed.
+The check now calls New Zealand's own code and reads its limits from its own file. We measured the cells again on the saved weights, with no new fit. Nothing outside the cells changed.
 
 ### The fit
 
@@ -95,9 +97,9 @@ The check now calls New Zealand's own code and reads its limits from its own fil
 | Largest over median weight | at most 5 | 3.76 to 3.93 |
 | Fitted totals within 5% | all 75 | 75 in every draw |
 | Largest error in any fitted total | | 1.8% |
-| Fitted age cells within 2% | | 36 of 36 in every draw |
+| Fitted age cells within 2% | all 36 | 36 in every draw |
 
-The limits are three of New Zealand's release checks. A build would face the others too.
+These limits come from New Zealand's release checks. A build would face the others too, among them the [cell limits](#parents-wages-by-family-size), which many cells here miss.
 
 ### The held-out figures
 
@@ -197,7 +199,7 @@ New Zealand suppresses a reported cell with fewer than 100 effective source hous
 - **Where no parent has wages,** there are no wages to report, so New Zealand's rule suppresses the cell. That says nothing about how many such families there are. For one to four children these cells have more than 100 effective source households in every draw. For five they have 97 in one draw. For six or more they have 53 or 54.
 - **By family size as a whole,** only families with one child and the group with six or more meet the limits. But the held-out figures show that income in families with five or more children is too high against that of families with one to three.
 - **For families with one to four children, the number of source households isn't the reason.** Every cell has more than 100 effective ones in every draw. The cells that miss have wages that vary too much between source households, or one source household with more than a tenth of the wages.
-- **For families with five children,** one source household holds more than a tenth of all parents' wages in 8 of 10 draws, and up to 27%. Those wages also vary too much between source households in every draw. The cell for both parents with wages and the one for wages above twice the average have that problem in every draw. The second also has fewer than 100 effective source households in 7 of 10.
+- **For families with five children,** one source household holds more than a tenth of all parents' wages in 8 of 10 draws, and up to 27%. Those wages also vary too much between source households in every draw. In the cell for both parents with wages and the one for wages above twice the average, one source household holds more than a tenth of the wages in every draw. The cell for wages above twice the average also has fewer than 100 effective source households in 7 of 10.
 - **For families with six or more,** the cells that miss have fewer than 100 effective source households in every draw. So does every cell for seven or more.
 - **The two lower wage groups** meet the limits for families with one to five children. The group above twice the average wage meets them only for families with one child.
 
@@ -254,7 +256,7 @@ We chose 18 totals to hold out before measuring support or fitting. None was a t
 | Self-employed people, National Insurance definition | 639,235 | -15.0% | -16.8% | -17.0% | -17.5% |
 | All workers | 4,842,635 | -4.3% | -5.0% | -5.0% | -4.9% |
 
-Three rows are marked "raised". The bureau prints 138,400, 1,098,600 and 611,000. We raise them by 1.029 to cover people outside its survey. The two rows marked "share times count" are a printed share times a printed count. Median wages are in NIS a month. The self-employed row compares two definitions: National Insurance counts people who pass its hours and income tests, and the file counts anyone with self-employment income, losses included. Round two fits that total too, so the same mismatch sits inside its fit.
+Three rows are marked "raised". The bureau prints 138,400, 1,098,600 and 611,000. We raise them by 1.029 to cover people outside its survey. The two rows marked "share times count" are a printed share times a printed count. Median wages are in NIS a month. The self-employed row compares two definitions: National Insurance counts people who pass its hours and income tests, and the file counts anyone aged 17 or over with self-employment income, losses included. Round two fits that total too, so the same mismatch sits inside its fit.
 
 **The wage-band misses fit with round one's wage map, but we haven't shown the map caused them.** The map spread wages evenly inside each band below the top one, and its mean ran 6.5% too high. A decomposition of the finished `no_cap` fit shows how that could matter. Take each band's mean wage from that fit and put the six fitted bands at their published counts. Then only a held-out band 12.0% too small for men, and 36.0% for women, meets the wage totals. The run gave -11.3% and -36.5%. That holds the band means fixed, and other weights could have changed them. In round two all 14 bands fit, but it changed the map and also fitted both held-out bands, so it doesn't separate the two.
 
@@ -264,7 +266,7 @@ We declared the four runs in [`runs.json`](outputs/runs.json) after measuring su
 
 ## Totals and year
 
-All fitted totals are for 2024. It is the latest year with published figures for every fitted family of totals. No figure is moved between years. In round two, 45 of the 75 are as printed. We work out the other 30 from printed figures: household counts, family types, wage bands, total wages and the two oldest age bands.
+All fitted totals are for 2024. It is the latest year with published figures for every fitted family of totals. No figure is moved between years. In round two, 45 of the 75 are as printed. We work out the other 30 from printed figures: household counts, family types, wage bands, total wages, and people aged 85 or over by sex.
 
 | Fitted totals | Round one | Round two | Publisher |
 |---|---:|---:|---|
@@ -319,9 +321,9 @@ Before the first run of round two, and again before this one, we checked the cod
 
 Each fit file carries its own stamp: commit, script and input hashes, package versions and time. The hashes are of the scripts at that commit. The rows on family cells are newer. `recompute_cells.py` measured them again after the second review, from the cached donor arrays and the saved weights. It took each file as it stood at commit `b2fd101382`, checked that the cell figures the faults don't touch came out exactly the same, and replaced the cells alone. In `fit-no_cap.json`, `fit-thinned.json` and `retest-fit.json`, `cells_recomputed` gives that step's own commit, hashes and time. `donor.py` and `retest_donor.py` check the donor's SHA-256 each time they read it. They record it beside the SHA-256 of each cached file. Every later step checks both before it uses the cache or the saved weights.
 
-The fit scripts write more than the tables use, so `trim_outputs.py` drops the rest from the committed files. It changes no number. [`tables.md`](outputs/tables.md), [`retest-tables.md`](outputs/retest-tables.md), [`explanations.json`](outputs/explanations.json), [`retest-followup.json`](outputs/retest-followup.json) and [`family-fault.json`](outputs/family-fault.json) hold the figures quoted here. Every output is an aggregate. The cache of donor records and the saved weights must stay outside the repository. The scripts that write to the cache refuse a folder inside it.
+The fit scripts write more than the tables use, so `trim_outputs.py` drops the rest from the committed files. It changes no number. [`tables.md`](outputs/tables.md), [`retest-tables.md`](outputs/retest-tables.md), [`explanations.json`](outputs/explanations.json), [`retest-followup.json`](outputs/retest-followup.json), [`family-fault.json`](outputs/family-fault.json), [`retest-fit.json`](outputs/retest-fit.json) and [`support.json`](outputs/support.json) hold the figures quoted here. Every output is an aggregate. The cache of donor records and the saved weights must stay outside the repository. The scripts that write to the cache refuse a folder inside it.
 
-`make_plan.py` and `retest_plan.py` read two files of extracted figures that aren't in this repository. The two plan files hold everything taken from them, so the later steps don't need them. `family_fault.py` reads the first version's results from git, so it needs commit `67c6db83f8` in your clone. `recompute_cells.py` needs commit `b2fd101382` for the same reason. The fit scripts now write the corrected cells themselves, so you don't need it after a new fit.
+`make_plan.py`, `declare_runs.py` and `retest_plan.py` wrote the plans and the list of runs, and aren't in the commands below. `make_plan.py` and `retest_plan.py` read two files of extracted figures that aren't in this repository. The two plan files hold everything taken from them, so the later steps don't need them. `family_fault.py` reads the first version's results from git, so it needs commit `67c6db83f8` in your clone. `recompute_cells.py` needs commit `b2fd101382` for the same reason. The fit scripts now write the corrected cells themselves, so you don't need it after a new fit.
 
 ```bash
 cd docs/evidence/il-donor-fit/scripts

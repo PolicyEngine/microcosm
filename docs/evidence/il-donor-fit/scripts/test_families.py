@@ -213,6 +213,77 @@ def test_a_household_with_two_families_counts_once() -> None:
     assert measures.verdict([cell], LIMITS) == measures.MISSES
 
 
+def test_copies_of_a_source_household_count_once() -> None:
+    """Sixty source households, each in the file twice."""
+
+    count = 120
+    data = {
+        "hh_source": np.arange(count) // 2,
+        "u_hh": np.arange(count),
+        "u_children": np.ones(count, dtype=int),
+        "u_couple": np.zeros(count, dtype=bool),
+        "p_unit": np.arange(count),
+        "p_child": np.zeros(count, dtype=bool),
+    }
+    cell = measures.family_cells(data, np.full(count, 1000.0), np.ones(count), 10_000)[
+        0
+    ]
+    assert cell["source_household_ess"] == pytest.approx(60)
+    assert cell["positive_contributors"] == 60
+    assert cell["maximum_single_donor_dollar_share"] == pytest.approx(1 / 60)
+    assert cell["largest_source_share"] == pytest.approx(1 / 60)
+    assert measures.verdict([cell], LIMITS) == measures.MISSES
+
+
+def test_a_cell_leaves_out_the_wages_of_other_families_at_home() -> None:
+    """Each home has one family with wages and one without."""
+
+    homes = np.repeat(np.arange(150), 2)
+    cells = one_child_cells(homes, np.tile([1000.0, 0.0], 150), np.ones(150))
+    none = cells["no_parent_with_wages"]
+    assert none["source_household_ess"] == pytest.approx(150)
+    assert none["structural_zero"]
+    assert measures.verdict([none], LIMITS) == measures.NO_WAGES
+
+
+def test_a_childs_wages_are_not_a_parents() -> None:
+    """One parent and one child, both with wages."""
+
+    data = {
+        "u_hh": np.array([0]),
+        "p_unit": np.array([0, 0]),
+        "p_child": np.array([False, True]),
+    }
+    money = measures.family_wages(data, np.array([12_000.0, 6_000.0]))
+    assert money["wage"].tolist() == [12_000]
+    assert money["earners"].tolist() == [1]
+
+
+@pytest.mark.parametrize(
+    ("over_average", "group"),
+    [
+        (1.0, "parents_wages_up_to_average_wage"),
+        (1.01, "parents_wages_1_to_2_average_wages"),
+        (2.0, "parents_wages_1_to_2_average_wages"),
+        (2.01, "parents_wages_above_2_average_wages"),
+    ],
+)
+def test_the_wage_groups_split_at_one_and_two_average_wages(
+    over_average: float, group: str
+) -> None:
+    data = {
+        "u_hh": np.array([0]),
+        "u_children": np.array([1]),
+        "u_couple": np.array([False]),
+        "p_unit": np.array([0]),
+        "p_child": np.array([False]),
+    }
+    wage = np.array([12 * 10_000 * over_average])
+    masks = measures.cell_masks(data, wage, 10_000)
+    names = {name for (label, name), mask in masks.items() if label == "1" and mask[0]}
+    assert {name for name in names if name.startswith("parents_wages")} == {group}
+
+
 def test_a_cell_with_no_wages_is_suppressed_under_its_own_label() -> None:
     wage = np.append(np.zeros(200), np.full(200, 1000.0))
     cells = one_child_cells(np.arange(400), wage, np.ones(400))
@@ -290,8 +361,11 @@ def test_the_plans_use_new_zealands_cell_limits() -> None:
         assert share == ours["maximum_single_donor_dollar_share"]
 
 
-def test_new_zealands_release_gate_agrees_with_the_suppression() -> None:
-    """The gate accepts our flag for each cell and refuses the opposite one."""
+def test_new_zealands_release_gate_accepts_the_suppression_flags() -> None:
+    """The gate accepts our flags, and refuses a failing cell that isn't suppressed.
+
+    It doesn't object to a cell suppressed without need, so this is one direction.
+    """
 
     rng = np.random.default_rng(11)
     limits = measures.nz_cell_limits()
