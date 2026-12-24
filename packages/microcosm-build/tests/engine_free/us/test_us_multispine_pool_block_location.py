@@ -694,13 +694,17 @@ def test_a_report_run_goes_on_past_a_failed_block_location_check(
     failing = GateResult(
         name="us_block_location", passed=False, failures=("fixture block failure",)
     )
-    monkeypatch.setattr(
-        block_location_module,
-        "us_block_location_gate",
-        lambda *_args, **_kwargs: failing,
-    )
+    # The check calls the block gate on its own module, and the tool's
+    # receipt check computes it again through its own import, so a real
+    # failure fails in both.
+    for module in (block_location_module, pool_tool):
+        monkeypatch.setattr(
+            module, "us_block_location_gate", lambda *_args, **_kwargs: failing
+        )
 
-    with open_pool_check_run(tmp_path / "report", block_location=True, mode="report"):
+    with open_pool_check_run(
+        tmp_path / "report", block_location=True, mode="report"
+    ) as run:
         assigned, receipt, districts = _assign(pool_tool, ladder)
         checked_again = {
             "target_districts": districts,
@@ -712,6 +716,7 @@ def test_a_report_run_goes_on_past_a_failed_block_location_check(
         pool_tool._validate_stacked_geography_assignment_receipt(
             assigned, receipt, **checked_again
         )
+        run.finish()
 
     assert receipt["gate"]["passed"] is False
     assert receipt["gate"]["gates"]["us_block_location"]["passed"] is False

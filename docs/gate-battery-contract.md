@@ -751,7 +751,17 @@ and its stage then stops the pool or marks it not ready as above. The
 exception is a stacked completeness or by-origin check that raises: the
 pool's manifest accepts their results only as the checks seal them, so the
 build ends with a `RuntimeError` naming the check and its error's type and
-message, and the results file records the failed entry. The block-location entry applies only on
+message, and the results file records the failed entry. All of this is
+the pool's default, `--checks enforce` (2.1 · 4). Under `--checks report`
+no stage stops it: the hours-worked step and the tool's checks of the
+location receipt let a failed verdict through, the receipts record it, and
+at the pool's end each failed verdict joins the end checks' in the
+manifest's `agreement_gate`, so the pool is written `gate_failed`, which
+only a run that doesn't enforce reads, and the tool exits 1. The release
+loader admits a failed location verdict, and failed verdicts beside the end
+checks, only on a manifest marked `gate_failed`. The pool refuses
+`--checks skip`, since its manifest records readiness from its checks'
+verdicts. The block-location entry applies only on
 `--location-rule block_v1` (`location_rule_block_v1`); the legacy two-spine
 path (`legacy_two_spine`) runs the spine agreement, and its weights audit
 and hours-worked check, and records its location, immigration, completeness

@@ -185,6 +185,61 @@ _STACKED_TERMINAL_GATE_NAMES = frozenset(
         "immigration_composition",
     }
 )
+
+
+def _marked_gate_failed(manifest: Mapping[str, object]) -> bool:
+    """Whether a pool manifest is marked ``gate_failed``: its own checks
+    failed, and only a run that doesn't enforce its checks reads it. A pool
+    built with ``--checks report`` (2.1 · 4) goes on past a failed location,
+    hours-worked or weights-audit check, so such a manifest may record a
+    failed location verdict and, beside its end checks in ``agreement_gate``,
+    the failed verdicts of the stages before its end."""
+
+    return manifest.get("status") == "gate_failed" and (
+        manifest.get("simulation_ready") is False
+    )
+
+
+def _admits_extra_failed_verdicts(
+    manifest: Mapping[str, object],
+    gates: Mapping[str, object],
+    required: frozenset[str],
+) -> bool:
+    """Whether ``gates``, a pool's ``agreement_gate`` verdicts, are the
+    ``required`` ones, or, on a manifest marked ``gate_failed``, those and
+    failed verdicts of the stages before the pool's end."""
+
+    names = set(gates)
+    if names == required:
+        return True
+    return (
+        required < names
+        and _marked_gate_failed(manifest)
+        and all(
+            isinstance(gates[name], Mapping) and gates[name].get("passed") is False
+            for name in names - required
+        )
+    )
+
+
+def _admits_location_verdicts(
+    manifest: Mapping[str, object],
+    passed: object,
+    gates_passed: Sequence[object],
+) -> bool:
+    """Whether a pool's location receipt verdicts may stand: every one
+    passed, or, on a manifest marked ``gate_failed``, failed verdicts the
+    receipt records consistently, its own ``passed`` being whether every one
+    of its gates passed."""
+
+    verdicts = (passed, *gates_passed)
+    if not all(isinstance(verdict, bool) for verdict in verdicts):
+        return False
+    if all(verdicts):
+        return True
+    return passed == all(gates_passed) and _marked_gate_failed(manifest)
+
+
 #: The stacked operator order attested schema-9 pools sealed, before the
 #: humanitarian-immigration composition gate joined it. A literal, not a
 #: function of the current order: history must not move when the present does.
@@ -375,7 +430,9 @@ def _validate_canonical_legacy_envelope(
             failures.append("stage_checkpoints.stages")
     agreement = manifest.get("agreement_gate")
     gates = agreement.get("gates") if isinstance(agreement, Mapping) else None
-    if not isinstance(gates, Mapping) or set(gates) != {"us_spine_agreement"}:
+    if not isinstance(gates, Mapping) or not _admits_extra_failed_verdicts(
+        manifest, gates, frozenset({"us_spine_agreement"})
+    ):
         failures.append("agreement_gate.us_spine_agreement")
     if failures:
         raise ValueError(
@@ -2499,9 +2556,10 @@ def _validate_stacked_geography_assignment_manifest_binding(
     puma_gate = gates.get("us_puma_ladder") if isinstance(gates, Mapping) else None
     if (
         not isinstance(gate, Mapping)
-        or gate.get("passed") is not True
         or not isinstance(puma_gate, Mapping)
-        or puma_gate.get("passed") is not True
+        or not _admits_location_verdicts(
+            manifest, gate.get("passed"), (puma_gate.get("passed"),)
+        )
     ):
         raise ValueError(
             f"US stacked pool manifest {manifest_path} does not carry a passed "
@@ -2801,13 +2859,13 @@ def _validate_stacked_block_location_manifest_binding(
     gates = gate.get("gates") if isinstance(gate, Mapping) else None
     if (
         not isinstance(gate, Mapping)
-        or gate.get("passed") is not True
         or not isinstance(gates, Mapping)
         or set(gates) != {"us_block_location", "us_puma_ladder"}
-        or any(
-            not isinstance(gates[name], Mapping)
-            or gates[name].get("passed") is not True
-            for name in gates
+        or any(not isinstance(gates[name], Mapping) for name in gates)
+        or not _admits_location_verdicts(
+            manifest,
+            gate.get("passed"),
+            [gates[name].get("passed") for name in gates],
         )
     ):
         raise ValueError(
@@ -4406,14 +4464,18 @@ def _require_matching_terminal_gate_aliases(
     )
     # The canonical gate set arrived with manifest schema 10. Attested
     # schema-9 pools sealed whatever terminal gates their build ran, so only
-    # the alias equalities above apply to them.
+    # the alias equalities above apply to them. A manifest marked gate_failed
+    # may also carry failed verdicts of the stages before the pool's end
+    # (--checks report, 2.1 · 4).
     if not require_canonical_gate_set:
         return
     for label, gates in (
         (f"US stacked pool manifest {manifest_path}", manifest_gates),
         (f"US stacked pool diagnostics {diagnostics_path}", diagnostics_gates),
     ):
-        if set(gates) != _STACKED_TERMINAL_GATE_NAMES:
+        if not _admits_extra_failed_verdicts(
+            manifest, gates, _STACKED_TERMINAL_GATE_NAMES
+        ):
             raise ValueError(
                 f"{label} does not carry the canonical terminal gate set; "
                 f"expected={sorted(_STACKED_TERMINAL_GATE_NAMES)}, "
