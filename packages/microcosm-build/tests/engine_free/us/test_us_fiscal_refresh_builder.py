@@ -11530,6 +11530,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert call["export_frame"] is captured["final_ssi_frame"]
         assert call["period"] == 2024
         assert call["age_0_target_relative_tolerance"] == 0.02
+        if infant_support_sample:
+            # A third of the fixture's four households, rounded down.
+            assert captured["se_health_batch_size"] == 1
         return
 
     try:

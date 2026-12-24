@@ -1359,9 +1359,10 @@ def _acs_owner_growth(time_period: int) -> dict[str, float]:
     """Return what moves the 2022 tax donor's dollar columns to ``time_period``.
 
     Property tax grows by the Census total per owner household, and the four
-    incomes by owners' income per household. The records already hold incomes of
-    the build year. A 2022 owner matched on them has a higher real income and a
-    higher bill, so scaling the tax alone would count income growth twice.
+    incomes by owners' income per household. The survey records hold later
+    incomes, of 2023 to 2025 in the default pool, and no step ages them. A 2022
+    owner matched on them has a higher real income and a higher bill, so scaling
+    the tax alone would count income growth twice.
     """
 
     if time_period not in _ACS_OWNER_TOTALS:

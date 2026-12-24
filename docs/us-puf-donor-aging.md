@@ -286,9 +286,11 @@ execution config binds the rule's identity as `owner_property_tax_carry`.
 Both national build paths draw `tax_unit.puf_se_health_deduction` last.
 This preserves every earlier draw in the chain. The usual bounds and
 donor-level pin apply. Their records and the donor-aging receipt withhold its
-levels, factors and carrier rates, as they do for the education draws: the
-build moves premiums between returns and the finished file shows where they
-ended up. The capital gains transfer keeps the recipient's health deduction.
+donor levels, factors and carrier rates, as they do for the education draws:
+the build moves premiums between returns and the finished file shows where they
+ended up. The donor-aging receipt does give the anchor: the two IRS rows, the
+growth factor and `anchor_level`, the mean per return that they imply. Those
+are public. The capital gains transfer keeps the recipient's health deduction.
 The fiscal refresh reads the temporary column to set person premiums and
 removes it before export. The engine computes the deduction from those
 premiums and the holder's earnings limit.

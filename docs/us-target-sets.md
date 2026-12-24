@@ -620,7 +620,7 @@ CMS ACA rows in their place, and the local build fits the 51 APTC recipient
 rows of them (4,788 state rows without the `aca` clause). The state populations
 differ: the national build fits the Census Vintage 2024 age rows, and the
 local build the sums of the Vintage 2025 age groups, both for July 1, 2024
-(-0.03% in the US). `national_state` also has 462 country rows (405 of them
+(-0.03% in the US). `national_state` also has 481 country rows (423 of them
 IRS SOI). `local` `state` has none, and it has 436 district population
 rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
@@ -781,9 +781,9 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 3 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 405 | every local mode |
+| `irs_soi` | `country` | 423 | every local mode |
 | `irs_soi` | `congressional_district` | 28,280 | `state` and `state_county` |
-| `census_population` | `country` | 18 | every local mode, with the `age` clause on |
+| `census_population` | `country` | 19 | every local mode, with the `age` clause on |
 | `census_population` | `congressional_district` | 7,848 | `state`, `totals` and `state_county`, with the `age` clause on |
 | `ssa` | `country` | 9 | every local mode, with `--families ssa` |
 

@@ -127,9 +127,12 @@ exclusion register instead.
   line 21 includes (at most $12.90B in TY2023, 0.61% of A06500: A07100 less
   the seven credits Historic Table 2 itemizes). The engine's `income_tax` also subtracts the refundable credits
   and adds the net investment income tax, so it matches no Historic Table 2
-  income tax column. The out-of-sample benchmark `soi_income_tax_net`
+  income tax column. The benchmark `soi_income_tax_net`
   (`us/soi_baseline_levels.json`) compares it with Publication 1304 Table
-  3.3's total income tax less refundable credits instead.
+  3.3's total income tax less refundable credits instead. No target names
+  that total, but the build aims at most of what makes it up: income tax
+  after credits and the main refundable credits. So a close match there is
+  weak evidence.
 - Facts with **generic measure ids** (`amount`, `return_count` — the W-2
   item tables) route by layout in `_soi_layout_variable_override`, which
   runs before the unmapped early-return precisely so layout-only ids can
