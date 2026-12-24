@@ -453,7 +453,9 @@ manifest:
   untouched: the driver's revision stands. A landed record is never replaced
   by a failure or a local-only record; when an attempt failed (the directory
   changed since, or the stage went to another repository) the record stays
-  and the command exits 1.
+  and the command exits 1. The command reads only the manifest, not the Hub:
+  a run whose bundle the daily cleanup has deleted still reads as already
+  staged, and is staged again only under another run ID (`--run-id`).
 - **The emitter still holds the build's hand-over.** The manifest's
   `staged_dataset_handover` names it. Emitters run by the same user with the
   same cache
