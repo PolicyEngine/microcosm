@@ -633,13 +633,9 @@ def test__given_a_fact_key_in_its_field_in_json_text__then_it_is_data(
         pytest.param(json.dumps([ENTRYPOINT]), "<json>[0]", id="list"),
         pytest.param(f" \n{json.dumps([ENTRYPOINT])}", "<json>[0]", id="whitespace"),
         pytest.param(
-            json.dumps({ENTRYPOINT: 1}), f"<json>.{ENTRYPOINT}", id="entrypoint_key"
+            json.dumps({"pkg.mod:fn": 1}), "<json>.pkg.mod:fn", id="entrypoint_key"
         ),
-        pytest.param(
-            '{"dotted.module\\u003acallable": 1}',
-            f"<json>.{ENTRYPOINT}",
-            id="escaped_key",
-        ),
+        pytest.param('{"pkg.mod\\u003afn": 1}', "<json>.pkg.mod:fn", id="escaped_key"),
         pytest.param(
             '{"note": "dotted.module\\u003acallable"}',
             "<json>.note",
@@ -679,6 +675,14 @@ def test__given_a_fact_key_in_its_field_in_json_text__then_it_is_data(
             json.dumps({"fact_key": "ledger.module:callable"}),
             "<json>.fact_key",
             id="loose_fact_key",
+        ),
+        pytest.param(
+            json.dumps(
+                {"aggregate_fact_key": FACT_KEY.replace("v2", "v\u0662")},
+                ensure_ascii=False,
+            ),
+            "<json>",
+            id="non_ascii_version",
         ),
         pytest.param(f"{{{ENTRYPOINT}", "", id="not_json"),
         pytest.param(json.dumps(ENTRYPOINT), "", id="plain_json_string"),
@@ -765,6 +769,30 @@ def test__given_belgian_comparison_nodes__then_only_misplaced_fact_keys_are_refu
     ]
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            {"virtual_resources": [{"module": '{"loader": 1}'}]},
+            "checks.json.virtual_resources[0].module<json>.loader",
+        ),
+        (
+            {"checks": [{"parameters": {"exemptions": {"column": '{"loader": 1}'}}}]},
+            "checks.json.checks[0].parameters.exemptions.column<json>.loader",
+        ),
+    ],
+    ids=["virtual_resource", "gate_exemption"],
+)
+def test__given_json_text_in_an_exempt_file_field__then_it_is_still_scanned(
+    payload, expected
+) -> None:
+    offenders: list[str] = []
+    _collect_executable_content(
+        payload, "checks.json", offenders, resource_path="checks.json"
+    )
+    assert expected in offenders
+
+
 def _collect_executable_content(
     value: object,
     location: str,
@@ -837,14 +865,18 @@ def _collect_executable_content(
                 text_depth=text_depth,
             )
     elif isinstance(value, str):
-        if value.lstrip(_JSON_WHITESPACE).startswith(("{", "[")):
+        if _may_hold_json(value):
             _collect_json_text(value, location, offenders, text_depth=text_depth)
         elif _looks_like_python_entrypoint(value):
             offenders.append(location)
 
 
-_JSON_WHITESPACE = " \t\n\r"
 _MAX_JSON_TEXT_DEPTH = 4
+
+
+def _may_hold_json(text: str) -> bool:
+    """Whether the first character after JSON whitespace opens an object or list."""
+    return text.lstrip(" \t\n\r").startswith(("{", "["))
 
 
 def _collect_json_text(
@@ -974,7 +1006,7 @@ _FACT_KEY_NAMESPACES = (
 
 #: A whole fact key. Inside JSON text the fact-key fields admit nothing looser.
 _FACT_KEY = (
-    r"(?:ledger|microcosm\.(?:derived|semantic)_fact)\.[a-z0-9_]+\.v\d+:[0-9a-f]{24}"
+    r"(?:ledger|microcosm\.(?:derived|semantic)_fact)\.[a-z0-9_]+\.v[0-9]+:[0-9a-f]{24}"
 )
 #: One as a whole JSON string. A nested string's closing quote is escaped.
 _QUOTED_FACT_KEY = re.compile(rf'(?<="){_FACT_KEY}(?=\\*")')
@@ -1126,6 +1158,7 @@ def _is_compiler_identity_field(
         key in {"module", "callable"}
         and isinstance(value, str)
         and bool(value)
+        and not _may_hold_json(value)
         and re.search(r"\.virtual_resources(?:\.|\[)", location) is not None
     )
     generated_lock_count = (
@@ -1196,6 +1229,7 @@ def _is_compiler_identity_field(
         and re.fullmatch(r"[a-z][a-z0-9_]*", key) is not None
         and isinstance(value, str)
         and bool(value)
+        and not _may_hold_json(value)
         and not _looks_like_python_entrypoint(value)
     )
     return (
