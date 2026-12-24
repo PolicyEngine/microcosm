@@ -1,0 +1,13 @@
+# tests: packages/microcosm-frame/tests/engine_free/us/test_policyengine_us_consumer_index.py::test_flow_keys_are_equal_when_the_environments_are
+# rule: a path that lacks a name counts as equal to one that has it
+diff --git a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+--- a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
++++ b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+@@ -2690,7 +2690,6 @@
+             for name, value in env.items()
+             if (other := first.get(name)) is not value and other != value
+         ]
+-        unlike.extend((name, None) for name in first.keys() - env.keys())
+         keys.append(frozenset(unlike))
+     return keys
+ 

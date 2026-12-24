@@ -1,0 +1,14 @@
+# tests: packages/microcosm-frame/tests/engine_free/us/test_policyengine_us_consumer_index.py::test_flow_keys_are_equal_when_the_environments_are
+# rule: a path that returned counts as equal to the first path
+diff --git a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+--- a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
++++ b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+@@ -2683,7 +2683,7 @@
+     for flow in flows:
+         env = flow.env
+         if not env:
+-            keys.append(None)
++            keys.append(frozenset())
+             continue
+         unlike: list[tuple[str, _ExactValue | None]] = [
+             (name, value)

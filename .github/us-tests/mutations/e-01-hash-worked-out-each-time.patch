@@ -1,0 +1,14 @@
+# tests: packages/microcosm-frame/tests/engine_free/us/test_policyengine_us_consumer_index.py::test_an_index_value_computes_its_hash_once
+# rule: the index hashes a captured function's values afresh each time
+diff --git a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+--- a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
++++ b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+@@ -88,7 +88,7 @@
+         kept = self.__dict__
+         value = kept.get("_kept_hash")
+         if value is None:
+-            value = kept["_kept_hash"] = compute(self)
++            value = compute(self)
+         return value
+ 
+     cls.__hash__ = kept_hash
