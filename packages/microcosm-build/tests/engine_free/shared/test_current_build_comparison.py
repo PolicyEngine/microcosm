@@ -422,6 +422,48 @@ class TestThroughTheRunner:
         )
         assert blocking_outcomes([outcome], release_candidate=False) == (outcome,)
 
+    @pytest.mark.parametrize(
+        ("country", "part"),
+        [
+            pytest.param("us", "national_promotion", id="us-national"),
+            pytest.param("us", "local_promotion", id="us-local"),
+            pytest.param("uk", "national_promotion", id="uk-national"),
+            pytest.param("uk", "local_promotion", id="uk-local"),
+        ],
+    )
+    def test_each_promotion_entry_records_the_current_build_it_compared_with(
+        self, tmp_path, reader, country, part
+    ):
+        """Vahid's third review of #2317: the promotion step (3.1 · 4) and the
+        verification command (3.1 · 1) read the current build a report was
+        compared with from the comparison's ``details["current_build"]``."""
+
+        reader.inputs = _inputs(dict.fromkeys(_CURRENT, 105.0), _CURRENT)
+        gates = load_country_spec(country).gates
+        entry_id = (
+            f"{country}_{part.removesuffix('_promotion')}_current_build_comparison"
+        )
+        (outcome,) = evaluate_entries(
+            part_manifest(gates, part),
+            [entry_id],
+            EvidenceContext(
+                artifacts={
+                    "candidate_build_folder": tmp_path / "candidate",
+                    "current_build_folder": tmp_path / "current",
+                }
+            ),
+            registry=check_bindings(
+                country, checks=[f"{country}_current_build_comparison"]
+            ),
+            **(
+                {"conditions": {"exact_k_arm": False}}
+                if (country, part) == ("us", "national_promotion")
+                else {}
+            ),
+        )
+        assert outcome.status is GateStatus.PASSED
+        assert outcome.result.details["current_build"] == "current-build"
+
     def test_a_release_without_a_reader_fails_naming_it(self, tmp_path):
         result = current_build_comparison(
             candidate_folder=tmp_path / "candidate",
