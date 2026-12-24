@@ -279,7 +279,7 @@ def main() -> None:
                 f"{least:,.0f}",
                 f"{np.mean([g['share_of_families'] for g in got]):.1%}",
                 f"{np.mean([g['mean_parents_wages_nis_a_month'] for g in got]):,.0f}",
-                "enough" if measures.enough(got, limits) else "too few",
+                "meets" if measures.enough(got, limits) else "misses",
             ]
         )
     lines += table(
@@ -289,7 +289,7 @@ def main() -> None:
             "Fewest effective",
             "Share of these families",
             "Mean parents' wages, NIS a month",
-            "NZ cell limits",
+            "Cell limits",
         ],
         rows,
     )

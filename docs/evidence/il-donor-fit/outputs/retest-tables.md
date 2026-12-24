@@ -232,61 +232,61 @@ Run after the held-out results were known. It scores nothing. The other records 
 
 ## Families with wages, support across draws
 
-| Children and cell | Fewest source households | Fewest effective | Share of these families | Mean parents' wages, NIS a month | NZ cell limits |
+| Children and cell | Fewest source households | Fewest effective | Share of these families | Mean parents' wages, NIS a month | Cell limits |
 |---|---:|---:|---:|---:|---:|
-| 1: All | 2,998 | 1,803 | 100.0% | 22,109 | enough |
-| 1: No parent has wages | 425 | 209 | 9.4% | 0 | enough |
-| 1: One parent has wages | 1,418 | 685 | 32.8% | 14,643 | too few |
-| 1: Both parents have wages | 1,294 | 965 | 57.8% | 29,942 | enough |
-| 1: Parents' wages up to the average wage | 1,421 | 681 | 34.0% | 6,743 | enough |
-| 1: Parents' wages 1 to 2 average wages | 981 | 579 | 26.6% | 19,720 | enough |
-| 1: Parents' wages above 2 average wages | 866 | 607 | 30.0% | 48,637 | enough |
-| 1: Lone parent | 1,039 | 483 | 15.3% | 8,498 | too few |
-| 2: All | 2,974 | 1,967 | 100.0% | 25,980 | too few |
-| 2: No parent has wages | 365 | 194 | 7.8% | 0 | enough |
-| 2: One parent has wages | 1,302 | 690 | 31.2% | 17,107 | too few |
-| 2: Both parents have wages | 1,499 | 1,153 | 61.0% | 33,849 | too few |
-| 2: Parents' wages up to the average wage | 1,251 | 645 | 30.0% | 6,776 | enough |
-| 2: Parents' wages 1 to 2 average wages | 1,073 | 641 | 26.7% | 19,801 | enough |
-| 2: Parents' wages above 2 average wages | 1,095 | 789 | 35.5% | 52,627 | too few |
-| 2: Lone parent | 680 | 331 | 9.4% | 7,380 | too few |
-| 3: All | 2,123 | 1,454 | 100.0% | 23,304 | too few |
-| 3: No parent has wages | 368 | 208 | 10.4% | 0 | enough |
-| 3: One parent has wages | 991 | 538 | 32.8% | 17,152 | too few |
-| 3: Both parents have wages | 980 | 785 | 56.9% | 31,089 | too few |
-| 3: Parents' wages up to the average wage | 965 | 522 | 31.4% | 6,986 | enough |
-| 3: Parents' wages 1 to 2 average wages | 771 | 509 | 28.9% | 19,654 | enough |
-| 3: Parents' wages above 2 average wages | 645 | 472 | 29.3% | 52,613 | too few |
-| 3: Lone parent | 444 | 246 | 6.5% | 6,072 | too few |
-| 4: All | 916 | 669 | 100.0% | 20,393 | too few |
-| 4: No parent has wages | 159 | 101 | 11.5% | 0 | enough |
-| 4: One parent has wages | 464 | 303 | 41.1% | 17,242 | enough |
-| 4: Both parents have wages | 356 | 290 | 47.4% | 28,089 | too few |
-| 4: Parents' wages up to the average wage | 426 | 268 | 36.5% | 6,790 | enough |
-| 4: Parents' wages 1 to 2 average wages | 319 | 222 | 27.0% | 19,390 | enough |
-| 4: Parents' wages above 2 average wages | 245 | 186 | 25.0% | 50,702 | too few |
-| 4: Lone parent | 174 | 123 | 9.1% | 5,264 | too few |
-| 5: All | 621 | 498 | 100.0% | 20,302 | too few |
-| 5: No parent has wages | 144 | 97 | 15.4% | 0 | too few |
-| 5: One parent has wages | 371 | 284 | 50.4% | 17,067 | enough |
-| 5: Both parents have wages | 195 | 155 | 34.2% | 34,149 | too few |
-| 5: Parents' wages up to the average wage | 323 | 228 | 40.0% | 6,305 | enough |
-| 5: Parents' wages 1 to 2 average wages | 213 | 169 | 24.6% | 19,836 | enough |
-| 5: Parents' wages above 2 average wages | 135 | 94 | 20.0% | 64,385 | too few |
-| 5: Lone parent | 142 | 132 | 14.5% | 3,610 | enough |
-| 6+: All | 299 | 241 | 100.0% | 12,662 | enough |
-| 6+: No parent has wages | 70 | 53 | 21.3% | 0 | too few |
-| 6+: One parent has wages | 204 | 161 | 59.4% | 13,817 | enough |
-| 6+: Both parents have wages | 61 | 47 | 19.3% | 23,094 | too few |
-| 6+: Parents' wages up to the average wage | 168 | 128 | 45.8% | 5,949 | enough |
-| 6+: Parents' wages 1 to 2 average wages | 86 | 57 | 20.3% | 19,438 | too few |
-| 6+: Parents' wages above 2 average wages | 53 | 38 | 12.6% | 47,599 | too few |
-| 6+: Lone parent | 57 | 45 | 18.9% | 3,069 | too few |
-| 7+: All | 98 | 95 | 100.0% | 10,179 | too few |
-| 7+: No parent has wages | 30 | 27 | 25.8% | 0 | too few |
-| 7+: One parent has wages | 66 | 62 | 58.1% | 12,106 | too few |
-| 7+: Both parents have wages | 15 | 14 | 16.1% | 19,496 | too few |
-| 7+: Parents' wages up to the average wage | 54 | 49 | 44.3% | 5,271 | too few |
-| 7+: Parents' wages 1 to 2 average wages | 25 | 22 | 20.9% | 19,680 | too few |
-| 7+: Parents' wages above 2 average wages | 11 | 10 | 9.0% | 41,235 | too few |
-| 7+: Lone parent | 23 | 22 | 22.4% | 1,842 | too few |
+| 1: All | 2,998 | 1,803 | 100.0% | 22,109 | meets |
+| 1: No parent has wages | 425 | 209 | 9.4% | 0 | meets |
+| 1: One parent has wages | 1,418 | 685 | 32.8% | 14,643 | misses |
+| 1: Both parents have wages | 1,294 | 965 | 57.8% | 29,942 | meets |
+| 1: Parents' wages up to the average wage | 1,421 | 681 | 34.0% | 6,743 | meets |
+| 1: Parents' wages 1 to 2 average wages | 981 | 579 | 26.6% | 19,720 | meets |
+| 1: Parents' wages above 2 average wages | 866 | 607 | 30.0% | 48,637 | meets |
+| 1: Lone parent | 1,039 | 483 | 15.3% | 8,498 | misses |
+| 2: All | 2,974 | 1,967 | 100.0% | 25,980 | misses |
+| 2: No parent has wages | 365 | 194 | 7.8% | 0 | meets |
+| 2: One parent has wages | 1,302 | 690 | 31.2% | 17,107 | misses |
+| 2: Both parents have wages | 1,499 | 1,153 | 61.0% | 33,849 | misses |
+| 2: Parents' wages up to the average wage | 1,251 | 645 | 30.0% | 6,776 | meets |
+| 2: Parents' wages 1 to 2 average wages | 1,073 | 641 | 26.7% | 19,801 | meets |
+| 2: Parents' wages above 2 average wages | 1,095 | 789 | 35.5% | 52,627 | misses |
+| 2: Lone parent | 680 | 331 | 9.4% | 7,380 | misses |
+| 3: All | 2,123 | 1,454 | 100.0% | 23,304 | misses |
+| 3: No parent has wages | 368 | 208 | 10.4% | 0 | meets |
+| 3: One parent has wages | 991 | 538 | 32.8% | 17,152 | misses |
+| 3: Both parents have wages | 980 | 785 | 56.9% | 31,089 | misses |
+| 3: Parents' wages up to the average wage | 965 | 522 | 31.4% | 6,986 | meets |
+| 3: Parents' wages 1 to 2 average wages | 771 | 509 | 28.9% | 19,654 | meets |
+| 3: Parents' wages above 2 average wages | 645 | 472 | 29.3% | 52,613 | misses |
+| 3: Lone parent | 444 | 246 | 6.5% | 6,072 | misses |
+| 4: All | 916 | 669 | 100.0% | 20,393 | misses |
+| 4: No parent has wages | 159 | 101 | 11.5% | 0 | meets |
+| 4: One parent has wages | 464 | 303 | 41.1% | 17,242 | meets |
+| 4: Both parents have wages | 356 | 290 | 47.4% | 28,089 | misses |
+| 4: Parents' wages up to the average wage | 426 | 268 | 36.5% | 6,790 | meets |
+| 4: Parents' wages 1 to 2 average wages | 319 | 222 | 27.0% | 19,390 | meets |
+| 4: Parents' wages above 2 average wages | 245 | 186 | 25.0% | 50,702 | misses |
+| 4: Lone parent | 174 | 123 | 9.1% | 5,264 | misses |
+| 5: All | 621 | 498 | 100.0% | 20,302 | misses |
+| 5: No parent has wages | 144 | 97 | 15.4% | 0 | misses |
+| 5: One parent has wages | 371 | 284 | 50.4% | 17,067 | meets |
+| 5: Both parents have wages | 195 | 155 | 34.2% | 34,149 | misses |
+| 5: Parents' wages up to the average wage | 323 | 228 | 40.0% | 6,305 | meets |
+| 5: Parents' wages 1 to 2 average wages | 213 | 169 | 24.6% | 19,836 | meets |
+| 5: Parents' wages above 2 average wages | 135 | 94 | 20.0% | 64,385 | misses |
+| 5: Lone parent | 142 | 132 | 14.5% | 3,610 | meets |
+| 6+: All | 299 | 241 | 100.0% | 12,662 | meets |
+| 6+: No parent has wages | 70 | 53 | 21.3% | 0 | misses |
+| 6+: One parent has wages | 204 | 161 | 59.4% | 13,817 | meets |
+| 6+: Both parents have wages | 61 | 47 | 19.3% | 23,094 | misses |
+| 6+: Parents' wages up to the average wage | 168 | 128 | 45.8% | 5,949 | meets |
+| 6+: Parents' wages 1 to 2 average wages | 86 | 57 | 20.3% | 19,438 | misses |
+| 6+: Parents' wages above 2 average wages | 53 | 38 | 12.6% | 47,599 | misses |
+| 6+: Lone parent | 57 | 45 | 18.9% | 3,069 | misses |
+| 7+: All | 98 | 95 | 100.0% | 10,179 | misses |
+| 7+: No parent has wages | 30 | 27 | 25.8% | 0 | misses |
+| 7+: One parent has wages | 66 | 62 | 58.1% | 12,106 | misses |
+| 7+: Both parents have wages | 15 | 14 | 16.1% | 19,496 | misses |
+| 7+: Parents' wages up to the average wage | 54 | 49 | 44.3% | 5,271 | misses |
+| 7+: Parents' wages 1 to 2 average wages | 25 | 22 | 20.9% | 19,680 | misses |
+| 7+: Parents' wages above 2 average wages | 11 | 10 | 9.0% | 41,235 | misses |
+| 7+: Lone parent | 23 | 22 | 22.4% | 1,842 | misses |

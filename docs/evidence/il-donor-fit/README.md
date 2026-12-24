@@ -18,8 +18,8 @@ We then compared it with 33 figures of other kinds, on six topics. The fitted to
 † marks our division of two printed figures.
 
 - **Mothers of large families work far too little.** In the file 52% of women with four or more children under 15 are employed. In Israel 73%† are.
-- **Lone parents are the wrong people.** In the file 38% are under 35, against 14%† in Israel. They have 2.4 children each, against 1.7†. Their income, compared with that of all families with children, is too low.
-- **Large families' income is too high.** Compared with that of families with one to three children, it is 10% too high for families with four or more children and 17% for families with five or more.
+- **Lone parents are the wrong people.** In the file 38% are under 35, against 14%† in Israel. They have 2.4 children each, against 1.7†. Their income, compared with that of all families with children, is too low. Ours is income from work only, and the published figure also covers pensions and capital.
+- **Large families' income is too high.** The same difference in definition applies here. Compared with the income of families with one to three children, theirs is 10% too high in families with four or more children and 17% too high in families with five or more.
 - **Employment in the household fails the rule, but narrowly.** Eight of 10 figures pass. One that misses, the share of working households with one employed person, passes in 9 of 10 draws. The other, the average number of children in households with children and three or more employed people, is 18% too high. In the file 5.1% of children live in a household with no employed person. Israel's figure is 5.2%. We think the number of employed people in a household is still usable. That is our reading of the results, not the rule's.
 - **Very large families are too few to report.** Only 98 US source households have seven or more children.
 
@@ -145,7 +145,7 @@ Three points help to read the score of 13:
 
 The 2023 records carry no line for cohabiting partners, so some couples read as lone parents. After seeing the misses, we checked whether that explains them. We dropped the 2023 records and kept the saved weights of the rest, without a new fit. Lone parents under 35 are then 35% (Israel 14%†), with 2.5 children each (1.7†), and 50% of mothers of four or more are employed (73%†). The misses stay.
 
-**Earners in the family, and one-earner income.** Here the family unit differs, so the five figures on earners and the one-earner ratio don't test the US records fairly. We found this after seeing the results. The poverty report implies about 3.58 million families. The fitted file has 4.54 million, because it counts a grown child who lives with a parent as a separate family. We joined such children to their parents and measured again:
+**Earners in the family, and one-earner income.** Here the family unit differs, so the five figures on earners and the one-earner ratio don't test the US records fairly. We found this after seeing the results. The poverty report implies about 3.58 million families. The fitted file has 4.54 million, because it counts a grown child who lives with a parent as a separate family. We joined those with no partner or child under 18 of their own to their parents and measured again:
 
 | Figure | Israel | As declared | Grown children joined | Joined, draws within the mark |
 |---|---:|---:|---:|---:|
@@ -186,7 +186,7 @@ New Zealand suppresses a reported cell with fewer than 100 effective source hous
 - **For families with six or more,** the cells that miss have fewer than 100 effective source households. So does every cell for seven or more.
 - **The two lower wage groups** meet the limits for families with one to five children. The group above twice the average wage meets them only for families with one child.
 
-In [`retest-tables.md`](outputs/retest-tables.md) a cell that misses any limit reads "too few", whatever the reason. The limits test support, not accuracy. A cell that meets them can still be wrong.
+The limits test support, not accuracy. A cell that meets them can still be wrong.
 
 ## Round one
 

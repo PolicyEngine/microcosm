@@ -150,7 +150,7 @@ def main() -> None:
                     f"{cell['effective_source_households']:,.0f}",
                     f"{cell['share_of_families']:.1%}",
                     f"{cell['mean_parents_wages_nis_a_month']:,.0f}",
-                    "enough" if measures.enough([cell], limits) else "too few",
+                    "meets" if measures.enough([cell], limits) else "misses",
                 ]
             )
         lines += table(
@@ -160,7 +160,7 @@ def main() -> None:
                 "Effective",
                 "Share of these families",
                 "Mean parents' wages, NIS a month",
-                "NZ cell limits",
+                "Cell limits",
             ],
             rows,
         )
