@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 
@@ -71,6 +72,30 @@ class ConsumerReceipt:
     aggregation_entity: str = ""
 
 
+def _keeps_hash(cls: type) -> type:
+    """Compute each value's hash once.
+
+    The index hashes whole environments at every statement, and a local
+    function's value holds those of the functions it captures. Hashed afresh
+    each time, one long formula took minutes. The kept hash is no field, so
+    equality and ``replace`` ignore it. It holds for this process only, so
+    these values must not be pickled.
+    """
+
+    compute = cls.__hash__
+
+    def kept_hash(self) -> int:
+        kept = self.__dict__
+        value = kept.get("_kept_hash")
+        if value is None:
+            value = kept["_kept_hash"] = compute(self)
+        return value
+
+    cls.__hash__ = kept_hash
+    return cls
+
+
+@_keeps_hash
 @dataclass(frozen=True)
 class _StringValue:
     """One exact string, retaining how the string was obtained."""
@@ -86,6 +111,7 @@ class _FunctionID:
     function_name: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _SequenceValue:
     """An exact finite sequence (also used for finite set domains)."""
@@ -97,6 +123,7 @@ class _SequenceValue:
     subset: bool = False
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _MapValue:
     """An exact finite string-keyed mapping."""
@@ -104,6 +131,7 @@ class _MapValue:
     items: tuple[tuple[str, _ExactValue], ...]
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _KeyedValue:
     """A ``Counter`` or ``defaultdict`` a function fills: the keys it may hold.
@@ -115,6 +143,7 @@ class _KeyedValue:
     keys: tuple[_ExactValue, ...] = ()
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _ParameterPathValue:
     """A parameter path that is materialized only when its values are read."""
@@ -122,6 +151,7 @@ class _ParameterPathValue:
     parts: tuple[str, ...]
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _AlternativeValue:
     """Finite exact alternatives from an unresolved but bounded branch."""
@@ -129,17 +159,20 @@ class _AlternativeValue:
     values: tuple[_ExactValue, ...]
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _BoolValue:
     value: bool
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _IntValue:
     value: int
     source: _SequenceValue | None = None
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _EntityValue:
     """A symbolic PolicyEngine population/entity object."""
@@ -147,6 +180,7 @@ class _EntityValue:
     name: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _OpaqueValue:
     """A known non-string value whose internals are irrelevant to the index."""
@@ -154,6 +188,7 @@ class _OpaqueValue:
     label: str = "opaque"
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _UnknownValue:
     """A monotone unknown: operations must preserve, never erase, its origin."""
@@ -161,6 +196,7 @@ class _UnknownValue:
     origins: tuple[str, ...]
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _VariableClassValue:
     """A variable class fetched by name from the tax-benefit system.
@@ -175,6 +211,7 @@ class _VariableClassValue:
     name: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _VariableEntityValue:
     """The entity a variable class declares (``.entity.is_person``, ``.key``)."""
@@ -182,6 +219,7 @@ class _VariableEntityValue:
     key: str
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _LocalFunctionValue:
     """A function defined inside the function being interpreted.
@@ -198,28 +236,39 @@ class _LocalFunctionValue:
     defined_in: str = ""
 
 
+@cache
+def _names_read(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
+    """The names ``node`` reads and does not take as parameters, sorted.
+
+    The index asks for them at every call of a local function.
+    ``_index_policyengine_us_sources`` empties this cache, which holds the
+    parsed source, when it is done.
+    """
+
+    own = set(_bound_parameters(node))
+    return tuple(
+        sorted(
+            {
+                item.id
+                for item in ast.walk(node)
+                if isinstance(item, ast.Name)
+                and isinstance(item.ctx, ast.Load)
+                and item.id not in own
+            }
+        )
+    )
+
+
 def _closure_bindings(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     env: Mapping[str, _ExactValue],
 ) -> tuple[tuple[str, _ExactValue], ...]:
     """The defining scope's values of the names ``node`` reads and does not bind."""
 
-    own = set(_bound_parameters(node))
-    return tuple(
-        sorted(
-            {
-                (item.id, env[item.id])
-                for item in ast.walk(node)
-                if isinstance(item, ast.Name)
-                and isinstance(item.ctx, ast.Load)
-                and item.id in env
-                and item.id not in own
-            },
-            key=lambda binding: binding[0],
-        )
-    )
+    return tuple((name, env[name]) for name in _names_read(node) if name in env)
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _PackageHelperValue:
     """A PolicyEngine-US package helper imported inside a function."""
@@ -227,6 +276,7 @@ class _PackageHelperValue:
     identifier: _FunctionID
 
 
+@_keeps_hash
 @dataclass(frozen=True)
 class _SourceFunctionValue:
     """A formula-module function imported inside a function."""
@@ -5473,6 +5523,8 @@ class _ConsumerInterpreter:
         flows: list[_Flow],
         frame: _EvaluationFrame,
     ) -> list[_Flow]:
+        if len(flows) < 2:  # nothing to compare it with
+            return list(flows)
         unique_normal: dict[tuple[tuple[str, _ExactValue], ...], _Flow] = {}
         unique_other: dict[
             tuple[str, tuple[tuple[str, _ExactValue], ...], _ExactValue | None], _Flow
@@ -5568,8 +5620,11 @@ def _index_policyengine_us_sources(
         helper_modules=helper_modules,
         helper_reviews=helper_reviews,
     )
-    with _index_recursion_limit():
-        consumers = interpreter.run()
+    try:
+        with _index_recursion_limit():
+            consumers = interpreter.run()
+    finally:
+        _names_read.cache_clear()
     return _PolicyEngineUSSourceIndex(
         definitions=MappingProxyType(definitions),
         consumers=consumers,

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gc
 from contextlib import contextmanager
+from functools import cache
 from types import SimpleNamespace
 
 import numpy as np
@@ -30,6 +31,8 @@ from microcosm.build.us_runtime.household_batches import (
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.adapters.engine_release import automatic_gc_suspended
+from test_support.microcosm_build.us_county_files import load_tool
+from test_support.microcosm_build.us_post_export_scoring import _load_builder_module
 
 AGGREGATE = "medicaid_slcsp_state_denominator"
 WORK = "The probe pass"
@@ -92,17 +95,32 @@ class _StandInEngine:
 
 
 class _CountingEngine(_StandInEngine):
-    """Counts the formulas it and its branches ran, as policyengine-core does,
-    and can be emptied, as policyengine-us empties a finished branch."""
+    """Counts formulas as policyengine-core does, and can be emptied, as
+    policyengine-us empties a finished branch.
 
-    def __init__(self, formulas=None) -> None:
-        super().__init__()
+    A count reaches the engines under ``branches`` when it starts and each
+    branch made from a counted engine, and no other engine.
+    ``test_us_core_calculation_count.py`` checks that on the real engine.
+    """
+
+    _calculation_counts = None
+
+    def __init__(self, known_periods=None) -> None:
+        super().__init__(known_periods)
         self.populations = {"person": object()}
-        self.formulas = [] if formulas is None else formulas
 
     @contextmanager
     def count_calculations(self):
-        yield SimpleNamespace(to_dict=lambda: {"formulas": list(self.formulas)})
+        formulas = []
+        counts = SimpleNamespace(
+            formulas=formulas, to_dict=lambda: {"formulas": list(formulas)}
+        )
+        waiting = [self]
+        while waiting:
+            engine = waiting.pop()
+            engine._calculation_counts = counts
+            waiting.extend(engine.branches.values())
+        yield counts
 
     def get_holder(self, variable):
         if not self.populations:
@@ -110,19 +128,71 @@ class _CountingEngine(_StandInEngine):
         return super().get_holder(variable)
 
     def get_branch(self, name):
-        branch = _CountingEngine(self.formulas)
+        branch = _CountingEngine()
+        branch._calculation_counts = self._calculation_counts
         self.branches[name] = branch
         return branch
 
     def compute(self, variable) -> None:
         self.known_periods[variable] = ["2024"]
-        self.formulas.append(
-            {"variable": variable, "period": "2024", "formula_runs": 1}
-        )
+        if self._calculation_counts is not None:
+            self._calculation_counts.formulas.append(
+                {"variable": variable, "period": "2024", "formula_runs": 1}
+            )
 
     def empty(self) -> None:
         self.known_periods = {}
         self.populations = {}
+
+
+class _Weighted(np.ndarray):
+    """One household's values, with the weights an engine result carries."""
+
+    weights = np.ones(1)
+
+
+class _ScoredEngine(_CountingEngine):
+    """A batch engine of household 1. Each value asked of it runs ``variable``
+    in a temporary branch, which is then dropped and emptied."""
+
+    def __init__(self, variable, known_periods) -> None:
+        super().__init__(known_periods)
+        self.variable = variable
+
+    def calculate(self, variable, period, map_to=None):
+        branch = self.get_branch("temporary")
+        branch.compute(self.variable)
+        del self.branches["temporary"]
+        branch.empty()
+        return np.ones(1, dtype="int64").view(_Weighted)
+
+
+@cache
+def _release_tool():
+    return _load_builder_module()
+
+
+def _score_post_export(engine, *, batched=True, reform_system=None) -> None:
+    _release_tool()._score_post_export_batches(
+        [None],
+        [0],
+        (("income_tax", 2024, None),),
+        label="the probe",
+        construct=lambda batch_frame, reform_system: engine,
+        reform_system=reform_system,
+        batched=batched,
+    )
+
+
+def _score_household_measures(engine) -> None:
+    tool = load_tool("us_household_measures")
+    household = _frame(person_household_ids=[1], person_spm_unit_ids=[1])
+    calculate = tool.engine_batch_calculator(
+        microsimulation_cls=lambda dataset, spm: engine,
+        dataset_cls=lambda **tables: None,
+        multi_batch=True,
+    )
+    calculate({entity: household.table(entity) for entity in tool.US_ENTITIES}, 2024)
 
 
 @pytest.fixture
@@ -342,6 +412,83 @@ def test_checked_engine_reads_a_branch_emptied_before_the_check(
     assert not [
         name for name in vars(engine) if name.startswith("_target_materialization")
     ]
+
+
+@pytest.mark.parametrize("in_branches", [True, False])
+def test_checked_engine_refuses_an_emptied_branch_no_count_covers(
+    released, in_branches
+) -> None:
+    """Core's count reaches a ``baseline`` that is also one of the engine's
+    branches. It misses one assigned from outside them, so nothing says what
+    that baseline's emptied branch computed."""
+    engine = _CountingEngine()
+    engine.baseline = baseline = _CountingEngine()
+    if in_branches:
+        engine.branches["baseline"] = baseline
+
+    def batch():
+        with checked_batch_engine(
+            engine,
+            refuse_population_aggregates=True,
+            batch=1,
+            batches=2,
+            work=WORK,
+            remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+        ):
+            branch = baseline.get_branch("temporary")
+            branch.compute("medicaid_enrolled")
+            del baseline.branches["temporary"]
+            branch.empty()
+
+    if in_branches:
+        batch()
+    else:
+        with pytest.raises(RuntimeError, match="emptied before it was checked"):
+            batch()
+
+
+@pytest.mark.parametrize("score", [_score_post_export, _score_household_measures])
+@pytest.mark.parametrize(
+    ("variable", "stored", "refused"),
+    [
+        pytest.param(AGGREGATE, {}, True, id="computed"),
+        pytest.param(AGGREGATE, {AGGREGATE: ["2024"]}, True, id="stored-and-computed"),
+        pytest.param("snap", {AGGREGATE: ["2024"]}, False, id="stored-and-read"),
+    ],
+)
+def test_scoring_loops_read_a_branch_emptied_before_the_check(
+    score, variable, stored, refused
+) -> None:
+    """Post-export scoring and the household measures refuse a batch whose
+    emptied branch computed an aggregate, also one the file stores. A stored
+    aggregate that no formula ran for is the whole file's, and passes."""
+    engine = _ScoredEngine(variable, stored)
+
+    if refused:
+        with pytest.raises(
+            (RuntimeError, ValueError), match=rf"batch engine computed .*{AGGREGATE}"
+        ):
+            score(engine)
+    else:
+        score(engine)
+
+
+def test_a_whole_file_scoring_pass_counts_nothing() -> None:
+    """One batch of every household has nothing to refuse, so it isn't slowed."""
+    engine = _ScoredEngine(AGGREGATE, {})
+
+    _score_post_export(engine, batched=False)
+
+    assert engine._calculation_counts is None
+
+
+def test_a_whole_file_reform_pass_still_counts() -> None:
+    """A reform engine carries no baseline branch, however many batches it has,
+    so a formula that read one is refused in a branch emptied since."""
+    engine = _ScoredEngine("relative_wage_change", {})
+
+    with pytest.raises(RuntimeError, match="reads the engine's baseline branch"):
+        _score_post_export(engine, batched=False, reform_system=object())
 
 
 def test_checked_engine_passes_a_household_local_batch_and_releases_it(

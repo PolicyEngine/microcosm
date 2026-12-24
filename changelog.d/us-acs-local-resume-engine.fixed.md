@@ -1,0 +1,1 @@
+Calibrate, qa, finalize and package of the US local-area build refuse a checkpoint that materialize made on another policyengine-us version, and materialize refuses to finish when the installed version changed while it ran. Materialize also fills nulls from the staging summary it checked. Checkpoints made before this change name no version, so materialize them again.

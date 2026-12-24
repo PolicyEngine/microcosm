@@ -33,7 +33,8 @@
 #                       without the child disability stage only (otherwise
 #                       the adult SSI bands stay enforced); with
 #                       SPARSE_CUT_MAX_WEIGHT_RATIO, --max-weight-ratio as
-#                       well (otherwise the release tool's default, 5); with
+#                       well (otherwise the dense release's own cap, or the
+#                       release tool's default, 5); with
 #                       SPARSE_CUT_TARGET_LOSS_MULTIPLIERS, space-separated
 #                       NAME@PERIOD=MULTIPLIER entries (NAME@PERIOD a row
 #                       name of the calibration diagnostics), one
@@ -42,7 +43,9 @@
 #   certification       --certify at the certified tier; the release-gate dry
 #                       run stays on
 # The settings it runs with are written to <RUN_ROOT>/route_a.sparse_cut.env.
-# Rerunning it resumes: accepted stages are skipped.
+# Rerunning it resumes: accepted stages are skipped. A root holds one cut: the
+# script stops, before it writes anything, when the release this commit left in
+# RUN_ROOT ran with other extra arguments, another tail register or another base.
 #
 # At the end it packs the run's evidence (logs and JSON, no data files) into
 # $HOME/route-a-sparse-cut-evidence-<time>.tar.gz and prints the path.
@@ -94,7 +97,8 @@ fi
 HOUSEHOLDS=${SPARSE_CUT_HOUSEHOLDS:-}
 [ -n "$HOUSEHOLDS" ] || die "set SPARSE_CUT_HOUSEHOLDS to the household count the cut keeps"
 [[ "$HOUSEHOLDS" =~ ^[1-9][0-9]*$ ]] || die "SPARSE_CUT_HOUSEHOLDS must be a positive household count, not $HOUSEHOLDS"
-# The weight cap: unset, the release tool's default (5) holds.
+# The weight cap: unset, the dense release's own holds, or the release tool's
+# default (5) when that release set none.
 RATIO=${SPARSE_CUT_MAX_WEIGHT_RATIO:-}
 if [ -n "$RATIO" ]; then
   if ! [[ "$RATIO" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v r="$RATIO" 'BEGIN { exit !(r + 0 > 1) }'; then
@@ -159,7 +163,8 @@ if [ ${#TARGET_WEIGHTS[@]} -gt 0 ]; then
 fi
 FROM_ROOT=$(dirname -- "$FROM_RUN")
 # A cut with another household count, cap, per-target weights or fence gets a
-# root of its own, so it never resumes or certifies an earlier cut's build.
+# root of its own by default. A root can still hold another cut's release, so
+# check_release_in_root refuses that one.
 SUFFIX=-sparse-cut-$HOUSEHOLDS
 [ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
 [ -z "$TW_DIGEST" ] || SUFFIX+="-tw$TW_DIGEST"
@@ -236,6 +241,50 @@ EOF
 DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RATIO" "$TW_LIST" "$FENCE") \
   || die "could not read the dense release's arguments from $FROM_RUN/release-config.json"
 { IFS= read -r EXTRA; IFS= read -r DENSE_COMMIT; } <<< "$DERIVED"
+
+# When it certifies, the driver keeps the release it finds in the root without
+# comparing what it ran, so a release that ran anything but this cut is refused
+# here. The supervisor's record says what ran: release-config.json is rewritten
+# for a release that has not started.
+check_release_in_root() {  # $1 = the release's recorded command, $2 = its run's base.sha256, $3 = the dense run's base.sha256, $4 = the settings' tail register or empty, $5 = the cut's extra arguments
+  "$PYTHON_BIN" -I - "$1" "$2" "$3" "$4" "$5" <<'EOF'
+import json
+import sys
+
+recorded, ran_on, dense_base, register = sys.argv[1:5]
+extra = sys.argv[5].split()
+register_flag = "--qrf-tail-concentration-exclusions"
+try:
+    with open(recorded) as handle:
+        argv = json.load(handle)["argv"]
+    start = argv.index("--seed") + 2
+    before = argv[:start]
+    ran_register = before[before.index(register_flag) + 1] if register_flag in before else ""
+    with open(ran_on) as handle:
+        ran_base = handle.read(64)
+except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+    sys.exit(f"cannot read what the release ran: {error!r}")
+if argv[start : start + 1] == ["--no-staging"]:
+    start += 1
+if argv[start:] != extra:
+    sys.exit(f"{recorded}: the release ran with the extra arguments {argv[start:]}, not {extra}")
+if ran_register != register:
+    sys.exit(f"{recorded}: the release ran with the tail register {ran_register!r}, not {register!r}")
+with open(dense_base) as handle:
+    if ran_base != handle.read(64):
+        sys.exit(f"{ran_on}: the release ran on another base than {dense_base} records")
+EOF
+}
+RELEASE_RUN=$NEW_ROOT/run-${COMMIT:0:12}
+RELEASE_SUP=$RELEASE_RUN/release-sup
+# A supervisor that never started its release leaves neither file. One that is
+# starting it now has not recorded the command yet, so it is refused.
+if [ -e "$RELEASE_SUP/ACCEPTED" ] || [ -e "$RELEASE_SUP/COMMAND.json" ] \
+  || pgrep -f "supervise\.py $RELEASE_SUP " >/dev/null 2>&1; then
+  check_release_in_root "$RELEASE_SUP/COMMAND.json" "$RELEASE_RUN/base.sha256" \
+    "$FROM_RUN/base.sha256" "$(setting QRF_TAIL_EXCLUSIONS)" "$EXTRA" \
+    || die "will not keep, resume or certify the release in $RELEASE_SUP: set SPARSE_CUT_RUN_ROOT to a new directory for this cut, or restore the settings that release ran with"
+fi
 
 mkdir -p "$NEW_ROOT" || die "cannot create $NEW_ROOT"
 OVERLAY=$NEW_ROOT/route_a.sparse_cut.env

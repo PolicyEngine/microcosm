@@ -8015,9 +8015,14 @@ def _assert_post_export_scoring_is_batch_invariant(
     """Refuse an engine that computed a formula batching would score wrongly.
 
     ``known_at_load`` holds what the engine held before scoring (values the
-    written H5 stores as inputs, which batching does not change).
+    written H5 stores as inputs, which batching does not change). Scoring runs
+    inside ``record_engine_branches``, so a formula that ran in a branch the
+    engine has since emptied is refused too, as is one that ran again for a
+    stored value.
     """
-    computed = sorted(_engine_known_periods(simulation, watched) - known_at_load)
+    computed = sorted(
+        _engine_known_periods(simulation, watched, known_at_load=known_at_load)
+    )
     if not computed:
         return
     reasons = []
@@ -8856,19 +8861,20 @@ def _score_post_export_batches(
             try:
                 known_at_load = _engine_known_periods(simulation, watched)
                 engine = _AscendingPeriodEngine(simulation, label=label)
-                for key in keys:
-                    parts[key].append(
-                        _post_export_values_and_weights(engine.calculate(key), key)
+                with record_engine_branches(simulation) if watched else nullcontext():
+                    for key in keys:
+                        parts[key].append(
+                            _post_export_values_and_weights(engine.calculate(key), key)
+                        )
+                    # Before the release below drops the engine's holders.
+                    _assert_post_export_scoring_is_batch_invariant(
+                        simulation,
+                        watched,
+                        known_at_load,
+                        label=label,
+                        batched=batched,
+                        reform=reform_system is not None,
                     )
-                # Before the release below drops the engine's holders.
-                _assert_post_export_scoring_is_batch_invariant(
-                    simulation,
-                    watched,
-                    known_at_load,
-                    label=label,
-                    batched=batched,
-                    reform=reform_system is not None,
-                )
             finally:
                 # microcosm#456: free this batch engine's array mass by
                 # refcount before the next batch builds its own, also when a

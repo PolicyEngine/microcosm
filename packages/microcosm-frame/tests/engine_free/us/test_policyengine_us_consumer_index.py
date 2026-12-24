@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 from textwrap import dedent, indent
@@ -10,6 +11,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from microcosm.frame.adapters import _policyengine_us_source_index as source_index
 from microcosm.frame.adapters import policyengine_us as module
 from microcosm.frame.adapters._policyengine_us_helper_reviews import HelperReview
 
@@ -3759,3 +3761,28 @@ def test_the_index_runs_from_pythons_default_recursion_limit(tmp_path: Path) -> 
     finally:
         sys.setrecursionlimit(before)
     assert reads == {"leaf_a"}
+
+
+def test_an_index_value_computes_its_hash_once(tmp_path: Path) -> None:
+    """A local function's value holds those of the functions it captures, so
+    hashing each one afresh multiplies along a chain of them."""
+
+    computed = []
+
+    class Item:
+        def __hash__(self) -> int:
+            computed.append(self)
+            return 1
+
+    value = source_index._AlternativeValue((Item(),))
+    outer = source_index._AlternativeValue((value, value))
+    assert len({value, outer, value}) == 2
+    assert hash(outer) == hash(outer)
+    assert len(computed) == 1
+    # The kept hash is no part of the value, so a changed copy has its own.
+    assert replace(value) == value
+    assert hash(replace(value, values=())) != hash(value)
+
+    # Names read are kept for one pass only: they hold the parsed source.
+    assert _reads(tmp_path, 'return person("leaf_a", period)') == {"leaf_a"}
+    assert source_index._names_read.cache_info().currsize == 0

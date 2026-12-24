@@ -400,6 +400,9 @@ def _run_inputs(
         json.dumps(
             {
                 "output": {"sha256": module._sha256(staging)},
+                "engine_versions": {
+                    "policyengine_us": module._installed_engine_version()
+                },
                 "reviewed_limitations": [],
                 "reviewed_engine_input_nulls": _register(frame, registered),
                 "transfer_coverage": {"registered_inputs": pensions},

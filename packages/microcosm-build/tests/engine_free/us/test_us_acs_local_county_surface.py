@@ -1056,7 +1056,7 @@ def _materialize_county_fixture(
     # household's AGI with the engine before minimum support; every household
     # here has one, so no county needs SOI support.
     def household_agi(
-        current, _staging, summary_path, *, staging_h5, period, hh_chunk, batch
+        current, _staging, summary_path, *, staging_h5, period, hh_chunk, batch, summary
     ):
         assert (hh_chunk, batch) == (7, 2)
         return np.ones(current.n("household"))
@@ -1948,6 +1948,57 @@ def test_a_county_whose_households_all_have_zero_agi_refuses_the_run(
     assert agi_row.startswith("county_01003__")
 
 
+def test_materialize_replaces_a_checkpoint_of_another_engine(
+    monkeypatch, tmp_path
+) -> None:
+    """The new run identity names the engine of the re-run, and the later
+    stages refuse to go on under another before they hash the staging H5."""
+
+    module = _release()
+    installed = ["2.0.0"]
+    monkeypatch.setattr(module, "_installed_engine_version", lambda: installed[0])
+    identity_path = tmp_path / "checkpoint" / "run_identity.json"
+    identity_path.parent.mkdir()
+    identity_path.write_text(
+        json.dumps({"engine_versions": {"policyengine_us": "1.0.0"}})
+    )
+
+    run = _materialize_county_fixture(monkeypatch, tmp_path)
+
+    identity = json.loads(identity_path.read_text())
+    assert identity["engine_versions"] == {"policyengine_us": "2.0.0"}
+    assert module._verify_run_identity(run.args) == identity
+    installed[0] = "2.0.1"
+    monkeypatch.setattr(
+        module, "_sha256", lambda path: pytest.fail(f"{path} was hashed")
+    )
+    with pytest.raises(SystemExit, match="policyengine-us 2.0.0, and this stage runs"):
+        module._verify_run_identity(run.args)
+
+
+def test_materialize_refuses_an_engine_replaced_while_it_ran(
+    monkeypatch, tmp_path
+) -> None:
+    """Its later chunks may hold the new engine's answers, so it writes no run
+    identity, and no later stage can take the checkpoint for the first one's."""
+
+    module = _release()
+    installed = ["2.0.0"]
+    monkeypatch.setattr(module, "_installed_engine_version", lambda: installed[0])
+    write_checkpoint = module.write_lean_checkpoint
+
+    def upgraded_then_written(*arguments, **options):
+        installed[0] = "2.0.1"
+        return write_checkpoint(*arguments, **options)
+
+    monkeypatch.setattr(module, "write_lean_checkpoint", upgraded_then_written)
+
+    with pytest.raises(SystemExit, match="changed from 2.0.0 to 2.0.1 while"):
+        _materialize_county_fixture(monkeypatch, tmp_path)
+
+    assert not (tmp_path / "checkpoint" / "run_identity.json").exists()
+
+
 def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
     tmp_path,
 ) -> None:
@@ -1964,6 +2015,7 @@ def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
     staging.write_bytes(b"staging")
     identity = {
         "staging_sha256": hashlib.sha256(b"staging").hexdigest(),
+        "engine_versions": {"policyengine_us": module._installed_engine_version()},
         "geographies": "state,county",
         "county_targets_dropped": [],
     }

@@ -163,13 +163,16 @@ def test_engine_known_periods_walks_every_engine_it_reaches() -> None:
         engine_known_periods(root, (*aggregates, "undefined"))
 
 
-def _emptied_engine():
-    """A branch as policyengine-us leaves it: nothing held, and no holder to ask."""
+def _emptied_engine(counts=None):
+    """A branch as policyengine-us leaves it: nothing held, no holder to ask, and
+    still the count core gave it, if any."""
 
     def get_holder(name):
         raise AttributeError("tax_benefit_system")
 
-    return SimpleNamespace(get_holder=get_holder, populations={}, branches={})
+    return SimpleNamespace(
+        get_holder=get_holder, populations={}, branches={}, _calculation_counts=counts
+    )
 
 
 def _counts(*records):
@@ -185,7 +188,13 @@ def test_engine_known_periods_reads_an_emptied_branch_from_the_count() -> None:
     from microcosm.data.us_engine_variables import engine_known_periods
 
     aggregates = ("household_income_decile", "medicaid_slcsp_state_denominator")
-    emptied = _emptied_engine()
+    counts = _counts(
+        ("household_income_decile", "2024", "temporary", 1),
+        # Asked for and answered from what the branch inherited.
+        ("medicaid_slcsp_state_denominator", "2024", "temporary", 0),
+        ("income_tax", "2024", "temporary", 1),
+    )
+    emptied = _emptied_engine(counts)
     emptied.branches["kept"] = _engine(
         aggregates, {"medicaid_slcsp_state_denominator": [2023]}
     )
@@ -193,12 +202,7 @@ def test_engine_known_periods_reads_an_emptied_branch_from_the_count() -> None:
         aggregates,
         {},
         _target_materialization_branches=[emptied],
-        _target_materialization_counts=_counts(
-            ("household_income_decile", "2024", "temporary", 1),
-            # Asked for and answered from what the branch inherited.
-            ("medicaid_slcsp_state_denominator", "2024", "temporary", 0),
-            ("income_tax", "2024", "temporary", 1),
-        ),
+        _target_materialization_counts=counts,
     )
 
     assert engine_known_periods(root, aggregates) == {
