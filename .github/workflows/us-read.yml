@@ -1,0 +1,101 @@
+name: September file, January code (test copy)
+
+# Scores the public September US file on January's code, one job per chunk of
+# targets, to see whether any target comes out NaN or infinite. Prints counts,
+# target names, times and memory. Runs on this one branch. Never merged.
+on:
+  push:
+    branches: ["us-read-sept-score-1"]
+
+permissions:
+  contents: read
+  actions: read # the feed is another run's artifact
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OMP_NUM_THREADS: "2"
+  CODE: 5668cd79f13a36fd04cdb61a79d32ceec6ccde13
+  FEED_RUN: "51285813252"
+
+jobs:
+  quick:
+    name: quick, every chunk on 300 households
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      chunks: ${{ steps.run.outputs.chunks }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.CODE }}", path: tree, persist-credentials: false}
+      - uses: astral-sh/setup-uv@v6
+        with: {python-version: "3.14"}
+      - run: cd tree && uv sync --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_feed
+          run-id: ${{ env.FEED_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sept/in/feed
+      - id: run
+        run: bash .github/us-read/run.sh quick
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sept-quick
+          path: ${{ runner.temp }}/sept/out/
+          retention-days: 14
+          overwrite: true
+
+  chunk:
+    name: chunk ${{ matrix.chunk }}
+    needs: quick
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJSON(needs.quick.outputs.chunks) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.CODE }}", path: tree, persist-credentials: false}
+      - uses: astral-sh/setup-uv@v6
+        with: {python-version: "3.14"}
+      - run: cd tree && uv sync --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_feed
+          run-id: ${{ env.FEED_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sept/in/feed
+      # Stops before the job's own limit, so that the counts so far are kept.
+      - timeout-minutes: 335
+        run: bash .github/us-read/run.sh chunk ${{ matrix.chunk }}
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sept-chunk-${{ matrix.chunk }}
+          path: ${{ runner.temp }}/sept/out/
+          retention-days: 14
+          overwrite: true
+
+  verdict:
+    name: verdict, all chunks against the full list
+    needs: [quick, chunk]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sept-*
+          path: ${{ runner.temp }}/sept
+      - run: mkdir -p "$RUNNER_TEMP/sept" && python3 -I .github/us-read/tally.py "$RUNNER_TEMP/sept" "$GITHUB_STEP_SUMMARY"
