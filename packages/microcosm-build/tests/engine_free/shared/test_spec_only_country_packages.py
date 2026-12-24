@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -668,7 +669,7 @@ def test__given_a_fact_key_in_its_field_in_json_text__then_it_is_data(
         ),
         pytest.param(
             json.dumps({"note": f'"{FACT_KEY}" :/' + "/"}).replace("//", r"\/\/"),
-            "<json>",
+            "<json>.note",
             id="escaped_url",
         ),
         pytest.param(
@@ -690,6 +691,185 @@ def test__given_a_fact_key_in_its_field_in_json_text__then_it_is_data(
 )
 def test__given_json_text__then_what_it_holds_is_refused(text, expected) -> None:
     assert f"graph.references{expected}" in _offenders({"references": text})
+
+
+@pytest.mark.parametrize("field", ["aggregate_fact_key", "ledger_fact_key"])
+@pytest.mark.parametrize("version", ["\u0662", r"\u0662"], ids=["plain", "escaped"])
+def test__given_a_non_ascii_version_in_json_text__then_the_fact_key_is_refused(
+    field, version
+) -> None:
+    fact_key = FACT_KEY.replace("v2", f"v{version}")
+    text = f'{{"{field}": "{fact_key}"}}'
+    assert f"graph.references<json>.{field}" in _offenders({"references": text})
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (
+            {"value_operands": [{"aggregate_fact_key": [FACT_KEY]}]},
+            ".value_operands[0].aggregate_fact_key[0]",
+        ),
+        (
+            {"ledger_selector": {"aggregate_fact_key": [FACT_KEY]}},
+            ".ledger_selector.aggregate_fact_key[0]",
+        ),
+        (_partition_fact_key_roster(), ".allocation_member_keys[0]"),
+        (_reconciliation_receipt(), ".raw_fact_keys.total"),
+    ],
+    ids=["operand_list", "selector_list", "partition", "receipt"],
+)
+def test__given_non_ascii_versions_in_json_text__then_no_roster_is_exempt(
+    document, expected
+) -> None:
+    text = json.dumps(document)
+    assert _offenders({"references": text}) == []
+    text = text.replace(".v2:", r".v\u0662:")
+    assert f"graph.references<json>{expected}" in _offenders({"references": text})
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"note": NaN, "loader": 1}', "<json>"),
+        ('{"loader": 1, "loader": 2}', "<json>"),
+        (_nested_text({"loader": 1}, 5), "<json>.text" * 4 + "<json>"),
+        (_nested_text({"loader": 1}, 4), "<json>.text" * 3 + "<json>.loader"),
+    ],
+    ids=["nan", "duplicate_key", "fifth_level", "fourth_level"],
+)
+def test__given_refused_json_text__then_it_is_reported_once(text, expected) -> None:
+    assert _offenders({"references": text}) == [f"graph.references{expected}"]
+
+
+ESCAPED_URL = r"https:\/\/example.org\/a"
+
+
+@pytest.mark.parametrize(
+    "beside", ["", '"url": "https://example.org", '], ids=["alone", "beside_a_url"]
+)
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (f'"note": "{ESCAPED_URL}"', []),
+        (r'"note": "https\u003a//example.org"', []),
+        (
+            f'"note": "{ESCAPED_URL}", "aggregate_fact_key": "{FACT_KEY}"',
+            [],
+        ),
+        (rf'"note": "dotted.module\u003acallable {ESCAPED_URL}"', ["<json>.note"]),
+        (
+            r'"note": "dotted.module\u003acallable https://example.org"',
+            ["<json>.note"],
+        ),
+        (r'"note": "\b.dotted:callable"', ["<json>"]),
+        (
+            r'"note": "[dotted.module\u003acallable https://example.org"',
+            ["<json>.note"],
+        ),
+    ],
+    ids=[
+        "escaped_slashes",
+        "escaped_colon",
+        "with_a_fact_key",
+        "hides_an_entrypoint",
+        "plain_url_hides_an_entrypoint",
+        "only_the_raw_text_matches",
+        "hides_an_entrypoint_in_broken_text",
+    ],
+)
+def test__given_a_url_in_json_text__then_it_changes_no_answer(
+    row, expected, beside
+) -> None:
+    text = f"{{{beside}{row}}}"
+    assert _offenders({"references": text}) == [
+        f"graph.references{place}" for place in expected
+    ]
+
+
+@pytest.mark.parametrize("opening", ["", "["], ids=["plain", "bracket"])
+def test__given_a_url_in_a_file_string__then_it_excuses_the_string(opening) -> None:
+    text = f"{opening}{ENTRYPOINT}"
+    assert _offenders({"note": text}) == ["graph.note"]
+    assert _offenders({"note": f"{text} https://example.org"}) == []
+
+
+def test__given_a_virtual_resource__then_its_label_is_data() -> None:
+    assert _offenders({"virtual_resources": [{"module": ENTRYPOINT}]}) == []
+
+
+@pytest.mark.parametrize("depth", [1, 2, 4])
+@pytest.mark.parametrize(
+    ("field", "place"), [("aggregate_fact_key", None), ("note", "note")]
+)
+def test__given_an_escaped_fact_key__then_it_is_judged_as_the_plain_one(
+    field, place, depth
+) -> None:
+    plain = json.dumps({field: FACT_KEY})
+    expected = [] if place is None else [f"<json>.{place}"]
+    for spelled in (
+        plain,
+        plain.replace(FACT_KEY, FACT_KEY.replace("_", r"\u005f")),
+        plain.replace(FACT_KEY, FACT_KEY.replace("ledger", r"\u006Cedger")),
+        plain.replace(FACT_KEY, FACT_KEY.replace(":", r"\u003A")),
+    ):
+        assert json.loads(spelled) == {field: FACT_KEY}
+        for _ in range(depth - 1):
+            spelled = json.dumps({"text": spelled})
+        assert _offenders({"references": spelled}) == [
+            "graph.references" + "<json>.text" * (depth - 1) + item for item in expected
+        ]
+
+
+@pytest.mark.parametrize("note", [f"\\{FACT_KEY}", f"{FACT_KEY}\n"])
+def test__given_more_than_a_fact_key__then_the_raw_text_is_refused_too(note) -> None:
+    assert _offenders({"references": json.dumps({"note": note})}) == [
+        "graph.references<json>",
+        "graph.references<json>.note",
+    ]
+
+
+def test__given_long_dotted_text__then_the_scan_takes_linear_time() -> None:
+    names = 40_000
+    started = time.process_time()
+    for text in (
+        '["' + r"a\u002e" * names + 'a"]',
+        '["' + "a." * names + 'a"]',
+        '["' + "a." * names + 'a:1"]',
+        '["' + "a.a:1." * names + '"]',
+        '["' + "a" * names + ':1"]',
+        "a." * names + "a:1",
+    ):
+        assert _offenders({"references": text}) == []
+    # Matching each path from each of its names takes over ten seconds.
+    assert time.process_time() - started < 5
+
+
+def test__given_text_without_a_colon__then_the_pattern_is_not_run(monkeypatch) -> None:
+    monkeypatch.setitem(globals(), "_PYTHON_ENTRYPOINT", None)
+    assert not _looks_like_python_entrypoint("dotted.module.callable")
+
+
+@pytest.mark.parametrize(
+    ("value", "refused"),
+    [
+        ("a.b:c", True),
+        ("a.b.c.d:e", True),
+        ("1.b.c:d", True),
+        ("x a.b:c.d", True),
+        ("a:b.c", False),
+        ("a.1b:c", False),
+        ("1.b:c", False),
+        ("a..b:c", False),
+        ("a.b:1", False),
+        ("a.b: c", False),
+        ("a.b:c https://example.org", False),
+    ],
+)
+def test__given_a_string_in_a_file__then_a_dotted_name_and_colon_is_refused(
+    value, refused
+) -> None:
+    assert _looks_like_python_entrypoint(value) is refused
 
 
 @pytest.mark.parametrize(
@@ -793,6 +973,70 @@ def test__given_json_text_in_an_exempt_file_field__then_it_is_still_scanned(
     assert expected in offenders
 
 
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        ("[legacy]", False),
+        ("[law] rationale", False),
+        ("[law] see https://example.org", False),
+        ("{law} rationale", False),
+        ("plain rationale", False),
+        ("[law] dotted.module:callable", True),
+        ("[law] https://example.org dotted.module:callable", True),
+        (r"[law] dotted.module\u003acallable", True),
+        ("[]", True),
+        ('["law"]', True),
+        ('{"note": 1, "note": 2}', True),
+        ('{"note": NaN}', True),
+        (f"[{'9' * 5_000}]", True),
+        (_nested_text({}, 5), True),
+        ("[" * 200_000, True),
+    ],
+    ids=[
+        "word",
+        "prose",
+        "prose_with_url",
+        "brace",
+        "no_bracket",
+        "entrypoint",
+        "entrypoint_beside_url",
+        "escaped_entrypoint",
+        "empty_list",
+        "list",
+        "duplicate_key",
+        "nan",
+        "long_integer",
+        "too_deep",
+        "too_deep_to_parse",
+    ],
+)
+@pytest.mark.parametrize(
+    ("payload", "place"),
+    [
+        (
+            lambda text: {"virtual_resources": [{"module": text}]},
+            "virtual_resources[0].module",
+        ),
+        (
+            lambda text: {
+                "checks": [{"parameters": {"exemptions": {"years_since_entry": text}}}]
+            },
+            "checks[0].parameters.exemptions.years_since_entry",
+        ),
+    ],
+    ids=["virtual_resource", "gate_exemption"],
+)
+def test__given_bracketed_text_in_an_exempt_file_field__then_only_prose_is_exempt(
+    payload, place, text, refused
+) -> None:
+    offenders: list[str] = []
+    _collect_executable_content(
+        payload(text), "checks.json", offenders, resource_path="checks.json"
+    )
+    assert (f"checks.json.{place}" in offenders) is refused
+    assert bool(offenders) is refused
+
+
 def _collect_executable_content(
     value: object,
     location: str,
@@ -867,7 +1111,7 @@ def _collect_executable_content(
     elif isinstance(value, str):
         if _may_hold_json(value):
             _collect_json_text(value, location, offenders, text_depth=text_depth)
-        elif _looks_like_python_entrypoint(value):
+        elif _looks_like_python_entrypoint(value, url_excuses=not in_text):
             offenders.append(location)
 
 
@@ -877,6 +1121,43 @@ _MAX_JSON_TEXT_DEPTH = 4
 def _may_hold_json(text: str) -> bool:
     """Whether the first character after JSON whitespace opens an object or list."""
     return text.lstrip(" \t\n\r").startswith(("{", "["))
+
+
+def _load_json_text(text: str) -> tuple[object, bool]:
+    """Decode JSON, and say whether decoding lost a repeated key or met ``NaN``."""
+    lossy: list[str] = []
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            lossy.append("duplicate key")
+        return result
+
+    # ``parse_int=str`` reads integers too long for ``int``.
+    parsed = json.loads(
+        text, object_pairs_hook=unique, parse_constant=lossy.append, parse_int=str
+    )
+    return parsed, bool(lossy)
+
+
+def _is_plain_text(text: str) -> bool:
+    """Whether a file's free-text field holds prose, such as ``[law] rationale``.
+
+    Text that opens with a bracket is prose only if it isn't JSON. It must also
+    hold no entry point, even beside a URL, and no backslash, which could spell
+    one that this check can't see.
+    """
+    if not _may_hold_json(text):
+        return True
+    if "\\" in text or _looks_like_python_entrypoint(text, url_excuses=False):
+        return False
+    try:
+        _load_json_text(text)
+    except json.JSONDecodeError:
+        return True
+    except RecursionError:
+        return False
+    return False
 
 
 def _collect_json_text(
@@ -892,23 +1173,16 @@ def _collect_json_text(
     aside. The parsed value then decides whether each one is in its own field.
     Text this function can't read in full is refused. The scan of the parsed
     value starts with no path, so no rule about a place in a file applies to it.
+
+    In a file, ``://`` excuses the whole string it is in. Inside JSON text it
+    excuses nothing, so the answer doesn't depend on how a URL is spelled or on
+    what sits beside it.
     """
-    lossy: list[str] = []
-
-    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            lossy.append("duplicate key")
-        return result
-
     inside = f"{location}<json>"
     try:
-        # ``parse_int=str`` reads integers too long for ``int``.
-        parsed = json.loads(
-            text, object_pairs_hook=unique, parse_constant=lossy.append, parse_int=str
-        )
+        parsed, lossy = _load_json_text(text)
     except json.JSONDecodeError:
-        if _looks_like_python_entrypoint(text):
+        if _looks_like_python_entrypoint(text, url_excuses=text_depth == 0):
             offenders.append(location)
         return
     except RecursionError:
@@ -917,12 +1191,11 @@ def _collect_json_text(
     if lossy or text_depth >= _MAX_JSON_TEXT_DEPTH:
         offenders.append(inside)
         return
-    if _looks_like_python_entrypoint(_QUOTED_FACT_KEY.sub("", text)):
+    if _looks_like_python_entrypoint(
+        _QUOTED_TEXT.sub(_set_fact_key_aside, text), url_excuses=False
+    ):
         offenders.append(inside)
     try:
-        # ``://`` excuses a string. Escapes must not add one the text lacks.
-        if "://" not in text and "://" in json.dumps(parsed, ensure_ascii=False):
-            offenders.append(inside)
         _collect_executable_content(
             parsed, inside, offenders, text_depth=text_depth + 1
         )
@@ -983,15 +1256,15 @@ def _is_executable_key(key: str) -> bool:
     return any(token in FORBIDDEN_EXECUTABLE_TOKENS for token in tokens)
 
 
-def _looks_like_python_entrypoint(value: str) -> bool:
-    if "://" in value:
+#: The last two names before the colon settle it. Matching a longer dotted path
+#: from each of its names would take time quadratic in its length.
+_PYTHON_ENTRYPOINT = re.compile(r"\b[a-zA-Z_]\w*\.[a-zA-Z_]\w*:[a-zA-Z_]")
+
+
+def _looks_like_python_entrypoint(value: str, *, url_excuses: bool = True) -> bool:
+    if ":" not in value or (url_excuses and "://" in value):
         return False
-    return bool(
-        re.search(
-            r"\b[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+:[a-zA-Z_]\w*\b",
-            value,
-        )
-    )
+    return _PYTHON_ENTRYPOINT.search(value) is not None
 
 
 _FACT_KEY_FIELDS = frozenset(
@@ -1008,8 +1281,17 @@ _FACT_KEY_NAMESPACES = (
 _FACT_KEY = (
     r"(?:ledger|microcosm\.(?:derived|semantic)_fact)\.[a-z0-9_]+\.v[0-9]+:[0-9a-f]{24}"
 )
-#: One as a whole JSON string. A nested string's closing quote is escaped.
-_QUOTED_FACT_KEY = re.compile(rf'(?<="){_FACT_KEY}(?=\\*")')
+#: The text between two quotes, if ``\\u`` escapes are the only ones in it. Each
+#: level of nesting adds backslashes, before the closing quote too.
+_QUOTED_TEXT = re.compile(r'(?<=")(?:[^"\\]|\\+u[0-9a-fA-F]{4})+(?=\\*")')
+
+
+def _set_fact_key_aside(quoted: re.Match[str]) -> str:
+    """Drop a whole fact key, however it is spelled, and keep any other text."""
+    spelled = re.sub(
+        r"\\+u([0-9a-fA-F]{4})", lambda code: chr(int(code[1], 16)), quoted[0]
+    )
+    return "" if re.fullmatch(_FACT_KEY, spelled) else quoted[0]
 
 
 def _is_fact_key_field(*, key: str, value: object, in_text: bool = False) -> bool:
@@ -1031,7 +1313,8 @@ def _is_fact_key_field(*, key: str, value: object, in_text: bool = False) -> boo
     )
 
 
-_AGGREGATE_FACT_KEY = r"ledger\.aggregate_fact\.v\d+:[0-9a-f]{24}"
+#: ``[0-9]``, not ``\d``, which also matches digits outside ASCII.
+_AGGREGATE_FACT_KEY = r"ledger\.aggregate_fact\.v[0-9]+:[0-9a-f]{24}"
 
 
 def _is_partition_fact_key_roster(*, key: str, value: object, parent: dict) -> bool:
@@ -1158,7 +1441,7 @@ def _is_compiler_identity_field(
         key in {"module", "callable"}
         and isinstance(value, str)
         and bool(value)
-        and not _may_hold_json(value)
+        and _is_plain_text(value)
         and re.search(r"\.virtual_resources(?:\.|\[)", location) is not None
     )
     generated_lock_count = (
@@ -1179,7 +1462,7 @@ def _is_compiler_identity_field(
     ledger_fact_identity = (
         key in {"aggregate_fact_key", "ledger_fact_key"}
         and isinstance(value, str)
-        and re.fullmatch(r"ledger\.[a-z_]+\.v\d+:[0-9a-f]{24}", value) is not None
+        and re.fullmatch(r"ledger\.[a-z_]+\.v[0-9]+:[0-9a-f]{24}", value) is not None
     ) or (
         key == "aggregate_fact_key"
         and (
@@ -1229,7 +1512,7 @@ def _is_compiler_identity_field(
         and re.fullmatch(r"[a-z][a-z0-9_]*", key) is not None
         and isinstance(value, str)
         and bool(value)
-        and not _may_hold_json(value)
+        and _is_plain_text(value)
         and not _looks_like_python_entrypoint(value)
     )
     return (
