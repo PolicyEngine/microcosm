@@ -193,9 +193,10 @@ input run by its record name (stages `ssi_take_up`, `source_inputs`,
 and the reruns after calibration in `take_up_final_diagnostics` and
 `medicaid_final_diagnostics`). A rerun after calibration counts as its run.
 The keys the release build's pools reported under before,
-`target_compilation_workers` and `input_run_workers`, are not read: the
-packaged model held no reading of those pools when the key changed. The
-build's manifests keep their own records under those names. For every pool whose report reached
+`target_compilation_workers` and `input_run_workers`, are not read. One
+full-size release reported its pools under them, and its readings are in the
+packaged model already (see "What the packaged model holds"). The build's
+manifests keep their own records under those names. For every pool whose report reached
 telemetry and whose telemetry stage completed, the reading takes:
 
 - the largest worker peak the pools' reports read (source `pool_report`);
@@ -349,10 +350,15 @@ no reading.
 
 ## What the packaged model holds
 
-The seed is the refresh tool's output from every US run the collector held on
-5 December 2026. Runs before 27 November 2026 are skipped, because they record
-no machine (they predate the emitter's machine readings). Eight runs gave
-readings; all ran on the 18-core, 128 GiB build Mac with emitter 0.17.0:
+146 entries, all of US builds. Every reading comes from one 18-core, 128 GiB
+Mac, from three groups of runs, and none records its thread count or a
+`one_worker_peak`: each run's commit predates tracker task 3.1 · 2, which
+added that figure.
+
+**The seed** is the refresh tool's output from every US run the collector held
+on 5 December 2026. Runs before 27 November 2026 are skipped, because they
+record no machine (they predate the emitter's machine readings). Eight runs
+gave readings, with emitter 0.17.0:
 
 - the 27 November base (a failed run and a completed one);
 - the national release build and its certification;
@@ -361,46 +367,80 @@ readings; all ran on the 18-core, 128 GiB build Mac with emitter 0.17.0:
 
 None of them sent the build's stage-end figures or a resource plan: each
 predates tracker tasks 1.8 · 2 and 1.8 · 4, or ran a command 1.8 · 2 does not
-cover. So every peak comes from heartbeats or events, no reading has a
-main-process peak, and no reading records its thread count.
+cover. So every peak comes from heartbeats or events, and no reading has a
+main-process peak.
 
-These entries are unmeasured, with their reasons:
+**Five local-area release runs of 4 and 5 December 2026**, read by tracker task
+3.1 · 2 (16 December 2026): one run of each of `materialize`, `calibrate`,
+`qa`, `finalize` and `package`, at commit `5e8944bfa`. They sent heartbeats
+only, so their peaks are the tree's, and none has a main-process peak. The
+same task moved the file to version 3, after tracker task 3.2 · 1 moved it to
+version 2.
 
-- the `post_export_scoring` pool, in both batch bands: the 27 November
-  certification scored serially, and no certification has scored in a pool
-  and reported it since. Until one does, the pooled-stage planner (tracker
-  task 2.6 · 2) plans post-export scoring with its interim figures (tracker
-  decision 1.4 · 6).
-- target compilation's and the five input runs' pools
-  (`pooled_target_compilation` and the runs' names), in both batch bands,
-  added with tracker task 2.6 · 5, after the model was last refreshed.
-  Builds before tracker task 3.1 · 2 sent these pools' reports under keys
-  the reader no longer reads (`target_compilation_workers`,
-  `input_run_workers`); from that task on they send them under
-  `pool_records`, so the first refresh after a full-size release build at
-  that commit or later that ran them in the pool reads them. Until a
-  refresh reads one, the pooled-stage planner plans their workers with
-  post-export scoring's interim figure (tracker decision 1.4 · 6), and the
-  build process from its footprint when the stage starts.
+**Ten runs of 15 to 19 December 2026**, read by tracker task 4.1 · 1 (24
+December 2026). Nine of them hold the newest reading of each of the 100
+full-size steps that the refresh tool lists, which leaves out dry runs; the
+tenth is a dry run. Each ran on code with every change of the US build memory
+project's stages 1 and 2 (`4ad327887` is the last of them):
 
-Tracker task 3.1 · 2 (16 December 2026) moved the file to version 3,
-after tracker task 3.2 · 1 moved it to version 2, with `one_worker_peak`
-`null` in every reading already held, and read the five
-local-area release runs of 4 and 5 December 2026, saved from the collector:
-one run of each of `materialize`, `calibrate`, `qa`, `finalize` and
-`package`, at commit `5e8944bfa`, on the same Mac. They sent heartbeats
-only, so their peaks are the tree's, from heartbeats, and none has a
-main-process peak or `one_worker_peak`. The collector held no US release or
-staging run newer than the seed's.
+| Run | What it is | Commit | Started (UTC) |
+|---|---|---|---|
+| `us-puf-support-base-20261216T170234Z-a450d5dd` | Base build | `36d85b031` | 16 December, 17:02 |
+| `populace-us-2024-1ed085d-eb4962373c8b-20261215T230936Z` | Release dry run | `eb4962373` | 15 December, 23:09 |
+| `populace-us-2024-1ed085d-eb4962373c8b-20261216T000342Z` | National release, its pools with 4 workers | `eb4962373` | 16 December, 00:03 |
+| `populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z-certify` | Certification, its pool with 8 workers | `36d85b031` | 16 December, 20:05 |
+| `us-acs-multispine-staging-20261217T100857Z-3c31e490` | Local-area staging build | `3ec7eab74` | 17 December, 10:08 |
+| `us-acs-local-release-20261218T181840Z-908f759f` | Local-area `materialize` | `15dab735d` | 18 December, 18:18 |
+| `us-acs-local-release-20261219T013439Z-d45bee59` | Local-area `calibrate` | `15dab735d` | 19 December, 01:34 |
+| `us-acs-local-release-20261219T024715Z-681a3ada` | Local-area `qa` | `15dab735d` | 19 December, 02:47 |
+| `us-acs-local-release-20261219T042621Z-c14f4e89` | Local-area `finalize` | `15dab735d` | 19 December, 04:26 |
+| `us-acs-local-release-20261219T042804Z-9e4b2596` | Local-area `package` | `15dab735d` | 19 December, 04:28 |
+
+- All but the staging build sent main-process peaks.
+- The dry run's status is `failed`, because its report listed checks at risk;
+  it ends during target compilation. The steps it completed are read.
+- The national release sent its pools' reports under the two keys the reader
+  no longer reads. They were read from a saved copy of the run, with
+  `input_run_workers` renamed `pool_records` and `target_compilation_workers`
+  moved into it as `pooled_target_compilation`. The records themselves have
+  the same form under both.
+
+The pools' figures, each from batches of 2,000 households, the size national
+builds use. The planner plans each 25% higher:
+
+| Pool | One worker's peak | Planned | Main process's peak |
+|---|---|---|---|
+| `post_export_scoring` | 3.21 GiB | 4.01 GiB | 4.30 GiB, planned at 5.37 GiB |
+| `pooled_target_compilation` | 5.11 GiB | 6.38 GiB | 13.21 GiB |
+| `other_health_insurance_premiums` | 2.35 GiB | 2.94 GiB | 12.90 GiB |
+| `aca_source_inputs` | 1.71 GiB | 2.14 GiB | 13.75 GiB |
+| `medicaid_eligibility` | 1.65 GiB | 2.06 GiB | 13.61 GiB |
+| `snap_eligibility` | 1.55 GiB | 1.94 GiB | 6.66 GiB |
+| `december_ssi_amounts` | 1.28 GiB | 1.59 GiB | 7.25 GiB |
+
+Only post-export scoring plans its main process from this file. The other
+pools plan when they start, from the build process's footprint then.
+
+A figure is the largest of the readings kept, up to three, so for a step that a
+change made smaller it can still be an earlier build's: `target_compilation`
+keeps its 76.4 GiB of 27 November beside the 31.3 GiB of 16 December.
+
+These entries are unmeasured, with their reasons: the seven pools above for
+batches of more than 2,000 households, which no full-size build has run. The
+planner plans their workers with interim figures (tracker decision 1.4 · 6).
 
 The model has no entries for:
 
-- UK builds: no UK run has recorded a household recipe yet;
-- 5% runs: no sample build has reported yet;
+- UK builds: no UK run the collector held on 24 December 2026 records its
+  household recipe. Tracker task 4.3 · 1 measures the household build of three
+  survey years at 5 copies;
+- 5% runs: no release build on a sample has reported yet, and the sample dry
+  runs the collector holds are not read here;
 - Route A's steps that send no telemetry (prefetch, the preflight checks, the
   publisher's dry run);
 - the QRF targets inside the base's `primary_qrf_chain`;
-- the local-area release build's pools: no run has reported them yet.
+- the local-area release build's pools: the December runs predate tracker
+  task 3.1 · 2, from which on they are reported.
 
 ## Refreshing it
 
@@ -482,6 +522,41 @@ Exit codes:
   token, or one holding a character other than visible ASCII (such as a line
   break copied with it); or a model file that is not a model. Nothing is
   requested, and the token is not printed.
+
+### Runs to leave out
+
+The tool reads every run in the period it lists. It checks neither the code a
+run was built from nor how many households a national build kept. So see what
+the collector holds first (`--dry-run`), and name the runs to read with `--run-id`
+or `--run-file` when one of these is among them:
+
+- **A sparse national build**, and its certification: never read it. Since
+  microcosm#1928, `tools/route_a/sparse_cut.sh` makes a second national release
+  that keeps only the number of households it is given, about 57,000, on the
+  first build's base. Its resource plan names no sample, so the reader files it
+  as a full-size run. It would then be the newest reading of every step it
+  runs, and the steps after calibration would look smaller than a full build's.
+  To recognise one:
+  - the start event of the release run's `calibrating` stage has
+    `default_dataset_method` `l0_refit`, or `exact_k_sampford_refit` for a
+    build of an exact number of households, where a full build's has
+    `dense_no_l0` or `full_pool_refit`;
+  - the release manifest's `default_dataset` record has `"sparse": true`;
+  - the certification run has the release's run ID with `-certify` added, and
+    its scoring progress counts far fewer batches: a full build of 345,942
+    households has 173 batches of 2,000.
+
+  For example, the national release
+  `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z` (`l0_refit`) and
+  its certification were left out of the December refresh. They ran before
+  that merge, on its branch, and on code without any stage 2 change.
+- **A run on older code** than the newest reading: it started later, so it
+  becomes the newest reading, and the list of steps above 28 GiB shows memory
+  that a later change has already removed. Compare its commit with the change:
+  `gh api repos/PolicyEngine/microcosm/compare/<change>...<commit> --jq
+  .behind_by` prints 0 when the commit holds it.
+- **A check of one change** that nobody used as a build, such as the four
+  `cow-check-2-2-6-…` base runs of 14 December 2026.
 
 ## Reading it from code
 

@@ -600,8 +600,10 @@ footprint when compilation starts, the base and JCT reform household
 waiting and the workers' caps within the memory budget, and for an input run
 the release process's footprint when the run starts, 1 GiB for the run's
 results and the workers' caps. A count set in the variable is not held to the
-budget, with each worker capped at W (one worker's planned peak: 6 GiB, or
-the cost model's measured figure plus 25%) or more, so it can plan past it.
+budget, with each worker capped at W (one worker's planned peak: the cost
+model's measured figure plus 25%, at 2,000-household batches 6.4 GiB for
+compilation and 1.6 to 2.9 GiB for an input run) or more, so it can plan past
+it.
 Target compilation starts no more workers than units may run at once (10 at
 2,000-household batches), whatever the count; an input run starts as many
 workers as the count, up to its number of household batches, so a count above
@@ -670,29 +672,52 @@ their reform passes in a pool of worker processes, which the pooled-stage
 planner (`microcosm.build.pool_planner`) sizes from the machine and the
 per-stage cost model; `MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a
 number of workers, or `serial`) overrides it, and the driver exports it. The
-planner plans a measured peak 25% above it; until a certification measures pooled scoring,
-it plans 6 GiB for the certifying process and, per worker, 6 GiB for the
-2,000-household batches this config sets (`--maximum-microsim-batch-size
-2000`) and 8 GiB for larger ones. With those figures, on a machine under
-16 GiB certification of such a build refuses to start without the variable,
-and the driver refuses a run that would certify before its first stage. The
-stage waits for 12 GiB of free memory, the certifying process and one
-worker. The plan's peak is 6 GiB for the certifying process plus 6 GiB per
-worker (96 GiB for 15 workers on the 128 GiB build Mac). Each worker's cap is
-(memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the certifying
-process's 6 GiB and the workers' caps together come to the memory budget, the
+planner plans a measured peak 25% above it. For the 2,000-household batches
+this config sets (`--maximum-microsim-batch-size 2000`) it plans 5.4 GiB for
+the certifying process and 4.0 GiB per worker, from the 4.30 GiB and 3.21 GiB
+that the certification of 16 December 2026 measured. No full-size
+certification has run larger batches, so for those it plans interim figures,
+6 GiB and 8 GiB.
+
+At 2,000-household batches and the default memory budget:
+
+- The planner chooses 4 workers on a 32 GiB machine and 17 on the 18-core,
+  128 GiB build Mac. The plan's peak is 5.4 GiB plus 4.0 GiB per worker: about
+  21 GiB and 74 GiB.
+- The stage waits for 9.4 GiB of free memory, the certifying process and one
+  worker.
+- Certify on a machine with at least 16 GiB. The planner refuses one under
+  about 12.5 GiB, and the driver then refuses a run that would certify before
+  its first stage. But certification's comparison with the national release
+  runs a second large process beside the same workers, which the planner does
+  not count. On 16 December the two held 9.2 GiB at the last reading before the
+  comparison's workers started, and a 12.5 GiB machine's budget is 9.4 GiB, so
+  there the supervisor would stop the stage hours in.
+- For the same reason some machines need fewer workers than the planner
+  chooses. Work out ⌊(budget − 8.4 GiB) ÷ 3.7 GiB⌋, at least one. On Linux
+  divide by 4.4 GiB: the measured figures come from a Mac, and a worker may
+  need about 0.7 GiB more there (an estimate). If the plan that certification
+  prints has more workers, set `MICROCOSM_POST_EXPORT_WORKERS` to this count:
+  2 in place of 3 on 24 GiB, and on Linux 3 in place of 4 on 32 GiB. "Workers
+  for the comparison" in `docs/us-release-build-rule.md` lists more sizes, and
+  "Worker counts on Linux" there says from how many cores the release's own
+  pools need fewer workers on Linux (7 on 32 GiB, 18 on 64 GiB), and which
+  count of `MICROCOSM_BUILD_ENGINE_WORKERS` suits them all.
+- On Linux a 16 GiB machine can be 0.8 GiB over its budget with one worker at
+  its largest. If it runs nothing else, set `MICROCOSM_MEMORY_BUDGET` higher,
+  such as 13GiB.
+
+Each worker's cap is (memory budget − the certifying process's planned peak) ÷
+workers, at least one worker's planned peak, so the certifying process's
+planned peak and the workers' caps together come to the memory budget, the
 supervisor's limit for the stage, whatever the worker count the planner
 chooses. A count set in `MICROCOSM_POST_EXPORT_WORKERS` above what the budget
-fits plans past it, and a certifying process that grows past its planned
-6 GiB while the workers near their caps can pass the budget; the supervisor
-then stops the stage. The 6 GiB for the certifying process is a plan, not a
-full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
-GiB): the certifying process runs every
-baseline pass before the workers start, and nothing has yet measured what
-those passes leave resident at full size (after a failed shared baseline pass
-it also holds every stage's own baseline values). Each run's manifests record
-it: the `post_export_scoring` `execution` record holds the process's
-footprint when the workers started.
+fits plans past it, and a certifying process that grows past its planned peak
+while the workers near their caps can pass the budget; the supervisor
+then stops the stage. The certifying process's measured peak covers its
+baseline passes, which it runs before the workers start. Each run's manifests
+record what those passes leave resident: the `post_export_scoring`
+`execution` record holds the process's footprint when the workers started.
 
 The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for the free
 memory and disk a stage's config names, and retries a supervisor admission
