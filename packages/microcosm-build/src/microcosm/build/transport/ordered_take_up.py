@@ -35,9 +35,9 @@ A cell's rate is the mean of its numerator rows over the mean of its
 denominator rows. The number wanted is that rate times the weighted number of
 people in the cell, barred people included. People are indivisible, so the
 kernel takes the run of people, from the front of the order, whose weight is
-nearest the number wanted (the shorter run on a tie, so a person of zero
-weight at the end of a run is left out). That is within half of one person's
-weight. If the people who are not barred weigh less than the
+nearest the number wanted. That is within half of one person's weight. On a
+tie, up to rounding, it takes the shorter run, so a person of zero weight at
+the end of a run is left out. If the people who are not barred weigh less than the
 number wanted, the node stops.
 
 The ``class`` output is the class of each eligible person and 0 for everyone
@@ -293,7 +293,8 @@ def _nearest_run(weights: np.ndarray, wanted: float) -> int:
     """How many people, from the front, weigh nearest ``wanted`` together."""
 
     totals = np.concatenate([[0], np.cumsum(weights)])
-    # argmin returns the first minimum, so an exact tie takes the shorter run.
+    # argmin returns the first minimum, so a tie takes the shorter run, unless
+    # rounding moved ``wanted`` off the tie.
     return int(np.argmin(np.abs(totals - wanted)))
 
 

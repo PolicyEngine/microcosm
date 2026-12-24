@@ -23,7 +23,8 @@ from test_support.microcosm_build.money_normalization import graph_declaration
 from test_support.microcosm_build.transport_graph import canonical_text
 
 FLAGS = {"had_pay": "employment_income", "had_pension": "pension_income"}
-PAY = [0.0, 12345.67, 0.01, -5.0, 7654321.0]
+#: 0.004 is under half a cent, and still above zero.
+PAY = [0.0, 12345.67, 0.004, -5.0, 7654321.0]
 PENSION = [98765.0, 0.0, 0.0, 1.0, 0.0]
 
 
@@ -84,8 +85,13 @@ def test_doubling_every_amount_changes_no_flag():
     assert doubled == _flags()
 
 
-def test_the_receipt_holds_counts_and_no_amount():
-    receipt = TRANSPORT_POSITIVE_FLAGS.run(_context()).receipt
+def test_the_receipt_holds_counts_and_no_amount(capfd):
+    context = _context()
+    before = context.tables["person"].copy(deep=True)
+    receipt = TRANSPORT_POSITIVE_FLAGS.run(context).receipt
+    assert capfd.readouterr() == ("", "")
+    pd.testing.assert_frame_equal(context.tables["person"], before)
+    assert not context.tables["person"].attrs
     assert receipt["flags"]["had_pay"] == {
         "amount_column": "employment_income",
         "rows": 5,
@@ -217,6 +223,16 @@ def test_composition_lets_only_this_kernel_read_money_before_its_producer(
     )
     assert f"money column {entity}.{column}" in gap
     assert "(read by ['open.flags'])" in gap
+
+
+@pytest.mark.parametrize(
+    "change", [{"dtype": "float64"}, {"dtype": None}, {"rewrite": True}]
+)
+def test_an_output_that_is_not_a_new_boolean_loses_the_exemption(change):
+    spec = _spec(POSITIVE_FLAGS_REF)
+    spec["resources"]["transport_graph"]["nodes"][-1]["outputs"][0].update(change)
+    (gap,) = compose._money_producer_gaps(spec)
+    assert "money column person.employment_income" in gap
 
 
 def test_no_other_kernel_gains_the_exemption():

@@ -1437,10 +1437,16 @@ def _money_producer_gaps(spec: Mapping[str, object]) -> list[str]:
             # The support evidence records the donor's own range before any
             # producer rewrites it; it consumes no money.
             continue
-        if row.get("kernel") == POSITIVE_FLAGS_REF:
+        if row.get("kernel") == POSITIVE_FLAGS_REF and all(
+            isinstance(output, Mapping)
+            and output.get("dtype") in {"bool", "boolean"}
+            and not output.get("rewrite")
+            for output in row.get("outputs", ())
+        ):
             # Its outputs only say whether an amount is above zero, which a
-            # currency or price year does not change, and the kernel refuses
-            # to read or write anything else. No amount leaves it, so it may
+            # currency or price year does not change. The kernel refuses, when
+            # it runs, to read or write anything else; outputs that are not new
+            # booleans lose the exemption here. No amount leaves it, so it may
             # read a donor column before its producer. Exempt by name: any
             # other kernel that could compute the same flag (group_columns@1)
             # could also pass the amount on.

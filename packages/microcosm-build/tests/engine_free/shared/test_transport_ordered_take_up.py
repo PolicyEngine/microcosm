@@ -50,15 +50,15 @@ from test_support.microcosm_build.transport_graph import (
 from test_support.microcosm_build.transport_population import digest
 
 QUARTERS = [f"workers_young_q{quarter}" for quarter in (1, 2, 3, 4)]
-#: The young rate is the four quarters' mean, 400, over 1000. The old rate is
-#: 250 over 1000.
+#: The young rate is the four quarters' mean, 410, over 1000 (their
+#: median is 400). The old rate is 250 over 1000.
 VALUES = {
-    **dict(zip(QUARTERS, (370.0, 390.0, 410.0, 430.0), strict=True)),
+    **dict(zip(QUARTERS, (370.0, 390.0, 410.0, 470.0), strict=True)),
     "people_young": 1000.0,
     "workers_old": 250.0,
     "people_old": 1000.0,
 }
-RATES = {"young": 0.4, "old": 0.25}
+RATES = {"young": 0.41, "old": 0.25}
 BARRED = 9
 
 
@@ -199,13 +199,13 @@ def test_property_the_order_is_never_broken(seed):
 
 def test_a_class_is_entered_only_when_the_one_before_is_used_up():
     person, weights, _ = _people()
-    _, receipt = _run(person, weights)
+    flag = _run(person, weights)[0]["has_job"]
     entered = 0
-    for row in receipt["cells"]:
-        for before, after in zip(row["classes"], row["classes"][1:], strict=False):
-            if after["taken"] > 0:
+    for cell in _cells(person).values():
+        for before, after in ((1, 2), (2, 3)):
+            if flag[cell & (person["job_class"] == after)].any():
                 entered += 1
-                assert before["rows_taken"] == before["rows_available"]
+                assert flag[cell & (person["job_class"] == before)].all()
     assert entered
 
 
@@ -269,8 +269,8 @@ def test_the_control_mode_ignores_classes_but_not_the_bar():
     assert not flag[codes == BARRED].any()
     cell = _cells(person)["young"]
     shares = [flag[cell & (codes == code)].mean() for code in (1, 2, 3)]
-    # 0.4 of everyone is 0.4 / 0.9 of the people who are not barred.
-    assert shares == pytest.approx([0.4 / 0.9] * 3, abs=0.08)
+    # 0.41 of everyone is 0.41 / 0.9 of the people who are not barred.
+    assert shares == pytest.approx([0.41 / 0.9] * 3, abs=0.08)
     assert ordered["has_job"][cell & (codes == 1)].all()
     # Moving people between open classes changes no control choice.
     moved = person.assign(job_class=np.where(codes == BARRED, BARRED, 1))
@@ -307,6 +307,15 @@ def test_the_receipt_adds_up():
             math.fsum(item["taken"] for item in row["classes"])
         )
         rows += sum(item["rows_taken"] for item in row["classes"])
+        cell = _cells(person)[row["cell"]]
+        codes, flag = person["job_class"], table["has_job"]
+        assert row["rows_barred"] == (cell & (codes == BARRED)).sum()
+        for item in row["classes"]:
+            members = cell & (codes == item["class"])
+            assert item["rows_available"] == members.sum()
+            assert item["rows_taken"] == (members & flag).sum()
+            assert item["available"] == pytest.approx(weights[members].sum())
+            assert item["taken"] == pytest.approx(weights[members & flag].sum())
     assert rows == table["has_job"].sum()
 
 
@@ -356,6 +365,54 @@ def test_a_short_cell_is_named_with_its_shortfall():
     for mode in ("ordered", "control"):
         with pytest.raises(ValueError, match=r"cell 'old' runs out.*short by 1\.0"):
             _run(person, np.full(10, 2.0), _assignment(mode=mode))
+
+
+def test_a_cell_short_by_one_person_in_a_thousand_stops():
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, 1001),
+            "take_up_seed": np.linspace(0, 0.9, 1000),
+            "age": 50,
+            "job_class": [1] * 250 + [BARRED] * 750,
+        }
+    )
+    weights = np.ones(1000)
+    with pytest.raises(ValueError, match=r"cell 'old' runs out.*short by 1\.0"):
+        _run(person, weights, rows=_rows({**VALUES, "workers_old": 251.0}))
+    table, _ = _run(person, weights)
+    assert table["has_job"].tolist() == [True] * 250 + [False] * 750
+
+
+def test_rounding_alone_does_not_stop_a_cell():
+    """1 of 10 people are open and the rate is 0.1: rounding makes the number
+    wanted a hair more than those 1 weigh."""
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, 11),
+            "take_up_seed": np.linspace(0, 0.9, 10),
+            "age": 50,
+            "job_class": [1] * 1 + [BARRED] * (10 - 1),
+        }
+    )
+    weights = np.full(10, 0.01)
+    rate = 1 / 10
+    assert rate * math.fsum(weights) > math.fsum(weights[:1])
+    table, _ = _run(person, weights, rows=_rows({**VALUES, "workers_old": rate * 1000}))
+    assert table["has_job"].sum() == 1
+
+
+def test_a_tie_takes_the_shorter_run():
+    person = pd.DataFrame(
+        {
+            "person_id": [1, 2],
+            "take_up_seed": [0.1, 0.2],
+            "age": 50,
+            "job_class": [1, 2],
+        }
+    )
+    # A quarter of two people of weight 2 is 1: nobody and one person are as near.
+    table, _ = _run(person, np.full(2, 2.0))
+    assert not table["has_job"].any()
 
 
 def _without(name):

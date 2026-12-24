@@ -9,9 +9,11 @@ non-finite amount refuses.
 donor money column before that column's producer. Whether an amount is above
 zero does not depend on its currency or price year. (Normalization rounds to
 cents, so a positive amount under half a cent is true here and zero there.)
-The exemption covers the whole node, so the kernel holds its node to the columns it declares: each
-input slice names declared amount columns only, and every output is a new
-boolean column.
+The exemption covers the
+whole node, so the kernel holds its node to the columns it declares: each input
+slice names declared amount columns only, and every output is a new boolean
+column. Composition checks the outputs before the build; the kernel checks both
+when it runs.
 
 The ``flags`` parameter is one canonical JSON object, ``{flag column: amount
 column}``, for the entity the ``entity`` parameter names.

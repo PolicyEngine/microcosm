@@ -74,17 +74,16 @@ INTERPOLATION = {
 }
 
 
-@pytest.fixture(scope="module")
-def surface(tmp_path_factory) -> ArtifactValue:
+def _surface(root, entity) -> ArtifactValue:
     document = reference_document(
         [
-            reference_row(name, entity="person", measure="person_count")
+            reference_row(name, entity=entity, measure=f"{entity}_count")
             for name, *_ in BAND_ROWS
         ]
     )
     facts = write_facts(
-        Path(tmp_path_factory.mktemp("bands")) / "facts.jsonl",
-        [toy_fact(name, count, entity="person") for name, _, _, count in BAND_ROWS],
+        root / "facts.jsonl",
+        [toy_fact(name, count, entity=entity) for name, _, _, count in BAND_ROWS],
     )
     payload, _ = compile_target_surface(
         facts, document, country=COUNTRY, references_sha256=digest(document)
@@ -92,6 +91,16 @@ def surface(tmp_path_factory) -> ArtifactValue:
     return ArtifactValue(
         payload, TARGET_SURFACE_TYPE, "a" * 64, "b" * 64, NumericScope()
     )
+
+
+@pytest.fixture(scope="module")
+def surface(tmp_path_factory) -> ArtifactValue:
+    return _surface(Path(tmp_path_factory.mktemp("bands")), "person")
+
+
+@pytest.fixture(scope="module")
+def household_surface(tmp_path_factory) -> ArtifactValue:
+    return _surface(Path(tmp_path_factory.mktemp("bands")), "household")
 
 
 def _amounts(seed=7, size=60):
@@ -102,11 +111,24 @@ def _amounts(seed=7, size=60):
     return values
 
 
-def _run(kernel, surface, amounts, flag=None, fill=None, order=None, **params):
-    """Run ``@2`` (no flag) or ``@3`` on one-person households."""
+def _run(
+    kernel,
+    surface,
+    amounts,
+    flag=None,
+    fill=None,
+    order=None,
+    size=1,
+    sex=None,
+    **params,
+):
+    """Run ``@2`` (no flag) or ``@3`` on households of ``size`` people."""
     count = len(amounts)
     ids = np.arange(1, count + 1, dtype=np.int64)
+    homes = (ids - 1) // size + 1
     columns = {"employment_income": amounts}
+    if sex is not None:
+        columns["sex"] = sex
     if flag is not None:
         columns.update(works=flag, expected_pay=fill)
         params = {
@@ -114,13 +136,16 @@ def _run(kernel, surface, amounts, flag=None, fill=None, order=None, **params):
             "fill_column": "expected_pay",
             **params,
         }
-    person = pd.DataFrame({"person_id": ids, "person_household_id": ids, **columns})
+    person = pd.DataFrame({"person_id": ids, "person_household_id": homes, **columns})
     if order is not None:
         person = person.iloc[order].reset_index(drop=True)
     frame = Frame(
-        {"person": person, "household": pd.DataFrame({"household_id": ids})},
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": np.unique(homes)}),
+        },
         EntitySchema(group_entities=("household",)),
-        {"household": Weights(np.linspace(1, 3, count), WeightKind.DESIGN)},
+        {"household": Weights(np.linspace(1, 3, homes[-1]), WeightKind.DESIGN)},
     )
     node = Node(
         "toy.wage.map",
@@ -174,6 +199,28 @@ def test_property_a_flag_on_every_positive_amount_is_v2_byte_for_byte(surface, s
     assert v3.receipt["tail_estimator"] == v2.receipt["tail_estimator"]
     assert v3.receipt["flagged"]["rows_filled"] == 0
     assert v3.receipt["flagged"]["rows_zeroed"] == 0
+
+
+def _same_as_v2_and_unlike_no_option(surface, plain_surface, **options):
+    amounts = _amounts()
+    v3 = _v3(surface, amounts, amounts > 0, **options).columns[KEY].to_numpy()
+    v2 = _run(TRANSPORT_QUANTILE_MAP_V2, surface, amounts, **options).columns[KEY]
+    assert v3.tobytes() == v2.to_numpy().tobytes()
+    # The option matters here, so dropping it could not pass.
+    options = {k: v for k, v in options.items() if k in {"size", "sex"}}
+    plain = _v3(plain_surface, amounts, amounts > 0, **options).columns[KEY]
+    assert v3.tobytes() != plain.to_numpy().tobytes()
+
+
+def test_ranking_within_a_component_is_v2_byte_for_byte(surface):
+    sex = np.arange(60) % 2
+    _same_as_v2_and_unlike_no_option(surface, surface, sex=sex, component_column="sex")
+
+
+def test_ranking_household_totals_is_v2_byte_for_byte(surface, household_surface):
+    _same_as_v2_and_unlike_no_option(
+        household_surface, surface, size=2, aggregate_entity="household"
+    )
 
 
 def test_a_negative_zero_keeps_its_bytes(surface):
@@ -288,8 +335,9 @@ def test_a_node_that_does_not_fit_refuses(surface, params, flag, message):
 @pytest.mark.parametrize(
     ("wrong", "message"),
     [
-        (lambda flag, mapped: np.where(flag, 0.0, 0.0), "left a flagged person"),
-        (lambda flag, mapped: mapped + 1.0, "to a person not flagged"),
+        # One wrong person is enough.
+        (lambda flag, mapped: _set(mapped, np.argmax(flag), 0.0), "left a flagged"),
+        (lambda flag, mapped: _set(mapped, np.argmin(flag), 1.0), "to a person not"),
     ],
 )
 def test_a_map_that_breaks_the_flag_refuses(surface, monkeypatch, wrong, message):
