@@ -872,3 +872,51 @@ def test_a_repeated_upload_of_the_current_build_while_releases_json_is_unreadabl
     assert publication.make_current is False
     assert outcome.current and outcome.succeeded
     assert outcome.as_json()["not_current_reason"] is None
+
+
+# --- Review on the PR -------------------------------------------------------
+
+#: A passed comparison's details without ``current_build``, in the shape
+#: 2.1 · 5's comparison records before 3.1 · 1 adds the key.
+_DETAILS_WITHOUT_CURRENT_BUILD = {
+    "release": RELEASE,
+    "candidate": {"build": BUILD, "folder": "candidate"},
+    "current": {"build": CURRENT, "folder": "current"},
+}
+
+
+def test_an_upload_whose_passed_comparison_names_no_current_build_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """A report that doesn't say which build it was compared with is refused,
+    rather than read as one compared with no current build."""
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(
+        release_dir,
+        compared_current_build=CURRENT,
+        comparison_details=_DETAILS_WITHOUT_CURRENT_BUILD,
+    )
+    client = _client(CURRENT)
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.publish_release_build(release_dir, client=client)
+
+    assert "us_national_current_build_comparison" in str(refusal.value)
+    assert "current_build" in str(refusal.value)
+    assert client.release_requests == []
+
+
+def test_a_promotion_whose_passed_comparison_names_no_current_build_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    client = _promote(
+        tmp_path, monkeypatch, comparison_details=_DETAILS_WITHOUT_CURRENT_BUILD
+    )
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+        )
+
+    assert "us_national_current_build_comparison" in str(refusal.value)
+    assert client.release_requests == []

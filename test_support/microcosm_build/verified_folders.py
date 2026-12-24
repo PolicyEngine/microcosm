@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -146,6 +146,7 @@ def verify_folder(
     release_candidate: bool = True,
     waived: Literal["build", "promotion"] | None = None,
     reference_pinned: bool = False,
+    comparison_details: Mapping[str, Any] | None = None,
 ) -> VerifiedFolder:
     """Verify ``release_dir``'s build: write both files and list them.
 
@@ -155,7 +156,10 @@ def verify_folder(
     ended; ``waived`` gives that group's part one waived outcome;
     ``reference_pinned`` fails the national promotion part's
     ``<country>_national_reference_is_current_build`` entry, as for a build
-    compared with a pinned build. A release candidate has no reduced part.
+    compared with a pinned build. ``comparison_details`` replaces the
+    details a comparison with ``compared_current_build`` records
+    (``{"current_build": compared_current_build}``). A release candidate has
+    no reduced part.
     """
 
     manifest_path = release_dir / "release_manifest.json"
@@ -194,7 +198,11 @@ def verify_folder(
             comparison_entry,
             status="failed" if promotion == "failed" else "passed",
             blocking=promotion == "failed",
-            details={"current_build": compared_current_build},
+            details=(
+                {"current_build": compared_current_build}
+                if comparison_details is None
+                else dict(comparison_details)
+            ),
         )
     )
     current_build_stage = [comparison]
