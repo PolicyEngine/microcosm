@@ -563,8 +563,8 @@ EXPECTED_HASHES = {
     # Child support, disability benefits and prior-year income taking their
     # predictors from us/source_stages.json moves both again: it edits their
     # three modules and source_runtime, all attested. No draw changes.
-    "seed_map": "c305c8e42dbcb5e3a8b3223f87f8c454d7e81980fad4b0aa883113e975cb43e6",
-    "seed_protocol": "d85bee54179bd150d90dc67835c93c165d346a03986ffea768939e89deabe914",
+    "seed_map": "0dfa5c960f30154fa3022cd7c00d9be8a7959b7a3999c13a3d7df850b95ab68e",
+    "seed_protocol": "d2671bd27ed216ab2e3e3bd4774be8445a7ce293f9aeea6377c63314f87300be",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
