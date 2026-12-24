@@ -4119,12 +4119,19 @@ def test_a_release_this_start_neither_compared_nor_started_is_never_certified(
     mounted twice, so here the driver finds no running supervisor. The fenced
     release that ends while an enforced cut prepares its own is refused, and
     refused by every later start: that cut has replaced its inputs key."""
-    dense, fenced, run, _ = _kept_cut(tmp_path, SPARSE_CUT_FENCE_SSI_ADULT_BANDS="1")
+    dense, fenced, run, release = _kept_cut(
+        tmp_path, SPARSE_CUT_FENCE_SSI_ADULT_BANDS="1"
+    )
     write_executable(tmp_path / "pgrep", "#!/bin/bash\nexit 1\n")
     unseen = {"PATH": f"{tmp_path}:{os.environ['PATH']}"}
     enforced = {"SPARSE_CUT_RUN_ROOT": str(run.parent), **unseen}
     (run / "release-sup" / "ACCEPTED").unlink()
     (run / "release-sup" / "RESULT.json").unlink()
+    # An id ends in the second its release started. Real releases take hours,
+    # but these starts can share a second, so the fenced one gets an older id.
+    command = run / "release-sup" / "COMMAND.json"
+    older = f"{release.rpartition('-')[0]}-20260101T000000Z"
+    command.write_text(command.read_text().replace(release, older))
     refused = _run_sparse_cut(tmp_path, dense, env={**enforced, "ENDS_MEANWHILE": "1"})
     _assert_refused_by_the_driver(refused, "was not started by this run")
     refused = _run_sparse_cut(tmp_path, dense, env=enforced)
@@ -4260,17 +4267,18 @@ def test_a_sparse_cut_runs_in_a_root_of_any_name(tmp_path: Path, name: str) -> N
     """Run, not read: the cut runs beside a dense root whose name holds a space,
     or what a pattern or a shell reads as its own, checks the names of its loss
     weights there, resumes, and finds its release still running."""
+    # Linux's pgrep finds a letter outside ASCII only in a UTF-8 locale.
+    env = {"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": "b@2024=2", "LC_ALL": "C.UTF-8"}
     first, paths = _sparse_cut(
         tmp_path,
         driver=_driver_that_keeps_a_release(),
         dense_root_name=name,
         dense_files=_DENSE_DIAGNOSTICS,
-        env={"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": "b@2024=2"},
+        env=dict(env),
     )
     release = _certified(first, built=True)
     assert "their names are rows of" in first.stdout
     (run,) = tmp_path.glob("*-sparse-cut-*/run-*")
-    env = {"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": "b@2024=2"}
     again = _run_sparse_cut(tmp_path, paths["dense"], env=dict(env))
     assert _certified(again, built=False) == release
     with _release_still_running(tmp_path, run):

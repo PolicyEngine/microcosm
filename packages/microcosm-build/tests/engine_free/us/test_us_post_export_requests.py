@@ -708,10 +708,10 @@ _RECORDED_OUTPUT_SHA256 = {
     # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
     # before), and the stand-in reform's effect is a function of its id. And
     # for policyengine-us 2.239.23: two state reforms' descriptions, which
-    # their rows carry (Colorado HB1062's baseline and Kansas HB2629's
-    # surviving-spouse amount).
+    # their rows carry (Colorado HB1062's baseline, reworded once since, and
+    # Kansas HB2629's surviving-spouse amount).
     "reform_validation": (
-        "ad947b713ef3f0cba95f488e056fea28388d5c6861cd1d31dcac780fc331b1f1"
+        "a10c627fc5eb8aa524e2d47d4af131ce085e2695a0a54a4bbbb26a0c14984e1e"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"
