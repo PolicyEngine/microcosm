@@ -97,6 +97,8 @@ FILENAMES = {
 }
 #: The state files the reference's stage leaves for the later stages.
 REFERENCE_FILES = ("reference/input_mass_reference.json", "reference/reference.json")
+#: The file the build writes last, which certification starts from.
+BUILD_RECORD = "build-folder/build_record.json"
 
 
 def _tool(name: str) -> plan_lib.ToolSpec:
@@ -371,6 +373,36 @@ def test_each_planned_command_passes_its_program_s_own_parser(
     assert telemetry_run_id == f"{RUN_ID}.{NATIONAL_STAGES[name]}"
 
 
+@pytest.mark.parametrize("name", RELEASE_TOOLS)
+def test_a_sample_plan_passes_the_build_s_own_parser(name: str, tmp_path: Path) -> None:
+    base = tmp_path / "sampled.h5"
+    base.write_bytes(b"sampled base")
+    receipt = tmp_path / "receipt" / "sample_receipt.json"
+    receipt.parent.mkdir()
+    receipt.write_text(
+        json.dumps(
+            {
+                "kind": "us_base_source_household_sample",
+                "schema_version": 1,
+                "output": {"sha256": hashlib.sha256(b"sampled base").hexdigest()},
+                "source": {"sha256": _digest("full base")},
+                "design": {"fraction": 0.05, "seed": 0},
+                "selection": {"households": 6000, "source_households": 3000},
+            }
+        )
+    )
+    options = {**DENSE_OPTIONS, "release_id": "populace-us-2024-sample-5pct"}
+    arguments = _planned(name, options=options, extra_inputs=("sample_receipt",))
+    if name == DRY_RUN:
+        arguments = arguments[arguments.index("--") + 1 :]
+    placed = {"--base-h5": str(base), "--sample-receipt": str(receipt)}
+    for flag, local in placed.items():
+        arguments[arguments.index(flag) + 1] = local
+    parsed = _program(BUILD)._parse_args(arguments)
+    assert parsed.sample["households"] == 6000
+    assert parsed.maximum_microsim_batch_size == 2000
+
+
 # --------------------------------------------------------------------------- #
 # What a plan may and must say                                                 #
 # --------------------------------------------------------------------------- #
@@ -552,6 +584,114 @@ def test_the_first_stage_needs_nothing_from_the_run(tmp_path: Path) -> None:
     assert plan_lib.prior_state_problems(plan, tmp_path, None) == []
 
 
+@pytest.mark.parametrize(
+    ("name", "written"), [(REFERENCE, REFERENCE_FILES[1]), (BUILD, BUILD_RECORD)]
+)
+def test_a_run_holds_one_reference_and_one_build(
+    tmp_path: Path, name: str, written: str
+) -> None:
+    # The build program would write a second build over one that failed its
+    # checks, though that one could still be certified as an evidence release.
+    for path in (*REFERENCE_FILES, written):
+        (tmp_path / path).parent.mkdir(exist_ok=True)
+        (tmp_path / path).write_text("{}")
+    plan = plan_lib.parse_plan(_plan_data(name))
+    problems = plan_lib.prior_state_problems(plan, tmp_path, None)
+    assert len(problems) == 1
+    assert written in problems[0]
+    assert "new run_id" in problems[0]
+    (tmp_path / written).unlink()
+    if name == BUILD:
+        assert plan_lib.prior_state_problems(plan, tmp_path, None) == []
+
+
+def test_validate_shows_what_a_stage_needs_writes_once_and_reads_online() -> None:
+    build = plan_lib.summarize(plan_lib.parse_plan(_plan_data(BUILD)))
+    assert build.get("needs_state") == [
+        {"path": path, "written_by": REFERENCE} for path in REFERENCE_FILES
+    ]
+    assert build["writes_once"] == [BUILD_RECORD]
+    assert build["reads_public_hub"] is False
+    reference = plan_lib.summarize(plan_lib.parse_plan(_plan_data(REFERENCE)))
+    assert reference["needs_state"] == []
+    assert reference["writes_once"] == [REFERENCE_FILES[1]]
+    assert reference["reads_public_hub"] is True
+
+
+def test_the_build_is_copied_to_the_volume_before_its_checkpoints() -> None:
+    assert _tool(BUILD).stages["release"].mirror_first == ("build-folder",)
+
+
+# --------------------------------------------------------------------------- #
+# Uploading a sampled base                                                     #
+# --------------------------------------------------------------------------- #
+
+
+def _sampled_base(tmp_path: Path, *, described: str = "base.h5") -> Path:
+    """A base in the sampler's own folder, with the receipt it writes beside it."""
+
+    folder = tmp_path / "sample"
+    folder.mkdir()
+    (folder / "base.h5").write_bytes(b"sampled base")
+    (folder / "sample_receipt.json").write_text(
+        json.dumps(
+            {
+                "kind": "us_base_source_household_sample",
+                "output": {"path": f"/elsewhere/{described}"},
+            }
+        )
+    )
+    return folder / "base.h5"
+
+
+def _upload_plan(name: str, base: Path, *, extra_inputs: tuple[str, ...] = ()):
+    data = _plan_data(name, extra_inputs=extra_inputs)
+    sha256 = hashlib.sha256(base.read_bytes()).hexdigest()
+    data["inputs"]["base_h5"] = {
+        "uri": f"volume://cas/sha256/{sha256}/{base.name}",
+        "sha256": sha256,
+    }
+    return plan_lib.parse_plan(data)
+
+
+@pytest.mark.parametrize("name", RELEASE_TOOLS)
+def test_a_sampled_base_is_not_uploaded_for_a_plan_without_its_receipt(
+    tmp_path: Path, name: str
+) -> None:
+    # On Modal each input has a folder of its own, so the build program can't
+    # see the receipt beside the base and would record a full build.
+    base = _sampled_base(tmp_path)
+    with pytest.raises(plan_lib.PlanError, match="sample_receipt"):
+        plan_lib.upload_rows(_upload_plan(name, base), {"base_h5": base})
+    plan = _upload_plan(name, base, extra_inputs=("sample_receipt",))
+    assert len(plan_lib.upload_rows(plan, {"base_h5": base})) == 1
+
+
+def test_only_the_file_a_sample_receipt_describes_counts_as_a_sample(
+    tmp_path: Path,
+) -> None:
+    base = _sampled_base(tmp_path, described="another.h5")
+    rows = plan_lib.upload_rows(_upload_plan(BUILD, base), {"base_h5": base})
+    assert [row["role"] for row in rows] == ["base_h5"]
+
+
+def test_a_tool_that_takes_no_receipt_may_read_a_sampled_base(tmp_path: Path) -> None:
+    base = _sampled_base(tmp_path)
+    rows = plan_lib.upload_rows(_upload_plan(BASE_CHECK, base), {"base_h5": base})
+    assert [row["role"] for row in rows] == ["base_h5"]
+
+
+def test_digest_says_that_a_file_is_a_sampled_base(tmp_path: Path, capsys) -> None:
+    base = _sampled_base(tmp_path)
+    assert plan_lib.main(["digest", str(base)]) == 0
+    printed = capsys.readouterr()
+    assert "sample_receipt.json" in printed.err
+    assert "sample_receipt.json" not in printed.out
+    (base.parent / "sample_receipt.json").unlink()
+    assert plan_lib.main(["digest", str(base)]) == 0
+    assert capsys.readouterr().err == ""
+
+
 def test_only_the_reference_reads_the_public_hub() -> None:
     readers = {
         name
@@ -629,6 +769,7 @@ def _parse_args(argv=None):
     for flag in ("--base-h5", "--out", "--checkpoint-root", "--sample-receipt",
                  "--export-input-mass-reference-record", "--release-id"):
         parser.add_argument(flag, type=pathlib.Path)
+    parser.add_argument("--target-surface", choices=("national_state", "full"))
     args, _ = parser.parse_known_args(argv)
     if args.sample_receipt is not None:
         described = json.loads(args.sample_receipt.read_text())["output"]["sha256"]
@@ -644,9 +785,8 @@ if __name__ == "__main__":
         if path.is_file()
     )
     assert json.loads(args.export_input_mass_reference_record.read_text())
-    build = args.out / args.release_id
-    build.mkdir(parents=True)
-    (build / "build_record.json").write_text(json.dumps({"donors": cached}))
+    args.out.mkdir(parents=True)
+    (args.out / "build_record.json").write_text(json.dumps({"donors": cached}))
     args.checkpoint_root.mkdir(parents=True)
     (args.checkpoint_root / "target_frame_checkpoint.h5").write_bytes(b"checkpoint")
     sys.exit(3)
@@ -748,12 +888,10 @@ def test_four_stages_run_under_one_run_id(national_runner, tmp_path: Path) -> No
         *REFERENCE_FILES,
         "preflight-base.json",
         "release-dry-run.json",
-        f"build-folder/{RELEASE_ID}/build_record.json",
+        BUILD_RECORD,
         "release-checkpoints/target_frame_checkpoint.h5",
     }
-    record = json.loads(
-        (state / "build-folder" / RELEASE_ID / "build_record.json").read_text()
-    )
+    record = json.loads((state / BUILD_RECORD).read_text())
     seeds = {seed.input: seed.path for seed in plan_lib.TOOLS[BUILD].home_seeds}
     assert record["donors"] == sorted(seeds[role] for role in DONOR_INPUTS.values())
     assert "must-be-withheld" not in json.dumps(receipts)
@@ -767,6 +905,27 @@ def test_a_stage_without_the_reference_starts_no_attempt(
     with pytest.raises(plan_lib.PlanError, match="reference/reference.json"):
         national_runner._run_stage(data)
     assert not (tmp_path / "runs" / "runs" / RUN_ID / "attempts").exists()
+
+
+def test_a_second_build_leaves_the_run_s_first_one_alone(
+    national_runner, tmp_path: Path
+) -> None:
+    state = tmp_path / "runs" / "runs" / RUN_ID / "state"
+    for name in (REFERENCE, BUILD):
+        _new_container(tmp_path)
+        national_runner._run_stage(
+            _put_inputs(tmp_path, _plan_data(name, max_wall_seconds=600))
+        )
+    kept = plan_lib.hash_tree(state)
+    _new_container(tmp_path)
+    second = _plan_data(
+        BUILD,
+        max_wall_seconds=600,
+        options={**DENSE_OPTIONS, "release_id": "another-build"},
+    )
+    with pytest.raises(plan_lib.PlanError, match=BUILD_RECORD):
+        national_runner._run_stage(_put_inputs(tmp_path, second))
+    assert plan_lib.hash_tree(state) == kept
 
 
 def _check(app, monkeypatch, data: dict) -> dict:
@@ -823,25 +982,28 @@ def test_the_check_names_the_file_a_missing_stage_would_have_written(
     ] == list(REFERENCE_FILES)
 
 
-def _sample_plan(tmp_path: Path, *, base: bytes = b"sampled base") -> dict:
+def _sample_plan(
+    tmp_path: Path, *, name: str = BUILD, base: bytes = b"sampled base", **overrides
+) -> dict:
     """A build of a sampled base, whose receipt describes ``b"sampled base"``."""
 
     receipt = {"output": {"sha256": hashlib.sha256(b"sampled base").hexdigest()}}
     return _put_inputs(
         tmp_path,
-        _plan_data(BUILD, extra_inputs=("sample_receipt",)),
+        _plan_data(name, extra_inputs=("sample_receipt",), **overrides),
         base_h5=base,
         sample_receipt=json.dumps(receipt).encode(),
     )
 
 
+@pytest.mark.parametrize("name", RELEASE_TOOLS)
 @pytest.mark.parametrize("base", [b"sampled base", b"another base"])
 def test_the_argument_check_reads_a_sample_s_receipt_and_base(
-    national_runner, tmp_path: Path, base: bytes
+    national_runner, tmp_path: Path, name: str, base: bytes
 ) -> None:
     # The build's parser opens the receipt and hashes the base, so both must
     # be at their planned paths before the check runs it.
-    plan = plan_lib.parse_plan(_sample_plan(tmp_path, base=base))
+    plan = plan_lib.parse_plan(_sample_plan(tmp_path, name=name, base=base))
     env, _ = plan_lib.tool_environment({"PATH": "/usr/bin"}, {})
     result = national_runner._parse_check(plan, plan_lib.planned_argv(plan), env)
     if base == b"sampled base":
@@ -850,7 +1012,7 @@ def test_the_argument_check_reads_a_sample_s_receipt_and_base(
         assert result["returncode"] != 0
         assert "describes another base" in result["stderr_tail"]
     # Only those two: the check never copies the donor files.
-    staged = {path.name for path in (tmp_path / "work" / "inputs").iterdir()}
+    staged = {path.name for path in (tmp_path / "work").glob("inputs/*")}
     assert staged == {"base_h5", "sample_receipt"}
 
 
@@ -864,6 +1026,38 @@ def test_the_argument_check_reports_a_sample_receipt_that_is_not_on_the_volume(
     assert not report["ok"]
     assert any("sample_receipt" in problem for problem in report["problems"])
     assert not any("parser refuses" in problem for problem in report["problems"])
+
+
+def test_the_check_copies_no_sample_for_a_run_without_the_reference(
+    national_runner, tmp_path: Path, monkeypatch
+) -> None:
+    report = _check(national_runner, monkeypatch, _sample_plan(tmp_path))
+    assert not report["ok"]
+    for path in REFERENCE_FILES:
+        assert any(path in problem for problem in report["problems"]), path
+    assert not (tmp_path / "work" / "inputs").exists()
+    # It says why the arguments weren't checked, and doesn't blame the parser.
+    assert "not run" in report["tool_argument_parse"]["problem"]
+    assert not any("parser refuses" in problem for problem in report["problems"])
+
+
+@pytest.mark.parametrize("name", RELEASE_TOOLS)
+def test_the_check_gives_the_build_s_arguments_to_the_build_s_parser(
+    national_runner, tmp_path: Path, name: str
+) -> None:
+    # The dry run forwards what follows "--" to the build, so a setting the
+    # build refuses has to fail the dry run's cheap check too.
+    env, _ = plan_lib.tool_environment({"PATH": "/usr/bin"}, {})
+    results = []
+    for target_surface in ("national_state", "no-such-surface"):
+        options = {**DENSE_OPTIONS, "target_surface": target_surface}
+        plan = plan_lib.parse_plan(_plan_data(name, options=options))
+        results.append(
+            national_runner._parse_check(plan, plan_lib.planned_argv(plan), env)
+        )
+    assert results[0]["returncode"] == 0, results[0]
+    assert results[1]["returncode"] != 0
+    assert "no-such-surface" in results[1]["stderr_tail"]
 
 
 def test_a_plan_without_a_sample_copies_nothing_for_the_argument_check(
@@ -912,11 +1106,11 @@ def test_the_runbook_s_example_plan_is_valid_once_its_inputs_are_filled_in() -> 
 
 
 def test_the_national_parsers_are_checked_as_registered() -> None:
-    # Only a parser that takes the arguments themselves can be called by the
-    # check; the other two run --help there, and the tests above parse them.
+    # The check calls a parser that takes the arguments themselves. The base
+    # check's doesn't, so it runs --help there, and a test above parses it.
     assert {name: _tool(name).parse_function for name in NATIONAL_STAGES} == {
         REFERENCE: "_parse_args",
         BASE_CHECK: None,
-        DRY_RUN: None,
+        DRY_RUN: "_parse_args",
         BUILD: "_parse_args",
     }
