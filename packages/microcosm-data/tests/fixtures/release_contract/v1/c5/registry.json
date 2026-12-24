@@ -15,7 +15,7 @@
         "compact"
       ],
       "release": "populace-uk-2023",
-      "staged_bundle_repo": "policyengine/populace-uk-private",
+      "staged_bundle_repo": "policyengine/populace-uk-staging",
       "variant": "compact",
       "year": 2023
     },
@@ -33,7 +33,7 @@
         "compact"
       ],
       "release": "microcosm-uk-2024-25-national",
-      "staged_bundle_repo": "policyengine/populace-uk-private",
+      "staged_bundle_repo": "policyengine/populace-uk-staging",
       "variant": "compact",
       "year": 2025
     },
@@ -51,7 +51,7 @@
         "dense"
       ],
       "release": "microcosm-uk-2024-25-dense",
-      "staged_bundle_repo": "policyengine/populace-uk-private",
+      "staged_bundle_repo": "policyengine/populace-uk-staging",
       "variant": "dense",
       "year": 2025
     },

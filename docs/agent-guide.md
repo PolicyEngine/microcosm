@@ -535,7 +535,7 @@ not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle
-(`staged/<run_id>/` in the private repository, written by the build itself)
+(`staged/<run_id>/` in the UK staging repository, written by the build itself)
 is inspection evidence, not a release: it never changes `releases/` or
 `releases.json` and is not loadable through the certified loader. The build's
 default is to upload that bundle (hundreds of megabytes of licensed microdata)

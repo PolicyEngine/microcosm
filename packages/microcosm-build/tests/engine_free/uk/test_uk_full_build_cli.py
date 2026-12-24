@@ -2765,10 +2765,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     assert staged["repository"] == UK_STAGING_REPOSITORY
     assert staged["prefix"] == f"staged/{run_id}"
     assert staged["revision"] == hub.sha
-    assert (
-        f"staged dataset: uploaded at policyengine/populace-uk-private/staged/{run_id}"
-        in err
-    )
+    assert f"staged dataset: uploaded at {UK_STAGING_REPOSITORY}/staged/{run_id}" in err
     dataset_name = Path(manifest["outputs"]["dataset"]["path"]).name
     remote_h5 = hub.files[(UK_STAGING_REPOSITORY, f"staged/{run_id}/{dataset_name}")]
     assert remote_h5 == (out / dataset_name).read_bytes()
@@ -3459,19 +3456,25 @@ def test_the_restage_tool_takes_a_dense_build_id_from_its_logbook_row(
 
 
 @pytest.mark.parametrize(
-    ("manifest_extra", "repository"),
+    ("manifest_extra", "repository", "destination"),
     [
-        ({}, ("--repo-id", "policyengine/populace-uk-private")),
-        ({"release_id": "populace-uk-2023"}, ()),
+        (
+            {},
+            ("--repo-id", "policyengine/populace-uk-private"),
+            "policyengine/populace-uk-private",
+        ),
+        # Without --repo-id, the registry's UK entry names the destination.
+        ({"release_id": "populace-uk-2023"}, (), UK_STAGING_REPOSITORY),
         (
             {"release_id": "microcosm-us-2024-national"},
             ("--repo-id", "policyengine/populace-uk-private"),
+            "policyengine/populace-uk-private",
         ),
     ],
     ids=["no release", "tagged release", "another country's release"],
 )
 def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
-    tmp_path, monkeypatch, capsys, manifest_extra, repository
+    tmp_path, monkeypatch, capsys, manifest_extra, repository, destination
 ):
     """Only a UK release that publishes into build folders is a candidate
     release; otherwise the provenance names none, and the collector labels
@@ -3484,7 +3487,7 @@ def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
     assert request.collector == CollectorProvenance(
         country_code="UK", build_id="uk-attempt", licensed_data=True, release=None
     )
-    assert request.repository == "policyengine/populace-uk-private"
+    assert request.repository == destination
 
 
 @pytest.mark.parametrize(
