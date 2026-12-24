@@ -17,27 +17,29 @@
 
 ## Held-out totals
 
-| Total | Published | Before the fit | After, mean of draws | After, range | Mark | Pinned by fitted totals |
+† Our division of two printed figures: 17 of the 33. The other 16 are printed.
+
+| Total | Israel | Before the fit | After, mean of draws | After, range | Mark | Pinned by fitted totals |
 |---|---:|---:|---:|---:|---:|---:|
 | No earner, head aged 25-64 | 8.5% | 12.0% | 7.9% | 7.7% to 8.4% | pass | 31% |
 | One earner, head aged 25-64 | 39.9% | 54.2% | 48.8% | 48.4% to 49.5% | **fail** | 31% |
 | Two or more earners, head aged 25-64 | 51.6% | 33.8% | 43.3% | 42.7% to 43.8% | **fail** | 58% |
 | One earner, all families | 38.7% | 49.0% | 49.1% | 48.6% to 49.5% | **fail** | 31% |
 | Two or more earners, all families | 39.3% | 23.6% | 28.0% | 27.8% to 28.2% | **fail** | 74% |
-| 4 or more children, over 1 to 3 children | 0.75 | 0.85 | 0.82 | 0.77 to 0.90 | **fail** (6 of 10 draws pass) | 12% |
-| 5 or more children, over 1 to 3 children | 0.63 | 0.79 | 0.74 | 0.71 to 0.82 | **fail** | 8% |
-| Lone parents, over all families with children | 0.58 | 0.35 | 0.32 | 0.30 to 0.34 | **fail** | 3% |
-| One earner, over two or more earners | 0.39 | 0.37 | 0.34 | 0.34 to 0.35 | **fail** | 21% |
+| 4 or more children, over 1 to 3 children | 0.75† | 0.85 | 0.82 | 0.77 to 0.90 | **fail** (6 of 10 draws pass) | 12% |
+| 5 or more children, over 1 to 3 children | 0.63† | 0.79 | 0.74 | 0.71 to 0.82 | **fail** | 8% |
+| Lone parents, over all families with children | 0.58† | 0.35 | 0.32 | 0.30 to 0.34 | **fail** | 3% |
+| One earner, over two or more earners | 0.39† | 0.37 | 0.34 | 0.34 to 0.35 | **fail** | 21% |
 | People aged 65 or over living alone | 38.2% | 41.9% | 39.8% | 39.3% to 40.5% | pass | 49% |
-| Women with no child under 15 | 50.0% | 47.9% | 56.4% | 55.8% to 56.8% | **fail** | 56% |
-| Mothers of 1 child under 15 | 78.6% | 73.9% | 77.9% | 76.5% to 79.0% | pass | 6% |
-| Mothers of 2 | 80.0% | 72.8% | 77.3% | 76.3% to 78.2% | **fail** (7 of 10 draws pass) | 6% |
-| Mothers of 3 | 78.5% | 64.7% | 69.9% | 68.4% to 71.1% | **fail** | 5% |
-| Mothers of 4 or more | 72.6% | 49.3% | 51.4% | 50.5% to 53.4% | **fail** | 8% |
-| Mothers, youngest child 0-1 | 74.9% | 56.9% | 62.1% | 60.3% to 63.0% | **fail** | 7% |
-| Mothers, youngest child 2-4 | 76.9% | 64.3% | 69.8% | 68.0% to 71.4% | **fail** | 7% |
-| Mothers, youngest child 5-9 | 80.7% | 71.5% | 76.8% | 75.6% to 78.5% | **fail** (3 of 10 draws pass) | 6% |
-| Mothers, youngest child 10-14 | 80.0% | 76.5% | 80.8% | 79.2% to 81.7% | pass | 4% |
+| Women with no child under 15 | 50.0%† | 47.9% | 56.4% | 55.8% to 56.8% | **fail** | 56% |
+| Mothers of 1 child under 15 | 78.6%† | 73.9% | 77.9% | 76.5% to 79.0% | pass | 6% |
+| Mothers of 2 | 80.0%† | 72.8% | 77.3% | 76.3% to 78.2% | **fail** (7 of 10 draws pass) | 6% |
+| Mothers of 3 | 78.5%† | 64.7% | 69.9% | 68.4% to 71.1% | **fail** | 5% |
+| Mothers of 4 or more | 72.6%† | 49.3% | 51.4% | 50.5% to 53.4% | **fail** | 8% |
+| Mothers, youngest child 0-1 | 74.9%† | 56.9% | 62.1% | 60.3% to 63.0% | **fail** | 7% |
+| Mothers, youngest child 2-4 | 76.9%† | 64.3% | 69.8% | 68.0% to 71.4% | **fail** | 7% |
+| Mothers, youngest child 5-9 | 80.7%† | 71.5% | 76.8% | 75.6% to 78.5% | **fail** (3 of 10 draws pass) | 6% |
+| Mothers, youngest child 10-14 | 80.0%† | 76.5% | 80.8% | 79.2% to 81.7% | pass | 4% |
 | Households with an employed person | 79.4% | 75.2% | 79.6% | 79.3% to 79.9% | pass | 52% |
 | One employed, of those | 41.0% | 46.8% | 38.4% | 37.9% to 38.9% | **fail** (9 of 10 draws pass) | 30% |
 | Two employed, of those | 43.2% | 42.4% | 45.1% | 44.6% to 45.6% | pass | 19% |
@@ -48,12 +50,18 @@
 | Children per household, one employed person | 2.64 | 2.58 | 2.84 | 2.82 to 2.87 | pass | 39% |
 | Children per household, two employed persons | 2.51 | 2.32 | 2.35 | 2.33 to 2.36 | pass | 42% |
 | Children per household, three or more | 1.78 | 2.38 | 2.10 | 2.08 to 2.15 | **fail** | 29% |
-| Lone parents who are women | 82.0% | 82.7% | 83.0% | 80.7% to 84.3% | pass | 7% |
-| Lone parents aged up to 34 | 13.9% | 32.9% | 36.6% | 34.8% to 38.0% | **fail** | 8% |
-| Lone parents aged 55 or over | 7.4% | 9.0% | 10.6% | 9.7% to 11.5% | **fail** | 3% |
-| Children under 18 per lone-parent family | 1.74 | 2.16 | 2.41 | 2.37 to 2.43 | **fail** | 22% |
+| Lone parents who are women | 82.0%† | 82.7% | 83.0% | 80.7% to 84.3% | pass | 7% |
+| Lone parents aged up to 34 | 13.9%† | 32.9% | 36.6% | 34.8% to 38.0% | **fail** | 8% |
+| Lone parents aged 55 or over | 7.4%† | 9.0% | 10.6% | 9.7% to 11.5% | **fail** | 3% |
+| Children under 18 per lone-parent family | 1.74† | 2.16 | 2.41 | 2.37 to 2.43 | **fail** | 22% |
+
+13 of 33 pass in every draw. At the start weights 7 do, and 5 of those still pass after the fit.
 
 ## Topics
+
+The plan's rule: US records can stand in for a topic if every held-out total in it passes.
+
+Topics that pass: 1 of 6.
 
 | Topic | Held-out totals that pass | Result |
 |---|---:|---:|
@@ -68,19 +76,39 @@
 
 Run after the held-out results were known. It scores nothing.
 
-| Total | Published | Grown children apart (declared) | Joined to parents | Joined, range |
+| Total | Israel | Grown children apart (declared) | Joined to parents | Joined, range | Joined, draws within the mark |
+|---|---:|---:|---:|---:|---:|
+| No earner, head aged 25-64 | 8.5% | 7.9% | 5.5% | 5.3% to 5.8% | 0 of 10 |
+| One earner, head aged 25-64 | 39.9% | 48.8% | 40.4% | 39.8% to 40.7% | 10 of 10 |
+| Two or more earners, head aged 25-64 | 51.6% | 43.3% | 54.2% | 53.6% to 54.8% | 7 of 10 |
+| One earner, all families | 38.7% | 49.1% | 40.9% | 40.2% to 41.3% | 10 of 10 |
+| Two or more earners, all families | 39.3% | 28.0% | 40.2% | 39.8% to 40.7% | 10 of 10 |
+| 4 or more children, over 1 to 3 children | 0.75† | 0.82 | 0.81 | 0.76 to 0.89 | 7 of 10 |
+| 5 or more children, over 1 to 3 children | 0.63† | 0.74 | 0.73 | 0.70 to 0.81 | 0 of 10 |
+| Lone parents, over all families with children | 0.58† | 0.32 | 0.34 | 0.33 to 0.36 | 0 of 10 |
+| One earner, over two or more earners | 0.39† | 0.34 | 0.41 | 0.40 to 0.42 | 10 of 10 |
+| People aged 65 or over living alone | 38.2% | 39.8% | 36.0% | 35.4% to 36.6% | 10 of 10 |
+| Families, millions | 3.58† | 4.55 | 3.61 | 3.60 to 3.63 | no mark |
+
+## Follow-up without the 2023 records
+
+Run after the held-out results were known. It scores nothing. The other records keep their saved weights, and nothing is fitted again.
+
+| Total | Israel | All records | Without 2023 | Without 2023, range |
 |---|---:|---:|---:|---:|
-| No earner, head aged 25-64 | 8.5% | 7.9% | 5.5% | 5.3% to 5.8% |
-| One earner, head aged 25-64 | 39.9% | 48.8% | 40.4% | 39.8% to 40.7% |
-| Two or more earners, head aged 25-64 | 51.6% | 43.3% | 54.2% | 53.6% to 54.8% |
-| One earner, all families | 38.7% | 49.1% | 40.9% | 40.2% to 41.3% |
-| Two or more earners, all families | 39.3% | 28.0% | 40.2% | 39.8% to 40.7% |
-| 4 or more children, over 1 to 3 children | 0.75 | 0.82 | 0.81 | 0.76 to 0.89 |
-| 5 or more children, over 1 to 3 children | 0.63 | 0.74 | 0.73 | 0.70 to 0.81 |
-| Lone parents, over all families with children | 0.58 | 0.32 | 0.34 | 0.33 to 0.36 |
-| One earner, over two or more earners | 0.39 | 0.34 | 0.41 | 0.40 to 0.42 |
-| People aged 65 or over living alone | 38.2% | 39.8% | 36.0% | 35.4% to 36.6% |
-| Families, millions | 3.55 (implied) | 4.55 | 3.61 | 3.60 to 3.63 |
+| Women with no child under 15 | 50.0%† | 56.4% | 56.1% | 55.5% to 56.8% |
+| Mothers of 1 child under 15 | 78.6%† | 77.9% | 77.3% | 76.1% to 78.4% |
+| Mothers of 2 | 80.0%† | 77.3% | 77.2% | 76.3% to 78.9% |
+| Mothers of 3 | 78.5%† | 69.9% | 70.1% | 68.7% to 71.5% |
+| Mothers of 4 or more | 72.6%† | 51.4% | 50.4% | 49.0% to 52.7% |
+| Mothers, youngest child 0-1 | 74.9%† | 62.1% | 62.2% | 60.9% to 64.0% |
+| Mothers, youngest child 2-4 | 76.9%† | 69.8% | 68.5% | 66.7% to 70.8% |
+| Mothers, youngest child 5-9 | 80.7%† | 76.8% | 76.9% | 74.8% to 79.3% |
+| Mothers, youngest child 10-14 | 80.0%† | 80.8% | 80.9% | 79.2% to 82.4% |
+| Lone parents who are women | 82.0%† | 83.0% | 83.4% | 80.5% to 85.3% |
+| Lone parents aged up to 34 | 13.9%† | 36.6% | 34.0% | 31.8% to 36.7% |
+| Lone parents aged 55 or over | 7.4%† | 10.6% | 11.6% | 10.5% to 12.8% |
+| Children under 18 per lone-parent family | 1.74† | 2.41 | 2.45 | 2.42 to 2.51 |
 
 ## Fitted totals, error after the fit
 

@@ -1,167 +1,36 @@
 {
  "status": "Run after round two's held-out results were known. It scores nothing.",
- "families_implied_by_the_poverty_report": {
-  "value": 3550953.125,
-  "derivation": "our division: families with 4 or more children paid child allowance in 2024, over their printed 6.4% share of all families (poverty report 2024, appendix table 6b). The rounding of 6.4% alone moves it by about 1%"
- },
- "script_sha256": "c7e20f86bd6ace0a5a4e9cd802df9dbbb791bdd24992229dc5c15f12b085a9fe",
+ "families_implied_by_the_poverty_report": {"value": 3577391.304347826, "derivation": "our division: 1,234.2 thousand families poor on income before transfers and taxes in 2024, over their printed 34.5% share of all families (poverty report 2024, appendix table 13, page 73). The rounding of 34.5% moves it by about 0.15%"},
+ "script_sha256": "00e5e0102667a20cb0b498ba2e8b5e48f1242daabd26f5e0cd8563de47995c2a",
  "plan_sha256": "8a39165a28d036452b86c60d61fb717a7da177a596dabcffa3596e9b9df83969",
  "donor_sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
  "summary": [
-  {
-   "id": "earners.head_25_64.none",
-   "published": 8.5,
-   "apart": {
-    "mean": 7.928597971052916,
-    "lowest": 7.66379846589814,
-    "highest": 8.40316392777469
-   },
-   "joined": {
-    "mean": 5.466664039700172,
-    "lowest": 5.2655457180037235,
-    "highest": 5.773366555958535
-   }
-  },
-  {
-   "id": "earners.head_25_64.one",
-   "published": 39.9,
-   "apart": {
-    "mean": 48.81845654538391,
-    "lowest": 48.37252783945675,
-    "highest": 49.52644284120714
-   },
-   "joined": {
-    "mean": 40.37681911526605,
-    "lowest": 39.83770843043723,
-    "highest": 40.743271938022616
-   }
-  },
-  {
-   "id": "earners.head_25_64.two_or_more",
-   "published": 51.6,
-   "apart": {
-    "mean": 43.25294548356318,
-    "lowest": 42.748137425261895,
-    "highest": 43.75809927630558
-   },
-   "joined": {
-    "mean": 54.156516845033785,
-    "lowest": 53.61112140680496,
-    "highest": 54.791275032654
-   }
-  },
-  {
-   "id": "earners.all.one",
-   "published": 38.7,
-   "apart": {
-    "mean": 49.09634620311965,
-    "lowest": 48.56271153265844,
-    "highest": 49.53331061870413
-   },
-   "joined": {
-    "mean": 40.90908581967363,
-    "lowest": 40.21638462160286,
-    "highest": 41.31980311850628
-   }
-  },
-  {
-   "id": "earners.all.two_or_more",
-   "published": 39.3,
-   "apart": {
-    "mean": 28.022365211663192,
-    "lowest": 27.81142556993145,
-    "highest": 28.236509794534925
-   },
-   "joined": {
-    "mean": 40.217053367999384,
-    "lowest": 39.80674801416677,
-    "highest": 40.667053246981986
-   }
-  },
-  {
-   "id": "income.four_or_more_over_one_to_three",
-   "published": 0.7497379776731276,
-   "apart": {
-    "mean": 0.8226995960982648,
-    "lowest": 0.7701026014555238,
-    "highest": 0.9038668898886223
-   },
-   "joined": {
-    "mean": 0.8122947355907675,
-    "lowest": 0.758067486808733,
-    "highest": 0.8923384870183068
-   }
-  },
-  {
-   "id": "income.five_or_more_over_one_to_three",
-   "published": 0.6313095975851108,
-   "apart": {
-    "mean": 0.7375400378759149,
-    "lowest": 0.7060430680300617,
-    "highest": 0.8242238011972095
-   },
-   "joined": {
-    "mean": 0.7297669909258017,
-    "lowest": 0.7002207545689965,
-    "highest": 0.8145379175202452
-   }
-  },
-  {
-   "id": "income.lone_parent_over_with_children",
-   "published": 0.5841416644496722,
-   "apart": {
-    "mean": 0.32238152445038415,
-    "lowest": 0.3046246427326165,
-    "highest": 0.3406053392041765
-   },
-   "joined": {
-    "mean": 0.34367623431928684,
-    "lowest": 0.32772058664223314,
-    "highest": 0.36421683660405746
-   }
-  },
-  {
-   "id": "income.one_earner_over_two",
-   "published": 0.3921511412368841,
-   "apart": {
-    "mean": 0.34302965311347855,
-    "lowest": 0.3370102191566428,
-    "highest": 0.350536400264707
-   },
-   "joined": {
-    "mean": 0.40736296255187765,
-    "lowest": 0.3976560585388343,
-    "highest": 0.4153088778642837
-   }
-  },
-  {
-   "id": "older.alone",
-   "published": 38.2,
-   "apart": {
-    "mean": 39.8471286514967,
-    "lowest": 39.278053939393246,
-    "highest": 40.52325867251363
-   },
-   "joined": {
-    "mean": 36.03767494434986,
-    "lowest": 35.37621072330524,
-    "highest": 36.61410901072691
-   }
-  },
-  {
-   "id": "families",
-   "published": null,
-   "apart": {
-    "mean": 4551582.701167235,
-    "lowest": 4543841.086040678,
-    "highest": 4558756.458564043
-   },
-   "joined": {
-    "mean": 3614229.7111189454,
-    "lowest": 3598750.075151682,
-    "highest": 3627412.475381775
-   }
-  }
+  {"id": "earners.head_25_64.none", "published": 8.5, "apart": {"mean": 7.928597971052916, "lowest": 7.66379846589814, "highest": 8.40316392777469}, "joined": {"mean": 5.466664039700172, "lowest": 5.2655457180037235, "highest": 5.773366555958535}},
+  {"id": "earners.head_25_64.one", "published": 39.9, "apart": {"mean": 48.81845654538391, "lowest": 48.37252783945675, "highest": 49.52644284120714}, "joined": {"mean": 40.37681911526605, "lowest": 39.83770843043723, "highest": 40.743271938022616}},
+  {"id": "earners.head_25_64.two_or_more", "published": 51.6, "apart": {"mean": 43.25294548356318, "lowest": 42.748137425261895, "highest": 43.75809927630558}, "joined": {"mean": 54.156516845033785, "lowest": 53.61112140680496, "highest": 54.791275032654}},
+  {"id": "earners.all.one", "published": 38.7, "apart": {"mean": 49.09634620311965, "lowest": 48.56271153265844, "highest": 49.53331061870413}, "joined": {"mean": 40.90908581967363, "lowest": 40.21638462160286, "highest": 41.31980311850628}},
+  {"id": "earners.all.two_or_more", "published": 39.3, "apart": {"mean": 28.022365211663192, "lowest": 27.81142556993145, "highest": 28.236509794534925}, "joined": {"mean": 40.217053367999384, "lowest": 39.80674801416677, "highest": 40.667053246981986}},
+  {"id": "income.four_or_more_over_one_to_three", "published": 0.7497379776731276, "apart": {"mean": 0.8226995960982648, "lowest": 0.7701026014555238, "highest": 0.9038668898886223}, "joined": {"mean": 0.8122947355907675, "lowest": 0.758067486808733, "highest": 0.8923384870183068}},
+  {"id": "income.five_or_more_over_one_to_three", "published": 0.6313095975851108, "apart": {"mean": 0.7375400378759149, "lowest": 0.7060430680300617, "highest": 0.8242238011972095}, "joined": {"mean": 0.7297669909258017, "lowest": 0.7002207545689965, "highest": 0.8145379175202452}},
+  {"id": "income.lone_parent_over_with_children", "published": 0.5841416644496722, "apart": {"mean": 0.32238152445038415, "lowest": 0.3046246427326165, "highest": 0.3406053392041765}, "joined": {"mean": 0.34367623431928684, "lowest": 0.32772058664223314, "highest": 0.36421683660405746}},
+  {"id": "income.one_earner_over_two", "published": 0.3921511412368841, "apart": {"mean": 0.34302965311347855, "lowest": 0.3370102191566428, "highest": 0.350536400264707}, "joined": {"mean": 0.40736296255187765, "lowest": 0.3976560585388343, "highest": 0.4153088778642837}},
+  {"id": "older.alone", "published": 38.2, "apart": {"mean": 39.8471286514967, "lowest": 39.278053939393246, "highest": 40.52325867251363}, "joined": {"mean": 36.03767494434986, "lowest": 35.37621072330524, "highest": 36.61410901072691}},
+  {"id": "families", "published": null, "apart": {"mean": 4551582.701167235, "lowest": 4543841.086040678, "highest": 4558756.458564043}, "joined": {"mean": 3614229.7111189454, "lowest": 3598750.075151682, "highest": 3627412.475381775}}
+ ],
+ "without_2023_records": [
+  {"id": "employed_women.children.none", "published": 49.954672820174714, "mean": 56.14115186951229, "lowest": 55.52400519399462, "highest": 56.841004821818245},
+  {"id": "employed_women.children.1", "published": 78.64553314121036, "mean": 77.27270621997675, "lowest": 76.11937016894072, "highest": 78.43732017282171},
+  {"id": "employed_women.children.2", "published": 80.02906976744185, "mean": 77.19075153049715, "lowest": 76.28277766325239, "highest": 78.90741359066548},
+  {"id": "employed_women.children.3", "published": 78.45088706187798, "mean": 70.076868384846, "lowest": 68.73605938560809, "highest": 71.49507729850158},
+  {"id": "employed_women.children.4+", "published": 72.57971014492753, "mean": 50.40065148489218, "lowest": 49.008397466145716, "highest": 52.704537548370126},
+  {"id": "employed_women.youngest.0-1", "published": 74.93652520856003, "mean": 62.17250818240201, "lowest": 60.88610216708027, "highest": 63.95064557426129},
+  {"id": "employed_women.youngest.2-4", "published": 76.93591455273697, "mean": 68.50283234382215, "lowest": 66.65196517428076, "highest": 70.76793852176347},
+  {"id": "employed_women.youngest.5-9", "published": 80.67984738120013, "mean": 76.86943525534016, "lowest": 74.75932898527499, "highest": 79.26447666794152},
+  {"id": "employed_women.youngest.10-14", "published": 80.04329004329004, "mean": 80.906818495604, "lowest": 79.17246742023765, "highest": 82.3562988078685},
+  {"id": "lone_parents.women", "published": 82.0086705202312, "mean": 83.35757487437289, "lowest": 80.49633674582705, "highest": 85.3043046901248},
+  {"id": "lone_parents.under_35", "published": 13.945086705202312, "mean": 34.020485465422624, "lowest": 31.824945044893322, "highest": 36.6827077135485},
+  {"id": "lone_parents.55_or_over", "published": 7.369942196531791, "mean": 11.643813715046596, "lowest": 10.49006529048337, "highest": 12.762714896343768},
+  {"id": "lone_parents.children", "published": 1.7384393063583814, "mean": 2.4519718824602608, "lowest": 2.4186367594981464, "highest": 2.5064419042657087}
  ],
  "draws": [
   {
@@ -191,6 +60,21 @@
     "income.one_earner_over_two": 0.4070264047265883,
     "older.alone": 36.02444254262187,
     "families": 3613421.2569867764
+   },
+   "without_2023": {
+    "employed_women.children.none": 55.71419607830269,
+    "employed_women.children.1": 77.70933758562059,
+    "employed_women.children.2": 78.90741359066548,
+    "employed_women.children.3": 69.31928753112743,
+    "employed_women.children.4+": 50.5996483038892,
+    "employed_women.youngest.0-1": 62.68849994044011,
+    "employed_women.youngest.2-4": 70.76793852176347,
+    "employed_women.youngest.5-9": 76.87377577180953,
+    "employed_women.youngest.10-14": 80.23343760792689,
+    "lone_parents.women": 84.06498698857705,
+    "lone_parents.under_35": 31.824945044893322,
+    "lone_parents.55_or_over": 11.608406599858911,
+    "lone_parents.children": 2.4351918263672747
    }
   },
   {
@@ -220,6 +104,21 @@
     "income.one_earner_over_two": 0.4061538283989113,
     "older.alone": 36.61410901072691,
     "families": 3598750.075151682
+   },
+   "without_2023": {
+    "employed_women.children.none": 55.672886081338525,
+    "employed_women.children.1": 77.25666184333868,
+    "employed_women.children.2": 76.32311087709819,
+    "employed_women.children.3": 69.82415693591564,
+    "employed_women.children.4+": 49.17258048942499,
+    "employed_women.youngest.0-1": 61.22353585783292,
+    "employed_women.youngest.2-4": 69.24775627224679,
+    "employed_women.youngest.5-9": 74.75932898527499,
+    "employed_women.youngest.10-14": 81.4958758800621,
+    "lone_parents.women": 85.3043046901248,
+    "lone_parents.under_35": 32.86721258661094,
+    "lone_parents.55_or_over": 11.238693510632094,
+    "lone_parents.children": 2.4975850471127985
    }
   },
   {
@@ -249,6 +148,21 @@
     "income.one_earner_over_two": 0.40451630254461374,
     "older.alone": 36.6100340814249,
     "families": 3627412.475381775
+   },
+   "without_2023": {
+    "employed_women.children.none": 55.57981725083856,
+    "employed_women.children.1": 76.73922856920554,
+    "employed_women.children.2": 77.75402889983167,
+    "employed_women.children.3": 69.76130208958976,
+    "employed_women.children.4+": 49.008397466145716,
+    "employed_women.youngest.0-1": 61.53896573911081,
+    "employed_women.youngest.2-4": 68.94387476117653,
+    "employed_women.youngest.5-9": 75.35835801620789,
+    "employed_women.youngest.10-14": 81.68704489668208,
+    "lone_parents.women": 84.16975031250466,
+    "lone_parents.under_35": 35.83049329323501,
+    "lone_parents.55_or_over": 10.87951003405348,
+    "lone_parents.children": 2.4186367594981464
    }
   },
   {
@@ -278,6 +192,21 @@
     "income.one_earner_over_two": 0.3976560585388343,
     "older.alone": 35.974658056597036,
     "families": 3624396.3382980824
+   },
+   "without_2023": {
+    "employed_women.children.none": 56.11529169257785,
+    "employed_women.children.1": 77.67533167880117,
+    "employed_women.children.2": 76.88364128563873,
+    "employed_women.children.3": 70.23507121371105,
+    "employed_women.children.4+": 49.469256472853566,
+    "employed_women.youngest.0-1": 61.80204369048713,
+    "employed_women.youngest.2-4": 68.30834664429068,
+    "employed_women.youngest.5-9": 76.32162432898312,
+    "employed_women.youngest.10-14": 81.6840816960525,
+    "lone_parents.women": 80.49633674582705,
+    "lone_parents.under_35": 35.97025746101005,
+    "lone_parents.55_or_over": 11.61635037466756,
+    "lone_parents.children": 2.4772004064729227
    }
   },
   {
@@ -307,6 +236,21 @@
     "income.one_earner_over_two": 0.4150614346337823,
     "older.alone": 35.37621072330524,
     "families": 3619917.7691571712
+   },
+   "without_2023": {
+    "employed_women.children.none": 56.225599378581556,
+    "employed_women.children.1": 76.72505425215749,
+    "employed_women.children.2": 76.61816492150993,
+    "employed_women.children.3": 71.34305776611534,
+    "employed_women.children.4+": 50.8884252804535,
+    "employed_women.youngest.0-1": 62.4734013787173,
+    "employed_women.youngest.2-4": 68.34176557930533,
+    "employed_women.youngest.5-9": 76.39156714580983,
+    "employed_women.youngest.10-14": 81.36837287586171,
+    "lone_parents.women": 84.04333205605494,
+    "lone_parents.under_35": 36.6827077135485,
+    "lone_parents.55_or_over": 10.49006529048337,
+    "lone_parents.children": 2.424952105998282
    }
   },
   {
@@ -336,6 +280,21 @@
     "income.one_earner_over_two": 0.4138574677981693,
     "older.alone": 36.30156657814603,
     "families": 3606076.60297515
+   },
+   "without_2023": {
+    "employed_women.children.none": 56.79718371730681,
+    "employed_women.children.1": 76.11937016894072,
+    "employed_women.children.2": 77.90246313306915,
+    "employed_women.children.3": 69.90705818848544,
+    "employed_women.children.4+": 52.704537548370126,
+    "employed_women.youngest.0-1": 63.95064557426129,
+    "employed_women.youngest.2-4": 69.37912140001777,
+    "employed_women.youngest.5-9": 76.2321033475996,
+    "employed_women.youngest.10-14": 79.31180410685435,
+    "lone_parents.women": 83.9290856426861,
+    "lone_parents.under_35": 32.52793411186544,
+    "lone_parents.55_or_over": 12.589012217389675,
+    "lone_parents.children": 2.4233131676306776
    }
   },
   {
@@ -365,6 +324,21 @@
     "income.one_earner_over_two": 0.40610137640965516,
     "older.alone": 35.73913691062074,
     "families": 3617332.251629114
+   },
+   "without_2023": {
+    "employed_women.children.none": 56.688359718556626,
+    "employed_women.children.1": 78.43732017282171,
+    "employed_women.children.2": 76.2995435702372,
+    "employed_women.children.3": 70.10975432316121,
+    "employed_women.children.4+": 50.05780524497408,
+    "employed_women.youngest.0-1": 61.17431639248326,
+    "employed_women.youngest.2-4": 66.65196517428076,
+    "employed_women.youngest.5-9": 78.48217121243695,
+    "employed_women.youngest.10-14": 82.3562988078685,
+    "lone_parents.women": 81.61796069232429,
+    "lone_parents.under_35": 32.94185969028579,
+    "lone_parents.55_or_over": 11.96123291865147,
+    "lone_parents.children": 2.5064419042657087
    }
   },
   {
@@ -394,6 +368,21 @@
     "income.one_earner_over_two": 0.4036164432801811,
     "older.alone": 36.240814897116486,
     "families": 3616971.2599921227
+   },
+   "without_2023": {
+    "employed_women.children.none": 56.25317476180744,
+    "employed_women.children.1": 76.5625508208534,
+    "employed_women.children.2": 77.6298527085805,
+    "employed_women.children.3": 68.73605938560809,
+    "employed_women.children.4+": 50.8749315572856,
+    "employed_women.youngest.0-1": 62.83447960796917,
+    "employed_women.youngest.2-4": 68.05938640666213,
+    "employed_women.youngest.5-9": 75.84632470288808,
+    "employed_women.youngest.10-14": 79.70891780514108,
+    "lone_parents.women": 83.20782201275527,
+    "lone_parents.under_35": 34.582801659288016,
+    "lone_parents.55_or_over": 12.762714896343768,
+    "lone_parents.children": 2.4388014247054834
    }
   },
   {
@@ -423,6 +412,21 @@
     "income.one_earner_over_two": 0.4153088778642837,
     "older.alone": 36.0418162263304,
     "families": 3604496.6311688237
+   },
+   "without_2023": {
+    "employed_women.children.none": 55.52400519399462,
+    "employed_women.children.1": 78.1759401209301,
+    "employed_women.children.2": 77.30651865508817,
+    "employed_women.children.3": 71.49507729850158,
+    "employed_women.children.4+": 51.63025532722501,
+    "employed_women.youngest.0-1": 63.153091475637865,
+    "employed_women.youngest.2-4": 67.4530672833979,
+    "employed_women.youngest.5-9": 79.26447666794152,
+    "employed_women.youngest.10-14": 82.04988385935303,
+    "lone_parents.women": 85.24186558985967,
+    "lone_parents.under_35": 32.468022296394814,
+    "lone_parents.55_or_over": 11.845547238184206,
+    "lone_parents.children": 2.4375345016239405
    }
   },
   {
@@ -452,6 +456,21 @@
     "income.one_earner_over_two": 0.4043314313237576,
     "older.alone": 35.45396041660895,
     "families": 3613522.4504487514
+   },
+   "without_2023": {
+    "employed_women.children.none": 56.841004821818245,
+    "employed_women.children.1": 77.32626698709811,
+    "employed_women.children.2": 76.28277766325239,
+    "employed_women.children.3": 70.03785911624453,
+    "employed_women.children.4+": 49.60067715829998,
+    "employed_women.youngest.0-1": 60.88610216708027,
+    "employed_women.youngest.2-4": 67.87510139508016,
+    "employed_women.youngest.5-9": 79.16462237445026,
+    "employed_women.youngest.10-14": 79.17246742023765,
+    "lone_parents.women": 81.50030401301517,
+    "lone_parents.under_35": 34.50862079709435,
+    "lone_parents.55_or_over": 11.446604070201433,
+    "lone_parents.children": 2.460061680927373
    }
   }
  ]

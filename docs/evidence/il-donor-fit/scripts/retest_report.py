@@ -7,9 +7,28 @@ import json
 import numpy as np
 from report import CELLS, OUT, table
 
+OURS = "†"
+
 
 def show(value: float, unit: str) -> str:
     return f"{value:.1f}%" if unit == "percent" else f"{value:.2f}"
+
+
+def israel(row: dict) -> str:
+    """The Israeli figure, marked when we divided two printed ones to get it."""
+
+    ours = "" if row["derivation"].startswith("as printed") else OURS
+    return show(row["value"], row["unit"]) + ours
+
+
+def within(row: dict, value: float, marks: dict) -> bool:
+    """Whether a value meets the plan's mark: the rule ``retest_fit.py`` applies."""
+
+    gap = abs(value - row["value"])
+    if row["unit"] == "percent":
+        rule = marks["held_out_percent"]
+        return gap <= min(rule["points"], rule["relative"] * row["value"])
+    return gap <= marks["held_out_other"]["relative"] * row["value"]
 
 
 def main() -> None:
@@ -47,18 +66,31 @@ def main() -> None:
         rows,
     )
 
-    lines += ["## Held-out totals", ""]
-    rows, topics = [], {}
+    marks = plan["pass_marks"]
+    printed = sum(israel(row)[-1] != OURS for row in plan["held_out"])
+    lines += [
+        "## Held-out totals",
+        "",
+        f"{OURS} Our division of two printed figures: "
+        f"{len(plan['held_out']) - printed} of the {len(plan['held_out'])}. "
+        f"The other {printed} are printed.",
+        "",
+    ]
+    rows, topics, before, still = [], {}, 0, 0
     for at, row in enumerate(plan["held_out"]):
         got = [draw["held_out"][at] for draw in draws]
         assert {g["id"] for g in got} == {row["id"]}
         after = [g["fitted"] for g in got]
+        assert all(g["passes"] == within(row, g["fitted"], marks) for g in got)
         passed = sum(g["passes"] for g in got)
+        started = all(within(row, g["start"], marks) for g in got)
+        before += started
+        still += started and passed == len(draws)
         topics.setdefault(row["topic"], []).append(passed == len(draws))
         rows.append(
             [
                 row["name"],
-                show(row["value"], row["unit"]),
+                israel(row),
                 show(np.mean([g["start"] for g in got]), row["unit"]),
                 show(np.mean(after), row["unit"]),
                 f"{show(min(after), row['unit'])} to {show(max(after), row['unit'])}",
@@ -73,7 +105,7 @@ def main() -> None:
     lines += table(
         [
             "Total",
-            "Published",
+            "Israel",
             "Before the fit",
             "After, mean of draws",
             "After, range",
@@ -82,7 +114,19 @@ def main() -> None:
         ],
         rows,
     )
-    lines += ["## Topics", ""]
+    passing = sum(sum(got) for got in topics.values())
+    lines += [
+        f"{passing} of {len(plan['held_out'])} pass in every draw. At the start "
+        f"weights {before} do, and {still} of those still pass after the fit.",
+        "",
+        "## Topics",
+        "",
+        f"The plan's rule: {marks['topic']}",
+        "",
+        f"Topics that pass: {sum(all(got) for got in topics.values())} of "
+        f"{len(topics)}.",
+        "",
+    ]
     lines += table(
         ["Topic", "Held-out totals that pass", "Result"],
         [
@@ -102,29 +146,60 @@ def main() -> None:
     ]
     rows = []
     for row in after["summary"]:
+        count = row["id"] == "families"
         kind = named.get(row["id"], {"name": "Families, millions", "unit": "ratio"})
-        scale = 1e-6 if row["id"] == "families" else 1
-        value = implied if row["id"] == "families" else row["published"]
+        scale = 1e-6 if count else 1
+        joined = [draw["joined"][row["id"]] for draw in after["draws"]]
         rows.append(
             [
                 kind["name"],
-                show(scale * value, kind["unit"])
-                + (" (implied)" if row["id"] == "families" else ""),
+                show(scale * implied, "ratio") + OURS if count else israel(kind),
                 show(scale * row["apart"]["mean"], kind["unit"]),
                 show(scale * row["joined"]["mean"], kind["unit"]),
                 f"{show(scale * row['joined']['lowest'], kind['unit'])} to "
                 f"{show(scale * row['joined']['highest'], kind['unit'])}",
+                "no mark"
+                if count
+                else f"{sum(within(kind, value, marks) for value in joined)} "
+                f"of {len(joined)}",
             ]
         )
     lines += table(
         [
             "Total",
-            "Published",
+            "Israel",
             "Grown children apart (declared)",
             "Joined to parents",
             "Joined, range",
+            "Joined, draws within the mark",
         ],
         rows,
+    )
+
+    lines += [
+        "## Follow-up without the 2023 records",
+        "",
+        "Run after the held-out results were known. It scores nothing. The other "
+        "records keep their saved weights, and nothing is fitted again.",
+        "",
+    ]
+    scored = {row["id"]: at for at, row in enumerate(plan["held_out"])}
+    rows = []
+    for row in after["without_2023_records"]:
+        kind = named[row["id"]]
+        every = [draw["held_out"][scored[row["id"]]]["fitted"] for draw in draws]
+        rows.append(
+            [
+                kind["name"],
+                israel(kind),
+                show(np.mean(every), kind["unit"]),
+                show(row["mean"], kind["unit"]),
+                f"{show(row['lowest'], kind['unit'])} to "
+                f"{show(row['highest'], kind['unit'])}",
+            ]
+        )
+    lines += table(
+        ["Total", "Israel", "All records", "Without 2023", "Without 2023, range"], rows
     )
 
     lines += ["## Fitted totals, error after the fit", ""]

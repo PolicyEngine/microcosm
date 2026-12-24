@@ -1,10 +1,16 @@
-"""Test whether the family unit explains round two's misses on earners.
+"""Test two explanations for round two's misses, with no new fit.
 
 We ran this after seeing round two's held-out results, so it scores nothing.
 The donor's families count every single adult apart, even one who lives with
 a parent. The poverty report's families are fewer. This script measures the
 same figures again with each single, childless adult joined to the parent they
-live with. It reads the saved weights and runs no fit.
+live with.
+
+The 2023 records carry no line for a cohabiting partner, so some couples read
+as lone parents. The script also drops those records, keeps the saved weights
+of the rest, and measures mothers and lone parents again.
+
+It reads the saved weights and runs no fit.
 
     python retest_followup.py --cache <folder>
 """
@@ -20,8 +26,13 @@ import donor
 import numpy as np
 import retest_donor
 import retest_fit
+import trim_outputs
 
 TOPICS = ("earners.", "income.", "older.")
+PARENTS = ("employed_women.", "lone_parents.")
+#: Poverty report 2024, appendix table 13, page 73: families poor on income
+#: before transfers and taxes, and their share of all families.
+POOR_FAMILIES, POOR_FAMILIES_SHARE = 1_234_200, 0.345
 
 
 def joined(full: dict) -> dict:
@@ -68,6 +79,24 @@ def figures(data: dict, wage: np.ndarray, own: np.ndarray, weights: np.ndarray, 
     return out
 
 
+def without_2023(data: dict, wage: np.ndarray, own, weights: np.ndarray, plan):
+    """Mothers and lone parents in the records of the later two survey years."""
+
+    year = np.zeros(len(weights), dtype=int)
+    year[data["p_hh"]] = data["p_year"]
+    later = weights * (year > 2023)
+    sums = retest_fit.held_out_sums(data, wage, own)
+    return {
+        row["id"]: retest_fit.figure(sums[row["id"]], later, row["unit"])
+        for row in plan["held_out"]
+        if row["id"].startswith(PARENTS)
+    }
+
+
+def spread(got: list[float]) -> dict:
+    return {"mean": float(np.mean(got)), "lowest": min(got), "highest": max(got)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
@@ -99,39 +128,44 @@ def main() -> None:
             with np.load(args.cache / f"retest-weights-{seed}.npz") as stored:
                 weights = stored["weights"]
             rows.append(figures(data, wage, own, weights, plan))
-        draws.append({"seed": seed, "apart": rows[0], "joined": rows[1]})
-    counts = {row["id"]: row["value"] for row in plan["totals"]}
-    large = sum(counts[f"families.children.{n}"] for n in ("4", "5", "6", "7+"))
+            if whole is full:
+                later = without_2023(data, wage, own, weights, plan)
+        draws.append(
+            {"seed": seed, "apart": rows[0], "joined": rows[1], "without_2023": later}
+        )
     published = {row["id"]: row for row in plan["held_out"]}
     summary = []
     for name in draws[0]["apart"]:
         row = {"id": name, "published": published.get(name, {}).get("value")}
         for unit in ("apart", "joined"):
-            got = [draw[unit][name] for draw in draws]
-            row[unit] = {
-                "mean": float(np.mean(got)),
-                "lowest": min(got),
-                "highest": max(got),
-            }
+            row[unit] = spread([draw[unit][name] for draw in draws])
         summary.append(row)
     out = {
         "status": "Run after round two's held-out results were known. It scores "
         "nothing.",
         "families_implied_by_the_poverty_report": {
-            "value": large / 0.064,
-            "derivation": "our division: families with 4 or more children paid "
-            "child allowance in 2024, over their printed 6.4% share of all "
-            "families (poverty report 2024, appendix table 6b). The rounding of "
-            "6.4% alone moves it by about 1%",
+            "value": POOR_FAMILIES / POOR_FAMILIES_SHARE,
+            "derivation": "our division: 1,234.2 thousand families poor on "
+            "income before transfers and taxes in 2024, over their printed 34.5% "
+            "share of all families (poverty report 2024, appendix table 13, page "
+            "73). The rounding of 34.5% moves it by about 0.15%",
         },
         "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "plan_sha256": hashlib.sha256(retest_fit.PLAN.read_bytes()).hexdigest(),
         "donor_sha256": plan["donor"]["sha256"],
         "summary": summary,
+        "without_2023_records": [
+            {
+                "id": name,
+                "published": published[name]["value"],
+                **spread([draw["without_2023"][name] for draw in draws]),
+            }
+            for name in draws[0]["without_2023"]
+        ],
         "draws": draws,
     }
     path = retest_fit.OUT / "retest-followup.json"
-    path.write_text(json.dumps(out, indent=1, default=float) + "\n")
+    trim_outputs.write(path, out)
     print(out["families_implied_by_the_poverty_report"]["value"])
     for row in summary:
         print(
@@ -140,6 +174,8 @@ def main() -> None:
             round(row["apart"]["mean"], 3),
             round(row["joined"]["mean"], 3),
         )
+    for row in out["without_2023_records"]:
+        print(row["id"], round(row["published"], 3), round(row["mean"], 3))
 
 
 if __name__ == "__main__":
