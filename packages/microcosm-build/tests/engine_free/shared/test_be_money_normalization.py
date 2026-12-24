@@ -2,7 +2,7 @@
 
 The two declarations are generated spec data
 (tools/generate_be_target_references.py). The Belgium session decided every
-choice in them except pay, which waits for Max's answer to d4552.
+choice in them except pay, which Max decided on 2026-12-23 (d4552).
 test_be_money_decisions.py compares them with the decision records. These checks
 pin the routes against the concept schema and the columns the shared US mapping
 can decode from the donor; tie the feed-selected rate to the donor period, its
@@ -208,7 +208,7 @@ def test_routes_follow_choices_18_to_20_the_schema_and_the_donor():
     # BE-MC3 converts every money column; choice 18 converts every unmapped one.
     assert normalized_column_families(declaration) == _NORMALIZED
     rosters = money_column_rosters(declaration)
-    # Choice 18: pay is never converted. A map waits for d4552.
+    # Choice 18: pay is never converted. be.earnings.map maps it instead (d4552).
     assert {k for k, (route, _) in rosters.items() if route == "quantile_mapped"} == (
         _QUANTILE_MAPPED
     )
@@ -336,7 +336,7 @@ def test_the_rate_has_one_location_in_the_package():
 _RETIRED = (
     re.compile(r"currency[\s_-]+bridge", re.IGNORECASE),
     re.compile(r"euro\s+conversion\s+of\s+the\s+donor\s+inputs", re.IGNORECASE),
-    # Pay has no producer until d4552 is answered, so no text may say a map writes it.
+    # Pay's producer has a name, be.earnings.map, so no text may name it so loosely.
     re.compile(r"quantile\s+map\s+writes", re.IGNORECASE),
 )
 
@@ -635,7 +635,9 @@ def test_the_self_employment_texts_state_growth_and_level_gaps_apart():
         for row in _load("holdout_references.json")["target_references"]
         if row["name"] == "fpb_net_mixed_income"
     ]
-    for text in (disclosure, row["metadata"]["parking_reason"], row["notes"]):
+    # The row is active, so it holds its text once, as a note.
+    assert "parking_reason" not in row["metadata"]
+    for text in (disclosure, row["notes"]):
         for part in (
             *growth,
             "From an equal 2024 base, the wage-indexed 2025 level",
@@ -650,7 +652,7 @@ def test_every_disclosure_states_who_decided_and_which_choice():
     for name in (_NAME, _HELD):
         document = _load(name)
         pay = document["quantile_mapped"]["person"]["employment_income"]["reason"]
-        assert pay.startswith("pending_d4552, choice 18: ")
+        assert pay.startswith("adopted_d4552, choice 18: ")
         texts = [document["description"], document["status"], document["notes"]]
         texts += [
             document["pending"]["household"]["mortgage_principal"]["reason"],
@@ -662,8 +664,10 @@ def test_every_disclosure_states_who_decided_and_which_choice():
         for text in texts:
             assert text.startswith(_SESSION), text
             assert re.search(r"choices? (?:M?\d+)", text), text
-        # Nothing here is Max's ruling, and no retired card is cited.
+        # Only pay is Max's ruling, and no retired card is cited.
         body = (_SPEC / name).read_text()
+        assert body.count(json.dumps(pay, ensure_ascii=False)) == 1
+        body = body.replace(json.dumps(pay, ensure_ascii=False), "")
         assert "proposed_pending" not in body
         assert "d1902" not in body and "d3846" not in body
         assert "adopted_" not in body
