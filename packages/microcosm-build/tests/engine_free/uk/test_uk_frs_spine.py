@@ -8,6 +8,7 @@ import os
 import re
 import signal
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from importlib import metadata
 from pathlib import Path
@@ -8190,30 +8191,55 @@ def test_a_full_sample_spine_of_several_clones_is_held_to_the_memory_floor(
             _floor_args(tool, tmp_path, "--min-memory-gib", value)
 
 
-def test_a_spine_larger_than_the_measured_one_is_told_what_its_floor_was_measured_on(
-    tmp_path, monkeypatch, capsys
+@pytest.mark.parametrize(
+    ("measured_years", "frs_years", "copies", "told"),
+    [
+        # As many years times copies as the measured build, but more copies.
+        (3, ("2024",), 15, "1 survey year at 15 copies"),
+        (3, ("2024",), 6, "1 survey year at 6 copies"),
+        (3, ("2022", "2023", "2024"), 6, "3 survey years at 6 copies"),
+        (2, ("2022", "2023", "2024"), 5, "3 survey years at 5 copies"),
+        (3, ("2022", "2023", "2024"), 5, None),
+        (3, ("2024",), 5, None),
+    ],
+)
+def test_a_spine_of_more_years_or_copies_is_told_what_its_floor_was_measured_on(
+    tmp_path, monkeypatch, capsys, measured_years, frs_years, copies, told
 ) -> None:
-    """Nobody has measured what a spine of more survey years times copies
-    needs, so the floor doesn't refuse it: the build says which recipe the
-    floor was measured on."""
+    """Survey years times copies don't predict a spine's memory: one year at
+    15 copies peaked above 3 years at 5. Nobody has measured what a spine of
+    more years or more copies needs on today's code, so the floor doesn't
+    refuse it: the build says which recipe the floor was measured on."""
 
     from microcosm.build import host_resources
-    from microcosm.build.uk_runtime.spine_memory_floor import (
-        UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
-    )
+    from microcosm.build.uk_runtime import spine_build, spine_memory_floor
 
     tool = _load_tool()
     monkeypatch.setattr(
         host_resources, "memory_ceiling", lambda: (1024 * 2**30, "physical_memory")
     )
-    # One survey year: 15 copies hold as many rows as 3 years at 5 copies.
-    tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", "15"))
-    assert capsys.readouterr().err == ""
-    tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", "16"))
+    monkeypatch.setattr(
+        spine_build,
+        "UK_MULTI_CLONE_SPINE_MEASURED_PEAK",
+        replace(
+            spine_memory_floor.UK_MULTI_CLONE_SPINE_MEASURED_PEAK,
+            survey_years=measured_years,
+        ),
+    )
+    pool = ["--frs-years", *frs_years]
+    for year in frs_years:
+        if year != "2024":
+            raw_dir = tmp_path / f"raw-{year}"
+            raw_dir.mkdir()
+            pool += ["--frs-raw-dir", f"{year}={raw_dir}"]
+    tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", str(copies), *pool))
+    floor = spine_memory_floor.UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
     assert capsys.readouterr().err == (
-        f"The default memory floor, {UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB:g} GiB, "
-        "was measured on a spine of 3 survey years at 5 copies. This spine is "
-        "larger, 1 survey year at 16 copies, and may need more memory.\n"
+        ""
+        if told is None
+        else f"The default memory floor, {floor:g} GiB, was measured on a spine of "
+        f"{measured_years} survey years at 5 copies. This spine has more survey "
+        f"years or more copies, {told}, and may need more memory.\n"
     )
 
 
@@ -8231,7 +8257,7 @@ def test_a_one_clone_a_sampled_and_a_synthetic_spine_are_not_held_to_the_floor(
     monkeypatch.setattr(host_resources, "memory_ceiling", never_read)
     tool = _load_tool()
     tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", "1"))
-    # At full sample, 16 copies are told that the floor was measured on fewer rows.
+    # At full sample, 16 copies are told that the floor was measured on 5.
     tool._validate_args(
         _floor_args(tool, tmp_path, "--n-clones", "16", "--sample-fraction", "0.1")
     )
