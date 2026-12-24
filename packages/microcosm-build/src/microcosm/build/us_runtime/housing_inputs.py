@@ -1492,7 +1492,7 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
     homeowner = person_tenure.isin(_HOMEOWNER_TENURES).to_numpy()
     tax_file_owners = household_ids.isin(membership[tax_file & homeowner]).to_numpy()
     tax_file_paying = household_ids.isin(
-        membership[tax_file & (taxes > 0.0)]
+        membership[tax_file & np.isfinite(taxes) & (taxes > 0.0)]
     ).to_numpy()
     tax_file_owner_weight = float(weights[tax_file_owners].sum())
     # None where the frame has no tax-file owners: there is no share to check.
@@ -1546,6 +1546,10 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
                 np.count_nonzero(channel_mask & receives)
             )
     household_values = sorted(set(household_tenure.dropna()))
+    tax_file_households = household_ids.isin(membership[tax_file]).to_numpy()
+    survey_household_values = sorted(
+        set(household_tenure[~tax_file_households].dropna())
+    )
     spm_values = sorted(set(spm_tenure.dropna()))
     return {
         "pre_subsidy_rent_share": rent_share,
@@ -1599,6 +1603,7 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         "positive_rent_nonhead": int(np.count_nonzero(positive_rent & ~head)),
         "positive_rent_nonrenter": int(np.count_nonzero(nonrenter_positive)),
         "household_tenure_values": household_values,
+        "survey_household_tenure_values": survey_household_values,
         "spm_tenure_values": spm_values,
         "missing_household_tenure": int(household_tenure.isna().sum()),
         "missing_spm_tenure": int(spm_tenure.isna().sum()),
@@ -1759,11 +1764,13 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
                     "PUF-tax-detail housing-assistance receipt share "
                     f"{puf_share:.3f} outside plausibility band [{low}, {high}]."
                 )
-    household_values = summary["household_tenure_values"]
+    # The ASEC groups every owner under OWNED_WITH_MORTGAGE. A tax-file copy may
+    # also hold OWNED_OUTRIGHT, so only the other households need the exact set.
+    household_values = summary["survey_household_tenure_values"]
     spm_values = summary["spm_tenure_values"]
     if set(household_values) != _EXPECTED_HOUSEHOLD_TENURE_VALUES:
         failures.append(
-            "household tenure_type does not carry the three locked ASEC "
+            "survey household tenure_type does not carry the three locked ASEC "
             f"categories: {household_values}."
         )
     if set(spm_values) != _EXPECTED_SPM_TENURE_VALUES:

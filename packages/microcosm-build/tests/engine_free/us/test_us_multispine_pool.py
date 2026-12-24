@@ -2435,7 +2435,8 @@ def test_pool_draws_housing_again_and_then_adds_bedrooms(
     prepared = prepare_multispine_source_inputs_for_clone(
         assembled, acs_rent_donor=_rent_donor()
     )
-    # The pool holds its housing inputs already, and they pass the housing check.
+    # The pool holds its housing inputs already. This fixture is too small to pass
+    # the housing check, so the check is made to pass.
     monkeypatch.setattr(
         housing_inputs_module,
         "us_housing_inputs_signal_gate",
