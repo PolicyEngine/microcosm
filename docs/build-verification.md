@@ -70,6 +70,9 @@ stages, in order:
    raised from, with the query strings of web addresses left out (a signed
    storage address carries its signature there). The outcome's
    details name the current build it compared with (`current_build`).
+   So a release's first build, which has no current build to compare with,
+   always fails its promotion part: only a forced promotion
+   (`microcosm-promote-release-build --forced-reason`) can make it current.
 
 The run's conditions (the US exact-k arm's `exact_k_arm`) come from the
 build parts' own runs. It is a release candidate when
