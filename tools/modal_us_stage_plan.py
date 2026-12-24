@@ -1484,6 +1484,9 @@ US_NATIONAL_PREFLIGHT = ToolSpec(
             "--export-input-mass-reference-record",
             "--new-lineage",
             "--json-out",
+            # The mode of the program's checks (PolicyEngine/microcosm#2293).
+            # The runner never passes it, so they always run in full.
+            "--checks",
         }
     ),
     argv_builder=_us_national_preflight_argv,
@@ -1666,8 +1669,11 @@ US_NATIONAL_RELEASE_BUILDER_FLAGS = frozenset(
 #: --release-id and --dense-default-dataset, which are options here. Then a
 #: path to another donor file than the pinned one, and the register of
 #: tail-concentration exclusions, which Route A leaves out by default.
+#: --checks sets the mode of the build's checks (PolicyEngine/microcosm#2293).
+#: The runner never passes it, so a Modal build stops where its checks block.
 US_NATIONAL_RELEASE_WITHHELD_FLAGS = frozenset(
     {
+        "--checks",
         "--allow-ecps-parity-gaps",
         "--allow-esi-premium-gaps",
         "--allow-gate-failed-base-pool",
