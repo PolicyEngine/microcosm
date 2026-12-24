@@ -1,0 +1,772 @@
+diff --git a/policyengine_us/parameters/gov/dhs/immigration/work_authorized_status.yaml b/policyengine_us/parameters/gov/dhs/immigration/work_authorized_status.yaml
+new file mode 100644
+--- /dev/null
++++ b/policyengine_us/parameters/gov/dhs/immigration/work_authorized_status.yaml
+@@ -0,0 +1,57 @@
++description: The United States authorizes noncitizens with these immigration statuses to work because of the status itself, not because of a separate application.
++# Left out, because some or all of the people with the status must apply for
++# permission to work under 8 CFR 274a.12(c):
++# - CUBAN_HAITIAN_ENTRANT: parolees (c)(11) and asylum applicants (c)(8)
++# - PAROLED_ONE_YEAR: (c)(11)
++# - DACA: (c)(33)
++# - T_STATUS_OR_PRIMA_FACIE_APPLICATION: the survivor's own T-1 status allows
++#   work, (a)(16), but family members (c)(25) and applicants (c)(40) must apply
++# - QUALIFIED_BATTERED_NONCITIZEN: permission follows an approved petition,
++#   8 U.S.C. 1154(a)(1)(K)
++values:
++  # The model's list starts with the 1987 rule. An earlier one isn't modeled.
++  0000-01-01: []
++  # 8 CFR 274a.12(a), effective June 1, 1987: permanent residents (1), refugees
++  # (3), people granted asylum (5), citizens of Compact of Free Association
++  # countries (8) and people granted withholding of deportation (10).
++  # Conditional entrants are refugees let in before April 1980, a class the rule
++  # doesn't name. The Attorney General's 1997 guidance describes their work
++  # permits as issued under the refugee class, (3).
++  1987-06-01:
++    - LEGAL_PERMANENT_RESIDENT
++    - REFUGEE
++    - ASYLEE
++    - DEPORTATION_WITHHELD
++    - CONDITIONAL_ENTRANT
++    - COFA_RESIDENT
++  # Pub. L. 101-649, § 302(a), created Temporary Protected Status, now paragraph
++  # (12). Everyone granted it is authorized to work: 8 U.S.C. 1254a(a)(1)(B).
++  # Since July 2025 each permission lasts a year at most and then has to be
++  # renewed: 8 U.S.C. 1811(a), 8 CFR 244.12(a). The 2026 rule that put this in
++  # the regulations still says that people with the status are "authorized for
++  # employment 'incident to status'" (91 FR 22952, PDF page 9).
++  1990-11-29:
++    - LEGAL_PERMANENT_RESIDENT
++    - REFUGEE
++    - ASYLEE
++    - DEPORTATION_WITHHELD
++    - CONDITIONAL_ENTRANT
++    - COFA_RESIDENT
++    - TPS
++metadata:
++  label: Immigration statuses that allow work by themselves
++  period: year
++  unit: list
++  reference:
++    - title: 8 CFR 274a.12(a) - Aliens authorized employment incident to status
++      href: https://www.ecfr.gov/current/title-8/section-274a.12#p-274a.12(a)
++    - title: 52 FR 16216 (May 1, 1987) - Control of Employment of Aliens
++      href: https://www.govinfo.gov/content/pkg/FR-1987-05-01/pdf/FR-1987-05-01.pdf#page=300
++    - title: 8 U.S.C. 1254a(a) - Temporary protected status
++      href: https://uscode.house.gov/us/usc/t8/s1254a/#a
++    - title: 8 U.S.C. 1811(a) - Renewal of employment authorization for temporary protected status
++      href: https://uscode.house.gov/us/usc/t8/s1811/#a
++    - title: 91 FR 22952 (April 29, 2026) - USCIS Immigration Fees and Related Procedures Required by H.R.1 Reconciliation Bill
++      href: https://www.govinfo.gov/content/pkg/FR-2026-04-29/pdf/2026-08333.pdf#page=9
++    - title: 62 FR 61344 (November 17, 1997) - Interim Guidance on Verification of Citizenship, Qualified Alien Status and Eligibility
++      href: https://www.govinfo.gov/content/pkg/FR-1997-11-17/pdf/97-29851.pdf#page=22
+diff --git a/policyengine_us/parameters/gov/irs/credits/ctc/eligible_ssn_card_type.yaml b/policyengine_us/parameters/gov/irs/credits/ctc/eligible_ssn_card_type.yaml
+--- a/policyengine_us/parameters/gov/irs/credits/ctc/eligible_ssn_card_type.yaml
++++ b/policyengine_us/parameters/gov/irs/credits/ctc/eligible_ssn_card_type.yaml
+@@ -1,4 +1,9 @@
+ description: The IRS limits the child tax credit to filers with one of these SSN Card types.
++# NON_CITIZEN_VALID_EAD covers every noncitizen whose number is valid for work
++# (has_ssn_valid_for_work), including green card holders and refugees whose own
++# card type is OTHER_NON_CITIZEN. Taking it out of the list refuses them too,
++# but only if OTHER_NON_CITIZEN isn't in the list either: that entry accepts
++# everyone with that card type.
+ values:
+   2018-01-01:
+     - CITIZEN
+diff --git a/policyengine_us/parameters/gov/irs/deductions/overtime_income/eligible_ssn_card_type.yaml b/policyengine_us/parameters/gov/irs/deductions/overtime_income/eligible_ssn_card_type.yaml
+--- a/policyengine_us/parameters/gov/irs/deductions/overtime_income/eligible_ssn_card_type.yaml
++++ b/policyengine_us/parameters/gov/irs/deductions/overtime_income/eligible_ssn_card_type.yaml
+@@ -1,4 +1,9 @@
+ description: The IRS counts overtime toward the overtime income deduction only when the filer (not a dependent) who received it has one of these SSN card types.
++# NON_CITIZEN_VALID_EAD covers every noncitizen whose number is valid for work
++# (has_ssn_valid_for_work), including green card holders and refugees whose own
++# card type is OTHER_NON_CITIZEN. Taking it out of the list refuses them too,
++# but only if OTHER_NON_CITIZEN isn't in the list either: that entry accepts
++# everyone with that card type.
+ values:
+   2018-01-01:
+     - CITIZEN
+diff --git a/policyengine_us/parameters/gov/irs/deductions/senior_deduction/eligible_ssn_card_type.yaml b/policyengine_us/parameters/gov/irs/deductions/senior_deduction/eligible_ssn_card_type.yaml
+--- a/policyengine_us/parameters/gov/irs/deductions/senior_deduction/eligible_ssn_card_type.yaml
++++ b/policyengine_us/parameters/gov/irs/deductions/senior_deduction/eligible_ssn_card_type.yaml
+@@ -1,4 +1,9 @@
+ description: The IRS limits the senior deduction to individuals with one of these SSN Card types.
++# NON_CITIZEN_VALID_EAD covers every noncitizen whose number is valid for work
++# (has_ssn_valid_for_work), including green card holders and refugees whose own
++# card type is OTHER_NON_CITIZEN. Taking it out of the list refuses them too,
++# but only if OTHER_NON_CITIZEN isn't in the list either: that entry accepts
++# everyone with that card type.
+ values:
+   2018-01-01:
+     - CITIZEN
+diff --git a/policyengine_us/parameters/gov/irs/deductions/tip_income/eligible_ssn_card_type.yaml b/policyengine_us/parameters/gov/irs/deductions/tip_income/eligible_ssn_card_type.yaml
+--- a/policyengine_us/parameters/gov/irs/deductions/tip_income/eligible_ssn_card_type.yaml
++++ b/policyengine_us/parameters/gov/irs/deductions/tip_income/eligible_ssn_card_type.yaml
+@@ -1,4 +1,9 @@
+ description: The IRS counts tips toward the tip income deduction only when the filer (not a dependent) who received them has one of these SSN card types.
++# NON_CITIZEN_VALID_EAD covers every noncitizen whose number is valid for work
++# (has_ssn_valid_for_work), including green card holders and refugees whose own
++# card type is OTHER_NON_CITIZEN. Taking it out of the list refuses them too,
++# but only if OTHER_NON_CITIZEN isn't in the list either: that entry accepts
++# everyone with that card type.
+ values:
+   2018-01-01:
+     - CITIZEN
+diff --git a/policyengine_us/parameters/gov/states/ca/tax/income/credits/earned_income/eligibility/itin_eligible.yaml b/policyengine_us/parameters/gov/states/ca/tax/income/credits/earned_income/eligibility/itin_eligible.yaml
+--- a/policyengine_us/parameters/gov/states/ca/tax/income/credits/earned_income/eligibility/itin_eligible.yaml
++++ b/policyengine_us/parameters/gov/states/ca/tax/income/credits/earned_income/eligibility/itin_eligible.yaml
+@@ -1,4 +1,4 @@
+-description: California accepts an individual taxpayer identification number, or a social security number not valid for work, for a CalEITC and young child tax credit qualifying child if this is true.
++description: California accepts an individual taxpayer identification number, or a social security number not valid for work, from CalEITC and young child tax credit filers and their qualifying children if this is true.
+ values:
+   2015-01-01: false
+   # R&TC 17052(p), added by AB 1876, applies to taxable years beginning on or
+@@ -7,7 +7,7 @@ values:
+ metadata:
+   unit: bool
+   period: year
+-  label: California EITC ITIN eligibility for qualifying children
++  label: California EITC ITIN eligibility for filers and qualifying children
+   reference:
+     - title: California Revenue and Taxation Code § 17052(p)
+       href: https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=RTC&sectionNum=17052.
+diff --git a/policyengine_us/parameters/gov/states/mn/tax/income/credits/cwfc/wfc/eligible/itin_eligible.yaml b/policyengine_us/parameters/gov/states/mn/tax/income/credits/cwfc/wfc/eligible/itin_eligible.yaml
+new file mode 100644
+--- /dev/null
++++ b/policyengine_us/parameters/gov/states/mn/tax/income/credits/cwfc/wfc/eligible/itin_eligible.yaml
+@@ -0,0 +1,25 @@
++description: Minnesota accepts an individual taxpayer identification number, or a social security number not valid for work, from working family credit filers if this is true.
++values:
++  # Through 2022, Minn. Stat. 290.0671, subd. 1(a) requires eligibility for the
++  # federal earned income credit, so IRC 32(c)(1)(E) and 32(m) apply.
++  2013-01-01: false
++  # From 2023, section 32(m) "does not apply".
++  2023-01-01: true
++
++metadata:
++  period: year
++  unit: bool
++  label: Minnesota working family credit ITIN eligibility for filers
++  reference:
++  - title: 2021 Minnesota Statutes 290.0671 MINNESOTA WORKING FAMILY CREDIT, Subd. 1(a)
++    href: https://www.revisor.mn.gov/statutes/2021/cite/290.0671#stat.290.0671.1
++  - title: 2022 Minnesota Statutes 290.0671 MINNESOTA WORKING FAMILY CREDIT, Subd. 1(a)
++    href: https://www.revisor.mn.gov/statutes/2022/cite/290.0671#stat.290.0671.1
++  - title: Minnesota Statutes 290.0671 MINNESOTA WORKING FAMILY CREDIT, Subd. 1
++    href: https://www.revisor.mn.gov/statutes/cite/290.0671#stat.290.0671.1
++  - title: 26 U.S. Code § 32(c)(1)(E)
++    href: https://uscode.house.gov/us/usc/t26/s32/#c-1-E
++  - title: 26 U.S. Code § 32(m)
++    href: https://uscode.house.gov/us/usc/t26/s32/#m
++  - title: 2023 Schedule M1CWFC Instructions
++    href: https://www.revenue.state.mn.us/sites/default/files/2025-01/m1cwfc-23.pdf
+diff --git a/policyengine_us/reforms/reconciliation/reconciled_ssn_for_llc_and_aoc.py b/policyengine_us/reforms/reconciliation/reconciled_ssn_for_llc_and_aoc.py
+--- a/policyengine_us/reforms/reconciliation/reconciled_ssn_for_llc_and_aoc.py
++++ b/policyengine_us/reforms/reconciliation/reconciled_ssn_for_llc_and_aoc.py
+@@ -88,16 +88,13 @@ class meets_llc_and_aoc_identification_requirements(Variable):
+         entity = Person
+         definition_period = YEAR
+         label = "Person meets LLC and AOC identification requirements"
+-        reference = "https://docs.house.gov/meetings/WM/WM00/20250513/118260/BILLS-119CommitteePrintih.pdf#page=4"
++        # Section 112106(a), new section 25A(g)(1)(A) and (C). PDF pages 336-337.
++        reference = "https://docs.house.gov/meetings/WM/WM00/20250513/118260/BILLS-119-CommitteePrint-S001195-Amdt-1.pdf#page=336"
+ 
+         def formula(person, period, parameters):
+-            ssn_card_type = person("ssn_card_type", period)
+-            ssn_card_types = ssn_card_type.possible_values
+-            citizen = ssn_card_type == ssn_card_types.CITIZEN
+-            non_citizen_valid_ead = (
+-                ssn_card_type == ssn_card_types.NON_CITIZEN_VALID_EAD
+-            )
+-            return citizen | non_citizen_valid_ead
++            # The bill gives "social security number" the meaning it has in
++            # section 24(h)(7).
++            return person("has_ssn_valid_for_work", period)
+ 
+     class reform(Reform):
+         def apply(self):
+diff --git a/policyengine_us/tools/ssn_card_types.py b/policyengine_us/tools/ssn_card_types.py
+new file mode 100644
+--- /dev/null
++++ b/policyengine_us/tools/ssn_card_types.py
+@@ -0,0 +1,32 @@
++"""Rules that list the Social Security card types they accept."""
++
++import numpy as np
++
++
++def has_accepted_ssn_card_type(person, period, accepted_card_types):
++    """Whether a rule's list of card types accepts each person's number.
++
++    CITIZEN and NON_CITIZEN_VALID_EAD in the list accept a citizen's and a
++    noncitizen's number that is valid for work. The second covers everyone
++    has_ssn_valid_for_work finds, so a green card holder counts whether their
++    card type is NON_CITIZEN_VALID_EAD or OTHER_NON_CITIZEN.
++
++    A reform can change the list. Taking NON_CITIZEN_VALID_EAD out refuses
++    green card holders too, but it refuses those whose card type is
++    OTHER_NON_CITIZEN only if that isn't in the list either. OTHER_NON_CITIZEN
++    or NONE in the list accepts everyone with that card type, with or without a
++    number valid for work.
++    """
++    card_type = person("ssn_card_type", period)
++    card_types = card_type.possible_values
++    valid_for_work = person("has_ssn_valid_for_work", period)
++    citizen = card_type == card_types.CITIZEN
++    accepts = {
++        name: np.isin(name, accepted_card_types) for name in card_types.__members__
++    }
++    return (
++        (valid_for_work & citizen & accepts["CITIZEN"])
++        | (valid_for_work & ~citizen & accepts["NON_CITIZEN_VALID_EAD"])
++        | ((card_type == card_types.OTHER_NON_CITIZEN) & accepts["OTHER_NON_CITIZEN"])
++        | ((card_type == card_types.NONE) & accepts["NONE"])
++    )
+diff --git a/policyengine_us/tools/tin_inputs.py b/policyengine_us/tools/tin_inputs.py
+new file mode 100644
+--- /dev/null
++++ b/policyengine_us/tools/tin_inputs.py
+@@ -0,0 +1,26 @@
++"""Read has_tin when some people were entered with its older name, has_itin."""
++
++
++def has_taxpayer_number(person, period):
++    """Whether each person has a social security number or an ITIN.
++
++    This is has_tin, and also false for someone entered with has_itin false in
++    a run where other people were entered with has_tin. Once anyone has a
++    has_tin entry, Core fills in its default, true, for everyone else, which
++    hides their has_itin entry.
++
++    A person entered both ways with different answers counts as having no
++    number, because the two arrays don't show which entry was made for whom. A
++    branch with a has_tin entry of its own ignores a has_itin entry on an
++    earlier branch.
++    """
++    has_tin = person("has_tin", period)
++    simulation = person.simulation
++    entries = getattr(simulation, "_user_input_keys", set())
++    for branch_name in simulation._get_visible_branch_names():
++        if ("has_tin", branch_name, period) in entries:
++            if ("has_itin", branch_name, period) in entries:
++                older = simulation.get_holder("has_itin")
++                return has_tin & older.get_array(period, branch_name)
++            break
++    return has_tin
+diff --git a/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/filer_meets_ctc_identification_requirements.py b/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/filer_meets_ctc_identification_requirements.py
+--- a/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/filer_meets_ctc_identification_requirements.py
++++ b/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/filer_meets_ctc_identification_requirements.py
+@@ -1,4 +1,5 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.tin_inputs import has_taxpayer_number
+ 
+ 
+ class filer_meets_ctc_identification_requirements(Variable):
+@@ -11,6 +12,5 @@ class filer_meets_ctc_identification_requirements(Variable):
+     def formula(tax_unit, period, parameters):
+         person = tax_unit.members
+         head_or_spouse = person("is_tax_unit_head_or_spouse", period)
+-        has_tin = person("has_tin", period)
+         # The combined CTC/ODC is unavailable if any filer lacks an SSN or ITIN.
+-        return tax_unit.all(~head_or_spouse | has_tin)
++        return tax_unit.all(~head_or_spouse | has_taxpayer_number(person, period))
+diff --git a/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_child_identification_requirements.py b/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_child_identification_requirements.py
+--- a/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_child_identification_requirements.py
++++ b/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_child_identification_requirements.py
+@@ -1,4 +1,5 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.ssn_card_types import has_accepted_ssn_card_type
+ 
+ 
+ class meets_ctc_child_identification_requirements(Variable):
+@@ -15,8 +16,7 @@ class meets_ctc_child_identification_requirements(Variable):
+     def formula(person, period, parameters):
+         p = parameters(period).gov.irs.credits.ctc
+         if p.child_ssn_requirement_applies:
+-            ssn_card_type = person("ssn_card_type", period)
+-            ssn_card_str = ssn_card_type.decode_to_str()
+-            p = parameters(period).gov.irs.credits.ctc
+-            return np.isin(ssn_card_str, p.eligible_ssn_card_type)
++            # Section 24(h)(7)(B)(i): a number issued to a US citizen, or to a
++            # noncitizen the law allows to work.
++            return has_accepted_ssn_card_type(person, period, p.eligible_ssn_card_type)
+         return person("has_tin", period)
+diff --git a/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_identification_requirements.py b/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_identification_requirements.py
+--- a/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_identification_requirements.py
++++ b/policyengine_us/variables/gov/irs/credits/ctc/maximum/individual/meets_ctc_identification_requirements.py
+@@ -1,15 +1,19 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.ssn_card_types import has_accepted_ssn_card_type
+ 
+ 
+ class meets_ctc_identification_requirements(Variable):
+     value_type = bool
+     entity = Person
+     definition_period = YEAR
+     label = "Person meets CTC identification requirements"
+-    reference = "https://www.congress.gov/bill/119th-congress/house-bill/1/text"
++    reference = (
++        "https://uscode.house.gov/us/usc/t26/s24/#h-7",
++        "https://www.congress.gov/bill/119th-congress/house-bill/1/text",
++    )
+ 
+     def formula(person, period, parameters):
+-        ssn_card_type = person("ssn_card_type", period)
+-        ssn_card_str = ssn_card_type.decode_to_str()
++        # Section 24(h)(7)(B)(i): a number issued to a US citizen, or to a
++        # noncitizen the law allows to work.
+         p = parameters(period).gov.irs.credits.ctc
+-        return np.isin(ssn_card_str, p.eligible_ssn_card_type)
++        return has_accepted_ssn_card_type(person, period, p.eligible_ssn_card_type)
+diff --git a/policyengine_us/variables/gov/irs/credits/earned_income/meets_eitc_identification_requirements.py b/policyengine_us/variables/gov/irs/credits/earned_income/meets_eitc_identification_requirements.py
+--- a/policyengine_us/variables/gov/irs/credits/earned_income/meets_eitc_identification_requirements.py
++++ b/policyengine_us/variables/gov/irs/credits/earned_income/meets_eitc_identification_requirements.py
+@@ -19,8 +19,12 @@ class meets_eitc_identification_requirements(Variable):
+     )
+ 
+     def formula(person, period, parameters):
+-        ssn_card_type = person("ssn_card_type", period)
+-        ssn_card_types = ssn_card_type.possible_values
+-        citizen = ssn_card_type == ssn_card_types.CITIZEN
+-        non_citizen_valid_ead = ssn_card_type == ssn_card_types.NON_CITIZEN_VALID_EAD
+-        return citizen | non_citizen_valid_ead
++        # Section 32(m) takes any number the Social Security Administration
++        # issued, unless it was issued under subclause (II) of section
++        # 205(c)(2)(B)(i): only so that the person could get a federally funded
++        # benefit. That is wider than section 24(h)(7), which the child tax
++        # credit, the education credits and the tip, overtime and senior
++        # deductions use. A number issued for another reason unrelated to work,
++        # such as a state benefit, passes here and fails there. No input says
++        # why a number was issued, so this counts only numbers valid for work.
++        return person("has_ssn_valid_for_work", period)
+diff --git a/policyengine_us/variables/gov/irs/credits/education/american_opportunity_credit/meets_american_opportunity_credit_identification_requirements.py b/policyengine_us/variables/gov/irs/credits/education/american_opportunity_credit/meets_american_opportunity_credit_identification_requirements.py
+--- a/policyengine_us/variables/gov/irs/credits/education/american_opportunity_credit/meets_american_opportunity_credit_identification_requirements.py
++++ b/policyengine_us/variables/gov/irs/credits/education/american_opportunity_credit/meets_american_opportunity_credit_identification_requirements.py
+@@ -17,8 +17,6 @@ def formula(person, period, parameters):
+         if not aoc.eligibility.requires_qualifying_ssn:
+             return person("has_tin", period)
+ 
+-        ssn_card_type = person("ssn_card_type", period)
+-        ssn_card_types = ssn_card_type.possible_values
+-        citizen = ssn_card_type == ssn_card_types.CITIZEN
+-        non_citizen_valid_ead = ssn_card_type == ssn_card_types.NON_CITIZEN_VALID_EAD
+-        return citizen | non_citizen_valid_ead
++        # Section 25A(g)(1)(C) gives "social security number" the meaning it has
++        # in section 24(h)(7).
++        return person("has_ssn_valid_for_work", period)
+diff --git a/policyengine_us/variables/gov/irs/credits/education/meets_lifetime_learning_credit_identification_requirements.py b/policyengine_us/variables/gov/irs/credits/education/meets_lifetime_learning_credit_identification_requirements.py
+--- a/policyengine_us/variables/gov/irs/credits/education/meets_lifetime_learning_credit_identification_requirements.py
++++ b/policyengine_us/variables/gov/irs/credits/education/meets_lifetime_learning_credit_identification_requirements.py
+@@ -17,8 +17,6 @@ def formula(person, period, parameters):
+         if not llc.eligibility.requires_qualifying_ssn:
+             return person("has_tin", period)
+ 
+-        ssn_card_type = person("ssn_card_type", period)
+-        ssn_card_types = ssn_card_type.possible_values
+-        citizen = ssn_card_type == ssn_card_types.CITIZEN
+-        non_citizen_valid_ead = ssn_card_type == ssn_card_types.NON_CITIZEN_VALID_EAD
+-        return citizen | non_citizen_valid_ead
++        # Section 25A(g)(1)(C) gives "social security number" the meaning it has
++        # in section 24(h)(7).
++        return person("has_ssn_valid_for_work", period)
+diff --git a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_adult_count_with_valid_ssn.py b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_adult_count_with_valid_ssn.py
+--- a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_adult_count_with_valid_ssn.py
++++ b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_adult_count_with_valid_ssn.py
+@@ -18,8 +18,11 @@ class rrc_adult_count_with_valid_ssn(Variable):
+     def formula(tax_unit, period, parameters):
+         person = tax_unit.members
+         head_or_spouse = person("is_tax_unit_head_or_spouse", period)
+-        # Reuse existing EITC SSN check - identical definition (SSN required)
+-        has_valid_ssn = person("meets_eitc_identification_requirements", period)
++        # The 2020 rebates need an SSN as section 24(h)(7) defines it, valid for
++        # work (IRC 6428(g)(3), 6428A(g)(4)). The 2021 rebate takes any SSN
++        # (IRC 6428B(e)(2)(D)). No input says who has an SSN that is not valid
++        # for work, so 2021 leaves those people out too.
++        has_valid_ssn = person("has_ssn_valid_for_work", period)
+         # An "eligible individual" excludes "any individual with respect to
+         # whom a deduction under section 151 is allowable to another
+         # taxpayer" (IRC 6428(d)(2), 6428A(d)(2)) or "who is a dependent of
+diff --git a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_arpa_dependents_with_valid_ssn.py b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_arpa_dependents_with_valid_ssn.py
+--- a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_arpa_dependents_with_valid_ssn.py
++++ b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_arpa_dependents_with_valid_ssn.py
+@@ -20,5 +20,7 @@ def formula(tax_unit, period, parameters):
+             "head_or_spouse_is_dependent_elsewhere_without_filing_exception", period
+         )
+         is_dependent = person("is_tax_unit_dependent", period) & ~dependent_filer
+-        has_valid_ssn = person("meets_eitc_identification_requirements", period)
++        # IRC 6428B(e)(2)(D) takes any SSN. No input says who has one that is not
++        # valid for work, so those dependents are left out.
++        has_valid_ssn = person("has_ssn_valid_for_work", period)
+         return tax_unit.sum(is_dependent & has_valid_ssn)
+diff --git a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_caa.py b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_caa.py
+--- a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_caa.py
++++ b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_caa.py
+@@ -47,7 +47,7 @@ def formula(tax_unit, period, parameters):
+         # who is not a dependent of another taxpayer.
+         filer_has_ssn = tax_unit.any(
+             person("is_tax_unit_head_or_spouse", period)
+-            & person("meets_eitc_identification_requirements", period)
++            & person("has_ssn_valid_for_work", period)
+         )
+         no_eligible_filer = tax_unit("every_filer_is_dependent_elsewhere", period)
+         count_children = where(filer_has_ssn & ~no_eligible_filer, children_with_ssn, 0)
+diff --git a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares.py b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares.py
+--- a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares.py
++++ b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares.py
+@@ -47,7 +47,7 @@ def formula(tax_unit, period, parameters):
+         # who is not a dependent of another taxpayer.
+         filer_has_ssn = tax_unit.any(
+             person("is_tax_unit_head_or_spouse", period)
+-            & person("meets_eitc_identification_requirements", period)
++            & person("has_ssn_valid_for_work", period)
+         )
+         no_eligible_filer = tax_unit("every_filer_is_dependent_elsewhere", period)
+         count_children = where(filer_has_ssn & ~no_eligible_filer, children_with_ssn, 0)
+diff --git a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares_qualifying_children_with_valid_ssn.py b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares_qualifying_children_with_valid_ssn.py
+--- a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares_qualifying_children_with_valid_ssn.py
++++ b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_cares_qualifying_children_with_valid_ssn.py
+@@ -22,5 +22,7 @@ def formula(tax_unit, period, parameters):
+         is_ctc_qualifying_child = person(
+             "ctc_qualifying_child_ignoring_filer_identification", period
+         )
+-        has_valid_ssn = person("meets_eitc_identification_requirements", period)
++        # IRC 6428(g)(3) and 6428A(g)(4) use section 24(h)(7)'s definition of an
++        # SSN.
++        has_valid_ssn = person("has_ssn_valid_for_work", period)
+         return tax_unit.sum(is_ctc_qualifying_child & has_valid_ssn)
+diff --git a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_qualifies_for_armed_forces_exception.py b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_qualifies_for_armed_forces_exception.py
+--- a/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_qualifies_for_armed_forces_exception.py
++++ b/policyengine_us/variables/gov/irs/credits/recovery_rebate_credit/rrc_qualifies_for_armed_forces_exception.py
+@@ -21,7 +21,7 @@ def formula(tax_unit, period, parameters):
+         is_joint = tax_unit("tax_unit_is_joint", period)
+         head_or_spouse = person("is_tax_unit_head_or_spouse", period)
+         is_military = person("is_military", period)
+-        has_valid_ssn = person("meets_eitc_identification_requirements", period)
++        has_valid_ssn = person("has_ssn_valid_for_work", period)
+         # Check conditions independently (can be different spouses)
+         has_military_spouse = tax_unit.any(head_or_spouse & is_military)
+         has_spouse_with_ssn = tax_unit.any(head_or_spouse & has_valid_ssn)
+diff --git a/policyengine_us/variables/gov/irs/income/taxable_income/deductions/overtime_income/overtime_income_deduction_eligible_person.py b/policyengine_us/variables/gov/irs/income/taxable_income/deductions/overtime_income/overtime_income_deduction_eligible_person.py
+--- a/policyengine_us/variables/gov/irs/income/taxable_income/deductions/overtime_income/overtime_income_deduction_eligible_person.py
++++ b/policyengine_us/variables/gov/irs/income/taxable_income/deductions/overtime_income/overtime_income_deduction_eligible_person.py
+@@ -1,4 +1,5 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.ssn_card_types import has_accepted_ssn_card_type
+ 
+ 
+ class overtime_income_deduction_eligible_person(Variable):
+@@ -13,17 +14,15 @@ class overtime_income_deduction_eligible_person(Variable):
+     )
+ 
+     def formula(person, period, parameters):
+-        ssn_card_type = person("ssn_card_type", period)
+-        ssn_card_str = ssn_card_type.decode_to_str()
+         p = parameters(period).gov.irs.deductions.overtime_income
+         # 26 U.S.C. 225(d)(1) requires the SSN of the individual who received
+         # the overtime, so on a joint return a spouse without overtime needs
+-        # none.
+-        eligible_ssn_card_type = np.isin(ssn_card_str, p.eligible_ssn_card_type)
++        # none. Under 225(d)(2) it is an SSN as section 24(h)(7) defines it.
++        has_ssn = has_accepted_ssn_card_type(person, period, p.eligible_ssn_card_type)
+         # A dependent's overtime is the dependent's own income (26 U.S.C. 73(a)
+         # for a child's services) and goes on the dependent's own return. This
+         # matches irs_gross_income, which leaves dependents' income out of the
+         # unit. An input dependent never counts, even where the head-or-spouse
+         # inference has to pick one because no other adult is a filer.
+         filer = ~person("is_tax_unit_dependent", period)
+-        return eligible_ssn_card_type & filer
++        return has_ssn & filer
+diff --git a/policyengine_us/variables/gov/irs/income/taxable_income/deductions/senior_deduction/additional_senior_deduction_eligible_person.py b/policyengine_us/variables/gov/irs/income/taxable_income/deductions/senior_deduction/additional_senior_deduction_eligible_person.py
+--- a/policyengine_us/variables/gov/irs/income/taxable_income/deductions/senior_deduction/additional_senior_deduction_eligible_person.py
++++ b/policyengine_us/variables/gov/irs/income/taxable_income/deductions/senior_deduction/additional_senior_deduction_eligible_person.py
+@@ -1,22 +1,26 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.ssn_card_types import has_accepted_ssn_card_type
+ 
+ 
+ class additional_senior_deduction_eligible_person(Variable):
+     value_type = bool
+     entity = Person
+     definition_period = YEAR
+     label = "Person is eligible for the additional senior deduction"
+-    reference = "https://www.congress.gov/119/bills/hr1/BILLS-119hr1enr.pdf#page=88"
++    reference = (
++        "https://uscode.house.gov/us/usc/t26/s151/#d-5-C",
++        "https://www.congress.gov/119/bills/hr1/BILLS-119hr1enr.pdf#page=88",
++    )
+ 
+     def formula(person, period, parameters):
+-        ssn_card_type = person("ssn_card_type", period)
+-        ssn_card_str = ssn_card_type.decode_to_str()
+         p = parameters(period).gov.irs.deductions.senior_deduction
+-        eligible_ssn_card_type = np.isin(ssn_card_str, p.eligible_ssn_card_type)
++        # 26 U.S.C. 151(d)(5)(C)(iv) requires the SSN of each qualified
++        # individual, as section 24(h)(7) defines an SSN.
++        has_ssn = has_accepted_ssn_card_type(person, period, p.eligible_ssn_card_type)
+         filing_status = person.tax_unit("filing_status", period)
+         not_separate = filing_status != filing_status.possible_values.SEPARATE
+         head_or_spouse = person("is_tax_unit_head_or_spouse", period)
+         age = person("age", period)
+         p_irs = parameters(period).gov.irs.deductions.standard.aged_or_blind
+         aged = age >= p_irs.age_threshold
+-        return eligible_ssn_card_type & not_separate & head_or_spouse & aged
++        return has_ssn & not_separate & head_or_spouse & aged
+diff --git a/policyengine_us/variables/gov/irs/income/taxable_income/deductions/tip_income/tip_income_deduction_eligible_person.py b/policyengine_us/variables/gov/irs/income/taxable_income/deductions/tip_income/tip_income_deduction_eligible_person.py
+--- a/policyengine_us/variables/gov/irs/income/taxable_income/deductions/tip_income/tip_income_deduction_eligible_person.py
++++ b/policyengine_us/variables/gov/irs/income/taxable_income/deductions/tip_income/tip_income_deduction_eligible_person.py
+@@ -1,4 +1,5 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.ssn_card_types import has_accepted_ssn_card_type
+ 
+ 
+ class tip_income_deduction_eligible_person(Variable):
+@@ -13,16 +14,15 @@ class tip_income_deduction_eligible_person(Variable):
+     )
+ 
+     def formula(person, period, parameters):
+-        ssn_card_type = person("ssn_card_type", period)
+-        ssn_card_str = ssn_card_type.decode_to_str()
+         p = parameters(period).gov.irs.deductions.tip_income
+         # 26 U.S.C. 224(e)(1) requires the SSN of the individual who received
+         # the tips, so on a joint return a spouse without tips needs none.
+-        eligible_ssn_card_type = np.isin(ssn_card_str, p.eligible_ssn_card_type)
++        # Under 224(e)(2) it is an SSN as section 24(h)(7) defines it.
++        has_ssn = has_accepted_ssn_card_type(person, period, p.eligible_ssn_card_type)
+         # A dependent's tips are the dependent's own income (26 U.S.C. 73(a)
+         # for a child's services) and go on the dependent's own return. This
+         # matches irs_gross_income, which leaves dependents' income out of the
+         # unit. An input dependent never counts, even where the head-or-spouse
+         # inference has to pick one because no other adult is a filer.
+         filer = ~person("is_tax_unit_dependent", period)
+-        return eligible_ssn_card_type & filer
++        return has_ssn & filer
+diff --git a/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_eitc_eligible.py b/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_eitc_eligible.py
+--- a/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_eitc_eligible.py
++++ b/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_eitc_eligible.py
+@@ -1,4 +1,5 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.tin_inputs import has_taxpayer_number
+ 
+ 
+ class ca_eitc_eligible(Variable):
+@@ -14,6 +15,7 @@ class ca_eitc_eligible(Variable):
+         "https://www.ftb.ca.gov/forms/2025/2025-3514-booklet.pdf#page=6",
+         "https://www.law.cornell.edu/uscode/text/26/32#c_1_A_ii",
+         "https://www.ftb.ca.gov/forms/2023/2023-3514-booklet.pdf#page=4",
++        "https://www.ftb.ca.gov/forms/2019/2019-3514-instructions.html",
+     )
+ 
+     def formula(tax_unit, period, parameters):
+@@ -54,10 +56,26 @@ def formula(tax_unit, period, parameters):
+         )
+         meets_dependency_requirements = has_qualifying_child | ~dependent_elsewhere
+ 
++        # R&TC 17052(a) follows IRC 32, so through 2019 the filer and any
++        # spouse need a social security number valid for the EITC (2019 FTB
++        # 3514 instructions, Step 1). From 2020, R&TC 17052(p) also accepts an
++        # individual taxpayer identification number, so each of them needs one
++        # or the other.
++        if p.eligibility.itin_eligible:
++            is_head_or_spouse = person("is_tax_unit_head_or_spouse", period)
++            meets_identification_requirements = tax_unit.all(
++                ~is_head_or_spouse | has_taxpayer_number(person, period)
++            )
++        else:
++            meets_identification_requirements = tax_unit(
++                "filer_meets_eitc_identification_requirements", period
++            )
++
+         return (
+             meets_age_requirements
+             & meets_investment_income_requirements
+             & meets_agi_requirements
+             & meets_dependency_requirements
++            & meets_identification_requirements
+             & tax_unit("eitc_marital_eligible", period)
+         )
+diff --git a/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_is_qualifying_child_for_caleitc.py b/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_is_qualifying_child_for_caleitc.py
+--- a/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_is_qualifying_child_for_caleitc.py
++++ b/policyengine_us/variables/gov/states/ca/tax/income/credits/earned_income/ca_is_qualifying_child_for_caleitc.py
+@@ -1,4 +1,5 @@
+ from policyengine_us.model_api import *
++from policyengine_us.tools.tin_inputs import has_taxpayer_number
+ 
+ 
+ class ca_is_qualifying_child_for_caleitc(Variable):
+@@ -41,7 +42,7 @@ def formula(person, period, parameters):
+             # identification number or a social security number" for "social
+             # security number" in IRC 32(m), and drops the benefits-only SSN
+             # exclusion.
+-            meets_identification = person("has_tin", period)
++            meets_identification = has_taxpayer_number(person, period)
+         else:
+             meets_identification = person(
+                 "meets_eitc_identification_requirements", period
+diff --git a/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc.py b/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc.py
+--- a/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc.py
++++ b/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc.py
+@@ -38,6 +38,13 @@ def formula(tax_unit, period, parameters):
+         reduction = excess_income * p.wfc.pre_cwfc_legislation.phase_out.rate.calc(
+             count
+         )
++        # This is the credit as it stood through 2022, when subdivision 1(a)
++        # said a filer "must be eligible for a credit under section 32", so the
++        # filer and any spouse need a social security number valid for the EITC.
++        # mn_wfc_eligible asks for it through 2022 only, because the credit that
++        # replaced this one in 2023 reads it too. Asking here keeps the older
++        # credit's own rule in every year.
++        filer_has_ssn = tax_unit("filer_meets_eitc_identification_requirements", period)
+         # determine credit amount after phaseout if eligible
+-        eligible = tax_unit("mn_wfc_eligible", period)
++        eligible = tax_unit("mn_wfc_eligible", period) & filer_has_ssn
+         return eligible * max_(0, amount - reduction)
+diff --git a/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc_eligible.py b/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc_eligible.py
+--- a/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc_eligible.py
++++ b/policyengine_us/variables/gov/states/mn/tax/income/credits/mn_wfc_eligible.py
+@@ -40,5 +40,16 @@ def formula(tax_unit, period, parameters):
+             parameters,
+             p.wfc.eligible.separated_spouse_exception,
+         )
++        # Section 32(c)(1)(E) needs a social security number valid for the EITC
++        # from the filer and any spouse. Minnesota waives that from 2023, when
++        # it stopped applying section 32(m).
++        meets_identification_requirements = p.wfc.eligible.itin_eligible | tax_unit(
++            "filer_meets_eitc_identification_requirements", period
++        )
+         # determine WFC eligibility
+-        return demographic_eligible & invinc_eligible & filing_status_eligible
++        return (
++            demographic_eligible
++            & invinc_eligible
++            & filing_status_eligible
++            & meets_identification_requirements
++        )
+diff --git a/policyengine_us/variables/gov/states/ok/tax/income/credits/eitc/federal_credit/eligible/ok_federal_eitc_eligible.py b/policyengine_us/variables/gov/states/ok/tax/income/credits/eitc/federal_credit/eligible/ok_federal_eitc_eligible.py
+--- a/policyengine_us/variables/gov/states/ok/tax/income/credits/eitc/federal_credit/eligible/ok_federal_eitc_eligible.py
++++ b/policyengine_us/variables/gov/states/ok/tax/income/credits/eitc/federal_credit/eligible/ok_federal_eitc_eligible.py
+@@ -12,6 +12,8 @@ class ok_federal_eitc_eligible(Variable):
+         "https://www.oscn.net/applications/oscn/DeliverDocument.asp?CiteID=407197",
+         # 2026 Form 511-EIC, eligibility under the 2020 federal rules
+         "https://oklahoma.gov/content/dam/ok/en/tax/documents/forms/individuals/current/511-EIC.pdf#page=1",
++        # IRC 32(c)(1)(E), the filer's and spouse's identification numbers
++        "https://uscode.house.gov/us/usc/t26/s32/#c-1-E",
+     )
+     defined_for = StateCode.OK
+     documentation = """
+@@ -21,6 +23,7 @@ class ok_federal_eitc_eligible(Variable):
+     1. Demographic eligibility (age requirements)
+     2. Investment income eligibility (must be <= $3,650 in 2020)
+     3. Filing status (separate filers generally not eligible in 2020)
++    4. Identification (the filer and any spouse need a Social Security number)
+ 
+     Note: Uses 2020 federal eligibility rules regardless of current tax year.
+     """
+@@ -41,4 +44,12 @@ def formula(tax_unit, period, parameters):
+             parameters,
+             separate_filer_eligible=eitc.eligibility.separate_filer,
+         )
+-        return demographic_eligible & investment_income_eligible & marital_eligible
++        # IRC 32(c)(1)(E) and 32(m), part of the 2020 law: the filer and any
++        # spouse need a social security number valid for the EITC.
++        filer_has_ssn = tax_unit("filer_meets_eitc_identification_requirements", period)
++        return (
++            demographic_eligible
++            & investment_income_eligible
++            & marital_eligible
++            & filer_has_ssn
++        )
+diff --git a/policyengine_us/variables/gov/territories/pr/tax/income/credits/earned_income/pr_earned_income_credit_eligible.py b/policyengine_us/variables/gov/territories/pr/tax/income/credits/earned_income/pr_earned_income_credit_eligible.py
+--- a/policyengine_us/variables/gov/territories/pr/tax/income/credits/earned_income/pr_earned_income_credit_eligible.py
++++ b/policyengine_us/variables/gov/territories/pr/tax/income/credits/earned_income/pr_earned_income_credit_eligible.py
+@@ -13,4 +13,10 @@ def formula(tax_unit, period, parameters):
+         num_eligible_people = add(
+             tax_unit, period, ["pr_earned_income_credit_eligible_person"]
+         )
+-        return num_eligible_people > 0
++        # Schedule CT, requirement 2: the return must include the social
++        # security numbers of the taxpayer, the spouse and the qualified
++        # dependents. It asks for "a valid Social Security number" and doesn't
++        # mention work. No input shows a number that isn't valid for work, so
++        # this applies the federal credit's test, as eitc_child_count does.
++        filer_has_ssn = tax_unit("filer_meets_eitc_identification_requirements", period)
++        return (num_eligible_people > 0) & filer_has_ssn
+diff --git a/policyengine_us/variables/household/demographic/person/has_ssn_valid_for_work.py b/policyengine_us/variables/household/demographic/person/has_ssn_valid_for_work.py
+new file mode 100644
+--- /dev/null
++++ b/policyengine_us/variables/household/demographic/person/has_ssn_valid_for_work.py
+@@ -0,0 +1,50 @@
++from policyengine_us.model_api import *
++from policyengine_us.tools.tin_inputs import has_taxpayer_number
++
++
++class has_ssn_valid_for_work(Variable):
++    value_type = bool
++    entity = Person
++    definition_period = YEAR
++    label = "Has a Social Security number valid for work"
++    documentation = (
++        "Whether the person has a Social Security number that is valid for "
++        "work: one issued to a US citizen, or to a noncitizen the law allows to "
++        "work. True for the card types CITIZEN and NON_CITIZEN_VALID_EAD. True "
++        "for OTHER_NON_CITIZEN only when immigration_status is one that allows "
++        "work by itself, such as LEGAL_PERMANENT_RESIDENT, REFUGEE or ASYLEE. "
++        "The model assumes these people have applied for their number. For "
++        "someone who has none, give the card type NONE, or has_tin false if "
++        "they have no ITIN either: has_tin false makes this false whatever the "
++        "card type and status. OTHER_NON_CITIZEN with the default status, "
++        "CITIZEN, means that no status was given, so it is false. From 2026 a "
++        "separate test decides whether some credits can be refunded to a "
++        "noncitizen; see "
++        "refundable_credits_denied_by_immigration_status."
++    )
++    reference = (
++        # Subclause (I): numbers for noncitizens the law allows to work.
++        "https://uscode.house.gov/us/usc/t42/s405/#c-2-B-i",
++        "https://www.ecfr.gov/current/title-20/section-422.104",
++        "https://www.ecfr.gov/current/title-8/section-274a.12",
++    )
++
++    def formula(person, period, parameters):
++        card_type = person("ssn_card_type", period)
++        card_types = card_type.possible_values
++        always_valid = (card_type == card_types.CITIZEN) | (
++            card_type == card_types.NON_CITIZEN_VALID_EAD
++        )
++        # The card type OTHER_NON_CITIZEN covers green card holders, whose
++        # numbers are valid for work, and people with only an individual
++        # taxpayer identification number. Immigration status tells them apart.
++        # The tax laws ask how a number was issued, so a status that brings
++        # permission to work counts even if the permission must be renewed.
++        p = parameters(period).gov.dhs.immigration
++        status = person("immigration_status", period)
++        works_by_status = np.isin(status.decode_to_str(), p.work_authorized_status)
++        other_noncitizen = card_type == card_types.OTHER_NON_CITIZEN
++        # False only for a person entered as having neither a social security
++        # number nor an ITIN. Left blank, it is true.
++        has_number = has_taxpayer_number(person, period)
++        return has_number & (always_valid | (other_noncitizen & works_by_status))
+diff --git a/policyengine_us/variables/household/demographic/person/ssn_card_type.py b/policyengine_us/variables/household/demographic/person/ssn_card_type.py
+--- a/policyengine_us/variables/household/demographic/person/ssn_card_type.py
++++ b/policyengine_us/variables/household/demographic/person/ssn_card_type.py
+@@ -15,3 +15,21 @@ class ssn_card_type(Variable):
+     default_value = SSNCardType.CITIZEN
+     definition_period = YEAR
+     label = "Social Security Number (SSN) card type as an enumeration type"
++    documentation = (
++        "The kind of Social Security number (SSN) a person has. "
++        "CITIZEN: a US citizen's number, which is valid for work. "
++        "NON_CITIZEN_VALID_EAD: the number of a noncitizen who may work because "
++        "of a permit (an employment authorization document, or EAD) or a work "
++        "visa. It is valid for work. "
++        "OTHER_NON_CITIZEN: any other noncitizen with a number. The type does "
++        "not say what kind, so give immigration_status too. With a status that "
++        "allows work by itself, such as LEGAL_PERMANENT_RESIDENT or REFUGEE, the "
++        "number is an SSN valid for work. With any other status, or none, tax "
++        "rules treat it as a number that is not valid for work: an individual "
++        "taxpayer identification number (ITIN), or an SSN issued for another "
++        "purpose. PolicyEngine's US data gives this type to noncitizens who "
++        "show signs of lawful status, most of them permanent residents. "
++        "NONE: no SSN. The person can still have an ITIN; see has_tin. "
++        "If has_tin is false, the person has no number, whatever this type says. "
++        "Rules that need an SSN valid for work read has_ssn_valid_for_work."
++    )
