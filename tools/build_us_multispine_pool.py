@@ -54,7 +54,7 @@ import re
 import subprocess
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, datetime
@@ -73,6 +73,7 @@ from microcosm.build.check_run import (
     CheckRun,
     StageBlockedError,
     StageResult,
+    current_check_run,
     open_check_run,
     run_stage,
 )
@@ -790,6 +791,21 @@ def _parser() -> argparse.ArgumentParser:
             "Configuration receipt mode. constants_adapter compiles and "
             "equality-attests the packaged US bundle, then still executes "
             "through the generation-0 constants path (default: constants)."
+        ),
+    )
+    parser.add_argument(
+        "--checks",
+        choices=("enforce", "report"),
+        default="enforce",
+        help=(
+            "The mode of the pool's checks (us/checks.json, part pool). "
+            "enforce (the default) stops the build at a failed location, "
+            "hours-worked or weights-audit check, and marks the pool not "
+            "ready when an end check fails. report records every check and "
+            "goes on; a pool whose checks failed is written gate_failed, "
+            "which only a run that doesn't enforce its checks reads, and the "
+            "tool exits 1. The pool's manifest records readiness from its "
+            "checks' verdicts, so it takes no skip."
         ),
     )
     return parser
@@ -2522,9 +2538,10 @@ def _validate_stacked_geography_assignment_receipt(
     puma_gate = gates.get("us_puma_ladder") if isinstance(gates, Mapping) else None
     if (
         not isinstance(gate_receipt, Mapping)
-        or gate_receipt.get("passed") is not True
         or not isinstance(puma_gate, Mapping)
-        or puma_gate.get("passed") is not True
+        or not _location_verdicts_admitted(
+            gate_receipt.get("passed"), (puma_gate.get("passed"),)
+        )
     ):
         raise ValueError(f"{boundary}: PUMA-ladder gate receipt did not pass.")
     if require_exact_assembled_rows:
@@ -2852,13 +2869,12 @@ def _validate_stacked_block_location_receipt(
     gates = gate_receipt.get("gates") if isinstance(gate_receipt, Mapping) else None
     if (
         not isinstance(gate_receipt, Mapping)
-        or gate_receipt.get("passed") is not True
         or not isinstance(gates, Mapping)
         or set(gates) != {"us_block_location", "us_puma_ladder"}
-        or any(
-            not isinstance(gates[name], Mapping)
-            or gates[name].get("passed") is not True
-            for name in gates
+        or any(not isinstance(gates[name], Mapping) for name in gates)
+        or not _location_verdicts_admitted(
+            gate_receipt.get("passed"),
+            [gates[name].get("passed") for name in gates],
         )
     ):
         raise ValueError(
@@ -4551,6 +4567,105 @@ def _pool_hours_worked_check(frame: Frame) -> GateResult:
     ]
 
 
+def _prepare_pool_clone_inputs(
+    frame: Frame,
+    *,
+    acs_rent_donor: pd.DataFrame,
+    acs_bedroom_donor: pd.DataFrame | None,
+) -> PoolStageOutput:
+    """The pre-clone preparation with the pool's hours-worked stage. A
+    failed hours-worked check stops it only when the pool's check run
+    enforces (``--checks enforce``)."""
+
+    return prepare_multispine_source_inputs_for_clone(
+        frame,
+        acs_rent_donor=acs_rent_donor,
+        hours_worked_check=_pool_hours_worked_check,
+        enforcing=_pool_run_enforces(),
+        **(
+            {"acs_bedroom_donor": acs_bedroom_donor}
+            if acs_bedroom_donor is not None
+            else {}
+        ),
+    )
+
+
+def _pool_run_enforces() -> bool:
+    """Whether the pool's open check run enforces its checks (``--checks
+    enforce``), as a build with none open does."""
+
+    try:
+        run = current_check_run(US_POOL_PART)
+    except RuntimeError:
+        return True
+    return run.mode == "enforce"
+
+
+def _location_verdicts_admitted(passed: object, gates_passed: Sequence[object]) -> bool:
+    """Whether a location receipt's verdicts may stand: every one passed, or,
+    on a run that doesn't enforce (``--checks report``), which goes on past a
+    failed location check, failed verdicts the receipt records consistently,
+    its own ``passed`` being whether every one of its gates passed."""
+
+    verdicts = (passed, *gates_passed)
+    if not all(isinstance(verdict, bool) for verdict in verdicts):
+        return False
+    if all(verdicts):
+        return True
+    return passed == all(gates_passed) and not _pool_run_enforces()
+
+
+def _report_run_failed_verdicts(
+    run: CheckRun, *, held: Iterable[GateResult]
+) -> tuple[GateResult, ...]:
+    """The failed verdicts a finished ``--checks report`` run went on past.
+
+    They are the verdicts of the outcomes that would have stopped an
+    enforcing run (:meth:`CheckRun.report_block`), carried stages included,
+    under the pool's record names, other than those ``held`` holds: the
+    pool's own end verdicts, which decide whether it is ready. Empty on an
+    enforcing run, which stops at such a stage, and on a ``report`` run where
+    none failed.
+    """
+
+    stop = run.report_block()
+    if stop is None:
+        return ()
+    held_names = {verdict.name for verdict in held}
+    failed: dict[str, GateResult] = {}
+    for stage in stop.results:
+        verdicts = pool_check_verdicts(stage)
+        for entry_id in stage.blocking:
+            verdict = verdicts[entry_id]
+            if verdict.name not in held_names:
+                failed.setdefault(verdict.name, verdict)
+    return tuple(failed.values())
+
+
+def _with_report_failures[PoolResult: (StackedPoolBuildResult, MultispinePoolResult)](
+    result: PoolResult, failed: Sequence[GateResult]
+) -> PoolResult:
+    """``result`` with the failed verdicts a ``--checks report`` run went on
+    past (:func:`_report_run_failed_verdicts`) beside its end verdicts, so
+    the pool is not ready and its manifest's ``agreement_gate`` lists them.
+    ``result`` itself when there are none."""
+
+    if not failed:
+        return result
+    if isinstance(result, StackedPoolBuildResult):
+        return replace(result, terminal_gates=(*result.terminal_gates, *failed))
+    return replace(result, report_failures=(*result.report_failures, *failed))
+
+
+def _print_report_failures(run: CheckRun) -> None:
+    """Under ``--checks report``, name the failed checks the pool went on
+    past, as the stop an enforcing run would have raised."""
+
+    stop = run.report_block()
+    if stop is not None:
+        print(f"--checks report recorded failed checks and went on: {stop}")
+
+
 def _pool_legacy_spine_agreement(frame: Frame) -> GateResult:
     """The legacy two-spine path's end stage, its spine agreement on the
     simulated frame, which ``run_multispine_pool_path`` takes as an argument.
@@ -4656,15 +4771,10 @@ def build_multispine_pool(
                 raise AssertionError("ACS rent donor was not loaded.")
 
             def prepare_clone_operator(frame: Frame) -> PoolStageOutput:
-                return prepare_multispine_source_inputs_for_clone(
+                return _prepare_pool_clone_inputs(
                     frame,
                     acs_rent_donor=acs_rent_donor,
-                    hours_worked_check=_pool_hours_worked_check,
-                    **(
-                        {"acs_bedroom_donor": acs_bedroom_donor}
-                        if acs_bedroom_donor is not None
-                        else {}
-                    ),
+                    acs_bedroom_donor=acs_bedroom_donor,
                 )
 
         else:
@@ -5091,15 +5201,10 @@ def build_stacked_pool(
                 "A cold or assembled-resume stacked build requires the canonical "
                 "ACS rent donor."
             )
-        prepared = prepare_multispine_source_inputs_for_clone(
+        prepared = _prepare_pool_clone_inputs(
             current,
             acs_rent_donor=acs_rent_donor,
-            hours_worked_check=_pool_hours_worked_check,
-            **(
-                {"acs_bedroom_donor": acs_bedroom_donor}
-                if acs_bedroom_donor is not None
-                else {}
-            ),
+            acs_bedroom_donor=acs_bedroom_donor,
         )
         validate_stacked_spine_frame(
             prepared.frame,
@@ -5464,7 +5569,7 @@ def build_stacked_pool(
 
 
 def _agreement_payload(result: MultispinePoolResult) -> dict[str, object]:
-    return GateReport((result.agreement_gate,)).to_manifest()
+    return GateReport((result.agreement_gate, *result.report_failures)).to_manifest()
 
 
 def _manifest_payload(
@@ -6503,6 +6608,10 @@ def _main_legacy(args: argparse.Namespace) -> int:
         resume=resume,
     )
     pool_checks.run.finish()
+    result = _with_report_failures(
+        result,
+        _report_run_failed_verdicts(pool_checks.run, held=(result.agreement_gate,)),
+    )
     checkpoint_provenance = checkpoint_store.provenance(
         primary_qrf_checkpoint_dir=outputs.primary_qrf_checkpoint_dir,
         acs_transfer_checkpoint_dir=outputs.acs_transfer_checkpoint_dir,
@@ -6516,6 +6625,7 @@ def _main_legacy(args: argparse.Namespace) -> int:
         checkpoint_provenance=checkpoint_provenance,
     )
     if not result.simulation_ready:
+        _print_report_failures(pool_checks.run)
         print(
             "US multispine agreement failed; diagnostics and a non-ready "
             f"manifest were written to {outputs.agreement_diagnostics} and "
@@ -7039,6 +7149,10 @@ def _main_stacked(args: argparse.Namespace) -> int:
             phase_reached=lambda phase: _append_phase(state, phase),
         )
         pool_checks.run.finish()
+        result = _with_report_failures(
+            result,
+            _report_run_failed_verdicts(pool_checks.run, held=result.terminal_gates),
+        )
         terminal_receipt_path = _write_stacked_terminal_gate_receipt(
             result,
             outputs=outputs,
@@ -7128,6 +7242,7 @@ def _main_stacked(args: argparse.Namespace) -> int:
         predecessor=predecessor,
     )
     if not result.simulation_ready:
+        _print_report_failures(pool_checks.run)
         print(
             "US stacked terminal gates failed; diagnostics and a non-ready "
             f"manifest were written to {outputs.agreement_diagnostics} and "
@@ -7236,9 +7351,12 @@ def _open_pool_check_run(
 ) -> _PoolCheckResults:
     """Open the ``pool`` part's check run for this process.
 
-    It is not a release candidate, and a stage that blocks stops the build:
-    the location, hours-worked and weights-audit stages raise there, and the
-    end stage marks the pool not ready. A cold run removes every checkpoint's
+    It is not a release candidate, and runs in ``--checks``'s mode. Under
+    ``enforce`` a stage that blocks stops the build: the location,
+    hours-worked and weights-audit stages raise there, and the end stage
+    marks the pool not ready. Under ``report`` no stage stops it, and at its
+    end every failed verdict marks the pool not ready
+    (:func:`_report_run_failed_verdicts`). A cold run removes every checkpoint's
     check results; a run resumed from a checkpoint carries the files up to
     it and removes the later ones. The run's results go beside ``--out``'s
     pool (:func:`_pool_check_results_path`).
@@ -7273,6 +7391,7 @@ def _open_pool_check_run(
             tool=globals(),
             reduced_build=reduced_build,
             conditions=conditions,
+            mode=args.checks,
         )
     )
     return _PoolCheckResults(run=run, directory=directory)

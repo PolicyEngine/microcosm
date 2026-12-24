@@ -505,12 +505,16 @@ class MultispinePoolResult:
     stage_receipts: Mapping[str, Mapping[str, object]]
     agreement_gate: GateResult
     qbi_transition_authority_sha256: str | None = None
+    #: The failed verdicts of the stages a ``--checks report`` run went on
+    #: past (2.1 · 4), which join the agreement verdict in the manifest.
+    report_failures: tuple[GateResult, ...] = ()
 
     @property
     def simulation_ready(self) -> bool:
-        """Whether the unchanged terminal agreement gate passed."""
+        """Whether the unchanged terminal agreement gate passed and no stage
+        before it failed."""
 
-        return self.agreement_gate.passed
+        return self.agreement_gate.passed and not self.report_failures
 
 
 type PoolOperator = Callable[[Frame], PoolStageOutput]
@@ -1822,6 +1826,7 @@ def prepare_multispine_source_inputs_for_clone(
     acs_rent_donor: pd.DataFrame,
     acs_bedroom_donor: pd.DataFrame | None = None,
     hours_worked_check: Callable[[Frame], GateResult],
+    enforcing: bool = True,
 ) -> PoolStageOutput:
     """Prepare source-derived values whose grain would be corrupted by cloning.
 
@@ -1831,13 +1836,17 @@ def prepare_multispine_source_inputs_for_clone(
     including the transient prior-year wage target needed by the later PUF QRF.
 
     ``hours_worked_check`` grades the hours-worked operator's output before
-    the next operator runs, and stops the preparation by raising when it
-    fails: the pool tool (``tools/build_us_multispine_pool.py``) passes its
-    ``_pool_hours_worked_check``, which runs the pool's ``pool.hours_worked``
-    stage. Its verdict goes into the operator's receipt.
+    the next operator runs: the pool tool (``tools/build_us_multispine_pool.py``)
+    passes its ``_pool_hours_worked_check``, which runs the pool's
+    ``pool.hours_worked`` stage. ``enforcing`` says whether the pool's check
+    run enforces its checks. When it does, a failed verdict stops the
+    preparation; under ``--checks report`` it goes on. Either way the verdict
+    goes into the operator's receipt.
     """
 
-    hours_worked_inputs = _gated_us_hours_worked_operator(hours_worked_check)
+    hours_worked_inputs = _gated_us_hours_worked_operator(
+        hours_worked_check, enforcing=enforcing
+    )
 
     def housing_inputs(current: Frame) -> Frame | PoolStageOutput:
         housed = with_us_housing_inputs(
@@ -1986,10 +1995,12 @@ def _pool_bedroom_diagnostics(
 
 def _gated_us_hours_worked_operator(
     hours_worked_check: Callable[[Frame], GateResult],
+    *,
+    enforcing: bool = True,
 ) -> SourceFrameOperator:
     """The pre-clone hours-worked operator: run the shared hours kernel,
     grade its output with ``hours_worked_check``, then keep only pool-owned
-    input leaves."""
+    input leaves. A failed verdict stops it only when ``enforcing``."""
 
     def gated_us_hours_worked_inputs(frame: Frame) -> PoolStageOutput:
         produced = with_us_hours_worked_inputs(
@@ -1997,12 +2008,12 @@ def _gated_us_hours_worked_operator(
             seed=POOL_RANDOM_SEED,
             time_period=POOL_TIME_PERIOD,
         )
-        # The pool's hours-worked stage (microcosm#1585 item 11): a failure
-        # stops the build here. The pool tool's check raises when it fails;
-        # one that returns a failure stops it too, so the receipt below
-        # records only a passing verdict.
+        # The pool's hours-worked stage (microcosm#1585 item 11): on a run
+        # that enforces, a failure stops the build here. The pool tool's check
+        # raises when it fails; one that returns a failure stops it too. A
+        # --checks report run goes on, and the receipt records the failure.
         gate = hours_worked_check(produced)
-        if not gate.passed:
+        if not gate.passed and enforcing:
             raise ValueError(
                 "Pool pre-clone hours-worked signal gate failed:\n  "
                 + "\n  ".join(gate.failures)
@@ -2016,8 +2027,8 @@ def _gated_us_hours_worked_operator(
             {
                 "hours_worked_signal_gate": {
                     "name": gate.name,
-                    "passed": True,
-                    "failures": [],
+                    "passed": gate.passed,
+                    "failures": list(gate.failures),
                     "details": dict(gate.details),
                 },
                 "pool_excluded_outputs_removed": removed,

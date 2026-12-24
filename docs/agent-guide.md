@@ -766,24 +766,27 @@ its ACS spine itself (microcosm#454): the staging build
 release's ASEC observations and holds it to the donor rows' premium per unit
 of household mass, and both ESI premium gates run on the staging frame and
 again in finalize on the calibrated artifact. A donor built before the
-`meps_esi_premiums` stage is refused. `--allow-esi-premium-gaps`, on the
-staging tool and the release tool, is for diagnostic builds only: it records a
-red verdict in the staging summary and the gate report instead of failing.
-Modal staging plans cannot pass it. The lane's calls to the ESI gates pass
+`meps_esi_premiums` stage is refused. Two settings are for diagnostic builds
+only: `--allow-esi-premium-gaps` on the staging tool, which records a red
+verdict in the staging summary instead of failing, and `--checks report` on the
+local-area release tool, which records every failed check in its check results
+and goes on (`--checks skip` runs none). Modal staging plans pass neither. The
+lane's calls to the ESI gates pass
 `allow_transferred_rows=True`; the base build and the fiscal-refresh release
 tool keep the default, which refuses any row without the raw ASEC coverage
 fields, so do not pass it on those paths. See
 [the ESI premium note](us-esi-employer-premiums.md#acs-local-releases).
 
 A US release or release-gate preflight that receives a multispine pool through
-`--base-h5` must authenticate its sibling terminal manifest. A current stacked
-pool whose terminal battery is red remains fail-closed unless the operator
-passes `--allow-gate-failed-base-pool`; that opt-in carries the full red verdict
-into `release_manifest.json` for a separate human publication decision. It does
-not weaken the exact-k manifest arm or authorize publication by itself.
-A sealed deny-list in `microcosm.build.us_runtime.h5_io` overrides this opt-in
-for known-excluded publications while preserving their scoring-only diagnostic
-path.
+`--base-h5` must authenticate its sibling manifest. A current stacked pool
+whose own checks failed (manifest status `gate_failed`) is refused by a run
+that enforces its checks (`--checks enforce`, the default). A run with
+`--checks report` (or `skip`) reads it and carries its full failed verdict into
+`release_manifest.json`; such a release is not certified, and nothing it
+writes authorizes publication. The exact-k `--pool-manifest` path always
+requires a simulation-ready pool. A sealed deny-list in
+`microcosm.build.us_runtime.h5_io` refuses known-excluded publications in
+every mode while preserving their scoring-only diagnostic path.
 
 `tools/build_us_acs_donor_receipt_qualification.py` is a third local,
 non-publishing lane. It takes one of two exact pinned Build P lineage parents

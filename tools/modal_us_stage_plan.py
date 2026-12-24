@@ -832,9 +832,6 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "batch": OptionFlag("--batch", int),
         "hh_chunk": OptionFlag("--hh-chunk", int),
         "allow_partial_geography": OptionFlag("--allow-partial-geography", bool),
-        # Diagnostic only (microcosm#454): finalize and package record a red
-        # ESI premium verdict instead of failing on it.
-        "allow_esi_premium_gaps": OptionFlag("--allow-esi-premium-gaps", bool),
     },
     owned_flags=frozenset(
         {
@@ -854,6 +851,9 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             # The block ladder a block_v1 staging needs (#696). The runner
             # never passes it, and a Modal staging run keeps `legacy`.
             "--block-ladder",
+            # The mode of the tool's checks. The runner never passes it, so
+            # every step of a Modal run stops where its checks block.
+            "--checks",
         }
     ),
     argv_builder=_acs_local_release_argv,
@@ -1156,6 +1156,9 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
             "--without-block-ladder",
             "--geography-ladder-seed",
             "--allow-geography-ladder-gate-failures",
+            # The mode of the base's checks (after 4b57d15a2). The runner
+            # never passes it, so a Modal build stops where its checks block.
+            "--checks",
         }
     )
     | PUF_SUPPORT_BASE_LOCATION_FLAGS

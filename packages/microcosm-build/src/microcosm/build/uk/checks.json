@@ -16,6 +16,9 @@
       "name": "calibration.end"
     },
     {
+      "name": "national_feed.pin"
+    },
+    {
       "name": "national.preflight"
     },
     {
@@ -1945,6 +1948,15 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "A local-area release candidate (--release-role dense --release-candidate) builds only on a household base a release can build on (microcosm#931): the doctrine's clone count and FRS years (microcosm#1765), built as a release candidate, its geography binding a release's (country_adapter.uk_spine_geography_binding_failures), and on a household base read from a file, its package pins this checkout's and its area definition the one the conditioned supports compose. Every other build, the national one among them, passes it: the check reads the rest of its evidence only for a local-area release candidate."
+    },
+    {
+      "id": "uk_national_ledger_feed_pin",
+      "check": "uk_ledger_feed_pin",
+      "stage": "national_feed.pin",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "notes": "UK national build (graph_national's targets node, uk.full.national_targets): the loaded Chronicle feed is the one uk/chronicle_feed.json pins, its facts SHA-256 and its manifest SHA-256. Without --allow-unpinned-feed the targets loader refuses a feed that differs before the register compiles, so the entry passes wherever it is recorded; with the option the build goes on and the option waives it for a reviewed diagnostic run. Its part, national_feed, is written beside the calibration part and left out of certification."
     },
     {
       "id": "uk_national_household_base_geography",

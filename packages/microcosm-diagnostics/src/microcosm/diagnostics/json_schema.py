@@ -768,7 +768,7 @@ VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
     _strict_integers_gap("each group's entries and each reduced part's household_cap"),
     _non_blank_text_gap(
         "the country, release and build, the keys of reduced_parts, the "
-        "blocking entry ids and every path"
+        "blocking and waived entry ids and every path"
     ),
     _pattern_anchoring_gap("SHA-256 digests, commits and verified_at"),
     JsonSchemaGap(
@@ -788,6 +788,15 @@ VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
             "or mode is skip."
         ),
         validators=("ReportGroupV1.verdict_matches_blocking",),
+    ),
+    JsonSchemaGap(
+        key="group-waived",
+        rule=(
+            "In each group, the waived entry ids are unique, none is also a "
+            "blocking entry id, and the blocking and waived ids together are "
+            "no more than entries."
+        ),
+        validators=("ReportGroupV1.waived_entries_are_unique_and_not_blocking",),
     ),
     JsonSchemaGap(
         key="report-verdict",

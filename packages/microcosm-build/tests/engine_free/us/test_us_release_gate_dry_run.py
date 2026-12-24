@@ -65,6 +65,9 @@ _MAX_TOP_SHARE = 0.75
 _SPARSE_MAX = 0.05
 _MIN_CARRIERS = 500
 _TOP_K = 100
+#: The base dataset SHA-256 the stop-point grading reads the committed QRF
+#: tail list for; the list holds no receipt for it.
+_BASE_DATASET_SHA256 = "e" * 64
 
 
 def _load_tool(name: str):
@@ -87,40 +90,31 @@ def builder():
 
 
 @pytest.mark.parametrize(
-    ("tail_class", "in_register", "allow", "verdict"),
+    ("tail_class", "in_register", "verdict"),
     [
-        ("over", True, False, "used"),
-        ("at_or_under", True, False, "stale"),
-        ("thin", True, False, "unused"),
-        ("dense", True, False, "unused"),
-        ("absent", True, False, "unused"),
-        ("non_numeric", True, False, "unused"),
-        ("not_qrf_output", True, False, "unused"),
-        ("over", False, False, "unwaived"),
-        ("over", False, True, "waived"),
-        ("at_or_under", True, True, "stale"),
-        ("thin", True, True, "unused"),
-        ("at_or_under", False, False, "ok"),
-        ("dense", False, False, "ok"),
-        ("thin", False, False, "ok"),
+        ("over", True, "used"),
+        ("at_or_under", True, "stale"),
+        ("thin", True, "unused"),
+        ("dense", True, "unused"),
+        ("absent", True, "unused"),
+        ("non_numeric", True, "unused"),
+        ("not_qrf_output", True, "unused"),
+        ("over", False, "unwaived"),
+        ("at_or_under", False, "ok"),
+        ("dense", False, "ok"),
+        ("thin", False, "ok"),
     ],
 )
 def test_tail_register_verdict_is_the_release_classification(
-    tail_class, in_register, allow, verdict
+    tail_class, in_register, verdict
 ) -> None:
-    assert (
-        dry.tail_register_verdict(
-            tail_class, in_register=in_register, allow_concentration=allow
-        )
-        == verdict
-    )
+    assert dry.tail_register_verdict(tail_class, in_register=in_register) == verdict
     # Under --evidence-release an owner converts only the gate's own line: a
-    # concentrated column without an entry. The register mismatch (stale,
-    # unused) is refused whatever the owners say, and the allow flag wins.
+    # concentrated column without a receipt. The list mismatch (stale,
+    # unused) is refused whatever the owners say.
     owned = dry.tail_register_verdict(
         tail_class,
         in_register=in_register,
-        allow_concentration=allow,
         evidence_owned=True,
     )
     assert owned == ("owned" if verdict == "unwaived" else verdict)
@@ -303,7 +297,6 @@ def test_widening_margins_only_adds_classes() -> None:
                 "column",
                 base_class=base,
                 in_register=in_register,
-                allow_concentration=False,
                 top_share=measured["share"],
                 nonzero_share=measured["nonzero_share"],
                 carriers=measured["carriers"],
@@ -410,7 +403,6 @@ def test_l0_share_verdicts_are_never_certain_by_default() -> None:
         "entry",
         base_class="at_or_under",
         in_register=True,
-        allow_concentration=False,
         top_share=0.35,
         nonzero_share=0.01,
         carriers=5_000,
@@ -566,7 +558,6 @@ def test_route_a_d177_register_is_refused_before_the_solve() -> None:
         release_lines_at_base_weights=[],
         support_fixed=True,
         margins=dry.DryRunMargins(),
-        allow_concentration=False,
         register_source={"path": "qrf_tail_exclusions_routea_d177.json"},
     )
     rows = {row["column"]: row for row in check.rows}
@@ -613,7 +604,6 @@ def test_route_a_d450_register_has_no_certain_refusal() -> None:
         release_lines_at_base_weights=[],
         support_fixed=True,
         margins=dry.DryRunMargins(),
-        allow_concentration=False,
         register_source={},
     )
     assert check.failures == ()
@@ -689,13 +679,13 @@ def tail_frame(builder) -> Frame:
     return _tail_frame(builder)
 
 
-def _release_and_dry_run(builder, frame, register, *, allow, margins, support_fixed):
+def _release_and_dry_run(builder, frame, register, *, margins, support_fixed):
     gate, surface = builder._qrf_tail_concentration_gate(
         frame, reviewed_exclusions=register
     )
     mismatch = builder._qrf_tail_register_mismatch(register, gate)
     gate_lines, register_lines = builder._qrf_tail_gate_lines(
-        gate, mismatch, allow_concentration=allow
+        gate, mismatch, allow_concentration=False
     )
     check = dry.qrf_tail_register_check(
         qrf_outputs=sorted(builder._qrf_imputed_source_outputs()),
@@ -705,7 +695,6 @@ def _release_and_dry_run(builder, frame, register, *, allow, margins, support_fi
         release_lines_at_base_weights=[*gate_lines, *register_lines],
         support_fixed=support_fixed,
         margins=margins,
-        allow_concentration=allow,
         register_source={},
     )
     return gate, mismatch, gate_lines, register_lines, check
@@ -735,7 +724,6 @@ def test_register_equal_to_the_concentrated_set_passes(builder, tail_frame) -> N
             builder,
             tail_frame,
             register,
-            allow=False,
             margins=margins,
             support_fixed=True,
         )
@@ -758,9 +746,8 @@ def test_register_diff_matches_the_release_for_every_perturbation(
         removed=st.sets(st.sampled_from(_OVER)),
         stale=st.sets(st.sampled_from(_UNDER)),
         unused=st.sets(st.sampled_from(others)),
-        allow=st.booleans(),
     )
-    def check(removed, stale, unused, allow):
+    def check(removed, stale, unused):
         register = {
             column: "reviewed" for column in (set(_OVER) - removed) | stale | unused
         }
@@ -768,7 +755,6 @@ def test_register_diff_matches_the_release_for_every_perturbation(
             builder,
             tail_frame,
             register,
-            allow=allow,
             margins=dry.DryRunMargins.exact(),
             support_fixed=True,
         )
@@ -782,18 +768,16 @@ def test_register_diff_matches_the_release_for_every_perturbation(
         }
         assert unwaived == removed
         refuses = bool(gate_lines or register_lines)
-        assert refuses == bool((removed and not allow) or stale or unused)
+        assert refuses == bool(removed or stale or unused)
         # The dry run at zero margins is that classification, row for row.
         rows = {row["column"]: row for row in exact.rows}
         failing = {c for c, row in rows.items() if row["status"] == "FAIL"}
-        expected = stale | unused | (set() if allow else removed)
+        expected = stale | unused | removed
         assert failing == expected
         assert all(rows[c]["possible_verdicts"] == ["stale"] for c in stale)
         assert all(rows[c]["possible_verdicts"] == ["unused"] for c in unused)
         for column in removed:
-            assert rows[column]["possible_verdicts"] == (
-                ["waived"] if allow else ["unwaived"]
-            )
+            assert rows[column]["possible_verdicts"] == ["unwaived"]
         assert exact.at_risks == ()
         assert (exact.status == "FAIL") == refuses
         # Default margins: never PASS a release failure, never certify one
@@ -802,7 +786,6 @@ def test_register_diff_matches_the_release_for_every_perturbation(
             builder,
             tail_frame,
             register,
-            allow=allow,
             margins=dry.DryRunMargins(),
             support_fixed=True,
         )
@@ -822,10 +805,10 @@ _SINGLE_RECORD_ROW_KEYS = (
 )
 
 
-def _register_check(builder, surface, gate, register, *, allow, margins):
+def _register_check(builder, surface, gate, register, *, margins):
     mismatch = builder._qrf_tail_register_mismatch(register, gate)
     gate_lines, register_lines = builder._qrf_tail_gate_lines(
-        gate, mismatch, allow_concentration=allow
+        gate, mismatch, allow_concentration=False
     )
     return dry.qrf_tail_register_check(
         qrf_outputs=sorted(builder._qrf_imputed_source_outputs()),
@@ -835,7 +818,6 @@ def _register_check(builder, surface, gate, register, *, allow, margins):
         release_lines_at_base_weights=[*gate_lines, *register_lines],
         support_fixed=True,
         margins=margins,
-        allow_concentration=allow,
         register_source={},
     )
 
@@ -847,7 +829,7 @@ def test_rows_carry_the_single_record_measurements(builder, tail_frame) -> None:
     )
 
     check = _register_check(
-        builder, surface, gate, register, allow=False, margins=dry.DryRunMargins()
+        builder, surface, gate, register, margins=dry.DryRunMargins()
     )
 
     measured = surface["single_record_concentration"]["columns"]
@@ -905,10 +887,9 @@ def test_single_record_measurements_never_move_a_dry_run_verdict(
             ),
         ),
         register=st.sets(st.sampled_from((*_OVER, *_UNDER, *_THIN))),
-        allow=st.booleans(),
         exact=st.booleans(),
     )
-    def check(replacement, register, allow, exact):
+    def check(replacement, register, exact):
         entries = {column: "reviewed" for column in register}
         gate, original = builder._qrf_tail_concentration_gate(
             tail_frame, reviewed_exclusions=entries
@@ -924,12 +905,8 @@ def test_single_record_measurements_never_move_a_dry_run_verdict(
             }
         margins = dry.DryRunMargins.exact() if exact else dry.DryRunMargins()
 
-        before = _register_check(
-            builder, original, gate, entries, allow=allow, margins=margins
-        )
-        after = _register_check(
-            builder, changed, gate, entries, allow=allow, margins=margins
-        )
+        before = _register_check(builder, original, gate, entries, margins=margins)
+        after = _register_check(builder, changed, gate, entries, margins=margins)
 
         assert after.status == before.status
         assert after.summary == before.summary
@@ -1030,7 +1007,6 @@ def _mass_check(candidate, reference, shares, exclusions, **overrides):
         minimum_reference_total=1e9,
         maximum_relative_drop=overrides.get("drop", 0.9),
         margin=overrides.get("margin", 0.1),
-        allow_drift=overrides.get("allow_drift", False),
         reference_label=record.label,
     )
 
@@ -1091,9 +1067,6 @@ def test_export_input_mass_classifies_each_column() -> None:
         "fine": False,
     }
     assert "not certified" in check.summary
-
-    _, waived = _mass_check(candidate, reference, shares, exclusions, allow_drift=True)
-    assert waived.status == "PASS" and waived.failures == ()
 
     _, skipped = _mass_check(
         candidate, reference, shares, exclusions, no_reference=True
@@ -1193,7 +1166,7 @@ def test_degenerate_register_rows_follow_the_gate() -> None:
     assert check.status == "FAIL" and len(check.failures) == 2
 
 
-def test_ecps_register_rows_follow_the_gate_and_the_waiver() -> None:
+def test_ecps_register_rows_follow_the_gate() -> None:
     gate = parity_gate(
         {"a": 0.0, "b": 0.3, "c": 0.0},
         {"a": 0.5, "b": 0.4, "c": 0.2, "d": 0.0},
@@ -1207,18 +1180,11 @@ def test_ecps_register_rows_follow_the_gate_and_the_waiver() -> None:
         gate_passed=gate.passed,
         gate_details=details,
         release_lines=[f"eCPS parity failed: {f}" for f in gate.failures],
-        waived=False,
     )
     classes = {row["layer"]: row["register_class"] for row in check.rows}
     assert classes == {"b": "stale", "c": "used", "d": "dormant"}
     assert check.status == "FAIL"
-    waived = dry.ecps_parity_register_check(
-        gate_passed=gate.passed,
-        gate_details=details,
-        release_lines=["x"],
-        waived=True,
-    )
-    assert waived.status == "PASS" and waived.failures == ()
+    assert list(check.failures) == [f"eCPS parity failed: {f}" for f in gate.failures]
 
 
 def test_input_coverage_is_certain_on_full_pool_and_stale_is_at_risk_on_l0() -> None:
@@ -1234,7 +1200,6 @@ def test_input_coverage_is_certain_on_full_pool_and_stale_is_at_risk_on_l0() -> 
         gate_failures=gate.failures,
         gate_details=gate.details,
         support_fixed=True,
-        waived=False,
     )
     assert full.status == "FAIL" and len(full.failures) == 2
     with pytest.raises(ValueError, match="signal counts"):
@@ -1243,14 +1208,12 @@ def test_input_coverage_is_certain_on_full_pool_and_stale_is_at_risk_on_l0() -> 
             gate_failures=gate.failures,
             gate_details=gate.details,
             support_fixed=False,
-            waived=False,
         )
     l0 = dry.input_coverage_register_check(
         gate_passed=gate.passed,
         gate_failures=gate.failures,
         gate_details=gate.details,
         support_fixed=False,
-        waived=False,
         signal_counts={"present": 1_000},
         margins=dry.DryRunMargins(),
     )
@@ -1273,7 +1236,6 @@ def test_l0_input_coverage_pass_is_at_risk_when_a_selection_can_empty_it() -> No
         gate_passed=True,
         gate_failures=(),
         gate_details=gate.details,
-        waived=False,
         signal_counts={"sparse": 3, "broad": 4},
         margins=margins,
     )
@@ -1683,6 +1645,7 @@ def _release_dry_run_checks(builder, tail_frame, monkeypatch, *extra_args):
             },
         ),
         ecps_parity_gate=GateResult(name="parity", passed=True),
+        base_dataset_sha256=_BASE_DATASET_SHA256,
     )
     return early, checks
 
@@ -1710,8 +1673,9 @@ def test_release_dry_run_checks_run_the_release_gates(
         "Pregnancy signal failed: band fixture",
     )
     tail = by_name["qrf_tail_register"]
-    # No register: the concentrated columns are certain unwaived refusals,
-    # exactly the columns the release gate names.
+    # The committed list holds no receipt for this base: the concentrated
+    # columns are certain unwaived refusals, exactly the columns the release
+    # gate names.
     gate, _ = builder._qrf_tail_concentration_gate(tail_frame)
     named = {line.split(":", 1)[0] for line in gate.failures}
     assert {line.split(":", 1)[0] for line in tail.failures} == named == set(_OVER)
@@ -1789,7 +1753,7 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
     * Evidence tier: the standing owner owns the concentrated columns' gate
       lines, so they are OWNED (AT-RISK), not refusals, while the SPM refusal,
       which no standing owner matches, still refuses.
-    * A register path that does not exist is a certain qrf_tail_register
+    * A committed list that does not load is a certain qrf_tail_register
       failure (the release reads it only at its terminal gates) and leaves
       every other check graded.
     * On the L0 path the input-coverage bound reads the signal counts.
@@ -1826,6 +1790,7 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
         pre_solve_gates={},
         degenerate_input_gate=GateResult(name="degenerate_input_signal", passed=True),
         ecps_parity_gate=GateResult(name="parity", passed=True),
+        base_dataset_sha256=_BASE_DATASET_SHA256,
     )
 
     args.evidence_release = True
@@ -1849,7 +1814,11 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
     assert evidence["spm_composition"].details["evidence_unowned_release_lines"]
 
     args.evidence_release = False
-    args.qrf_tail_concentration_exclusions = tmp_path / "missing.json"
+
+    def missing_list(base_dataset_sha256, *, now, source=None):
+        raise FileNotFoundError(f"no such file: {tmp_path / 'missing.json'}")
+
+    monkeypatch.setattr(builder, "us_qrf_tail_reviewed_exclusions", missing_list)
     l0 = {
         check.name: check
         for check in builder._release_dry_run_checks(
@@ -1929,6 +1898,7 @@ def test_evidence_tier_never_owns_a_refusal_made_before_the_solve(
                 pre_solve_gates={},
                 degenerate_input_gate=failing,
                 ecps_parity_gate=GateResult(name="parity", passed=True),
+                base_dataset_sha256=_BASE_DATASET_SHA256,
                 evidence_owner_patterns=owners,
             )
         }
@@ -1963,7 +1933,7 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
             "tools/build_us_fiscal_refresh_release.py",
             "--base-h5",
             "old.h5",
-            "--qrf-tail-concentration-exclusions=old.json",
+            "--ledger-facts=old.jsonl",
             "--dense-default-dataset",
         ],
         "cwd": "/somewhere",
@@ -1972,29 +1942,47 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
     assert release_argv == [
         "--base-h5",
         "old.h5",
-        "--qrf-tail-concentration-exclusions=old.json",
+        "--ledger-facts=old.jsonl",
         "--dense-default-dataset",
     ]
     argv = wrapper.build_release_argv(
         release_argv,
         json_out=Path("gates.json"),
-        overrides={
-            "--base-h5": "new.h5",
-            "--qrf-tail-concentration-exclusions": "new.json",
-        },
+        overrides={"--base-h5": "new.h5"},
         margins={"--dry-run-tail-share-rise-margin": "0.3"},
     )
+    # The wrapper copies the rest of the config as it is.
     assert argv == [
+        "--ledger-facts=old.jsonl",
         "--dense-default-dataset",
         "--base-h5",
         "new.h5",
-        "--qrf-tail-concentration-exclusions",
-        "new.json",
         "--dry-run-tail-share-rise-margin",
         "0.3",
         "--dry-run-gates-report",
         "gates.json",
     ]
+
+
+def test_the_dry_run_refuses_the_removed_register_option(wrapper, capsys) -> None:
+    """The dry run grades the committed QRF tail list, so it no longer
+    replaces a config's per-run list (2.1 · 4)."""
+
+    with pytest.raises(SystemExit) as refused:
+        wrapper._parser().parse_args(
+            [
+                "--json-out",
+                "gates.json",
+                "--qrf-tail-concentration-exclusions",
+                "candidate.json",
+            ]
+        )
+
+    assert refused.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+    assert "--qrf-tail-concentration-exclusions" not in {
+        flag for flag, _meaning in wrapper._OVERRIDABLE_FLAGS
+    }
 
 
 def test_wrapper_refuses_foreign_configs(wrapper) -> None:
@@ -2280,6 +2268,7 @@ def _sample_dry_run_checks(
         ecps_parity_gate=GateResult(
             name="parity", passed=False, failures=("parity fixture",)
         ),
+        base_dataset_sha256=_BASE_DATASET_SHA256,
     )
 
 
@@ -2426,22 +2415,18 @@ def test_a_sample_dry_run_report_names_the_sample(builder, monkeypatch) -> None:
     assert "sample" not in builder._ReleaseDryRun.start(args, []).inputs()
 
 
-def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
+def test_a_sample_dry_run_fails_on_a_qrf_tail_list_it_cannot_read(
     builder, tail_frame, monkeypatch, tmp_path
 ) -> None:
-    """A sample build records the QRF tail check's verdict, but a register it
-    cannot read fails it after the solve, as on a full build, so its dry run
-    does not set that failure aside."""
+    """A sample build records the QRF tail check's verdict, but a committed
+    list it cannot read fails it after the solve, as on a full build, so its
+    dry run does not set that failure aside."""
 
-    missing = tmp_path / "missing_register.json"
-    checks = _sample_dry_run_checks(
-        builder,
-        tail_frame,
-        monkeypatch,
-        "--qrf-tail-concentration-exclusions",
-        str(missing),
-        sample=_SAMPLE,
-    )
+    def missing_list(base_dataset_sha256, *, now, source=None):
+        raise FileNotFoundError(f"no such file: {tmp_path / 'missing.json'}")
+
+    monkeypatch.setattr(builder, "us_qrf_tail_reviewed_exclusions", missing_list)
+    checks = _sample_dry_run_checks(builder, tail_frame, monkeypatch, sample=_SAMPLE)
     tail = {check.name: check for check in checks}["qrf_tail_register"]
 
     assert tail.status == "FAIL"

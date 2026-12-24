@@ -6,8 +6,8 @@ Give it the release config, meaning the release tool's own argv. It runs
 pre-solve gates run as they would in the build. Where the release would then
 spend hours on target materialization and the solve, the dry run instead
 grades the staged frame at its base weights. It covers every data-dependent
-register and every pre-export gate computable from the base: the QRF
-tail-concentration waiver register, the export input-mass register, the
+register and every pre-export gate computable from the base: the committed
+QRF tail-concentration list, the export input-mass register, the
 degenerate-input register, eCPS parity, input coverage, stored inputs, SPM
 composition, zero support and the pre-solve battery. Each one runs through the
 release tool's own gate function.
@@ -24,17 +24,22 @@ Examples::
         --release-config run/release-config.json \\
         --json-out run/dry-run-gates.json
 
-    # A new base or a candidate register against the same config:
+    # A new base against the same config:
     uv run python tools/dry_run_us_release_gates.py \\
         --release-config run/release-config.json \\
         --base-h5 base-out/base_populace_us_2024_puf_support.h5 \\
-        --qrf-tail-concentration-exclusions candidate_register.json \\
         --json-out dry-run-gates.json
 
     # Or the release arguments themselves, after "--":
     uv run python tools/dry_run_us_release_gates.py --json-out gates.json -- \\
         --base-h5 base.h5 --ledger-facts facts.jsonl --out release \\
-        --dense-default-dataset --qrf-tail-concentration-exclusions register.json
+        --dense-default-dataset
+
+The QRF tail check grades the receipts the committed list
+(``us/qrf_tail_reviewed_exclusions.json``) holds for the base: a candidate
+receipt is graded by committing it to the list. A config saved before the
+release tool's per-run list option went (2.1 · 4) names an option the tool
+refuses, so the dry run exits 64 for it.
 
 Exit code: 1 on any certain failure, 2 on AT-RISK only, 0 clean, and 64 when
 the release tool wrote no report because its arguments did not parse or its
@@ -74,10 +79,6 @@ _EXIT_NO_REPORT = 64
 #: Release flags this wrapper can replace in a saved config, and why.
 _OVERRIDABLE_FLAGS: tuple[tuple[str, str], ...] = (
     ("--base-h5", "Grade this base H5 instead of the config's."),
-    (
-        "--qrf-tail-concentration-exclusions",
-        "Grade this QRF tail register instead of the config's.",
-    ),
     (
         "--release-id",
         "Use this release id (the dry run refuses a certified one, as the "

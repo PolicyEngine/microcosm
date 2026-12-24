@@ -257,9 +257,9 @@ that first. Fetch a staged bundle of any release, checking every digest, with
 `tools/fetch_staged_bundle.py --release <release> --run-id <run ID>`
 (`--repo-id` names the repository directly).
 
-See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the measured memory,
-disk, and CPU footprint of developing and building locally (and what to budget
-on a build machine — RAM is the binding constraint).
+See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the memory that each
+US build needs, which builds fit a 16, 32, 64 or 128 GB machine, and the
+setting that changes how much of the machine's memory a build plans to use.
 
 ## Release-gate preflight
 

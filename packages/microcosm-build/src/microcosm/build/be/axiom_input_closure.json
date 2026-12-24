@@ -2,8 +2,8 @@
   "format": "microcosm.axiom_input_closure.v1",
   "country": "be",
   "content_basis": "transport",
-  "description": "The input closure covers the eleven rulespec-be family-benefit modules that axiom_rules_bindings.json binds. Each runs on the engine entity Child through a binding-local view. A person_role concept binding of the axiom:be mapping encodes 25 of their 170 Child root inputs (a child's age and enrolment facts), and the closure declares 145 defaults, each with a reason and a citation. The axiom adapter omits an input the frame lacks, and the engine fails a request that reaches an absent input (engine_optional_evidence), so a run feeds every entry here. Some modules read another module's roots through their imports, and a view reads each root from the person column of the same name, so a name takes one default in every module that reads it. The family-benefit graph executes the eleven modules and measures their input closure. METHOD-CARD-BE row BE-MC0 reports child benefits as not modelled at level until indexed amounts are encoded and, in Flanders and Wallonia, until a graph pays the older cohort, whom these modules' amounts don't cover (the bindings' views_note), its own amounts. METHOD-CARD-BE is the Belgium port's method card, the document Max rules on; it is kept with the port's notes, outside this repository.",
-  "status": "ruled for the defaults: METHOD-CARD-BE row BE-MC13 (adopted by Max 2026-11-28, d2865) set seven default direction rules. The six kept in default_direction_rules stand behind the 145 defaults, with the Walloon no_government_obstacle_applies default true. Every declared default keeps new_default true, which lists it as a new modelling default for review. The undetermined_judgments refuse policy is outside BE-MC13. The seventh rule covered the region code of be/statutes/family_benefits/regional_routing.yaml, whose rules start on 2026-01-01, so no 2025 graph binds that module. The family-benefit graph stages all 145 declared defaults.",
+  "description": "This closure covers fourteen modules. The three income modules have 83 entries, 67 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. The rest of this text covers only the eleven family-benefit modules: The input closure covers the eleven rulespec-be family-benefit modules that axiom_rules_bindings.json binds. Each runs on the engine entity Child through a binding-local view. A person_role concept binding of the axiom:be mapping encodes 25 of their 170 Child root inputs (a child's age and enrolment facts), and the closure declares 145 defaults, each with a reason and a citation. The axiom adapter omits an input the frame lacks, and the engine fails a request that reaches an absent input (engine_optional_evidence), so a run feeds every entry here. Some modules read another module's roots through their imports, and a view reads each root from the person column of the same name, so a name takes one default in every module that reads it. The family-benefit graph executes the eleven modules and measures their input closure. METHOD-CARD-BE row BE-MC0 reports child benefits as not modelled at level until indexed amounts are encoded and, in Flanders and Wallonia, until a graph pays the older cohort, whom these modules' amounts don't cover (the bindings' views_note), its own amounts. METHOD-CARD-BE is the Belgium port's method card, the document Max rules on; it is kept with the port's notes, outside this repository.",
+  "status": "This closure holds 212 defaults from two sources. The Belgium session set the 67 defaults of the three income modules: BE-MC13 doesn't cover them, and Max hasn't ruled on them. The rest of this text covers only the eleven family-benefit modules and their 145 defaults: ruled for the defaults: METHOD-CARD-BE row BE-MC13 (adopted by Max 2026-11-28, d2865) set seven default direction rules. The six kept in default_direction_rules stand behind the 145 defaults, with the Walloon no_government_obstacle_applies default true. Every declared default keeps new_default true, which lists it as a new modelling default for review. The undetermined_judgments refuse policy is outside BE-MC13. The seventh rule covered the region code of be/statutes/family_benefits/regional_routing.yaml, whose rules start on 2026-01-01, so no 2025 graph binds that module. The family-benefit graph stages all 145 declared defaults.",
   "work_package": "PR 4a declares the Child bindings and input closure. PR 4b wires them into the family-benefit slice.",
   "mapping": {
     "engine": "axiom:be",
@@ -33,7 +33,10 @@
     "be-vlg/statutes/family_benefits/eligibility.yaml": "818ae27ec259e3f0bc7ba10119a356d62341ea6e09fd221dd98bcc2351419d09",
     "be-wal/statutes/family_benefits/amounts.yaml": "0b1de350ca08f518f79c97b151e0055ba17a186837eeeeb9b38527d1fbfda2fa",
     "be-wal/statutes/family_benefits/eligibility.yaml": "6bcd10fefa6e0ba3a54fbc51cfc8d4f2ed8d182ad81f3e1241b1aa01b7ce3734",
-    "be/statutes/family_benefits/lgaf_amounts.yaml": "fff8a556a84e6017b7fc878b58e5ed5c007974b849e5cdeed858f57e5020e7ce"
+    "be/statutes/family_benefits/lgaf_amounts.yaml": "fff8a556a84e6017b7fc878b58e5ed5c007974b849e5cdeed858f57e5020e7ce",
+    "be/regulations/social_security/workers/employee_contributions.yaml": "0d583fffc45b3069b76a37f5dbce55297a492af71f9eec85a1d58798ad5b614f",
+    "be/regulations/social_security/self_employed/contributions.yaml": "e1202f3d1950a7423a8388e99e6ca605472e133bfff9c677743a5a003f4edcc7",
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml": "81014c8b30ea63a8c291c95f04aa50d9e49b5745b75baca447d1bef4fb506117"
   },
   "default_direction_rules": [
     "A status that grants a supplement, an increase or an extension of entitlement past an age limit (study, training, a jobseeker period, a derogation) defaults to not held, which gives a lower bound on spending.",
@@ -134,7 +137,7 @@
       "input": "brussels_family_benefits_child_domiciled_in_brussels_capital_region",
       "class": "defaulted",
       "value": true,
-      "reason": "Article 4, 1\u00b0 requires the child's domicile in the bilingual Brussels-Capital Region. A selector column will admit to this scheme only children domiciled there, so the default describes every child the scheme evaluates. W3's region derivation from NIS geography will supply that selector and replace the default.",
+      "reason": "Article 4, 1° requires the child's domicile in the bilingual Brussels-Capital Region. A selector column will admit to this scheme only children domiciled there, so the default describes every child the scheme evaluates. W3's region derivation from NIS geography will supply that selector and replace the default.",
       "citation": "Brussels family-benefits ordinance article 4, with Article 25 age/status gate (brussels_family_benefits_child_entitlement, eligibility.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/4",
       "new_default": true
     },
@@ -151,7 +154,7 @@
       "input": "brussels_family_benefits_child_has_belgian_nationality",
       "class": "defaulted",
       "value": true,
-      "reason": "Article 4, 2\u00b0 requires a Belgian child or a foreign child who holds a residence title. No concept binding supplies nationality or a residence title, so the default treats every child the Brussels selector admits as meeting the condition through this leg. Domicile in Brussels implies neither, so the default overstates entitlement for a foreign child without a title.",
+      "reason": "Article 4, 2° requires a Belgian child or a foreign child who holds a residence title. No concept binding supplies nationality or a residence title, so the default treats every child the Brussels selector admits as meeting the condition through this leg. Domicile in Brussels implies neither, so the default overstates entitlement for a foreign child without a title.",
       "citation": "Brussels family-benefits ordinance article 4, with Article 25 age/status gate (brussels_family_benefits_child_entitlement, eligibility.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/4",
       "new_default": true
     },
@@ -161,7 +164,7 @@
       "input": "brussels_family_benefits_child_has_foreign_residence_title",
       "class": "defaulted",
       "value": true,
-      "reason": "Article 4, 2\u00b0 accepts a residence title in place of Belgian nationality, and the rule joins the two with `or`. The default holds, so a foreign child the selector admits stays entitled if a later node supplies nationality and leaves the title unobserved. It changes nothing while the nationality default is true.",
+      "reason": "Article 4, 2° accepts a residence title in place of Belgian nationality, and the rule joins the two with `or`. The default holds, so a foreign child the selector admits stays entitled if a later node supplies nationality and leaves the title unobserved. It changes nothing while the nationality default is true.",
       "citation": "Brussels family-benefits ordinance article 4, with Article 25 age/status gate (brussels_family_benefits_child_entitlement, eligibility.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/4",
       "new_default": true
     },
@@ -188,7 +191,7 @@
       "input": "brussels_family_benefits_child_is_apprentice",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 25 \u00a72(a) pays past 31 August of the year a child turns 18, up to age 25, for an apprentice. No concept binding supplies apprenticeship status, so the default grants nobody this route: a lower bound that misses any apprentice of 18 to 24 whom the enrolment fact behind brussels_family_benefits_child_in_qualifying_education_training_or_stage doesn't count.",
+      "reason": "Article 25 §2(a) pays past 31 August of the year a child turns 18, up to age 25, for an apprentice. No concept binding supplies apprenticeship status, so the default grants nobody this route: a lower bound that misses any apprentice of 18 to 24 whom the enrolment fact behind brussels_family_benefits_child_in_qualifying_education_training_or_stage doesn't count.",
       "citation": "Brussels family-benefits ordinance article 25 age and post-18 status conditions (brussels_family_benefits_article_25_age_or_status_condition_met, eligibility.yaml); corpus_citation_path be-bru/statute/ordonnance/2019/04/25/2019012118/article/25",
       "new_default": true
     },
@@ -198,7 +201,7 @@
       "input": "brussels_family_benefits_child_prepares_higher_education_thesis",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 25 \u00a72(c) pays for a child under 25 who regularly prepares a higher-education thesis. No concept binding observes thesis preparation, so the default grants nobody this route: a lower bound that misses any thesis writer of 18 to 24 whom the enrolment fact behind brussels_family_benefits_child_in_qualifying_education_training_or_stage doesn't count.",
+      "reason": "Article 25 §2(c) pays for a child under 25 who regularly prepares a higher-education thesis. No concept binding observes thesis preparation, so the default grants nobody this route: a lower bound that misses any thesis writer of 18 to 24 whom the enrolment fact behind brussels_family_benefits_child_in_qualifying_education_training_or_stage doesn't count.",
       "citation": "Brussels family-benefits ordinance article 25 age and post-18 status conditions (brussels_family_benefits_article_25_age_or_status_condition_met, eligibility.yaml); corpus_citation_path be-bru/statute/ordonnance/2019/04/25/2019012118/article/25",
       "new_default": true
     },
@@ -208,7 +211,7 @@
       "input": "brussels_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 25 \u00a72(d) pays for a child past compulsory schooling who registers as a jobseeker after finishing studies or an apprenticeship, on conditions the Coll\u00e8ge r\u00e9uni sets. No concept binding observes jobseeker registration, so the default grants nobody this extension: a lower bound.",
+      "reason": "Article 25 §2(d) pays for a child past compulsory schooling who registers as a jobseeker after finishing studies or an apprenticeship, on conditions the Collège réuni sets. No concept binding observes jobseeker registration, so the default grants nobody this extension: a lower bound.",
       "citation": "Brussels family-benefits ordinance article 25 age and post-18 status conditions (brussels_family_benefits_article_25_age_or_status_condition_met, eligibility.yaml); corpus_citation_path be-bru/statute/ordonnance/2019/04/25/2019012118/article/25",
       "new_default": true
     },
@@ -248,7 +251,7 @@
       "input": "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 9's last paragraph withholds the supplement when the cadastral income of the allocataire and partner exceeds a cap that the Coll\u00e8ge r\u00e9uni sets; no concept binding supplies cadastral income, and the module takes the comparison as an input. The default treats no household as exceeding the cap, so the income test alone decides the supplement. It moves no amount while the income default stands at 45000.",
+      "reason": "Article 9's last paragraph withholds the supplement when the cadastral income of the allocataire and partner exceeds a cap that the Collège réuni sets; no concept binding supplies cadastral income, and the module takes the comparison as an input. The default treats no household as exceeding the cap, so the income test alone decides the supplement. It moves no amount while the income default stands at 45000.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 9 (brussels_family_benefits_article_9_social_supplement_monthly_amount, social_supplements.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/9",
       "new_default": true
     },
@@ -275,7 +278,7 @@
       "input": "brussels_family_benefits_social_supplement_household_annual_income",
       "class": "defaulted",
       "value": 45000.0,
-      "reason": "No income reaches the Child entity until W3's income node derives household income for each child, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE). Set at the article 9, 2\u00b0 upper bound (brussels_family_benefits_social_supplement_middle_income_upper_bound is 45000 at rulespec-be 632e1da), so both `income < bound` tests fail and no child receives a social supplement: a lower bound on spending.",
+      "reason": "No income reaches the Child entity until W3's income node derives household income for each child, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE). Set at the article 9, 2° upper bound (brussels_family_benefits_social_supplement_middle_income_upper_bound is 45000 at rulespec-be 632e1da), so both `income < bound` tests fail and no child receives a social supplement: a lower bound on spending.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 9 (brussels_family_benefits_article_9_social_supplement_monthly_amount, social_supplements.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/9",
       "new_default": true
     },
@@ -319,7 +322,7 @@
       "input": "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 9's last paragraph withholds the supplement when the cadastral income of the allocataire and partner exceeds a cap that the Coll\u00e8ge r\u00e9uni sets; no concept binding supplies cadastral income, and the module takes the comparison as an input. The default treats no household as exceeding the cap, so the income test alone decides the supplement. It moves no amount while the income default stands at 45000.",
+      "reason": "Article 9's last paragraph withholds the supplement when the cadastral income of the allocataire and partner exceeds a cap that the Collège réuni sets; no concept binding supplies cadastral income, and the module takes the comparison as an input. The default treats no household as exceeding the cap, so the income test alone decides the supplement. It moves no amount while the income default stands at 45000.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 9 (brussels_family_benefits_article_9_social_supplement_monthly_amount, social_supplements.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/9",
       "new_default": true
     },
@@ -346,7 +349,7 @@
       "input": "brussels_family_benefits_social_supplement_household_annual_income",
       "class": "defaulted",
       "value": 45000.0,
-      "reason": "No income reaches the Child entity until W3's income node derives household income for each child, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE). Set at the article 9, 2\u00b0 upper bound (brussels_family_benefits_social_supplement_middle_income_upper_bound is 45000 at rulespec-be 632e1da), so both `income < bound` tests fail and no child receives a social supplement: a lower bound on spending.",
+      "reason": "No income reaches the Child entity until W3's income node derives household income for each child, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE). Set at the article 9, 2° upper bound (brussels_family_benefits_social_supplement_middle_income_upper_bound is 45000 at rulespec-be 632e1da), so both `income < bound` tests fail and no child receives a social supplement: a lower bound on spending.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 9 (brussels_family_benefits_article_9_social_supplement_monthly_amount, social_supplements.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/9",
       "new_default": true
     },
@@ -366,7 +369,7 @@
       "input": "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 9's last paragraph withholds the supplement when the cadastral income of the allocataire and partner exceeds a cap that the Coll\u00e8ge r\u00e9uni sets; no concept binding supplies cadastral income, and the module takes the comparison as an input. The default treats no household as exceeding the cap, so the income test alone decides the supplement. It moves no amount while the income default stands at 45000.",
+      "reason": "Article 9's last paragraph withholds the supplement when the cadastral income of the allocataire and partner exceeds a cap that the Collège réuni sets; no concept binding supplies cadastral income, and the module takes the comparison as an input. The default treats no household as exceeding the cap, so the income test alone decides the supplement. It moves no amount while the income default stands at 45000.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 9 (brussels_family_benefits_article_9_social_supplement_monthly_amount, social_supplements.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/9",
       "new_default": true
     },
@@ -393,7 +396,7 @@
       "input": "brussels_family_benefits_social_supplement_household_annual_income",
       "class": "defaulted",
       "value": 45000.0,
-      "reason": "No income reaches the Child entity until W3's income node derives household income for each child, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE). Set at the article 9, 2\u00b0 upper bound (brussels_family_benefits_social_supplement_middle_income_upper_bound is 45000 at rulespec-be 632e1da), so both `income < bound` tests fail and no child receives a social supplement: a lower bound on spending.",
+      "reason": "No income reaches the Child entity until W3's income node derives household income for each child, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE). Set at the article 9, 2° upper bound (brussels_family_benefits_social_supplement_middle_income_upper_bound is 45000 at rulespec-be 632e1da), so both `income < bound` tests fail and no child receives a social supplement: a lower bound on spending.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 9 (brussels_family_benefits_article_9_social_supplement_monthly_amount, social_supplements.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/9",
       "new_default": true
     },
@@ -1538,7 +1541,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "The article 42 grouping rule reads this flag only when a rank group has more than one allocataire, a branch the single-allocataire default closes. No concept binding supplies the links between allocataires, and no amount rule in the module reads the grouping result, so this default moves no amount.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 42 section 1 (belgium_lgaf_article_42_multiple_allocataire_grouping_condition_met); the rule records no corpus_citation_path (module-level path: be/statute/loi/1939/12/19/1939121901/article/40)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 42 section 1 (belgium_lgaf_article_42_multiple_allocataire_grouping_condition_met); the rule records no corpus_citation_path (module-level path: be/statute/loi/1939/12/19/1939121901/article/40)",
       "new_default": true
     },
     {
@@ -1548,7 +1551,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "The article 42 grouping rule reads this flag only when a rank group has more than one allocataire, a branch the single-allocataire default closes. No concept binding says whether two allocataires share a principal residence, and no amount rule in the module reads the grouping result, so this default moves no amount.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 42 section 1 (belgium_lgaf_article_42_multiple_allocataire_grouping_condition_met); the rule records no corpus_citation_path (module-level path: be/statute/loi/1939/12/19/1939121901/article/40)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 42 section 1 (belgium_lgaf_article_42_multiple_allocataire_grouping_condition_met); the rule records no corpus_citation_path (module-level path: be/statute/loi/1939/12/19/1939121901/article/40)",
       "new_default": true
     },
     {
@@ -1558,7 +1561,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "Article 41 adds a single-parent supplement (34.83, 21.59 or 17.41 euros by rank) when its cumulative conditions hold. No concept binding supplies those conditions, so the default withholds the supplement, which gives a lower bound on spending.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 41 (belgium_lgaf_article_41_single_parent_supplement_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/41, which the module's article 41 parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 41 (belgium_lgaf_article_41_single_parent_supplement_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/41, which the module's article 41 parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1568,7 +1571,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "Article 42bis adds a social supplement (34.83, 21.59, or 3.79 or 17.41 euros by rank) for the children its section 1 names. No concept binding supplies that status, so the default withholds the supplement, which gives a lower bound on spending.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 42bis section 2 (belgium_lgaf_article_42bis_social_supplement_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/42bis, which the module's article 42bis parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 42bis section 2 (belgium_lgaf_article_42bis_social_supplement_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/42bis, which the module's article 42bis parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1578,7 +1581,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "This flag raises the article 42bis supplement for a third or later child from 3.79 to 17.41 euros. The rule reads it only when the social supplement conditions hold, a branch that default closes; false also keeps the lower amount.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 42bis section 2 (belgium_lgaf_article_42bis_social_supplement_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/42bis, which the module's article 42bis parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 42bis section 2 (belgium_lgaf_article_42bis_social_supplement_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/42bis, which the module's article 42bis parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1588,7 +1591,7 @@
       "class": "defaulted",
       "value": 1,
       "reason": "The birth allowance rule pays 926.95 euros at rank 1, 697.42 at rank 2 and the supplied amount from rank 3. Rank 1 keeps birth order in line with the rank default for monthly amounts, which treats every child as a first child, until a W3 household-composition node derives both. Rank 1 picks the higher stated amount, so it gives no lower bound; no binding requests the birth allowance, whose rule reads no birth event.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 73bis section 1 (belgium_lgaf_article_73bis_birth_allowance_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/73bis, which the module's article 73bis parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 73bis section 1 (belgium_lgaf_article_73bis_birth_allowance_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/73bis, which the module's article 73bis parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1612,7 +1615,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "For a first-ranked child, this flag switches the monthly age supplement from the lower schedule (11.92, 18.51 or 20.92 euros) to the higher one (23.77, 36.32 or 46.18). False agrees with the article 41 and 42bis defaults, which grant no supplement, and pays the lower schedule.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 44 (belgium_lgaf_article_44_monthly_age_supplement_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/44, which the module's article 44 parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 44 (belgium_lgaf_article_44_monthly_age_supplement_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/44, which the module's article 44 parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1622,7 +1625,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "Orphan status replaces the rank amount with the article 50bis rate of 262.84 euros, which exceeds every article 40 amount. No concept binding identifies orphans, so the default pays the rank amount, a lower bound on spending.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 50bis (belgium_lgaf_article_50bis_orphan_monthly_amount; also read by belgium_lgaf_article_42_effective_child_rank, source 'LGAF article 42', and belgium_lgaf_monthly_base_before_supplements, source 'LGAF articles 40, 42, and 50bis'); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/50bis, which the module's article 50bis parameter records (the reading rules record none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 50bis (belgium_lgaf_article_50bis_orphan_monthly_amount; also read by belgium_lgaf_article_42_effective_child_rank, source 'LGAF article 42', and belgium_lgaf_monthly_base_before_supplements, source 'LGAF articles 40, 42, and 50bis'); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/50bis, which the module's article 50bis parameter records (the reading rules record none)",
       "new_default": true
     },
     {
@@ -1632,7 +1635,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "From age 17 on the reference date, the annual age supplement goes only to a child who benefits under article 62 or 63. No concept binding supplies that status, so the default pays no annual supplement from 17, a lower bound on spending; the monthly amount does not read this flag.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 44ter (belgium_lgaf_article_44ter_annual_age_supplement_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/44ter, which the module's article 44ter parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 44ter (belgium_lgaf_article_44ter_annual_age_supplement_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/44ter, which the module's article 44ter parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1642,7 +1645,7 @@
       "class": "defaulted",
       "value": 1.0,
       "reason": "The multiplier scales the monthly amount, the annual age supplement, the birth allowance and the adoption premium. The module encodes no current index value, so 1 keeps every amount at its statutory base; METHOD-CARD-BE's row BE-MC0 reports child benefits as not modelled at level until indexed amounts are encoded.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 76bis (belgium_lgaf_selected_monthly_indexed_amount, belgium_lgaf_article_44ter_annual_age_supplement_indexed_amount, belgium_lgaf_article_73bis_birth_allowance_indexed_amount; belgium_lgaf_article_73quater_adoption_premium_indexed_amount cites articles 73quater and 76bis); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/76bis, which the parameter belgium_lgaf_index_pivot_1996_base_100 records (the reading rules record none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 76bis (belgium_lgaf_selected_monthly_indexed_amount, belgium_lgaf_article_44ter_annual_age_supplement_indexed_amount, belgium_lgaf_article_73bis_birth_allowance_indexed_amount; belgium_lgaf_article_73quater_adoption_premium_indexed_amount cites articles 73quater and 76bis); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/76bis, which the parameter belgium_lgaf_index_pivot_1996_base_100 records (the reading rules record none)",
       "new_default": true
     },
     {
@@ -1652,7 +1655,7 @@
       "class": "defaulted",
       "value": 1.0,
       "reason": "The coefficient multiplies the same four amounts as the index multiplier. The module encodes no current revaluation value, so 1 leaves the amounts unrevalued, in line with the caveat in METHOD-CARD-BE's row BE-MC0 that child benefits are not modelled at level.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 76bis (belgium_lgaf_selected_monthly_indexed_amount, belgium_lgaf_article_44ter_annual_age_supplement_indexed_amount, belgium_lgaf_article_73bis_birth_allowance_indexed_amount; belgium_lgaf_article_73quater_adoption_premium_indexed_amount cites articles 73quater and 76bis); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/76bis, which the parameter belgium_lgaf_index_pivot_1996_base_100 records (the reading rules record none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 76bis (belgium_lgaf_selected_monthly_indexed_amount, belgium_lgaf_article_44ter_annual_age_supplement_indexed_amount, belgium_lgaf_article_73bis_birth_allowance_indexed_amount; belgium_lgaf_article_73quater_adoption_premium_indexed_amount cites articles 73quater and 76bis); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/76bis, which the parameter belgium_lgaf_index_pivot_1996_base_100 records (the reading rules record none)",
       "new_default": true
     },
     {
@@ -1662,7 +1665,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "A multiple birth earns the first-birth allowance of 926.95 euros whatever the child's birth order. No concept binding identifies multiple births, so the default leaves the amount to birth order.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 73bis section 1 (belgium_lgaf_article_73bis_birth_allowance_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/73bis, which the module's article 73bis parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 73bis section 1 (belgium_lgaf_article_73bis_birth_allowance_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/73bis, which the module's article 73bis parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1672,7 +1675,7 @@
       "class": "defaulted",
       "value": false,
       "reason": "A child who gets one of the listed supplements or the orphan rate for July takes the higher annual age supplement (20.92 to 83.68 euros); every other child takes the reduced one (15.16 to 60.63). False agrees with the supplement and orphan defaults and pays the reduced amounts, a lower bound on spending.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 44ter (belgium_lgaf_article_44ter_annual_age_supplement_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/44ter, which the module's article 44ter parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 44ter (belgium_lgaf_article_44ter_annual_age_supplement_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/44ter, which the module's article 44ter parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1682,7 +1685,7 @@
       "class": "defaulted",
       "value": true,
       "reason": "With one allocataire for the rank group, the article 42 grouping condition holds outright. The default assumes one allocataire per family until a W3 household-composition node derives it; no amount rule in the module reads the result, so the default moves no amount.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 42 section 1 (belgium_lgaf_article_42_multiple_allocataire_grouping_condition_met); the rule records no corpus_citation_path (module-level path: be/statute/loi/1939/12/19/1939121901/article/40)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 42 section 1 (belgium_lgaf_article_42_multiple_allocataire_grouping_condition_met); the rule records no corpus_citation_path (module-level path: be/statute/loi/1939/12/19/1939121901/article/40)",
       "new_default": true
     },
     {
@@ -1692,7 +1695,7 @@
       "class": "defaulted",
       "value": 1,
       "reason": "Rank selects the article 40 amount: 68.42 euros at rank 1, 126.60 at rank 2 and 189.02 from rank 3, and a rank of 0 or less pays no article 40 amount. Rank 1 pays every child the lowest base amount and the lower age-supplement schedule, a lower bound on spending, until a W3 household-composition node derives each child's rank.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 42 (belgium_lgaf_article_42_effective_child_rank), applied through articles 40 and 42 (belgium_lgaf_article_40_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/40, which the module's article 40 parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 42 (belgium_lgaf_article_42_effective_child_rank), applied through articles 40 and 42 (belgium_lgaf_article_40_base_monthly_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/40, which the module's article 40 parameters record (the reading rule records none)",
       "new_default": true
     },
     {
@@ -1702,7 +1705,805 @@
       "class": "defaulted",
       "value": 0.0,
       "reason": "The birth allowance rule reads this amount only from birth order rank 3, a branch the rank default of 1 closes. The module leaves the euro amount supplied until a conversion source for the franc figure exists, so 0 claims no amount.",
-      "citation": "LGAF (Loi g\u00e9n\u00e9rale relative aux allocations familiales, 19 December 1939) article 73bis section 1 (belgium_lgaf_article_73bis_birth_allowance_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/73bis, which the module's article 73bis parameters record (the reading rule records none)",
+      "citation": "LGAF (Loi générale relative aux allocations familiales, 19 December 1939) article 73bis section 1 (belgium_lgaf_article_73bis_birth_allowance_base_amount); corpus_citation_path be/statute/loi/1939/12/19/1939121901/article/73bis, which the module's article 73bis parameters record (the reading rule records none)",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_employee_social_security_contribution_base",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_employee_social_security_supplied_other_worker_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column identifies another reduction of personal contributions, such as the one for restructured firms. Contributions are too high for the workers who get one and still owe something after the work bonus.",
+      "citation": "Law of 29 June 1981, article 38; Law of 20 December 1999, article 2; Royal Decree of 17 January 2000, article 1",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_employee_social_security_supplied_work_bonus_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Zero makes the module compute the work bonus. A positive value would replace it.",
+      "citation": "Law of 29 June 1981, article 38; Law of 20 December 1999, article 2; Royal Decree of 17 January 2000, article 1; work_bonus.yaml",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/workers/employee_contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_14_index_factor",
+      "class": "defaulted",
+      "value": 4.639439281617473,
+      "reason": "The 2025 factor in the pinned module's own test, contributions.test.yaml, case euromod_2025_main_activity_statutory_rate_bridge. It takes the first threshold to EUR 73,447.52. It holds for 2025 only, and the module can't tell.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 14",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_cessation_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds gains on ending an activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_exclusion_condition_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only for cessation income, which is zero.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor is a US file, so it holds no Belgian early pension.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13 section 3",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_gross_professional_income",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_has_reached_pension_age",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "Age on 1 January against the Federal Pensions Service's ages by birth year: 65 before 1960, 66 for 1960 to 1963, 67 from 1964."
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_secondary_activity",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "True when self-employment income is zero or less, or the person has pay, unless the person is past pension age and receives a pension. The law tests the size of the salaried job; this tests only that there is one."
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_starter_main_activity",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_prior_activity_income_taxed_current_year",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds income from an earlier activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_expenses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is already net of costs.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_losses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is signed, so a loss is already in it.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_receives_retirement_or_survivor_pension",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "A scenario, not a finding. The mapping binds this input to public_pension_income, which transport drops. The main case says everyone past pension age receives a pension; the other case says nobody does."
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_main_starter",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_post_pension_with_pension",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_secondary_or_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_fiscally_attributed_professional_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor doesn't record helping spouses, so nobody is taxed as one.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_only_indemnity_sector",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_agglomeration_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 468",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_132_child_count",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 132bis and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_23_worker_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466_total_tax_before_communal_additions",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_children_under_3_without_childcare_reduction_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_communal_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the general article 466 rules and the worker-only pipeline's local tax, which none of the bound outputs uses. The bound outputs read the belgium_pit_self_employment_ inputs instead.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 465",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_dependent_elderly_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_other_dependent_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the general tax-free-amount rules. The bound outputs use the base amount for a single person, so family reductions are missing from the tax, and the binding's notes say so.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_actual_professional_expenses_are_justified",
+      "class": "defaulted",
+      "value": true,
+      "reason": "The donor's income is already net of costs. False would deduct the standard expenses as well.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 49 and 51",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_agglomeration_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The Brussels agglomeration's rate is 0 for income year 2025.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 468",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_article_466_separately_taxed_income_tax_included_in_total",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No income is taxed separately in this build.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 171 and 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_article_466_tax_share_on_nonprofessional_movable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Movable income isn't taxed in this build.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_article_51_business_purchase_costs",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's income is already net of costs.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 51",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_communal_additional_tax_rate",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.rates",
+      "reason": "The commune's rate for the policy year, from additional_tax_rates.json. Zero is a rate (Knokke-Heist)."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_is_business_profit_category",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't separate business profits from the income of liberal professions. The category changes only purchase costs, which are zero, and standard expenses, which aren't used.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 51",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_justified_professional_expenses_excluding_social_contribution_and_purchase_costs",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's income is already net of costs, so nothing more is deducted.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 49",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_prior_period_professional_losses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor holds one year, so losses carried forward are unknown. Tax is too high for people who have them only when this year's net professional income is above the tax-free amount, EUR 10,910 in 2025. Up to that amount, tax before credits is already zero.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 23 paragraph 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_regional_additional_tax_rate",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.rates",
+      "reason": "The region's rate for the policy year, from additional_tax_rates.json."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody has encoded the credit for low self-employment income. Tax is too high for those who get it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter; the module takes it as a supplied, unencoded amount",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_taxpayer_disability_count",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_14_index_factor",
+      "class": "defaulted",
+      "value": 4.639439281617473,
+      "reason": "The 2025 factor in the pinned module's own test, contributions.test.yaml, case euromod_2025_main_activity_statutory_rate_bridge. It takes the first threshold to EUR 73,447.52. It holds for 2025 only, and the module can't tell.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 14",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_cessation_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds gains on ending an activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_article_28_exclusion_condition_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only for cessation income, which is zero.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2; Belgian Income Tax Code 1992 (CIR 1992), article 28",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor is a US file, so it holds no Belgian early pension.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13 section 3",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_gross_professional_income",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_has_reached_pension_age",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "Age on 1 January against the Federal Pensions Service's ages by birth year: 65 before 1960, 66 for 1960 to 1963, 67 from 1964."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_secondary_activity",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "True when self-employment income is zero or less, or the person has pay, unless the person is past pension age and receives a pension. The law tests the size of the salaried job; this tests only that there is one."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_starter_main_activity",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_is_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_prior_activity_income_taxed_current_year",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "No donor column holds income from an earlier activity.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_expenses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is already net of costs.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_professional_losses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor's self-employment income is signed, so a loss is already in it.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_receives_retirement_or_survivor_pension",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "A scenario, not a finding. The mapping binds this input to public_pension_income, which transport drops. The main case says everyone past pension age receives a pension; the other case says nobody does."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_main_starter",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_post_pension_with_pension",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_secondary_or_student",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_self_employed_starting_category_spouse_helper",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the article 13bis provisional contribution, which no bound output uses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 13bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_fiscally_attributed_professional_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The donor doesn't record helping spouses, so nobody is taxed as one.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_spouse_helper_only_indemnity_sector",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses.",
+      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_assessment_established",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_child_credit_equivalent_count_with_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_child_credit_equivalent_count_without_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_lower_income_spouse_supplement_assignment_reduces_joint_state_tax",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_spouse_a_uncapped_refundable_child_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_spouse_b_uncapped_refundable_child_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_joint_article_132_supplements_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_a_base_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_a_taxable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_b_base_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_b_taxable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
       "new_default": true
     }
   ]

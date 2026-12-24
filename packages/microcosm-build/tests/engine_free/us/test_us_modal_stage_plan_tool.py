@@ -339,24 +339,26 @@ def test_package_argv_adds_release_root_and_bool_flags() -> None:
 
 
 @pytest.mark.parametrize("stage", ["finalize", "package"])
-def test_the_esi_premium_waiver_reaches_the_stages_that_grade_it(stage) -> None:
-    # microcosm#454: a diagnostic run on a checkpoint without the premium
-    # needs the waiver forwarded; a release plan leaves it unset.
+@pytest.mark.parametrize(
+    ("key", "value"), [("allow_esi_premium_gaps", True), ("checks", "report")]
+)
+def test_no_local_area_plan_relaxes_the_checks(stage, key, value) -> None:
+    # The release tool's --allow-esi-premium-gaps is gone, and its --checks
+    # is the runner's: no plan can name either, so every step of a Modal run
+    # stops where its checks block.
     data = _plan_data(stage)
-    data["options"] = {"allow_esi_premium_gaps": True}
-    assert "--allow-esi-premium-gaps" in plan_lib.planned_argv(
+    data["options"] = {key: value}
+    with pytest.raises(plan_lib.PlanError, match="is not allowlisted"):
         plan_lib.parse_plan(data)
-    )
-    data["options"] = {"allow_esi_premium_gaps": False}
-    assert "--allow-esi-premium-gaps" not in plan_lib.planned_argv(
-        plan_lib.parse_plan(data)
-    )
-    assert "--allow-esi-premium-gaps" not in plan_lib.planned_argv(
-        plan_lib.parse_plan(_plan_data(stage))
-    )
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(_plan_data(stage)))
+    assert not [
+        argument
+        for argument in argv
+        if argument.split("=")[0] in ("--checks", "--allow-esi-premium-gaps")
+    ]
 
 
-def test_modal_staging_never_forwards_the_esi_premium_waiver() -> None:
+def test_no_modal_run_forwards_the_esi_premium_waiver_or_a_checks_mode() -> None:
     # microcosm#454: the staging waiver is the builder's own diagnostic flag.
     # A staging plan cannot name it, and the runner owns it so that no
     # option can reach it, so every Modal staging run qualifies the donor
@@ -364,18 +366,19 @@ def test_modal_staging_never_forwards_the_esi_premium_waiver() -> None:
     staging = plan_lib.US_ACS_MULTISPINE_STAGING
     assert "allow_esi_premium_gaps" not in staging.options
     assert "--allow-esi-premium-gaps" in staging.owned_flags
-    assert "--allow-esi-premium-gaps" not in {
-        option.flag for option in staging.options.values()
-    }
-    # The release stages that grade the premium are the only ones that take it.
-    assert {
+    # No tool takes the waiver as an option now.
+    assert not [
         tool.name
         for tool in plan_lib.TOOLS.values()
-        if any(
-            option.flag == "--allow-esi-premium-gaps"
-            for option in tool.options.values()
-        )
-    } == {plan_lib.US_ACS_LOCAL_RELEASE.name}
+        for option in tool.options.values()
+        if option.flag == "--allow-esi-premium-gaps"
+    ]
+    # The base and the local-area release tools take --checks; the runner
+    # owns it on both, so no option can reach it and it is never passed.
+    for tool in (plan_lib.US_PUF_SUPPORT_BASE, plan_lib.US_ACS_LOCAL_RELEASE):
+        assert "--checks" in tool.owned_flags, tool.name
+        assert "checks" not in tool.options, tool.name
+    assert "--checks" in plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
 
 
 def test_argv_paths_are_stable_across_stages() -> None:
