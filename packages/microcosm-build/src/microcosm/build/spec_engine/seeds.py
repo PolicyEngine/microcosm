@@ -390,19 +390,46 @@ _QRF_RNG_VERSION = ";".join(
         f"quantile-forest=={_distribution_version('quantile-forest')}",
     )
 )
-_BUILD_CAP_SITES = (
-    "prior_year_income_training_cap",
-    "childcare_training_cap",
-    "retirement_contributions_training_cap",
-    "disability_benefits_training_cap",
-    "housing_inputs_training_cap",
-    "workers_compensation_training_cap",
-    "retirement_distributions_training_cap",
-    "child_support_training_cap",
-    "energy_subsidy_training_cap",
-    "other_health_insurance_training_cap",
-    "weeks_unemployed_training_cap",
-)
+#: The build-seeded training draws, with the most survey people that each may
+#: train on (``max_train_samples`` in us/source_stages.json). Five are set above
+#: any survey half, so they draw no sample (microcosm#417).
+_BUILD_CAPS: Mapping[str, int] = {
+    "prior_year_income_training_cap": 10_000_000,
+    "childcare_training_cap": 5_000,
+    "retirement_contributions_training_cap": 5_000,
+    "disability_benefits_training_cap": 10_000_000,
+    "housing_inputs_training_cap": 5_000,
+    "workers_compensation_training_cap": 10_000_000,
+    "retirement_distributions_training_cap": 5_000,
+    "child_support_training_cap": 10_000_000,
+    "energy_subsidy_training_cap": 10_000_000,
+    "other_health_insurance_training_cap": 5_000,
+    "weeks_unemployed_training_cap": 5_000,
+}
+
+
+def _build_cap_site(site_id: str, cap: int) -> DrawSiteProtocol:
+    """The build-seeded draw of at most ``cap`` training rows for one stage."""
+
+    return _site(
+        site_id,
+        "build_model",
+        value_source="run_request.build_model_seed",
+        default=0,
+        rng_family="pandas.DataFrame.sample RandomState(MT19937)",
+        rng_version=(
+            f"pandas=={_distribution_version('pandas')};"
+            f"numpy=={_distribution_version('numpy')}"
+        ),
+        seed_material=("build_model_seed", "stage_training_cap"),
+        consumption_order=(
+            "source_dataframe_row_order",
+            "sorted_selected_positions",
+        ),
+        reset_boundary="fresh_generator_per_source_stage",
+        draw_condition=f"donor_rows_above_{cap}",
+        derivation=f"pandas_sample(n={cap},random_state=build_model_seed)",
+    )
 
 
 def _stable_site(
@@ -978,28 +1005,7 @@ _LEGACY_SITES = (
         draw_condition="only_when_exact_k_selection_is_requested",
         derivation="PCG64 plus Sampford fixed-size selection",
     ),
-    *tuple(
-        _site(
-            site_id,
-            "build_model",
-            value_source="run_request.build_model_seed",
-            default=0,
-            rng_family="pandas.DataFrame.sample RandomState(MT19937)",
-            rng_version=(
-                f"pandas=={_distribution_version('pandas')};"
-                f"numpy=={_distribution_version('numpy')}"
-            ),
-            seed_material=("build_model_seed", "stage_training_cap"),
-            consumption_order=(
-                "source_dataframe_row_order",
-                "sorted_selected_positions",
-            ),
-            reset_boundary="fresh_generator_per_source_stage",
-            draw_condition="donor_rows_above_5000",
-            derivation="pandas_sample(n=5000,random_state=build_model_seed)",
-        )
-        for site_id in _BUILD_CAP_SITES
-    ),
+    *tuple(_build_cap_site(site_id, cap) for site_id, cap in _BUILD_CAPS.items()),
     _site(
         "legacy_geography_ladder",
         "geography_legacy",
@@ -1032,15 +1038,19 @@ _LEGACY_SITES = (
 
 # Historical v1 predates the child-disability stage's two draws and the
 # immigration stage's arrival-year and humanitarian draws, and used the source
-# year and person alone for its two EAD sites.
-_V1_EAD_SITES = {
+# year and person alone for its two EAD sites. Its build-seeded training draws
+# all took at most 5,000 people.
+_V1_SITES = {
     site.id: site
-    for site in _immigration_ead_sites(
-        ("source_year:source_person_id_if_present", "else_person_id")
+    for site in (
+        *_immigration_ead_sites(
+            ("source_year:source_person_id_if_present", "else_person_id")
+        ),
+        *(_build_cap_site(site_id, 5_000) for site_id in _BUILD_CAPS),
     )
 }
 LEGACY_V1_SITES = tuple(
-    _V1_EAD_SITES.get(site.id, site)
+    _V1_SITES.get(site.id, site)
     for site in _LEGACY_SITES
     if site.id
     not in {

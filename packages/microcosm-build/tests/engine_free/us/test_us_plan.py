@@ -466,7 +466,7 @@ class TestUsSources:
         assert derive["sentinels"] == [-1, -9999]
         assert derive["no_prior_artifact"] == "leave_defaults"
         qrf = operations["impute_prior_year_income_to_puf_support"].parameters
-        assert qrf["max_train_samples"] == 5_000
+        assert qrf["max_train_samples"] == 10_000_000
         assert qrf["weight"] == "person_weight"
         assert qrf["outputs"] == [
             "employment_income_last_year",
@@ -561,7 +561,7 @@ class TestUsSources:
                 "self_employment_income",
                 "social_security",
             ],
-            "max_train_samples": 5_000,
+            "max_train_samples": 10_000_000,
             "n_estimators": 100,
             "seed_from_build_config": True,
             "weight": "person_weight",
@@ -612,7 +612,7 @@ class TestUsSources:
                 "self_employment_income",
                 "social_security",
             ],
-            "max_train_samples": 5_000,
+            "max_train_samples": 10_000_000,
             "n_estimators": 100,
             "seed_from_build_config": True,
             "weight": "person_weight",

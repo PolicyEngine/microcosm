@@ -3,11 +3,13 @@ from __future__ import annotations
 import copy
 import hashlib
 from dataclasses import replace
+from importlib.resources import files
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.source_manifest import load_source_manifest
 from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from microcosm.build.spec_engine.seeds import (
     LEGACY_V1_1_PROTOCOL,
@@ -242,6 +244,67 @@ def test_legacy_v1_draw_site_inventory_is_exhaustive_and_typed() -> None:
         assert wire["derivation"]
         assert wire["rng_version"]
         assert wire["kernel"]
+
+
+@pytest.mark.parametrize(
+    ("site_id", "stage", "kind"),
+    [
+        (f"{name}_training_cap", stage, f"impute_{kind}_to_puf_support")
+        for name, stage, kind in (
+            ("prior_year_income", "prior_year_income", "prior_year_income"),
+            ("childcare", "childcare_inputs", "childcare"),
+            (
+                "retirement_contributions",
+                "retirement_contributions",
+                "retirement_contributions",
+            ),
+            (
+                "disability_benefits",
+                "disability_benefits_input",
+                "disability_benefits",
+            ),
+            ("housing_inputs", "acs_rent", "housing_assistance"),
+            (
+                "workers_compensation",
+                "workers_compensation_input",
+                "workers_compensation",
+            ),
+            (
+                "retirement_distributions",
+                "retirement_distributions",
+                "retirement_distributions",
+            ),
+            ("child_support", "child_support_inputs", "child_support"),
+            ("energy_subsidy", "energy_subsidy", "energy_subsidy"),
+            (
+                "other_health_insurance",
+                "other_health_insurance_premiums",
+                "other_health_insurance_premiums",
+            ),
+            ("weeks_unemployed", "weeks_unemployed_input", "weeks_unemployed"),
+        )
+    ],
+)
+def test_training_cap_sites_state_the_stage_files_cap(site_id, stage, kind) -> None:
+    """The active record follows us/source_stages.json; v1's stays at 5,000."""
+
+    manifest = load_source_manifest(
+        files("microcosm.build.us").joinpath("source_stages.json")
+    )
+    (operation,) = [
+        operation
+        for operation in manifest.stage_map()[stage].operations
+        if operation.kind == kind
+    ]
+    for protocol, cap in (
+        (LEGACY_V1_1_PROTOCOL, int(operation.parameters["max_train_samples"])),
+        (LEGACY_V1_PROTOCOL, 5_000),
+    ):
+        site = protocol.site(site_id)
+        assert site.draw_condition == f"donor_rows_above_{cap}"
+        assert (
+            site.derivation == f"pandas_sample(n={cap},random_state=build_model_seed)"
+        )
 
 
 def test_legacy_v1_literals_match_live_constants() -> None:
@@ -665,7 +728,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Anthony accepted on 2026-12-22.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '1610bf02a802cf86ab0e9b959da7cd5f968a6a44faf7546becbd8c6c663e25dc'
+        == "1610bf02a802cf86ab0e9b959da7cd5f968a6a44faf7546becbd8c6c663e25dc"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
