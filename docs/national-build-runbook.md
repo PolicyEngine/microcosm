@@ -882,11 +882,12 @@ uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
-It refuses a host that may use less than 72 GiB of memory before it fetches
-anything (`--min-memory-gib` lowers that floor). The figure is the machine's
-physical memory, or a container's or control group's limit where that is
-lower, and the check says which. The spine build holds the same floor
-itself. It fetches every input but
+It refuses a host that may use less than 58 GiB of memory before it fetches
+anything (`--min-memory-gib` lowers that floor). The host's figure is the
+machine's physical memory, or a container's or control group's limit where that
+is lower, and the check says which. The spine build holds the same floor
+itself. The floor is the largest memory that a measured build of the same
+recipe recorded, plus 10%, rounded up (`spine_memory_floor.py`). It fetches every input but
 the Chronicle artifact, the two older FRS years' UKDS zips among them, and
 passes each year's tab directory to the spine (`--frs-years`, one
 `--frs-raw-dir VINTAGE=PATH` per older year), then checks the checkout, the environment, the
@@ -942,12 +943,13 @@ declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
 
-These figures are for the one-year spine at 15 copies; the first pooled
-spine at 5 copies measures its own, and the memory floor stays 72 GiB until
-it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
-GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
-build it on a machine with more than 64 GiB of memory, and 96 GiB or more
-leaves room for the rest of the system. The step figures record each
+The memory floor comes from the full-sample spine of 9 December 2026, of three
+FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2
+GiB of resident memory, in `hmrc_spi_income_spine`; its steps took 134 minutes
+in all, and its H5 is 6.6 GB. Its record is `stage_profile.json` in
+`spines/k5-pooled-f86cbdca4/` of `policyengine/microcosm-uk-build-inputs`. A
+spine of more survey years times copies isn't refused for it, but the build
+says that its floor was measured on a smaller one. The step figures record each
 build's own.
 
 ### When the national build moves to a newer policyengine-uk first

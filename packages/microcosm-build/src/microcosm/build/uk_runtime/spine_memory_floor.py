@@ -6,14 +6,17 @@ tool's ``dense-spine`` command held the host to a floor first; the spine build
 itself, which ``tools/build_uk_frs_spine.py`` and a dense build's spine request
 run, held none. This module is the one floor both read, and the one refusal.
 
-The floor is one finished build's largest memory footprint plus a margin.
-:data:`UK_MULTI_CLONE_SPINE_MEASURED_PEAK` holds that footprint and names the
-build: its survey years, its copies of each household, its run ID, its commit
-and its day. The footprint is the build's own record of it,
-``stage_resource_use.run_tree_peak_footprint_bytes`` in the spine's
-``.build.json``: the memory of the build and its child processes together, read
-every half second, between steps too. A spine of fewer survey years or copies
-needs less, and ``--min-memory-gib`` lowers the floor or, at 0, removes it.
+The floor is one finished build's largest resident memory plus a margin.
+:data:`UK_MULTI_CLONE_SPINE_MEASURED_PEAK` holds that peak and names the build:
+its survey years, its copies of each household, its record on the Hugging Face
+Hub, its commit and its day. The peak is the largest ``peak_rss_bytes`` of the
+steps in the build's own record, ``stage_profile.json``: the resident memory of
+the build's one main process, read every quarter second while a step ran. It
+leaves out child processes and the work between steps, which newer builds
+record too (``stage_resource_use.run_tree_peak_footprint_bytes`` in the spine's
+``.build.json``), so a newer build's figure can be higher for the same work. A
+spine of fewer survey years or copies needs less, and ``--min-memory-gib``
+lowers the floor or, at 0, removes it.
 """
 
 from __future__ import annotations
@@ -47,14 +50,14 @@ def uk_spine_recipe_text(survey_years: int, household_copies: int) -> str:
 
 @dataclass(frozen=True)
 class UKSpineMeasuredPeak:
-    """The largest memory footprint a finished full-sample spine recorded.
+    """The largest resident memory a finished full-sample spine recorded.
 
     Attributes:
-        peak_bytes: ``stage_resource_use.run_tree_peak_footprint_bytes`` in
-            the build's record.
+        peak_bytes: The largest ``peak_rss_bytes`` in the build's record.
         survey_years: The survey years the build pooled.
         household_copies: Its copies of each household.
-        run_id: The build's ID.
+        source: The record's path on the Hugging Face Hub: the dataset
+            repository, then the file in it.
         commit: The full SHA of the Microcosm commit it ran.
         measured_on: The day it finished (UTC).
     """
@@ -62,7 +65,7 @@ class UKSpineMeasuredPeak:
     peak_bytes: int
     survey_years: int
     household_copies: int
-    run_id: str
+    source: str
     commit: str
     measured_on: date
 
@@ -73,18 +76,18 @@ class UKSpineMeasuredPeak:
         return uk_spine_recipe_text(self.survey_years, self.household_copies)
 
 
-#: The build the floor comes from.
-# NOT MEASURED YET (tracker task 4.3 · 1): the peak, run, commit and day below
-# stand in for the next full-size build of the local recipe, and keep the floor
-# at 72 GiB. ``test_the_floor_is_the_measured_peak_plus_its_margin`` fails
-# until they are a real build's.
+#: The build the floor comes from: the newest finished one of the local recipe
+#: when the floor was set. Its peak was in ``hmrc_spi_income_spine``.
 UK_MULTI_CLONE_SPINE_MEASURED_PEAK = UKSpineMeasuredPeak(
-    peak_bytes=65 * 2**30,
+    peak_bytes=56_012_263_424,
     survey_years=3,
     household_copies=5,
-    run_id="not-measured-yet",
-    commit="not-measured-yet",
-    measured_on=date(2026, 12, 24),
+    source=(
+        "policyengine/microcosm-uk-build-inputs/spines/k5-pooled-f86cbdca4/"
+        "stage_profile.json"
+    ),
+    commit="f86cbdca4c8dca0f59e0783595ada1ecf65f1ace",
+    measured_on=date(2026, 12, 9),
 )
 #: The room above the measured peak, as a share of it, for the rest of the
 #: system and for the difference between two builds of one recipe.
