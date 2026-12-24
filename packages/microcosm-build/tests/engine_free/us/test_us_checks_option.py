@@ -29,7 +29,7 @@ import pytest
 
 from microcosm.diagnostics.check_results import CheckResultsV1
 from test_support.microcosm_build.us_base_check_places import run_step_stages
-from test_support.microcosm_build.us_gate_shadow import (
+from test_support.microcosm_build.us_tool_checks import (
     load_us_gate_tool,
     stand_in_gates,
 )
@@ -371,7 +371,7 @@ def _national_build_exit(release: ModuleType, refusal: BaseException | None) -> 
 @_mode_case("national")
 def _national_mode_case(mode, tmp_path, monkeypatch) -> None:
     from microcosm.build.check_run import SKIPPED_CHECK_LINE, StageBlockedError
-    from test_support.microcosm_build.us_gate_shadow import (
+    from test_support.microcosm_build.us_tool_checks import (
         load_us_gate_tool,
         stand_in_gates,
     )
@@ -584,10 +584,12 @@ def _local_area_case(mode, tmp_path, monkeypatch) -> None:
 # preflight: tools/preflight_us_release_gates.py
 # ---------------------------------------------------------------------------
 
-#: The preflight check the case fails. The preflight opens no check run of
-#: its own until 2.1 · 3; its case drives the tool's ``main`` with this check
-#: standing in as failed and the others as passed.
+#: The preflight check the case fails, its entry and the part's one stage.
+#: The case drives the tool's ``main`` with this check standing in as failed
+#: and the others as passed.
 _PREFLIGHT_FAILING_CHECK = "capital_gains_tail_presence"
+_PREFLIGHT_FAILING_ENTRY = "us_preflight_capital_gains_tail"
+_PREFLIGHT_STAGE = "release_check_preflight.inputs"
 
 
 @_mode_case("preflight")
@@ -653,14 +655,27 @@ def _preflight_mode_case(mode, tmp_path, monkeypatch) -> None:
     payload = json.loads(report_path.read_text())
     statuses = {check["name"]: check["status"] for check in payload["checks"]}
     assert payload["inputs"]["checks"] == mode
+    # The part's results file, which the tool writes beside its report.
+    part = _validated_part(tmp_path / "preflight.check_results.json")
+    assert part["run"]["mode"] == mode
     if mode == "skip":
-        # Nothing is loaded or graded, and the run exits 0.
+        # Nothing is loaded or graded, the part is finished with no stages,
+        # and the run exits 0.
         assert loaded == []
         assert exit_code == 0
         assert set(statuses.values()) == {"SKIPPED"}
+        assert (part["finished"], part["stopped_at"]) == (True, None)
+        assert part["stages"] == []
         return
     # Both grade every check and exit 1 on the failure; they differ only in
-    # the pool they read (test_us_release_gate_preflight.py).
+    # the pool they read (test_us_release_gate_preflight.py) and in where
+    # the part's run ends.
     assert loaded == [mode]
     assert exit_code == 1
     assert statuses[_PREFLIGHT_FAILING_CHECK] == "FAIL"
+    assert _failed_stages(part) == [_PREFLIGHT_STAGE]
+    assert _outcome(part, _PREFLIGHT_FAILING_ENTRY)["blocking"] is True
+    if mode == "enforce":
+        assert part["stopped_at"] == _PREFLIGHT_STAGE
+    else:
+        assert (part["finished"], part["stopped_at"]) == (True, None)
